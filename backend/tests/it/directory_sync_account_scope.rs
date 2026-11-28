@@ -321,6 +321,7 @@ impl Fixture {
                         workspace_id,
                         password_hash: None,
                         metadata: None,
+                        global_link: backend::services::oauth_provisioning::EmailLink::Deployment,
                     },
                 )
                 .map(|o| o.into_user().uuid),
