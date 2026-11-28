@@ -12,9 +12,10 @@
 //!    `X-Nosdesk-Origin` (`utils::mail_origin`). One that verifies under this
 //!    deployment's key and names the receiving workspace, or names no
 //!    workspace (the instance's own mail), is held. A valid marker naming
-//!    another workspace is authoritative the other way: that workspace's mail
-//!    reaching this one is correspondence between two tenants, processed
-//!    whatever its `From` says. An invalid or foreign signature is ignored.
+//!    another workspace only says the mail isn't this workspace's loop: the
+//!    message goes on to the checks below as if it carried no marker, the
+//!    own-address and DMARC holds included. An invalid or foreign signature
+//!    is ignored.
 //! 2. **Our own sending address.** Mail whose `From` is one of the addresses
 //!    the workspace sends from ([`sending_addresses`]) is held, unless a
 //!    forwarder rewrote `From` to that address and names the original sender
@@ -229,10 +230,20 @@ pub fn screen(
         {
             return Ok(Screen::Hold(HoldReason::OriginMarker));
         }
-        // Only other workspaces' markers: their mail, whatever From says.
-        return Ok(Screen::Pass);
+        // Only other workspaces' markers: not our loop, and nothing more. The
+        // `From` checks run as if the message carried no marker.
     }
+    screen_from(conn, channel, msg, own)
+}
 
+/// The `From` checks of [`screen`]: our own sending address, a forged one, and
+/// a forwarder's rewrite of it.
+fn screen_from(
+    conn: &mut DbConnection,
+    channel: &Channel,
+    msg: &InboundMessage,
+    own: &[String],
+) -> QueryResult<Screen> {
     let Some(from) = msg.from.known_email.as_deref() else {
         return Ok(Screen::Pass);
     };
