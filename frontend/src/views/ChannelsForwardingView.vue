@@ -16,6 +16,7 @@ import { channelsService, type Channel } from '@nosdesk/core/services/channelsSe
 import { isInboundForwardingEnabled } from '@nosdesk/core/services/instanceConfig';
 import Button from '@/components/common/Button.vue';
 import AlertMessage from '@/components/common/AlertMessage.vue';
+import HeldMessagesPanel from '@/components/admin/channels/HeldMessagesPanel.vue';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -113,6 +114,8 @@ async function copyAddress() {
           <h2 class="text-lg font-semibold text-primary">{{ t('admin-channels-forwarding-instructions-heading') }}</h2>
           <p class="text-sm text-secondary">{{ t('admin-channels-forwarding-instructions-body') }}</p>
         </div>
+
+        <HeldMessagesPanel :channel-id="forwardChannel.id" />
       </div>
 
       <!-- No channel yet: one-click create. -->

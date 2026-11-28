@@ -1950,6 +1950,20 @@ admin-channels-forwarding-copied = Gekopieerd
 admin-channels-forwarding-instructions-heading = Hoe door te sturen
 # MT: pending native review (nl-NL)
 admin-channels-forwarding-instructions-body = Voeg in je e-mailprovider een regel toe die je supportmailbox doorstuurt naar het bovenstaande adres. Nieuwe berichten komen dan binnen als tickets.
+# DRAFT: machine-translated, pending native review.
+admin-channels-held-heading = Onze eigen e-mail, teruggestuurd
+admin-channels-held-description = Deze berichten kwamen terug op dit kanaal vanaf een adres waarvandaan wij verzenden, of dragen het kenmerk van onze eigen e-mail, dus er is niets voor aangemaakt. Meestal stuurt een mailbox onze e-mail hierheen terug. Verwerk er toch een als het echte e-mail is.
+admin-channels-held-process = Toch verwerken
+admin-channels-held-no-subject = (geen onderwerp)
+admin-channels-held-no-sender = (geen afzender)
+admin-channels-held-reason-origin-marker = Verzonden door deze werkruimte
+admin-channels-held-reason-own-address = Vanaf ons verzendadres
+admin-channels-held-reason-own-address-dmarc-fail = Vervalst vanaf ons verzendadres
+admin-channels-held-reason-claims-account = Een doorstuurder noemt een medewerker of geverifieerd account
+admin-channels-held-result-ticket = Ticket #{ $number } geopend.
+admin-channels-held-result-reply = Toegevoegd als antwoord op ticket #{ $number }.
+admin-channels-held-result-nothing = Verwerkt; er is niets aangemaakt.
+admin-channels-held-error = Het bericht kon niet worden verwerkt
 # MT: pending native review (nl-NL)
 admin-nav-unrouted-inbound-title = Niet-gerouteerde inkomende e-mail
 # Machine-translated, pending native review (bug-reports admin view).
