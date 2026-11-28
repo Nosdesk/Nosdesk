@@ -993,9 +993,7 @@ pub async fn process_held(
     resolver: web::Data<std::sync::Arc<crate::services::outbound_email::OutboundEmailResolver>>,
     search: Option<web::Data<std::sync::Arc<crate::services::search::SearchService>>>,
 ) -> Result<HttpResponse, ApiError> {
-    use crate::services::channels::pipeline::{
-        self, PipelineContext, PipelineError, PipelineOutcome,
-    };
+    use crate::services::channels::pipeline::{PipelineContext, PipelineError, PipelineOutcome};
     let claims = require_workspace_role(&req, WorkspaceRole::Admin)?;
     let user = uuid::Uuid::parse_str(&claims.sub)
         .map_err(|_| ApiError::BadRequest("invalid user id".into()))?;
