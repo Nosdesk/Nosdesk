@@ -81,6 +81,23 @@ impl Header for ListUnsubscribePost {
         HeaderValue::new(Self::name(), "List-Unsubscribe=One-Click".to_string())
     }
 }
+
+/// `X-Nosdesk-Origin`: the signed marker that lets the inbound pipeline
+/// recognise its own mail when a mailbox forwards it back (see
+/// `utils::mail_origin`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NosdeskOrigin(String);
+impl Header for NosdeskOrigin {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str(crate::utils::mail_origin::HEADER)
+    }
+    fn parse(s: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self(s.into()))
+    }
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
 use std::env;
 use std::str::FromStr;
 
@@ -1060,6 +1077,16 @@ fn build_outbound_message(
     config: &EmailConfig,
     outbound: &OutboundEmailMessage<'_>,
 ) -> Result<Message, String> {
+    build_outbound_message_keyed(config, outbound, crate::utils::mail_origin::key().as_ref())
+}
+
+/// [`build_outbound_message`] with the origin-marker key passed in, so tests
+/// don't depend on the process environment.
+fn build_outbound_message_keyed(
+    config: &EmailConfig,
+    outbound: &OutboundEmailMessage<'_>,
+    origin_key: Option<&ring::hmac::Key>,
+) -> Result<Message, String> {
     let to_mailbox: Mailbox = outbound
         .to
         .parse()
@@ -1070,6 +1097,18 @@ fn build_outbound_message(
         .to(to_mailbox)
         .subject(outbound.subject)
         .header(MessageId::from(format!("<{}>", outbound.message_id)));
+
+    // Every message is built here, so every message carries the origin
+    // marker, whichever producer queued or sent it. Only an unset JWT_SECRET
+    // leaves it off.
+    if let Some(key) = origin_key {
+        let origin = crate::utils::mail_origin::stamp_with(
+            key,
+            outbound.origin_workspace,
+            chrono::Utc::now().timestamp(),
+        );
+        builder = builder.header(NosdeskOrigin(origin));
+    }
 
     if let Some(parent) = outbound.in_reply_to {
         builder = builder.header(InReplyTo::from(parent.to_string()));
@@ -1611,6 +1650,7 @@ impl EmailService {
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         };
         self.send_outbound(&outbound)
             .await
@@ -1644,6 +1684,7 @@ impl EmailService {
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         };
         self.send_outbound(&outbound)
             .await
@@ -1682,6 +1723,7 @@ impl EmailService {
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         };
         self.send_outbound(&outbound).await.map(|_| ())
     }
@@ -2405,6 +2447,11 @@ pub struct OutboundEmailMessage<'a> {
     /// `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. `None` on
     /// transactional mail (which must not advertise unsubscribe).
     pub list_unsubscribe: Option<&'a str>,
+    /// The workspace the mail is sent for, named in its `X-Nosdesk-Origin`
+    /// marker so the inbound pipeline holds it if it comes back to that
+    /// workspace. `None` marks it as the instance's own, which every
+    /// workspace holds.
+    pub origin_workspace: Option<uuid::Uuid>,
 }
 
 /// The test letter on one paper, as the Branding page previews it.
@@ -2902,6 +2949,7 @@ mod tests {
                 reply_to: None,
                 envelope_from: None,
                 list_unsubscribe: None,
+                origin_workspace: None,
             })
             .unwrap();
         assert!(
@@ -2927,6 +2975,7 @@ mod tests {
                 reply_to: None,
                 envelope_from: None,
                 list_unsubscribe: None,
+                origin_workspace: None,
             })
             .unwrap();
         let dump = rendered(&msg);
@@ -2956,6 +3005,7 @@ mod tests {
                         reply_to: None,
                         envelope_from: None,
                         list_unsubscribe: None,
+                        origin_workspace: None,
                     })
                     .unwrap(),
             )
@@ -3035,6 +3085,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         }
     }
 
@@ -3087,6 +3138,62 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
         ] {
             assert!(h.contains(required), "h= missing {required}:\n{dump}");
         }
+    }
+
+    /// The origin marker's value as the inbound parser reads it back.
+    fn origin_header(raw: &[u8]) -> Option<String> {
+        let parsed = mailparse::parse_mail(raw).expect("parse");
+        parsed
+            .headers
+            .iter()
+            .find(|h| {
+                h.get_key_ref()
+                    .eq_ignore_ascii_case(crate::utils::mail_origin::HEADER)
+            })
+            .map(|h| h.get_value())
+    }
+
+    #[test]
+    fn every_built_message_carries_an_origin_marker_that_verifies() {
+        let key = crate::utils::mail_origin::key_from_secret(b"email-origin-test");
+        let ws = uuid::Uuid::new_v4();
+        let base = dkim_test_outbound();
+        for (outbound, workspace) in [
+            (
+                OutboundEmailMessage {
+                    origin_workspace: Some(ws),
+                    ..dkim_test_outbound()
+                },
+                Some(ws),
+            ),
+            (base, None),
+        ] {
+            let mut msg =
+                build_outbound_message_keyed(&dkim_test_config(), &outbound, Some(&key)).unwrap();
+            let plain = msg.formatted();
+            let value = origin_header(&plain).expect("marker on the wire");
+            let origin =
+                crate::utils::mail_origin::verify_with(&key, &value).expect("marker verifies");
+            assert_eq!(origin.workspace, workspace);
+
+            // DKIM signing adds a header and leaves the marker intact.
+            let signer = DkimSigner {
+                selector: "test".into(),
+                domain: "example.org".into(),
+                private_key: TEST_DKIM_PKCS1_KEY.into(),
+                algorithm: DkimAlgorithm::Rsa,
+            };
+            dkim_sign_message(&mut msg, &signer).unwrap();
+            let signed = origin_header(&msg.formatted()).expect("marker after signing");
+            assert!(crate::utils::mail_origin::verify_with(&key, &signed).is_some());
+        }
+    }
+
+    #[test]
+    fn no_key_means_no_marker() {
+        let msg =
+            build_outbound_message_keyed(&dkim_test_config(), &dkim_test_outbound(), None).unwrap();
+        assert_eq!(origin_header(&msg.formatted()), None);
     }
 
     #[test]
@@ -3357,6 +3464,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
                 reply_to: None,
                 envelope_from: None,
                 list_unsubscribe: None,
+                origin_workspace: None,
             })
             .unwrap();
         let dump = rendered(&msg);
@@ -3382,6 +3490,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
             reply_to: Some("support@acme.com"),
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         };
         let with = rendered(&svc().build_ticket_reply_message(&base).unwrap());
         assert!(with.contains("Reply-To: support@acme.com"), "dump:\n{with}");
@@ -3414,6 +3523,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: Some("https://acme.nosdesk.dev/api/public/unsubscribe?token=t.sig"),
+            origin_workspace: None,
         };
         let with = rendered(&svc().build_ticket_reply_message(&base).unwrap());
         assert!(
@@ -3454,6 +3564,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
                 reply_to: None,
                 envelope_from: None,
                 list_unsubscribe: None,
+                origin_workspace: None,
             })
             .unwrap();
         let dump = rendered(&msg);
@@ -3487,6 +3598,7 @@ B88KQSZwPfTv4qlBKPZXpb3vrKIOynaKzM7b7aZYs3LPZwTUb1yq
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
+            origin_workspace: None,
         };
         let rt = tokio::runtime::Runtime::new().unwrap();
         let err = rt

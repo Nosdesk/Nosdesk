@@ -26,6 +26,7 @@ pub mod image;
 pub mod jwt;
 pub mod locale;
 pub mod login_timing;
+pub mod mail_origin;
 pub mod markdown_export;
 pub mod mfa;
 pub mod nosdesk_account;
