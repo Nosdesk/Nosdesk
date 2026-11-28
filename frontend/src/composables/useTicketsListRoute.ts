@@ -12,7 +12,7 @@
  * While another page shows (a ticket opened from the list), the list
  * keeps its last reading and leaves that page's URL alone.
  */
-import { ref, shallowRef, watch, type Ref } from 'vue'
+import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { chipsAreEmpty, chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
@@ -90,9 +90,36 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
     { immediate: true },
   )
 
-  watch(filters.chips, (chips) => {
+  // A navigation in flight (a ticket opened from the list) is not the
+  // list's to cancel: a chip write waits for it to end, and is dropped if
+  // it took the list off screen.
+  let pendingTo: string | null = null
+  let writeOwed = false
+  const settled = (to: { fullPath: string }) => {
+    if (to.fullPath !== pendingTo) return
+    pendingTo = null
+    if (writeOwed) {
+      writeOwed = false
+      writeChips()
+    }
+  }
+  const stops = [
+    router.beforeEach((to) => {
+      pendingTo = to.fullPath
+    }),
+    router.afterEach((to) => settled(to)),
+    router.onError((_error, to) => settled(to)),
+  ]
+  onScopeDispose(() => stops.forEach((stop) => stop()))
+
+  function writeChips(): void {
     if (!onList()) return
+    if (pendingTo != null) {
+      writeOwed = true
+      return
+    }
     const current = parsed.value
+    const chips = filters.chips.value
     if (chipsEqual(current.chips, chips)) return
     const query = ticketListQuery({
       view: current.view,
@@ -102,14 +129,18 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
     })
     written.push(keyOf(query))
     void router.replace({ query })
-  })
+  }
+
+  watch(filters.chips, writeChips)
 
   function followViewChips(view: Readonly<Ref<ViewWithChips>>): void {
-    // A view still loading keeps the ask until it resolves.
+    // A view still loading keeps the ask until it resolves. Only a
+    // navigation onto the list asks, and chips set while the list is off
+    // screen are not written anywhere (see writeChips).
     watch(
       () => [wantViewChips.value, view.value.id, view.value.chips, view.value.unresolved] as const,
       ([want, id, chips, unresolved]) => {
-        if (!onList() || unresolved || want !== id) return
+        if (unresolved || want !== id) return
         wantViewChips.value = null
         if (chips && !chipsAreEmpty(chips)) filters.setChips(chips)
       },
