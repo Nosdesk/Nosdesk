@@ -139,6 +139,11 @@ pub fn derive(row: &SyncActionRow) -> Vec<Intent> {
     let data = &row.data;
     let mut intents = Vec::new();
 
+    // A quiet ticket event notifies nobody, whatever its row carries.
+    if crate::repository::tickets::is_quiet_ticket_event(&row.event_type) {
+        return intents;
+    }
+
     if row.event_type == "comment.created" {
         let commenter = uuid_at(data, "user_uuid");
         let (Some(comment_id), Some(ticket_id), Some(commenter)) =

@@ -574,11 +574,22 @@ fn held_created_via(
     Ok(data.and_then(|d| d.get("created_via").cloned()))
 }
 
-/// The event [`record_activity`] records: a quiet one. The activity that
-/// moved it (a reply) has its own event, so the activity feed, notifications
-/// and webhooks leave this one out; the pool applies it like any update, and
-/// lists sorted by last activity move the ticket.
+/// The event [`record_activity`] records: one of the [`QUIET_TICKET_EVENTS`].
+/// The activity that moved it (a reply) has its own event; lists sorted by
+/// last activity move the ticket.
 pub const LAST_ACTIVITY_MOVED: &str = "ticket.last_activity_moved";
+
+/// Ticket events that are no change a person reads: the pool applies them
+/// like any update, and everything that reports activity leaves them out,
+/// reading this one set: the ticket's activity feed, the notification
+/// deriver and the webhook mapping. A new quiet event joins here, nowhere
+/// else.
+pub const QUIET_TICKET_EVENTS: &[&str] = &[LAST_ACTIVITY_MOVED];
+
+/// Whether `event_type` is one of the [`QUIET_TICKET_EVENTS`].
+pub fn is_quiet_ticket_event(event_type: &str) -> bool {
+    QUIET_TICKET_EVENTS.contains(&event_type)
+}
 
 /// Record activity on a ticket that changes none of its fields (a reply, a
 /// new revision of its description): `updated_at`, which a ticket's sync row
