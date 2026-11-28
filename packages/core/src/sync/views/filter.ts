@@ -9,15 +9,13 @@
  * - Re-running the predicate as the pool churns is cheap; sending
  *   filter changes round-trip to the server would block the UI.
  *
- * Phase 5 implements the operator subset that Triage and My Queue
- * actually need: `eq`, `in`, `is_empty`, `is_not_empty`. Adding an
- * operator is one match arm; the FilterState type already enumerates
- * the full set so future view shapes can extend without a wire
- * change.
+ * The operators, fields and quick filters it applies are the ones
+ * `filterSchema.ts` lists; the server refuses to save any other.
  */
 import type { CardData } from './types'
 import type { FilterGroup, FilterPredicate, FilterState, QuickFilter } from './types'
 import { isOverdue } from '../../utils/ticketDates'
+import { durationMs, unsupportedFilterParts } from './filterSchema'
 
 /**
  * Build a card predicate from a FilterState. Composes:
@@ -25,11 +23,16 @@ import { isOverdue } from '../../utils/ticketDates'
  * - Quick filters (mine, unassigned, etc.).
  * - The free-text search.
  * Returns a closure suitable for `Array.prototype.filter`.
+ *
+ * A filter outside the schema (`filterSchema.ts`) matches nothing: an
+ * unknown part can't be applied, and passing every ticket would show a
+ * view as broader than it is. The list says so (`unsupportedFilterParts`).
  */
 export function buildPredicate(
   filter: FilterState,
   context: { currentUserUuid: string | null },
 ): (card: CardData) => boolean {
+  if (unsupportedFilterParts(filter).length > 0) return () => false
   const tree = (card: CardData) => evalGroup(filter.predicate, card)
   const quick = quickFilterPredicate(filter.quick_filters, context)
   const text = textPredicate(filter.text_query)
@@ -50,6 +53,8 @@ function evalGroup(group: FilterGroup, card: CardData): boolean {
       return !group.children.some((child) =>
         isGroup(child) ? evalGroup(child, card) : evalPredicate(child, card),
       )
+    default:
+      return false
   }
 }
 
@@ -91,8 +96,13 @@ function evalPredicate(p: FilterPredicate, card: CardData): boolean {
         compareValues(value, p.value[0]) >= 0
         && compareValues(value, p.value[1]) <= 0
       )
-    case 'changed_in_last':
-      return true
+    case 'changed_in_last': {
+      const window = durationMs(p.value)
+      const at = toComparableNumber(value)
+      return window != null && at != null && at >= Date.now() - window
+    }
+    default:
+      return false
   }
 }
 
@@ -158,18 +168,15 @@ function quickFilterPredicate(
         // overdue yet. `isOverdue` owns the rule.
         checks.push((card) => isOverdue(card))
         break
-      // The remaining quick filters depend on infrastructure we
-      // haven't shipped (sla, mentions, kb-gap signal per ticket,
-      // cycles). Until then they're no-ops; the FilterState type
-      // still carries them so saved views referencing them
-      // round-trip without loss.
-      case 'sla_at_risk':
-      case 'mentions_me':
-      case 'starred':
       case 'has_kb_gap':
-      case 'recently_updated':
-      case 'in_my_cycles':
+        checks.push((card) => card.kb_gap_signal != null && card.kb_gap_signal !== 'none')
         break
+      // The rest have nothing this evaluator can test: `sla_at_risk` is
+      // the SLA chip's job, and a card carries no mentions, stars or
+      // cycle memberships. The schema leaves them out, so a filter
+      // naming one never gets here; should one, it matches nothing.
+      default:
+        checks.push(() => false)
     }
   }
   return (card) => checks.every((check) => check(card))

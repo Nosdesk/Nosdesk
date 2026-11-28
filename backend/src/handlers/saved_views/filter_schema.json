@@ -1,0 +1,26 @@
+{
+  "keys": ["predicate", "quick_filters", "scope", "text_query", "base_view", "chips"],
+  "combinators": ["AND", "OR", "NOT"],
+  "operators": [
+    "eq", "neq", "in", "not_in", "has", "no", "gt", "lt", "gte", "lte", "between",
+    "is_empty", "is_not_empty", "changed_in_last"
+  ],
+  "list_operators": ["in", "not_in"],
+  "fields": [
+    "id", "number", "title", "priority", "spam_suspected", "approval_state",
+    "workflow_state.id", "workflow_state.name", "workflow_state.category",
+    "assignee_uuid", "requester_uuid", "closed_by",
+    "due_date", "start_date", "due_time", "start_time", "created_at", "updated_at",
+    "closed_at", "last_activity_at", "estimate_minutes",
+    "cycle_id", "triage_state", "category_id", "kb_gap_signal"
+  ],
+  "quick_filters": ["mine", "unassigned", "overdue", "has_kb_gap"],
+  "scope": { "project_ids": "all", "cycle_ids": "all", "group_ids": "all", "include_archived": false },
+  "base_views": [
+    "my-open", "my-day", "all-active", "all-tickets", "unassigned", "overdue", "triage",
+    "awaiting-approval", "calendar"
+  ],
+  "chips": ["text", "status", "priority", "assignee", "requester", "sla", "cycle"],
+  "duration_pattern": "^[1-9][0-9]{0,4}[mhdw]$",
+  "max_depth": 8
+}

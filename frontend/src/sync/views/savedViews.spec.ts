@@ -146,6 +146,18 @@ describe('a view the list cannot show', () => {
     expect(noticeText(w)).toContain('ticket-list-retry')
   })
 
+  it('says a saved filter it cannot apply is unsupported, and shows no tickets', async () => {
+    ticketsList.tickets = [ticket('active', ME)]
+    ticketsList.saved = [savedView('tagged', {
+      predicate: { combinator: 'AND', children: [{ field: 'tag_ids', op: 'has', value: 3 }] },
+      quick_filters: [],
+      scope,
+    })]
+    const w = await mountAt({ view: 'tagged' })
+    expect(noticeText(w)).toContain('ticket-list-view-unsupported-title')
+    expect(shownIds(w)).toEqual([])
+  })
+
   it('treats a board-shaped saved view as not available, and leaves it out of the menu', async () => {
     ticketsList.tickets = [ticket('active', ME)]
     ticketsList.saved = [savedView('board', { ...ALL_ACTIVE_VIEW.filter }, { type: 'kanban' })]

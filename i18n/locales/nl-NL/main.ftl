@@ -479,6 +479,10 @@ ticket-list-view-not-found-title = Deze weergave is niet beschikbaar
 # MACHINE TRANSLATION, pending native review
 ticket-list-view-not-found-description = Deze is misschien verwijderd, of kan niet als lijst worden getoond. Kies een andere weergave.
 # MACHINE TRANSLATION, pending native review
+ticket-list-view-unsupported-title = Deze weergave gebruikt een filter dat de lijst niet kan toepassen
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-unsupported-description = Er worden geen tickets getoond in plaats van de verkeerde. Kies een andere weergave, of verwijder deze en sla haar opnieuw op.
+# MACHINE TRANSLATION, pending native review
 ticket-list-view-load-failed-title = Opgeslagen weergaven konden niet worden geladen
 # MACHINE TRANSLATION, pending native review
 ticket-list-load-failed-title = Tickets konden niet worden geladen

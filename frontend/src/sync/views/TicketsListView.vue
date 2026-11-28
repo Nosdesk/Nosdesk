@@ -504,6 +504,12 @@ const listNotice = computed<{
       description: t('ticket-list-view-not-found-description'),
     }
   }
+  if (r.status === 'unsupported') {
+    return {
+      title: t('ticket-list-view-unsupported-title'),
+      description: t('ticket-list-view-unsupported-description'),
+    }
+  }
   return null
 })
 
