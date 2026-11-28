@@ -135,6 +135,24 @@ describe('useWorkspaceGroupSubscription', () => {
     second.w.unmount()
   })
 
+  it('loads alongside the bootstrap rather than after it', async () => {
+    let finish: () => void = () => {}
+    lifecycle.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+    const alongside = vi.fn()
+    const C = defineComponent({
+      setup() {
+        useWorkspaceGroupSubscription(alongside)
+        return () => h('div')
+      },
+    })
+    const w = mount(C)
+    await nextTick()
+    expect(alongside).toHaveBeenCalledWith(7)
+    finish()
+    await flushPromises()
+    w.unmount()
+  })
+
   it('still runs the follow-up load when the subscribe rejects', async () => {
     lifecycle.subscribe.mockImplementationOnce(async () => {
       throw new Error('offline')
