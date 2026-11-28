@@ -745,6 +745,7 @@ pub async fn upsert_projected_user(
         // strand them — operators reset via the admin tools.
         password_hash: None,
         metadata: None,
+        global_link: crate::services::oauth_provisioning::EmailLink::ControlPlane,
     };
 
     // Wrap the projection in the target workspace's actor context.

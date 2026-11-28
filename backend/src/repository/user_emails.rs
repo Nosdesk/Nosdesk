@@ -149,8 +149,8 @@ pub fn cleanup_obsolete_emails(
 }
 
 // sync-pending-wire: needs sync aggregate wiring
-/// Remove every non-primary address of the user that `keep` doesn't list,
-/// whatever added it. For the control plane, which owns a hosted account's
+/// Remove every non-primary address of the user that `keep` doesn't list
+/// (compared case-insensitively), whatever added it. For the control plane, which owns a hosted account's
 /// whole verified set; a directory sync cleans up only its own rows
 /// ([`cleanup_obsolete_emails`]).
 pub fn remove_unlisted_addresses(
@@ -161,7 +161,7 @@ pub fn remove_unlisted_addresses(
     diesel::delete(
         user_emails::table
             .filter(user_emails::user_uuid.eq(user_uuid))
-            .filter(user_emails::email.ne_all(keep))
+            .filter(user_emails::email_key.ne_all(keep.iter().map(|k| k.trim().to_lowercase())))
             .filter(user_emails::is_primary.eq(false)),
     )
     .execute(conn)

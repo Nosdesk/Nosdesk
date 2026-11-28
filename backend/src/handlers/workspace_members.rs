@@ -221,7 +221,15 @@ pub async fn update_member_role(
                 new_role.as_str(),
                 workspaces::SeatWriteAuthority::Product,
             )? {
-                UpdateMembershipRoleResult::Updated(m) => Ok(ManageOutcome::UpdatedRole(m)),
+                UpdateMembershipRoleResult::Updated(m) => {
+                    // A staff seat granted is an account event: the person's
+                    // address becomes their held sign-in identifier, or the
+                    // change fails as "address in use" (D2).
+                    if !workspaces::admits_agent_surface(&existing.role) {
+                        crate::repository::addresses::claim_staff_seat(conn, target, &m.role)?;
+                    }
+                    Ok(ManageOutcome::UpdatedRole(m))
+                }
                 UpdateMembershipRoleResult::NotFound => Ok(ManageOutcome::NotFound),
                 UpdateMembershipRoleResult::LastOwner => Ok(ManageOutcome::LastOwner),
                 UpdateMembershipRoleResult::ExternallyManaged => {

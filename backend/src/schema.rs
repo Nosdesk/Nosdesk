@@ -60,6 +60,37 @@ diesel::table! {
 }
 
 diesel::table! {
+    address_claim_log (id) {
+        id -> Int8,
+        email_key -> Text,
+        claimant_uuid -> Nullable<Uuid>,
+        holder_uuid -> Nullable<Uuid>,
+        how -> Text,
+        outcome -> Text,
+        detail -> Nullable<Text>,
+        created_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    address_migration_review (id) {
+        id -> Int8,
+        action -> Text,
+        user_uuid -> Uuid,
+        user_email_id -> Int4,
+        email -> Text,
+        email_key -> Text,
+        standing_before -> Text,
+        standing_after -> Nullable<Text>,
+        kept_user_uuid -> Nullable<Uuid>,
+        kept_email_id -> Nullable<Int4>,
+        reason -> Text,
+        row_data -> Jsonb,
+        created_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     api_tokens (id) {
         id -> Int4,
         uuid -> Uuid,
@@ -2095,6 +2126,8 @@ diesel::table! {
         updated_at -> Timestamptz,
         created_by -> Nullable<Uuid>,
         proven_at -> Nullable<Timestamptz>,
+        standing -> Text,
+        email_key -> Text,
     }
 }
 
@@ -2790,6 +2823,8 @@ diesel::joinable!(yjs_snapshots -> workspaces (workspace_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     active_sessions,
+    address_claim_log,
+    address_migration_review,
     api_tokens,
     article_content_revisions,
     article_contents,

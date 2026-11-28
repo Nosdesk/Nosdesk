@@ -1920,6 +1920,7 @@ pub async fn native_oidc_login(
         email_verified,
         &None,
         &None,
+        crate::services::oauth_provisioning::EmailLink::for_sign_in(),
     ) {
         Ok(Some(user)) => user,
         Ok(None) => {
@@ -2061,6 +2062,7 @@ fn resolve_existing_seat_user(
         claims.email_verified,
         &None,
         &None,
+        crate::services::oauth_provisioning::EmailLink::for_sign_in(),
     ) {
         // The agent app is for seat-holders: someone who is only a requester
         // (or whose staff seat was revoked) has no seat here. Operators keep
@@ -2162,6 +2164,7 @@ async fn find_or_create_oauth_user(
         workspace_id,
         password_hash: Some(password_hash),
         metadata: Some(claims.raw.clone()),
+        global_link: crate::services::oauth_provisioning::EmailLink::Deployment,
     };
 
     // find_or_create_projected_user runs several writes (the `users`

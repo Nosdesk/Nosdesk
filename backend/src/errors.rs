@@ -480,6 +480,31 @@ pub fn db_error(err: &diesel::result::Error) -> HttpResponse {
             })),
             "not_found",
         ),
+        // An account event refused on an address another account holds
+        // (`repository::addresses`): 409 "address in use" (D2), or a neutral
+        // 400 "couldn't verify" (D4).
+        Error::DatabaseError(..) if crate::repository::addresses::refusal(err).is_some() => {
+            match crate::repository::addresses::refusal(err) {
+                Some(crate::repository::addresses::Refusal::InUse) => (
+                    HttpResponse::Conflict().json(json!({
+                        "error": crate::repository::addresses::refusal_message(
+                            crate::repository::addresses::Refusal::InUse,
+                        ),
+                        "code": "ADDRESS_IN_USE",
+                    })),
+                    "conflict",
+                ),
+                _ => (
+                    HttpResponse::BadRequest().json(json!({
+                        "error": crate::repository::addresses::refusal_message(
+                            crate::repository::addresses::Refusal::NotVerified,
+                        ),
+                        "code": "ADDRESS_NOT_VERIFIED",
+                    })),
+                    "bad_request",
+                ),
+            }
+        }
         Error::DatabaseError(kind, info) => {
             error!(error = ?err, ?kind, message = info.message(), "DB error");
             match kind {

@@ -191,17 +191,23 @@ pub async fn accept_invitation(
     )
     .ok()
     .filter(|token| is_guest_confirmation(token) && usable_invitation(token));
+    // Any other invitation is read here without being spent: it is spent
+    // below, in the transaction that sets the password and claims the
+    // address, after the address lock (the address lock, then the token,
+    // then the rows).
     let user_uuid = match &guest {
         Some(token) => token.user_uuid,
-        None => match repository::reset_tokens::validate_and_consume_token(
+        None => match repository::reset_tokens::find_token_by_hash(
             &mut conn,
-            &request_data.token,
-            TokenType::Invitation.as_str(),
-        ) {
-            Ok(uuid) => uuid,
-            Err(e) => {
-                warn!("Invalid invitation token: {}", e);
-                return Ok(errors::bad_request(e));
+            &crate::utils::reset_tokens::ResetTokenUtils::hash_token(&request_data.token),
+        )
+        .ok()
+        .filter(usable_invitation)
+        {
+            Some(token) => token.user_uuid,
+            None => {
+                warn!("Invalid invitation token");
+                return Ok(errors::bad_request("Invalid or expired invitation"));
             }
         },
     };
@@ -284,7 +290,7 @@ pub async fn accept_invitation(
             }
         }
         None => {
-            store_local_password(&mut conn, &user, &password_hash)?;
+            accept_with_password(&mut conn, &request_data.token, &user, &password_hash)?;
             complete_verification(
                 &db_pool,
                 &mut conn,
@@ -319,6 +325,73 @@ pub async fn accept_invitation(
     }))
 }
 
+/// A staff or requester invitation's account event, in one transaction: the
+/// address lock on the invited address, the token spent (refused if another
+/// accept spent it first), the address claimed as proven (the link came to
+/// it), then the password. An address another account holds is refused with a
+/// neutral answer (D4): the spent token and the claim log's entry commit, and
+/// no password is set.
+fn accept_with_password(
+    conn: &mut DbConnection,
+    raw_token: &str,
+    user: &crate::models::User,
+    password_hash: &str,
+) -> Result<(), ApiError> {
+    let address = repository::user_helpers::get_primary_email(&user.uuid, conn);
+    let mut failure: Option<ApiError> = None;
+    let done = diesel::Connection::transaction::<_, diesel::result::Error, _>(conn, |c| {
+        if let Some(address) = address.as_deref() {
+            repository::addresses::lock(c, &[address])?;
+        }
+        match repository::reset_tokens::validate_and_consume_token(
+            c,
+            raw_token,
+            TokenType::Invitation.as_str(),
+        ) {
+            Ok(uuid) if uuid == user.uuid => {}
+            Ok(_) => {
+                failure = Some(ApiError::BadRequest("Invalid or expired invitation".into()));
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+            Err(e) => {
+                warn!("Invalid invitation token: {}", e);
+                failure = Some(ApiError::BadRequest(e));
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+        }
+        if let Some(address) = address.as_deref() {
+            let claim = repository::addresses::claim(
+                c,
+                user.uuid,
+                address,
+                repository::addresses::How::Mailbox,
+            )?;
+            if let Some(refusal) = claim.refusal() {
+                failure = Some(ApiError::BadRequest(
+                    repository::addresses::refusal_message(refusal).into(),
+                ));
+                return Ok(false);
+            }
+        }
+        store_local_password(c, user, password_hash).map_err(|e| {
+            failure = Some(e);
+            diesel::result::Error::RollbackTransaction
+        })?;
+        Ok(true)
+    });
+    match done {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            Err(failure
+                .unwrap_or_else(|| ApiError::BadRequest("Invalid or expired invitation".into())))
+        }
+        Err(e) => Err(failure.unwrap_or_else(|| {
+            error!(error = %e, "Invitation acceptance failed");
+            ApiError::Internal("Error setting password".into())
+        })),
+    }
+}
+
 /// Set `user`'s local password to `password_hash`, updating their local
 /// identity or creating it.
 fn store_local_password(
@@ -348,7 +421,7 @@ fn store_local_password(
             password_hash,
         ) {
             error!("Failed to update password hash for invitation: {:?}", e);
-            return Err(ApiError::Internal("Error setting password".into()));
+            return Err(credential_failure(&e));
         }
     } else {
         // Create new local auth identity
@@ -368,11 +441,27 @@ fn store_local_password(
         if let Err(e) = repository::user_auth_identities::create_local_identity(auth_identity, conn)
         {
             error!("Failed to create auth identity for invitation: {:?}", e);
-            return Err(ApiError::Internal("Error setting password".into()));
+            return Err(credential_failure(&e));
         }
     }
 
     Ok(())
+}
+
+/// The answer to a failed password write: the refusal's own text when the
+/// account's address belongs to another account, else a server error.
+fn credential_failure(e: &repository::user_auth_identities::LocalCredentialError) -> ApiError {
+    match e {
+        repository::user_auth_identities::LocalCredentialError::Db(db) => {
+            match repository::addresses::refusal(db) {
+                Some(refusal) => {
+                    ApiError::BadRequest(repository::addresses::refusal_message(refusal).into())
+                }
+                None => ApiError::Internal("Error setting password".into()),
+            }
+        }
+        _ => ApiError::Internal("Error setting password".into()),
+    }
 }
 
 /// Confirm a guest ticket submission from the emailed link, without setting a

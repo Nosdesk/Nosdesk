@@ -906,6 +906,7 @@ async fn try_ldap_login(
                 workspace_id,
                 password_hash: None,
                 metadata: None,
+                global_link: crate::services::oauth_provisioning::EmailLink::Deployment,
             };
             match crate::services::oauth_provisioning::find_or_create_projected_user(conn, input) {
                 Ok(outcome) => {

@@ -459,12 +459,12 @@ pub async fn start_passkey_login(
     // error a wrong-passkey on a real account produces.
 
     // Do the user lookup even when we won't use the result. The
-    // wall-clock cost of `get_user_by_email` and
+    // wall-clock cost of `sign_in_account` and
     // `load_user_passkey_data` would otherwise distinguish
     // email-supplied from no-email calls.
     if let Some(ref email_lower) = email {
         if let Ok(mut conn) = pool.get() {
-            if let Ok(user) = repository::user_helpers::get_user_by_email(email_lower, &mut conn) {
+            if let Ok(user) = repository::addresses::sign_in_account(&mut conn, email_lower) {
                 let _ = webauthn::load_user_passkey_data(&mut conn, &user.uuid);
             }
         }
@@ -998,7 +998,7 @@ pub async fn start_passkey_setup_login(
     helpers::pin_request_workspace(&req, &mut conn);
 
     // Find user by email
-    let user = match repository::user_helpers::get_user_by_email(&email_lower, &mut conn) {
+    let user = match repository::addresses::sign_in_account(&mut conn, &email_lower) {
         Ok(user) => user,
         Err(_) => {
             // Record failed attempt even for non-existent users (prevents enumeration)
@@ -1190,7 +1190,7 @@ pub async fn finish_passkey_setup_login(
     helpers::pin_request_workspace(&req, &mut conn);
 
     // Find user by email and verify password again (security)
-    let user = match repository::user_helpers::get_user_by_email(&email_lower, &mut conn) {
+    let user = match repository::addresses::sign_in_account(&mut conn, &email_lower) {
         Ok(user) => user,
         Err(_) => {
             let _ = RateLimiter::record_failed_attempt(

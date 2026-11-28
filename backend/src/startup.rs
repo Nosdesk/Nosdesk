@@ -1628,6 +1628,32 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
     })
 }
 
+/// Summarise what the address standing migration left for review: rows it
+/// demoted (a deleted holder, a lost conflict) and case variants it folded
+/// into one row. Best effort; the rows are in `address_migration_review`.
+fn log_address_migration_review(pool: &Pool) {
+    let counts = pool.get().map_err(|e| e.to_string()).and_then(|mut c| {
+        crate::repository::addresses::migration_review_counts(&mut c).map_err(|e| e.to_string())
+    });
+    match counts {
+        Ok(counts) if counts.is_empty() => {}
+        Ok(counts) => {
+            let total: i64 = counts.iter().map(|(_, n)| n).sum();
+            let by_action = counts
+                .iter()
+                .map(|(action, n)| format!("{action}={n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            warn!(
+                total,
+                outcome = %by_action,
+                "Address standing migration left rows for review in address_migration_review"
+            );
+        }
+        Err(e) => warn!(error = %e, "Could not read the address migration review"),
+    }
+}
+
 /// Build everything from a validated [`Config`] up to a bound, un-awaited
 /// server: keyring, database, background workers, shared state, and the App
 /// factory bound to `listener`. Taking a pre-bound listener (rather than
@@ -1770,6 +1796,8 @@ pub async fn build_server(
             }
         }
     }
+
+    log_address_migration_review(&pool);
 
     // W6c: eagerly provision sync_actions / audit_log partitions
     // at startup, before binding the listener. The daily scheduler

@@ -154,6 +154,13 @@ pub fn create_initial_admin(
                 password_hash: Some(input.password_hash),
             })
             .execute(c)?;
+        // The owner's password makes the address their held sign-in identifier.
+        crate::repository::addresses::require(crate::repository::addresses::claim(
+            c,
+            user.uuid,
+            &user_email.email,
+            crate::repository::addresses::How::Credential,
+        ))?;
 
         crate::sync::emit::record(
             c,

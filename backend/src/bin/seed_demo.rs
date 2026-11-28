@@ -318,6 +318,13 @@ fn seed(
             .execute(conn)?;
 
         insert_local_identity(conn, user.uuid, &du.email, password_hash)?;
+        // A password makes the address the account's held sign-in identifier.
+        repository::addresses::require(repository::addresses::claim(
+            conn,
+            user.uuid,
+            &du.email,
+            repository::addresses::How::Credential,
+        ))?;
 
         emit::record(
             conn,

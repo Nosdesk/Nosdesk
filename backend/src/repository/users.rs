@@ -1193,6 +1193,11 @@ pub fn set_user_roles(
     )
     .set(workspace_members::role.eq(workspace_role))
     .execute(conn)?;
+    // A staff seat granted is an account event: the person's address becomes
+    // their held sign-in identifier, or the change fails as "address in use".
+    if !crate::repository::workspaces::admits_agent_surface(&current) {
+        crate::repository::addresses::claim_staff_seat(conn, user_uuid, workspace_role)?;
+    }
     // What this person may open can change with either role.
     crate::repository::documentation::emit_if_access_changed_everywhere(conn, user_uuid, &access)?;
     // Both roles ride on the user row the pools hold. emit::record fires
