@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import type { Router } from 'vue-router'
 import { mountWithProviders } from '@/test/mountWithProviders'
+import { ticketListLink } from '@/utils/ticketListLink'
 import {
   headerState,
+  keptAliveRouter,
+  KeptAliveShell,
   listRouter,
   ME,
   resetTicketsList,
@@ -116,6 +119,32 @@ describe('a saved view', () => {
     await settle()
     expect(headerState(w).priority).toEqual([])
     expect(router.currentRoute.value.query).toEqual({ view: 'urgent' })
+  })
+})
+
+describe('a saved view reopened on the kept-alive list', () => {
+  it('sets its chips again each time a link opens it', async () => {
+    const high = ticket('active', null, { priority: 'high' })
+    ticketsList.tickets = [high, ticket('active', null)]
+    ticketsList.saved = [savedView('urgent', { ...ALL_ACTIVE_VIEW.filter, base_view: 'all-active', chips: { priority: ['high'] } })]
+    router = keptAliveRouter(TicketsListView)
+    await router.push(ticketListLink({ view: 'urgent' }))
+    await router.isReady()
+    wrapper = mountWithProviders(KeptAliveShell, {}, {}, [router])
+    await settle()
+    const list = () => wrapper!.findComponent({ name: 'TicketsListView' })
+    expect(headerState(wrapper).priority).toEqual(['high'])
+    list().findComponent({ name: 'TicketsHeader' }).vm.$emit('clear-filter', 'priority')
+    await settle()
+    expect(headerState(wrapper).priority).toEqual([])
+    // Open a ticket, then follow a link back to the view.
+    await router.push('/tickets/1')
+    await settle()
+    expect(wrapper.text()).toContain('ticket page')
+    await router.push(ticketListLink({ view: 'urgent' }))
+    await settle()
+    expect(headerState(wrapper).priority).toEqual(['high'])
+    expect(router.currentRoute.value.query).toEqual({ view: 'urgent', priority: 'high' })
   })
 })
 
