@@ -168,7 +168,8 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
   }
 
   /** Stands in for a view the list can't show: the URL's id, a list
-   *  shape, and a filter no ticket matches. */
+   *  shape, and a filter no ticket matches.
+   *  INTERIM(a ViewResolution that carries the view in 1.2, leaving no stand-in to guard) */
   function unresolvedView(id: string): ResolvedView {
     return {
       ...fromBuiltin(ALL_TICKETS_VIEW),

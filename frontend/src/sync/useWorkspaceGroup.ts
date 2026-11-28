@@ -56,6 +56,7 @@ export function useWorkspaceGroupSubscription(
   const populated = computed(() => ready.value && caughtUp.value)
   // Only a rejection is a failure: a bootstrap still streaming elsewhere
   // (another view's, or one deferred until hydration) is a load in progress.
+  // INTERIM(the sync layer's exported load state, from the sync stream)
   const rejected = ref(false)
   const failed = computed(() => rejected.value && !caughtUp.value)
 
@@ -82,6 +83,7 @@ export function useWorkspaceGroupSubscription(
 
   // A failed bootstrap leaves its group subscribed, so subscribing again
   // would not fetch it; a reload hydrates and bootstraps from the start.
+  // INTERIM(the sync layer's retry, from the sync stream)
   const retry = () => window.location.reload()
 
   return { ready, populated, failed, retry }
