@@ -1013,6 +1013,12 @@ pub async fn update_ticket_partial(
         ticket_update.spam_suspected = Some(false);
     }
 
+    // "Mark as triaged": the one triage change a client makes; the server
+    // decides the rest (`services::triage`).
+    if let Some(state) = body.get("triage_state").and_then(|v| v.as_str()) {
+        ticket_update.triage_state = Some(Some(state.to_string()));
+    }
+
     // Handle requester (can be name, UUID, or empty string for unassign).
     // The shared save refuses a uuid that isn't one of the workspace's people,
     // and a name finds only them.
@@ -1532,6 +1538,39 @@ pub async fn bulk_tickets(
                     for id in ids {
                         let update = TicketUpdate {
                             assignee_uuid: Some(assignee_uuid),
+                            updated_at: Some(chrono::Utc::now().naive_utc()),
+                            ..Default::default()
+                        };
+                        if conn
+                            .transaction(|conn| {
+                                repository::update_ticket_partial(
+                                    conn,
+                                    *id,
+                                    update,
+                                    Some(search_service.get_ref()),
+                                )
+                            })
+                            .is_ok()
+                        {
+                            n += 1;
+                        }
+                    }
+                    Ok(n)
+                })
+                .unwrap_or(0);
+
+            HttpResponse::Ok().json(json!({ "affected": updated }))
+        }
+
+        // "Mark as triaged" on each: out of the Triage view without being
+        // assigned or moved (`services::triage`).
+        "mark-triaged" => {
+            let updated = tc
+                .run(|conn| {
+                    let mut n = 0;
+                    for id in ids {
+                        let update = TicketUpdate {
+                            triage_state: Some(Some(crate::services::triage::TRIAGED.to_string())),
                             updated_at: Some(chrono::Utc::now().naive_utc()),
                             ..Default::default()
                         };

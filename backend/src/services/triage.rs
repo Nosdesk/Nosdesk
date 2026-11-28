@@ -1,0 +1,354 @@
+//! Triage: whether a ticket waits for someone on the team to look at it, and
+//! how it gets in and out. The client keeps the same definition in
+//! `packages/core/src/sync/views/triage.ts` (the Triage view, the nav badge).
+//!
+//! A ticket waits for triage when it isn't done, cancelled or merged, isn't
+//! held back while it waits for approval, and either its `triage_state` is
+//! `untriaged`, or it sits in a `triage`-category state with no
+//! `triage_state` at all (moved there by hand).
+//!
+//! In: a request opens untriaged ([`opening`]), and a move into a
+//! `triage`-category state puts a ticket back. Out: staff assigning it,
+//! moving it to another state, setting its request type, or marking it
+//! triaged. All of it is decided in `update_ticket_partial`, against the row
+//! it locked ([`on_update`]), so the change rides the update's one write and
+//! one sync action.
+
+use diesel::prelude::*;
+use uuid::Uuid;
+
+use crate::db::DbConnection;
+use crate::models::{NewTicket, Ticket, TicketUpdate, WorkflowStateCategory};
+
+pub const UNTRIAGED: &str = "untriaged";
+pub const TRIAGED: &str = "triaged";
+
+/// The `submitted_via` of a request someone sends in: the portal, the request
+/// form and help widget, and an API token. A ticket from an inbound channel
+/// carries `origin_channel_id` instead.
+const REQUEST_SOURCES: [&str; 3] = ["portal", "guest", "api"];
+
+/// The `submitted_via` of mail a mailbox held before its channel connected:
+/// old mail the admin asked for, which waits for triage but pages nobody.
+const EMAIL_BACKLOG: &str = "email_backlog";
+
+/// Whether a new ticket opens awaiting triage: a request sent in from outside
+/// the team (or filed by someone who doesn't handle tickets, which
+/// `NewTicket::as_filed_by` marks), with nobody assigned. The next occurrence
+/// of a recurring ticket carries its series' source but isn't a new request.
+pub fn opens_untriaged(new: &NewTicket) -> bool {
+    if new.assignee_uuid.is_some() || new.recurrence_template_id.is_some() {
+        return false;
+    }
+    new.triage_state.as_deref() == Some(UNTRIAGED)
+        || new.origin_channel_id.is_some()
+        || new
+            .submitted_via
+            .as_deref()
+            .is_some_and(|via| REQUEST_SOURCES.contains(&via))
+}
+
+/// `new` as it is written: marked untriaged when it opens awaiting triage.
+/// A state the caller set is kept.
+pub fn opening(mut new: NewTicket) -> NewTicket {
+    if new.triage_state.is_none() && opens_untriaged(&new) {
+        new.triage_state = Some(UNTRIAGED.to_string());
+    }
+    new
+}
+
+/// The definition, for the server's own readers (the new-request
+/// notification). `category` is the ticket's state's; `approvals_held` is the
+/// workspace's "hold waiting requests back" setting.
+pub fn is_awaiting(
+    triage_state: Option<&str>,
+    category: Option<WorkflowStateCategory>,
+    approval_state: Option<&str>,
+    approvals_held: bool,
+) -> bool {
+    let Some(category) = category else {
+        return false;
+    };
+    if matches!(
+        category,
+        WorkflowStateCategory::Done
+            | WorkflowStateCategory::Cancelled
+            | WorkflowStateCategory::Merged
+    ) {
+        return false;
+    }
+    if approvals_held && approval_state == Some("pending") {
+        return false;
+    }
+    triage_state == Some(UNTRIAGED)
+        || (triage_state.is_none() && category == WorkflowStateCategory::Triage)
+}
+
+/// [`is_awaiting`] for a ticket as stored.
+pub fn ticket_is_awaiting(conn: &mut DbConnection, ticket: &Ticket) -> QueryResult<bool> {
+    let category = crate::repository::workflow_states::category_of(conn, ticket.workflow_state_id)?;
+    Ok(is_awaiting(
+        ticket.triage_state.as_deref(),
+        category,
+        ticket.approval_state.as_deref(),
+        approvals_held(conn)?,
+    ))
+}
+
+/// Whether the pinned workspace holds requests waiting for approval out of
+/// the queues (the bootstrap's `approvals_held`).
+fn approvals_held(conn: &mut DbConnection) -> QueryResult<bool> {
+    use crate::schema::{site_settings, ticket_categories};
+    let approvals: bool = diesel::select(diesel::dsl::exists(
+        ticket_categories::table.filter(ticket_categories::approval_required.eq(true)),
+    ))
+    .get_result(conn)?;
+    if !approvals {
+        return Ok(false);
+    }
+    Ok(site_settings::table
+        .select(site_settings::approval_waiting_display)
+        .first::<String>(conn)
+        .optional()?
+        .is_some_and(|d| d == "held"))
+}
+
+/// Whether a new request pages the team: it opened awaiting triage, nobody
+/// is assigned, and it isn't held for its sender to confirm, nor old mail.
+/// Read from a `ticket.created` row's data.
+pub fn pages_team(data: &serde_json::Value) -> bool {
+    let str_at = |key: &str| data.get(key).and_then(serde_json::Value::as_str);
+    str_at("triage_state") == Some(UNTRIAGED)
+        && data
+            .get("assignee_uuid")
+            .is_none_or(serde_json::Value::is_null)
+        && str_at("verification_state") != Some(crate::sync::groups::PENDING_VERIFICATION)
+        && str_at("submitted_via") != Some(EMAIL_BACKLOG)
+}
+
+/// Sets `update.triage_state` for what the update does to the ticket's place
+/// in triage. `locked` is the row as `update_ticket_partial` locked it.
+///
+/// - An update that names `triage_state` (marking it triaged) keeps it.
+/// - A move into a `triage`-category state puts the ticket in triage.
+/// - An untriaged ticket leaves triage when it is assigned to someone, moved
+///   to another state, or given another request type, by anyone but someone
+///   who doesn't handle tickets: a requester's reply that reopens their
+///   request, or their rating that closes it, leaves it waiting.
+pub fn on_update(
+    conn: &mut DbConnection,
+    locked: &Ticket,
+    update: &mut TicketUpdate,
+) -> QueryResult<()> {
+    if update.triage_state.is_some() {
+        return Ok(());
+    }
+    let moved_to = update
+        .workflow_state_id
+        .filter(|state| *state != locked.workflow_state_id);
+    if let Some(state) = moved_to {
+        if crate::repository::workflow_states::category_of(conn, state)?
+            == Some(WorkflowStateCategory::Triage)
+        {
+            if locked.triage_state.as_deref() != Some(UNTRIAGED) {
+                update.triage_state = Some(Some(UNTRIAGED.to_string()));
+            }
+            return Ok(());
+        }
+    }
+    if locked.triage_state.as_deref() != Some(UNTRIAGED) {
+        return Ok(());
+    }
+    let assigned = matches!(update.assignee_uuid, Some(Some(a)) if locked.assignee_uuid != Some(a));
+    let recategorised = update
+        .category_id
+        .is_some_and(|category| category != locked.category_id);
+    if (assigned || moved_to.is_some() || recategorised)
+        && actor_triages(conn, locked.workspace_id)?
+    {
+        update.triage_state = Some(Some(TRIAGED.to_string()));
+    }
+    Ok(())
+}
+
+/// Whether the connection's actor (`app.actor_kind`, `app.actor_uuid`) takes a
+/// ticket out of triage: a person who handles tickets in `workspace_id`, or
+/// the system (a rule, an automation). Someone who doesn't handle tickets
+/// never does.
+fn actor_triages(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bool> {
+    #[derive(diesel::QueryableByName)]
+    struct Actor {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        kind: String,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        uuid: String,
+    }
+    let actor: Actor = diesel::sql_query(
+        "SELECT COALESCE(current_setting('app.actor_kind', true), '') AS kind, \
+                COALESCE(current_setting('app.actor_uuid', true), '') AS uuid",
+    )
+    .get_result(conn)?;
+    match (actor.kind.as_str(), Uuid::parse_str(&actor.uuid)) {
+        ("user", Ok(user)) => crate::repository::assignees::is_assignable(conn, workspace_id, user),
+        _ => Ok(true),
+    }
+}
+
+/// The people a new request pages: the workspace's current staff (owners,
+/// admins and agents), other than `actor`.
+pub fn staff_to_page(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    actor: Option<Uuid>,
+) -> QueryResult<Vec<Uuid>> {
+    use crate::schema::{users, workspace_members};
+    let mut staff: Vec<Uuid> = workspace_members::table
+        .inner_join(users::table.on(users::uuid.eq(workspace_members::user_uuid)))
+        .filter(workspace_members::workspace_id.eq(workspace_id))
+        .filter(workspace_members::removed_at.is_null())
+        .filter(workspace_members::role.eq_any(["owner", "admin", "agent"]))
+        .filter(users::deleted_at.is_null())
+        .select(users::uuid)
+        .load(conn)?;
+    staff.retain(|u| Some(*u) != actor);
+    staff.sort_unstable();
+    staff.dedup();
+    Ok(staff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use WorkflowStateCategory as Cat;
+
+    #[test]
+    fn a_request_opens_untriaged() {
+        let request = |via: &str| NewTicket {
+            submitted_via: Some(via.into()),
+            ..Default::default()
+        };
+        for via in ["portal", "guest", "api"] {
+            assert_eq!(
+                opening(request(via)).triage_state.as_deref(),
+                Some(UNTRIAGED),
+                "{via}"
+            );
+        }
+        let mailed = NewTicket {
+            submitted_via: Some("email_imap".into()),
+            origin_channel_id: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(opening(mailed).triage_state.as_deref(), Some(UNTRIAGED));
+    }
+
+    #[test]
+    fn a_ticket_the_team_makes_or_assigns_opens_out_of_triage() {
+        let staff_made = NewTicket::default();
+        assert_eq!(opening(staff_made).triage_state, None);
+        let assigned = NewTicket {
+            submitted_via: Some("api".into()),
+            assignee_uuid: Some(Uuid::from_u128(1)),
+            ..Default::default()
+        };
+        assert_eq!(opening(assigned).triage_state, None);
+        let occurrence = NewTicket {
+            submitted_via: Some("portal".into()),
+            recurrence_template_id: Some(9),
+            ..Default::default()
+        };
+        assert_eq!(opening(occurrence).triage_state, None);
+        for via in ["csv_import", "import", "web"] {
+            let imported = NewTicket {
+                submitted_via: Some(via.into()),
+                ..Default::default()
+            };
+            assert_eq!(opening(imported).triage_state, None, "{via}");
+        }
+        let kept = NewTicket {
+            submitted_via: Some("portal".into()),
+            triage_state: Some(TRIAGED.into()),
+            ..Default::default()
+        };
+        assert_eq!(opening(kept).triage_state.as_deref(), Some(TRIAGED));
+    }
+
+    #[test]
+    fn the_definition_matches_the_clients() {
+        // The same rows as frontend/src/utils/__tests__/awaitingTriage.spec.ts.
+        let rows: [(Cat, Option<&str>, Option<&str>, bool, bool); 17] = [
+            (Cat::Backlog, Some("untriaged"), None, true, true),
+            (Cat::Active, Some("untriaged"), None, true, true),
+            (Cat::InReview, Some("untriaged"), None, true, true),
+            (Cat::Triage, Some("untriaged"), None, true, true),
+            (Cat::Done, Some("untriaged"), None, false, false),
+            (Cat::Cancelled, Some("untriaged"), None, false, false),
+            (Cat::Merged, Some("untriaged"), None, false, false),
+            (Cat::Backlog, Some("triaged"), None, false, false),
+            (Cat::Backlog, None, None, false, false),
+            (Cat::Backlog, Some("rejected"), None, false, false),
+            (Cat::Triage, None, None, true, true),
+            (Cat::Triage, Some("triaged"), None, false, false),
+            (Cat::Triage, Some("rejected"), None, false, false),
+            (
+                Cat::Backlog,
+                Some("untriaged"),
+                Some("pending"),
+                true,
+                false,
+            ),
+            (Cat::Triage, None, Some("pending"), true, false),
+            (
+                Cat::Backlog,
+                Some("untriaged"),
+                Some("approved"),
+                true,
+                true,
+            ),
+            (
+                Cat::Backlog,
+                Some("untriaged"),
+                Some("declined"),
+                true,
+                true,
+            ),
+        ];
+        for (category, triage, approval, shown, held) in rows {
+            let row = format!("{category:?} / {triage:?} / {approval:?}");
+            assert_eq!(
+                is_awaiting(triage, Some(category), approval, false),
+                shown,
+                "{row}"
+            );
+            assert_eq!(
+                is_awaiting(triage, Some(category), approval, true),
+                held,
+                "{row} held"
+            );
+        }
+        assert!(!is_awaiting(Some(UNTRIAGED), None, None, false));
+    }
+
+    #[test]
+    fn only_a_new_unassigned_confirmed_request_pages_the_team() {
+        let row = |extra: serde_json::Value| {
+            let mut data = json!({ "triage_state": "untriaged", "assignee_uuid": null });
+            data.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            pages_team(&data)
+        };
+        assert!(row(json!({})));
+        assert!(row(
+            json!({ "verification_state": "verified", "submitted_via": "guest" })
+        ));
+        assert!(!row(json!({ "triage_state": null })));
+        assert!(!row(json!({ "triage_state": "triaged" })));
+        assert!(!row(
+            json!({ "assignee_uuid": Uuid::from_u128(1).to_string() })
+        ));
+        assert!(!row(json!({ "verification_state": "pending" })));
+        assert!(!row(json!({ "submitted_via": "email_backlog" })));
+    }
+}

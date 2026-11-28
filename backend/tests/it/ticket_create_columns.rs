@@ -165,11 +165,12 @@ async fn a_new_ticket_takes_only_the_clients_columns() {
             submitted_via: None,
             guest_lookup_token: None,
             verification_state: None,
-            triage_state: None,
+            // Their own request, which waits for the team (services::triage).
+            triage_state: Some("untriaged".to_string()),
             spam_suspected: false,
             resolution_notes: None,
         },
-        "a member files their own ticket in the default state"
+        "a member files their own ticket in the default state, waiting for triage"
     );
 
     let logged = create_as(&pool, ws, ws.admin_uuid, &body).await;

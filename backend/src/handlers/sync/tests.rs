@@ -297,8 +297,9 @@ fn push_assignment_reaches_the_notification_outbox() {
 /// Push enforces what the REST routes do: someone who is not staff may only
 /// retitle a ticket they can see, and may not touch projects.
 /// A staff push carries only the ticket columns a client owns: the server sets
-/// `closed_at` from the state, and provenance, triage and the spam flag aren't
-/// the client's. Assignees and categories are checked as on the REST PATCH.
+/// `closed_at` from the state, and provenance, the untriaged mark and the spam
+/// flag aren't the client's (marking a ticket triaged is). Assignees and
+/// categories are checked as on the REST PATCH.
 #[test]
 fn push_takes_only_the_ticket_columns_a_client_owns() {
     use super::push::PushTransaction;
@@ -328,7 +329,7 @@ fn push_takes_only_the_ticket_columns_a_client_owns() {
         json!({ "closed_at": "2020-01-01T00:00:00" }),
         json!({ "verification_state": "verified" }),
         json!({ "origin_channel_id": 1 }),
-        json!({ "triage_state": "triaged" }),
+        json!({ "triage_state": "untriaged" }),
         json!({ "recurrence_template_id": 1 }),
         json!({ "spam_suspected": true }),
     ] {
@@ -338,7 +339,7 @@ fn push_takes_only_the_ticket_columns_a_client_owns() {
             "{patch}"
         );
     }
-    // "Not spam" is the one server column a client may set, and it lands.
+    // "Not spam" is a server column a client may set, and it lands.
     diesel::update(tickets::table.find(ticket.id))
         .set(tickets::spam_suspected.eq(true))
         .execute(&mut conn)
@@ -353,6 +354,17 @@ fn push_takes_only_the_ticket_columns_a_client_owns() {
         .first(&mut conn)
         .expect("reload ticket");
     assert!(!flagged, "not spam clears the flag");
+    // As is "Mark as triaged".
+    assert_eq!(
+        push(&mut conn, json!({ "triage_state": "triaged" })),
+        "applied"
+    );
+    let triage: Option<String> = tickets::table
+        .find(ticket.id)
+        .select(tickets::triage_state)
+        .first(&mut conn)
+        .expect("reload ticket");
+    assert_eq!(triage.as_deref(), Some("triaged"));
     assert_eq!(
         push(
             &mut conn,
