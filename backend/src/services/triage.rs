@@ -131,10 +131,12 @@ pub fn pages_team(data: &serde_json::Value) -> bool {
 ///
 /// - An update that names `triage_state` (marking it triaged) keeps it.
 /// - A move into a `triage`-category state puts the ticket in triage.
-/// - An untriaged ticket leaves triage when it is assigned to someone, moved
-///   to another state, or given another request type, by anyone but someone
-///   who doesn't handle tickets: a requester's reply that reopens their
-///   request, or their rating that closes it, leaves it waiting.
+/// - An untriaged ticket leaves triage when it is assigned to someone (only
+///   the team and the assignment rules can assign, whoever's request the
+///   rules run in), or moved to another state or given another request type
+///   by anyone but someone who doesn't handle tickets: a requester's reply
+///   that reopens their request, or their rating that closes it, leaves it
+///   waiting.
 pub fn on_update(
     conn: &mut DbConnection,
     locked: &Ticket,
@@ -163,8 +165,8 @@ pub fn on_update(
     let recategorised = update
         .category_id
         .is_some_and(|category| category != locked.category_id);
-    if (assigned || moved_to.is_some() || recategorised)
-        && actor_triages(conn, locked.workspace_id)?
+    if assigned
+        || ((moved_to.is_some() || recategorised) && actor_triages(conn, locked.workspace_id)?)
     {
         update.triage_state = Some(Some(TRIAGED.to_string()));
     }
@@ -350,5 +352,111 @@ mod tests {
         ));
         assert!(!row(json!({ "verification_state": "pending" })));
         assert!(!row(json!({ "submitted_via": "email_backlog" })));
+    }
+
+    mod on_update {
+        use super::*;
+        use crate::models::TicketUpdate;
+        use crate::repository::workflow_states::first_in_category;
+        use crate::test_helpers::{setup_test_connection, TestFixtures};
+
+        fn untriaged(conn: &mut DbConnection) -> Ticket {
+            let t = TestFixtures::create_ticket(conn, "Printer", None, None);
+            diesel::update(crate::schema::tickets::table.find(t.id))
+                .set(crate::schema::tickets::triage_state.eq(Some(UNTRIAGED)))
+                .get_result(conn)
+                .expect("mark untriaged")
+        }
+
+        fn save(conn: &mut DbConnection, t: &Ticket, update: TicketUpdate) -> Option<String> {
+            crate::repository::tickets::update_ticket_partial(conn, t.id, update, None)
+                .expect("save")
+                .triage_state
+        }
+
+        fn as_requester(conn: &mut DbConnection) {
+            let requester = TestFixtures::create_user(conn, "triage_requester", "user");
+            diesel::sql_query(
+                "SELECT set_config('app.actor_kind', 'user', true), \
+                        set_config('app.actor_uuid', $1, true)",
+            )
+            .bind::<diesel::sql_types::Text, _>(requester.uuid.to_string())
+            .execute(conn)
+            .expect("actor");
+        }
+
+        #[test]
+        fn a_new_request_type_takes_it_out_of_triage() {
+            let mut conn = setup_test_connection();
+            let t = untriaged(&mut conn);
+            let category = TestFixtures::create_category(&mut conn, "Hardware");
+            let update = TicketUpdate {
+                category_id: Some(Some(category.id)),
+                ..Default::default()
+            };
+            assert_eq!(save(&mut conn, &t, update).as_deref(), Some(TRIAGED));
+        }
+
+        #[test]
+        fn a_move_into_a_triage_state_puts_it_back() {
+            let mut conn = setup_test_connection();
+            let t = TestFixtures::create_ticket(&mut conn, "Laptop", None, None);
+            let triage = first_in_category(&mut conn, Cat::Triage).expect("a triage state");
+            assert_ne!(
+                triage.id, t.workflow_state_id,
+                "the default state isn't a triage one"
+            );
+            let update = TicketUpdate {
+                workflow_state_id: Some(triage.id),
+                ..Default::default()
+            };
+            assert_eq!(save(&mut conn, &t, update).as_deref(), Some(UNTRIAGED));
+        }
+
+        #[test]
+        fn an_assignment_in_a_requesters_request_still_triages_it() {
+            // On 1.1.x the assignment rules run inside the request that
+            // filed the ticket, as its requester.
+            let mut conn = setup_test_connection();
+            let agent = TestFixtures::create_user(&mut conn, "triage_agent", "technician");
+            let t = untriaged(&mut conn);
+            as_requester(&mut conn);
+            let update = TicketUpdate {
+                assignee_uuid: Some(Some(agent.uuid)),
+                ..Default::default()
+            };
+            assert_eq!(save(&mut conn, &t, update).as_deref(), Some(TRIAGED));
+        }
+
+        #[test]
+        fn a_requesters_state_change_leaves_it_waiting() {
+            let mut conn = setup_test_connection();
+            let t = untriaged(&mut conn);
+            let done = first_in_category(&mut conn, Cat::Done).expect("a done state");
+            as_requester(&mut conn);
+            let update = TicketUpdate {
+                workflow_state_id: Some(done.id),
+                ..Default::default()
+            };
+            assert_eq!(save(&mut conn, &t, update).as_deref(), Some(UNTRIAGED));
+        }
+
+        #[test]
+        fn a_resent_assignee_or_state_changes_nothing() {
+            let mut conn = setup_test_connection();
+            let agent = TestFixtures::create_user(&mut conn, "triage_agent2", "technician");
+            let t = untriaged(&mut conn);
+            let t: Ticket = diesel::update(crate::schema::tickets::table.find(t.id))
+                .set(crate::schema::tickets::assignee_uuid.eq(Some(agent.uuid)))
+                .get_result(&mut conn)
+                .expect("assign by hand");
+            let same = TicketUpdate {
+                priority: Some(t.priority),
+                assignee_uuid: Some(Some(agent.uuid)),
+                workflow_state_id: Some(t.workflow_state_id),
+                ..Default::default()
+            };
+            assert_eq!(save(&mut conn, &t, same).as_deref(), Some(UNTRIAGED));
+        }
     }
 }
