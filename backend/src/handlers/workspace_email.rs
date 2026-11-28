@@ -745,8 +745,9 @@ async fn send_test(
     to: String,
     branding: &EmailBranding,
     locale: &unic_langid::LanguageIdentifier,
+    origin_workspace: Option<uuid::Uuid>,
 ) -> TestResult {
-    match svc.send_test(&to, branding, locale).await {
+    match svc.send_test(&to, branding, locale, origin_workspace).await {
         Ok(()) => TestResult {
             ok: true,
             to,
@@ -799,10 +800,15 @@ pub async fn test_relay(
     let host = relay.host.clone();
     let username = relay.username.clone();
     let from = relay.from_email.clone();
+    let workspace_id = tc.workspace_id();
     let loaded = tc.run(|conn| {
         let row = ws_settings::get(conn)?;
         let recipient = user_helpers::get_primary_email(&user, conn);
         let letter = test_letter_context(conn, &req, user, &from);
+        let origin = match workspace_id {
+            Some(id) => crate::repository::workspaces::uuid_for_id(conn, id)?,
+            None => None,
+        };
         let stored = match &row {
             Some(r) if r.smtp_host == host && r.smtp_username == username => {
                 ws_settings::decrypt_password(r)
@@ -810,9 +816,9 @@ pub async fn test_relay(
             }
             _ => None,
         };
-        Ok::<_, diesel::result::Error>((recipient, stored, letter))
+        Ok::<_, diesel::result::Error>((recipient, stored, letter, origin))
     });
-    let (recipient, stored_password, (branding, locale)) = match loaded {
+    let (recipient, stored_password, (branding, locale), origin) = match loaded {
         Ok(v) => v,
         Err(e) => return Err(ApiError::Internal(format!("relay test prep: {e}"))),
     };
@@ -844,7 +850,7 @@ pub async fn test_relay(
         security: relay.security,
     };
     let svc = EmailService::new_untrusted_relay_with_timeout(config, TEST_TIMEOUT);
-    Ok(HttpResponse::Ok().json(send_test(&svc, recipient, &branding, &locale).await))
+    Ok(HttpResponse::Ok().json(send_test(&svc, recipient, &branding, &locale, origin).await))
 }
 
 /// POST /admin/email/outbound/test — send a test through whatever this
@@ -891,10 +897,14 @@ pub async fn test_send(
         }
     };
     let from = svc.config().from_email.clone();
-    let (branding, locale) = tc
-        .run(|conn| Ok::<_, diesel::result::Error>(test_letter_context(conn, &req, user, &from)))
+    let ((branding, locale), origin) = tc
+        .run(|conn| {
+            let letter = test_letter_context(conn, &req, user, &from);
+            let origin = crate::repository::workspaces::uuid_for_id(conn, workspace_id)?;
+            Ok::<_, diesel::result::Error>((letter, origin))
+        })
         .map_err(|e| ApiError::Internal(format!("test prep: {e}")))?;
-    Ok(HttpResponse::Ok().json(send_test(&svc, recipient, &branding, &locale).await))
+    Ok(HttpResponse::Ok().json(send_test(&svc, recipient, &branding, &locale, origin).await))
 }
 
 /// DELETE /admin/email/outbound — revert to the instance fallback identity.
