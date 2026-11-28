@@ -8,10 +8,10 @@ import * as pool from '@nosdesk/core/sync/pool'
 import * as idb from './idb'
 import { noteServerEcho } from './optimisticCreates'
 import { notifySyncActions } from '@nosdesk/core/sync/observers'
-import { cursorHeld, state } from './runtimeState'
+import { state } from './runtimeState'
 import { SCHEMA_VERSIONS } from './schemaVersions'
-import { dropGroupWatermarks, pruneTornWatermarks } from './warm'
-import { stripGroups } from './ownership'
+import { dropGroupWatermarks } from './warm'
+import { cachedOwners, stripGroups } from './ownership'
 import { FETCHABLE, referenceFetcher } from './referenceFetchers'
 import type { SyncAction, SyncAggregate } from '@nosdesk/core/sync/types'
 
@@ -56,17 +56,7 @@ export function rowKey(aggregate: SyncAggregate, data: Record<string, unknown>):
   return ((data.id ?? data.uuid) as string | number | undefined) ?? null
 }
 
-/**
- * The owners to cache with a row: its pool owners less `local`, which is
- * session scoped (see the pool's LOCAL_OWNER).
- */
-export function cachedOwners(aggregate: SyncAggregate, id: string | number): string[] {
-  const owners: string[] = []
-  for (const owner of pool.ownersOf(aggregate, id)) {
-    if (owner !== pool.LOCAL_OWNER) owners.push(owner)
-  }
-  return owners
-}
+export { cachedOwners } from './ownership'
 
 /** The groups a live action reaches that this pool subscribes to: the owners
  * it stamps onto its row. */
@@ -226,37 +216,57 @@ export function applyActions(actions: SyncAction[]): void {
  * LifecycleState.notifiedAhead). */
 const NOTIFIED_AHEAD_CAP = 5_000
 
-/** SSE handler: applies actions, advances the cursor, persists. */
-export function applySseFrame(actions: SyncAction[], lastXid8: number, lastSyncId: number): void {
-  applyActions(actions)
-  // Until the session's first catch-up completes, a frame's rows apply but
-  // the cursor holds at its cached value: jumping it to the frame's "now"
-  // would make the in-flight catch-up delta skip the whole offline span
-  // (see LifecycleState.caughtUp). The catch-up re-delivers these events.
-  // The same while a `keepCursor` bootstrap streams: its rows may land after
-  // these and be older, and the delta closing it re-applies these after them.
-  // Nor while the cursor is expired: only the resync's snapshot sets it.
-  if (!state.caughtUp || cursorHeld() || state.cursorExpired) {
-    const ahead = state.notifiedAhead
-    for (const action of actions) ahead.add(action.sync_id)
-    // Bounded: while no delta gets through to empty it, forget the oldest.
-    for (const old of ahead) {
-      if (ahead.size <= NOTIFIED_AHEAD_CAP) break
-      ahead.delete(old)
-    }
-    notifySyncActions(actions)
-    return
+/** Live actions applied while a delta was in flight, for the delta to apply
+ * again after its own page (see liveWindow). Bounded like `notifiedAhead`. */
+const LIVE_WINDOW_CAP = 5_000
+let liveSeq = 0
+let liveWatchers = 0
+const liveLog: Array<{ seq: number; action: SyncAction }> = []
+
+/**
+ * Watch the live actions applied from now on. A delta page is read at a
+ * horizon that a frame landing while it was in flight can be past; applying
+ * the page after that frame would put its row back to the older state until
+ * the next poll. The delta applies these again after its page instead. Call
+ * `end` exactly once.
+ */
+export function liveWindow(): { end: () => SyncAction[] } {
+  const from = liveSeq
+  liveWatchers++
+  let ended = false
+  return {
+    end: () => {
+      if (ended) return []
+      ended = true
+      liveWatchers--
+      const since = liveLog.filter((e) => e.seq > from).map((e) => e.action)
+      if (liveWatchers === 0) liveLog.length = 0
+      return since
+    },
   }
-  pool.setCursor(lastXid8, lastSyncId)
-  if (state.handle) {
-    const handle = state.handle
-    // Prune-then-persist, sequenced: the advanced cursor must never be
-    // persisted ahead of the torn-watermark prune (see pruneTornWatermarks).
-    void (async () => {
-      await pruneTornWatermarks()
-      await idb.setLastSyncId(handle, lastSyncId)
-      await idb.setLastXid8(handle, lastXid8)
-    })()
+}
+
+/**
+ * SSE handler: applies a frame's rows and tells observers. It never moves the
+ * cursor. Only a delta or a snapshot says the pool holds every event up to a
+ * point; a frame only says these events happened, and after a gap in the
+ * stream (a reconnect, the app back from the background) the frame's "now"
+ * is past events this pool never received. The next delta re-delivers the
+ * frame's events from the cursor; observers hear of them only once.
+ */
+export function applySseFrame(actions: SyncAction[], _lastXid8: number, _lastSyncId: number): void {
+  applyActions(actions)
+  if (liveWatchers > 0) {
+    for (const action of actions) liveLog.push({ seq: ++liveSeq, action })
+    if (liveLog.length > LIVE_WINDOW_CAP) liveLog.splice(0, liveLog.length - LIVE_WINDOW_CAP)
+  }
+  const ahead = state.notifiedAhead
+  for (const action of actions) ahead.add(action.sync_id)
+  // Bounded: an event no delta re-delivers (a group not subscribed) is
+  // forgotten once newer ones push it out.
+  for (const old of ahead) {
+    if (ahead.size <= NOTIFIED_AHEAD_CAP) break
+    ahead.delete(old)
   }
   // Notify imperative observers (useSyncActions) after the pool is
   // updated. This is the live SSE path, so observers fire on the

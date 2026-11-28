@@ -18,16 +18,18 @@
  * released-early pull hides immediately with the collapsing gap.
  *
  * The default refresh action is correct for every current view:
- * `pullDelta()` re-syncs the object pool (tickets, projects, assets…)
- * and `invalidateQueries({ active: true })` refetches every mounted
- * Pinia Colada query (dashboard KPIs, notifications, list pages).
- * Data is already live via SSE + delta poll — the gesture is
- * reassurance and repair, so it always resolves to the success state.
+ * `refreshFromServer()` takes the workspace snapshot again and catches
+ * the object pool up by delta (tickets, projects, assets), so it brings
+ * back a row the pool never received, which a delta alone cannot; and
+ * `invalidateQueries({ active: true })` refetches every mounted Pinia
+ * Colada query (dashboard KPIs, notifications, list pages). Data is
+ * already live via SSE and the delta poll; the gesture is reassurance
+ * and repair, so it always resolves to the success state.
  */
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useQueryCache } from '@pinia/colada'
-import { pullDelta } from '@/sync/lifecycle'
+import { refreshFromServer } from '@/sync/lifecycle'
 import { isTauriRuntime } from '@/platform'
 import {
   usePullToRefresh,
@@ -61,7 +63,7 @@ const tauri = isTauriRuntime()
 
 function defaultRefresh(): Promise<unknown> {
   return Promise.allSettled([
-    pullDelta(),
+    refreshFromServer(),
     queryCache.invalidateQueries({ active: true }),
   ])
 }

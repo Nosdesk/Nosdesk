@@ -52,7 +52,7 @@ import {
 import { followAssetVisibility, reconcileByOwner } from './reconcile'
 import { isWorkspaceGroup, ownersOnHydrate, SNAPSHOT_BACKED, stripGroupsAndCache } from './ownership'
 import { cancelGroupReleases } from './useGroupSubscription'
-import { applyActions, cachedOwners, rowKey } from './apply'
+import { applyActions, cachedOwners, liveWindow, rowKey } from './apply'
 import { referenceFetcher } from './referenceFetchers'
 import type {
   BootstrapLine,
@@ -112,9 +112,87 @@ async function bringGroupsCurrent(groups: string[]): Promise<void> {
     // A resync the catch-up ran into has snapshotted them already.
     const pending = cold.filter((g) => !recordedSince(g, recordTick))
     if (pending.length > 0) {
-      await runBootstrap(pending, { subscribedAt, holdCursor: cached })
+      await runBootstrap(pending, { subscribedAt, holdCursor: cached, owe: true })
     }
   })
+}
+
+/** How long a group whose snapshot didn't complete waits before the poll
+ * tries it again (see LifecycleState.snapshotsOwed). */
+const SNAPSHOT_RETRY_MS = 30_000
+
+/**
+ * Bring current again the groups whose snapshot didn't complete (a cut
+ * stream, a failed request): `subscribe` returns at once for a group already
+ * subscribed, so nothing else would until the next launch. Each waits
+ * SNAPSHOT_RETRY_MS between tries unless `now` is passed as Infinity.
+ */
+function retryOwedSnapshots(now = performance.now()): void {
+  if (state.snapshotsOwed.size === 0 || !canFetchWorkspace()) return
+  const subscribed = pool.getSubscribedGroups()
+  const due: string[] = []
+  for (const [group, triedAt] of state.snapshotsOwed) {
+    if (!subscribed.has(group)) {
+      state.snapshotsOwed.delete(group)
+      continue
+    }
+    if (state.bootstrapping.has(group) || now - triedAt < SNAPSHOT_RETRY_MS) continue
+    due.push(group)
+  }
+  if (due.length === 0) return
+  const triedAt = performance.now()
+  for (const group of due) state.snapshotsOwed.set(group, triedAt)
+  logger.info('sync: taking again the snapshots that did not complete', { groups: due })
+  void bringGroupsCurrent(due)
+}
+
+/** Whether a workspace group's snapshot is owed: until it completes, the
+ * pool can't be said to reflect the server (see setCaughtUp). */
+function workspaceSnapshotOwed(): boolean {
+  for (const group of state.snapshotsOwed.keys()) if (isWorkspaceGroup(group)) return true
+  return false
+}
+
+/**
+ * Catch up after the live stream was away: it reconnected (`afterGap`), or
+ * the app came back to the foreground. A reconnect means events may have
+ * been missed, so the pool is no longer known to reflect the server until a
+ * delta has run (the cursor never moved on live frames, so the delta from it
+ * covers the gap). Owed snapshots are tried at once, and stale ones taken
+ * again.
+ */
+export async function resumeSync(afterGap: boolean): Promise<void> {
+  if (!canFetchWorkspace() || pool.getSubscribedGroups().size === 0) return
+  if (afterGap) setCaughtUp(false)
+  retryOwedSnapshots(Infinity)
+  // No cursor yet: the launch snapshot in flight (or owed) sets one.
+  if (pool.getLastXid8() > 0) await catchUpViaDelta()
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    await refreshStaleSnapshots()
+  }
+}
+
+/**
+ * Pull to refresh: take the workspace snapshot again, and catch up by delta.
+ * A delta alone brings only events past the cursor, so a row whose event the
+ * pool never applied (a cache from an older build, a fetch that failed) would
+ * stay missing; the snapshot carries every row and its strip drops what
+ * lingered. The cursor holds while it streams and the delta closing it
+ * replays from there, so nothing past the cursor is skipped either.
+ */
+export async function refreshFromServer(): Promise<void> {
+  if (!canFetchWorkspace()) return
+  // Read with the groups, before any await (see runBootstrap's `stillOurs`).
+  const subscribedAt = pool.currentSubscriptionTick()
+  const groups = Array.from(pool.getSubscribedGroups()).filter(
+    (g) => isWorkspaceGroup(g) && !state.bootstrapping.has(g),
+  )
+  retryOwedSnapshots(Infinity)
+  if (groups.length === 0) {
+    await catchUpViaDelta()
+    return
+  }
+  await runBootstrap(groups, { subscribedAt, holdCursor: true, owe: true })
 }
 
 /**
@@ -556,7 +634,10 @@ export async function resnapshotSubscribedGroups(): Promise<void> {
 }
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible') void refreshStaleSnapshots()
+  // Back to the foreground: catch up now rather than at the next poll. A
+  // backgrounded app (iOS suspends it) drops its stream, which reconnecting
+  // reports as a gap (see sseBridge).
+  if (document.visibilityState === 'visible') void resumeSync(false)
 }
 
 function watchSnapshotAge(): void {
@@ -637,6 +718,7 @@ export async function unsubscribe(group: string): Promise<void> {
     return
   }
   if (!pool.unsubscribe(group)) return
+  state.snapshotsOwed.delete(group)
   const handle = state.handle
   // Both issued before any await, so a quick re-subscribe's watermark and
   // snapshot rows are written after these, not undone by them.
@@ -684,6 +766,9 @@ async function resyncFromScratch(newWorkspaceEpoch?: string): Promise<void> {
     state.streamGeneration++
     state.cursorHolds = new Set()
     state.bootstrapping = new Map()
+    // The resync snapshots every subscribed group; a failure is retried as a
+    // resync, not per group.
+    state.snapshotsOwed = new Map()
     if (newWorkspaceEpoch) {
       logger.warn('sync: workspace data replaced; wiping every local cache and re-bootstrapping', {
         previousEpoch: state.workspaceEpoch,
@@ -808,6 +893,7 @@ export async function pullDelta(): Promise<boolean> {
   let url = `/sync/delta?from=${from}&groups=${encodeURIComponent(groups.join(','))}`
   if (fromXid8 > 0) url += `&from_xid8=${fromXid8}`
   const epoch = pool.currentEpoch()
+  const live = liveWindow()
   try {
     const res = await authFetch(url)
     if (!res.ok) {
@@ -845,11 +931,19 @@ export async function pullDelta(): Promise<boolean> {
     }
     noteSnapshotMaxAge(body.snapshot_max_age_secs)
     applyActions(body.actions)
+    // A frame that landed while this page was in flight can be past its
+    // horizon: the page just put that row back to an older state. Apply the
+    // frame again over it (it is the newer of the two).
+    const returned = new Set(body.actions.map((a) => a.sync_id))
+    const newer = live.end().filter((a) => !returned.has(a.sync_id))
+    if (newer.length > 0) applyActions(newer)
     // Torn-cache prune must land before the advanced cursor is persisted
     // (see pruneTornWatermarks).
     await pruneTornWatermarks()
     if (pool.currentEpoch() !== epoch) return false
-    setCaughtUp(true)
+    // Not while a workspace snapshot is owed: an empty pool then means
+    // "never loaded", not "nothing there".
+    if (!workspaceSnapshotOwed()) setCaughtUp(true)
     pool.setCursor(body.last_xid8, body.last_sync_id)
     if (state.handle) {
       await idb.setLastSyncId(state.handle, body.last_sync_id)
@@ -857,13 +951,15 @@ export async function pullDelta(): Promise<boolean> {
     }
     // Same observer fan-out as the SSE path, so imperative consumers
     // (useSyncActions) stay live even when SSE is wedged and this 10s
-    // poll is the delivery path. Events SSE already told them about while
-    // the cursor stayed behind are applied again here but not told twice.
+    // poll is the delivery path. Events SSE already told them about (the
+    // cursor never moves on a frame) are applied again here but not told
+    // twice; once re-delivered, they are forgotten. A frame landing after
+    // this page was read stays remembered for the delta that brings it.
     const ahead = state.notifiedAhead
     notifySyncActions(
       ahead.size > 0 ? body.actions.filter((a) => !ahead.has(a.sync_id)) : body.actions,
     )
-    if (!body.has_more && !cursorHeld()) ahead.clear()
+    for (const sid of returned) ahead.delete(sid)
     // After the cursor is stored: bringing assets back re-reads the snapshot,
     // which moves the cursor on itself.
     await followAssetVisibility(body.capabilities?.assets_visible, 'delta')
@@ -874,6 +970,8 @@ export async function pullDelta(): Promise<boolean> {
   } catch (e) {
     logger.warn('sync delta network error', { error: e })
     return false
+  } finally {
+    live.end()
   }
 }
 
@@ -894,14 +992,18 @@ export interface BootstrapOptions {
   /** The cursor is expired (see resyncFromScratch): hold it while streaming,
    * then set it from the snapshot, and replay from there. */
   resetCursor?: boolean
+  /** Owe the groups a snapshot when this one doesn't complete, so the poll
+   * tries them again (see LifecycleState.snapshotsOwed). */
+  owe?: boolean
 }
 
-export async function runBootstrap(groups: string[], options: BootstrapOptions = {}): Promise<void> {
-  const { subscribedAt, holdCursor = false, resetCursor = false } = options
+/** True when the snapshot reached its end in this workspace. */
+export async function runBootstrap(groups: string[], options: BootstrapOptions = {}): Promise<boolean> {
+  const { subscribedAt, holdCursor = false, resetCursor = false, owe = false } = options
   // Needs a hydrated runtime AND a selected workspace (not an IDB handle). In
   // memory-only mode the persistence writes below are individually skipped, but
   // the fetch + pool.upsert still run so views populate.
-  if (!canFetchWorkspace()) return
+  if (!canFetchWorkspace()) return false
   // A group unsubscribed after `since`, even if subscribed again since, is no
   // longer this bootstrap's: it is not requested, its rows stop being stamped
   // with it, and `__end__` neither strips nor watermarks it. A re-subscribe
@@ -909,24 +1011,40 @@ export async function runBootstrap(groups: string[], options: BootstrapOptions =
   const since = subscribedAt ?? pool.currentSubscriptionTick()
   const stillOurs = (g: string) => !pool.unsubscribedSince(g, since)
   // Only the resync's own snapshot runs while the cursor is expired.
-  if (!resetCursor && !(await afterResync())) return
-  // A group added to a session that is caught up (opening a ticket) leaves
-  // the cursor where it is. Its snapshot ends at the server's horizon, which
-  // can be past events for the other groups that nothing has delivered yet;
-  // the delta after it replays that span for every group instead.
-  // `holdCursor` asks the same of a launch whose cached groups a delta
-  // could not yet bring current: the cursor must not jump past their events.
-  const keepCursor = !resetCursor && (state.caughtUp || holdCursor) && pool.getLastXid8() > 0
+  if (!resetCursor && !(await afterResync())) return false
   groups = groups.filter(stillOurs)
-  if (groups.length === 0) return
+  if (groups.length === 0) return false
+  // A snapshot ends at the server's horizon, which can be past events for
+  // the groups it doesn't carry that nothing has delivered yet. So the cursor
+  // moves to that horizon only when the snapshot carries every subscribed
+  // group and the session has yet to catch up; otherwise it stays where it is
+  // and the delta after the snapshot replays that span for every group
+  // (opening a ticket in a caught-up session, or before the launch catch-up
+  // got through). `holdCursor` asks the same of a launch whose cached groups
+  // a delta could not yet bring current: the cursor must not jump past their
+  // events.
+  const subscribed = pool.getSubscribedGroups()
+  const carriesEvery = [...subscribed].every((g) => groups.includes(g))
+  const keepCursor =
+    !resetCursor && (state.caughtUp || holdCursor || !carriesEvery) && pool.getLastXid8() > 0
+  const epoch = pool.currentEpoch()
+  const generation = state.streamGeneration
   // While it streams, live events apply their rows but leave the cursor
   // where it is (see holdCursorWhile): the delta after it then replays them
   // over the snapshot's rows, which may be older.
-  await whileBootstrapping(groups, () =>
+  const done = await whileBootstrapping(groups, () =>
     keepCursor || resetCursor
       ? holdCursorWhile(() => streamBootstrap(groups, keepCursor, since, resetCursor))
       : streamBootstrap(groups, keepCursor, since, resetCursor),
   )
+  // Torn down or superseded meanwhile: the owed set is the next run's.
+  if (pool.currentEpoch() === epoch && state.streamGeneration === generation) {
+    for (const g of groups) {
+      if (done) state.snapshotsOwed.delete(g)
+      else if (owe && stillOurs(g)) state.snapshotsOwed.set(g, performance.now())
+    }
+  }
+  return done
 }
 
 /** How long a bootstrap may go without a byte before it is given up. A
@@ -1263,6 +1381,7 @@ export async function tearDown(): Promise<void> {
   state.cursorHolds = new Set()
   state.bootstrapping = new Map()
   state.notifiedAhead = new Set()
+  state.snapshotsOwed = new Map()
   state.cursorExpired = false
   settleCursorWaiters()
   announceSyncSettle()
@@ -1283,6 +1402,7 @@ function startDeltaPollFallback(): void {
   if (state.pollTimer) return
   state.pollTimer = setInterval(() => {
     void pullDelta()
+    retryOwedSnapshots()
     // A tab that stays visible (a wallboard) never sees a visibility change.
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       void refreshStaleSnapshots()

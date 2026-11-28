@@ -236,3 +236,38 @@ describe('the stream token', () => {
     expect(tokenOf(0)).toBe('t2')
   })
 })
+
+// The stream carries no replay: what was sent while it was down is the sync
+// engine's to fetch, so it hears of every open after the first.
+describe('reopening the stream', () => {
+  it('tells listeners each time it opens again, not when it first opens', async () => {
+    let reopened = 0
+    const off = sse.onReopen(() => reopened++)
+    try {
+      sse.start()
+      await vi.advanceTimersByTimeAsync(0)
+      FakeEventSource.opened[0].onopen!()
+      expect(reopened).toBe(0)
+
+      await failAndWait(8_000)
+      FakeEventSource.opened[1].onopen!()
+      expect(reopened).toBe(1)
+
+      // Back from the background after an outage: a new stream, a new gap.
+      window.dispatchEvent(new Event('offline'))
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      FakeEventSource.opened.at(-1)!.onopen!()
+      expect(reopened).toBe(2)
+
+      // A stream started afresh opens for the first time again.
+      sse.stop()
+      sse.start()
+      await vi.advanceTimersByTimeAsync(0)
+      FakeEventSource.opened.at(-1)!.onopen!()
+      expect(reopened).toBe(2)
+    } finally {
+      off()
+    }
+  })
+})

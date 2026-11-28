@@ -4,6 +4,7 @@
  */
 import { logger } from '@nosdesk/core/utils/logger'
 import * as pool from '@nosdesk/core/sync/pool'
+import { cachePooledRows } from './ownership'
 import type { SyncAggregate } from '@nosdesk/core/sync/types'
 
 /**
@@ -11,6 +12,10 @@ import type { SyncAggregate } from '@nosdesk/core/sync/types'
  * pool lacks passes its groups; a view's lookup passes none and the rows are
  * owned `local`. Cycles have no snapshot and always stay `local`: the fetch
  * loads every cycle, not just the one the action named.
+ *
+ * Rows a live action named are cached as well as pooled: the cursor moves
+ * past the action, so no later delta brings them, and the next launch would
+ * otherwise come up without them.
  */
 export async function referenceFetcher(
   aggregate: SyncAggregate,
@@ -72,14 +77,17 @@ async function fetchMissingTickets(ids: string[], owners?: ReadonlySet<string>):
       import('@nosdesk/core/services/ticketService'),
       import('@/sync/stores/tickets'),
     ])
+    const fetched: Array<[SyncAggregate, string]> = []
     for (const id of wanted) {
       try {
         const ticket = await ticketService.getTicketById(id)
         pool.upsert('ticket', ticket.id, apiTicketToSync(ticket), owners)
+        fetched.push(['ticket', String(ticket.id)])
       } catch (err) {
         logger.warn('Lazy ticket fetch failed', { id, error: err })
       }
     }
+    await cachePooledRows(fetched)
   } finally {
     wanted.forEach((id) => ticketFetchesInFlight.delete(id))
   }
@@ -101,7 +109,9 @@ async function fetchMissingUsers(uuids: string[], owners?: ReadonlySet<string>):
   const { default: userService } = await import('@/services/userService')
   try {
     const users = await userService.getUsersBatch(uuids)
+    const fetched: Array<[SyncAggregate, string]> = []
     for (const user of users) {
+      fetched.push(['user', String(user.uuid)])
       pool.upsert('user', user.uuid, {
         uuid: user.uuid,
         name: user.name,
@@ -113,6 +123,7 @@ async function fetchMissingUsers(uuids: string[], owners?: ReadonlySet<string>):
         avatar_thumb: user.avatar_thumb ?? null,
       }, owners)
     }
+    await cachePooledRows(fetched)
   } catch (err) {
     logger.warn('Lazy user fetch failed', { ids: uuids, error: err })
   }
@@ -159,16 +170,19 @@ function toAssetCacheRow(asset: import('@nosdesk/core/types/asset').Asset): Reco
 async function fetchMissingAssets(ids: string[], owners?: ReadonlySet<string>): Promise<void> {
   if (ids.length === 0) return
   const { getAssetById } = await import('@/services/assetService')
+  const fetched: Array<[SyncAggregate, string]> = []
   for (const idStr of ids) {
     const id = Number(idStr)
     if (!Number.isFinite(id)) continue
     try {
       const asset = await getAssetById(id)
       pool.upsert('asset', asset.id, toAssetCacheRow(asset), owners)
+      fetched.push(['asset', String(asset.id)])
     } catch (err) {
       logger.warn('Lazy asset fetch failed', { id, error: err })
     }
   }
+  await cachePooledRows(fetched)
 }
 
 /**
