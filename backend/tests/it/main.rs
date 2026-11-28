@@ -242,6 +242,7 @@ mod signout_others_self_hosted;
 mod site_settings_per_workspace;
 mod sla_breach_sweep;
 mod sla_defaults;
+mod sla_health_counts;
 mod sla_policy_changes;
 mod sla_policy_priority;
 mod sse_workspace_binding;
