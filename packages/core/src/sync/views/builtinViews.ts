@@ -9,7 +9,7 @@
  * touching consumers.
  */
 import type { AgendaViewShape, CalendarViewShape, FilterState, ListViewShape } from './types'
-import { TERMINAL_CATEGORIES } from '../../types/workflow'
+import { HIDDEN_FROM_LISTS_CATEGORIES, TERMINAL_CATEGORIES } from '../../types/workflow'
 
 export interface BuiltInView {
   /** Stable id used in the URL (`?view=my-open`). */
@@ -88,6 +88,25 @@ const baseFilter: Omit<FilterState, 'predicate' | 'quick_filters'> = {
     group_ids: 'all',
     include_archived: false,
   },
+}
+
+/** Every ticket in a regular list: all but merged ones. */
+const LISTED_FILTER: FilterState = {
+  ...baseFilter,
+  predicate: {
+    combinator: 'AND',
+    children: [
+      { field: 'workflow_state.category', op: 'not_in', value: [...HIDDEN_FROM_LISTS_CATEGORIES] },
+    ],
+  },
+  quick_filters: [],
+}
+
+/** Every ticket, merged ones too: a drill-down whose KPI counts them. */
+const EVERY_TICKET_FILTER: FilterState = {
+  ...baseFilter,
+  predicate: { combinator: 'AND', children: [] },
+  quick_filters: [],
 }
 
 /** Default landing view for an active agent: tickets assigned to the
@@ -183,11 +202,10 @@ export const ALL_ACTIVE_VIEW: BuiltInView = {
   },
 }
 
-/** The unfiltered firehose: every ticket in scope regardless of
- * status, including done / cancelled / merged. The place you go
- * to search history, audit an old resolution, or confirm nothing
- * fell through the cracks. Empty predicate + no quick filters so
- * the header chip filters operate over the full corpus. */
+/** The firehose: every ticket in scope regardless of status, done
+ * and cancelled included. The place you go to search history, audit
+ * an old resolution, or confirm nothing fell through the cracks.
+ * Merged tickets stay out, as they do of every regular list. */
 export const ALL_TICKETS_VIEW: BuiltInView = {
   id: 'all-tickets',
   name: 'All Tickets',
@@ -195,11 +213,7 @@ export const ALL_TICKETS_VIEW: BuiltInView = {
   nameKey: 'builtin-view-all-tickets-name',
   descriptionKey: 'builtin-view-all-tickets-description',
   shape: { ...baseListShape, columns: defaultColumns },
-  filter: {
-    ...baseFilter,
-    predicate: { combinator: 'AND', children: [] },
-    quick_filters: [],
-  },
+  filter: LISTED_FILTER,
 }
 
 /** Dispatch queue: active tickets that nobody owns yet. The
@@ -322,11 +336,7 @@ export const CALENDAR_VIEW: BuiltInView = {
   nameKey: 'builtin-view-calendar-name',
   descriptionKey: 'builtin-view-calendar-description',
   shape: baseCalendarShape,
-  filter: {
-    ...baseFilter,
-    predicate: { combinator: 'AND', children: [] },
-    quick_filters: [],
-  },
+  filter: LISTED_FILTER,
 }
 
 /** Order matters: the first item is the visual default in the
@@ -427,7 +437,7 @@ export function resolveDashboardViewFilter(
           quick_filters: [],
         }
       }
-      return ALL_TICKETS_VIEW.filter
+      return EVERY_TICKET_FILTER
     case 'dashboard-resolved':
       if (from && to) {
         return {
@@ -464,11 +474,11 @@ export function resolveDashboardViewFilter(
           quick_filters: [],
         }
       }
-      return ALL_TICKETS_VIEW.filter
+      return EVERY_TICKET_FILTER
     case 'dashboard-open':
       return DASHBOARD_OPEN_FILTER
     default:
-      return ALL_TICKETS_VIEW.filter
+      return EVERY_TICKET_FILTER
   }
 }
 

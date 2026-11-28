@@ -6,6 +6,7 @@ import {
   listRouter,
   resetTicketsList,
   settle,
+  shownIds,
   ticket,
   ticketsList,
 } from '@/test/ticketsListHarness'
@@ -85,5 +86,26 @@ describe('bulk selection with a group collapsed', () => {
     w.findComponent({ name: 'TicketsCardList' }).vm.$emit('toggle-bucket', 'priority:high')
     await settle()
     expect(selectedIds(w)).toEqual([String(low.id)])
+  })
+})
+
+describe('merged tickets', () => {
+  it('stay out of All Tickets and the calendar', async () => {
+    const done = ticket('done', null)
+    const open = ticket('active', null, { due_date: '2026-11-20' })
+    const merged = ticket('merged', null, { due_date: '2026-11-20' })
+    ticketsList.tickets = [done, open, merged]
+    let w = await mountAt({ view: 'all-tickets' })
+    expect(shownIds(w).sort()).toEqual([done.id, open.id].sort())
+    wrapper?.unmount()
+    w = await mountAt({ view: 'calendar' })
+    expect(shownIds(w)).not.toContain(merged.id)
+  })
+
+  it('still count in a drill-down whose KPI counts them', async () => {
+    const merged = ticket('merged', null)
+    ticketsList.tickets = [ticket('active', null), merged]
+    const w = await mountAt({ view: 'dashboard-created' })
+    expect(shownIds(w)).toContain(merged.id)
   })
 })
