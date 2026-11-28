@@ -9043,7 +9043,8 @@ builtin-view-my-open-description = Tickets ouverts qui vous sont attribués
 builtin-view-all-active-name = Tous actifs
 builtin-view-all-active-description = Tous les tickets non résolus ni annulés
 builtin-view-all-tickets-name = Tous les tickets
-builtin-view-all-tickets-description = Tous les tickets, y compris résolus et annulés
+# MACHINE TRANSLATION, pending native review
+builtin-view-all-tickets-description = Tous les tickets sauf les tickets fusionnés, résolus et annulés compris
 builtin-view-unassigned-name = Non attribués
 builtin-view-unassigned-description = Tickets actifs sans personne attribuée
 builtin-view-overdue-name = En retard

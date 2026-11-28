@@ -9033,7 +9033,8 @@ builtin-view-my-open-description = Aan jou toegewezen openstaande tickets
 builtin-view-all-active-name = Alle actieve
 builtin-view-all-active-description = Elk ticket dat niet is opgelost of geannuleerd
 builtin-view-all-tickets-name = Alle tickets
-builtin-view-all-tickets-description = Elk ticket, inclusief opgelost en geannuleerd
+# MACHINE TRANSLATION, pending native review
+builtin-view-all-tickets-description = Elk ticket behalve samengevoegde, opgeloste en geannuleerde inbegrepen
 builtin-view-unassigned-name = Niet toegewezen
 builtin-view-unassigned-description = Actieve tickets zonder toegewezen persoon
 builtin-view-overdue-name = Te laat
