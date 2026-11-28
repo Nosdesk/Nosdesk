@@ -303,6 +303,8 @@
         >
           {{ $t('admin-channels-email-auto-ack-elsewhere') }}
         </RouterLink>
+
+        <HeldMessagesPanel v-if="channel" :channel-id="channel.id" />
       </div>
     </div>
 
@@ -333,6 +335,7 @@ import FormNumber from '@/components/common/FormNumber.vue';
 import DatePicker from '@/components/common/DatePicker.vue';
 import PasswordInput from '@/components/common/PasswordInput.vue';
 import EmailTestResult from '@/components/admin/email/EmailTestResult.vue';
+import HeldMessagesPanel from '@/components/admin/channels/HeldMessagesPanel.vue';
 import {
   channelsService,
   type ImapTestResult,
