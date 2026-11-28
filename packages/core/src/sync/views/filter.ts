@@ -40,6 +40,12 @@ export function buildPredicate(
   return (card) => tree(card) && quick(card) && text(card)
 }
 
+/** Whether `card` matches a predicate tree on its own, without quick
+ * filters or text. */
+export function matchesGroup(group: FilterGroup, card: CardData): boolean {
+  return evalGroup(group, card)
+}
+
 function evalGroup(group: FilterGroup, card: CardData): boolean {
   switch (group.combinator) {
     case 'AND':

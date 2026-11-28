@@ -499,8 +499,10 @@ ticket-list-empty-no-assigned-message = Aucun ticket ouvert ne vous est assigné
 ticket-list-empty-showing-all-active = Affichage de tous les tickets actifs à la place.
 ticket-list-empty-no-match-title = Aucun ticket ne correspond.
 ticket-list-empty-no-match-description = Retirez des filtres pour en voir plus.
-ticket-list-empty-triage-clear-title = Triage terminé.
-ticket-list-empty-triage-clear-description = Les nouveaux tickets à catégoriser apparaîtront ici.
+# MACHINE TRANSLATION, pending native review
+ticket-list-empty-triage-clear-title = Aucune demande en attente de tri.
+# MACHINE TRANSLATION, pending native review
+ticket-list-empty-triage-clear-description = Les nouvelles demandes restent ici jusqu'à ce que quelqu'un les attribue, change leur statut ou les marque comme triées.
 ticket-list-empty-all-caught-up-title = Tout est à jour.
 ticket-list-empty-all-caught-up-description = Aucun ticket ouvert ne vous est assigné.
 ticket-list-empty-no-active-title = Aucun ticket actif.
@@ -9069,7 +9071,8 @@ tickets-due-later = Plus tard
 tickets-due-none = Sans date
 ticket-list-my-day-nothing-today = Rien de prévu aujourd'hui. Donnez une échéance à un ticket pour planifier votre journée.
 builtin-view-triage-name = Tri initial
-builtin-view-triage-description = Tickets en attente de première catégorisation
+# MACHINE TRANSLATION, pending native review
+builtin-view-triage-description = Nouvelles demandes que personne n'a encore prises en charge
 builtin-view-calendar-name = Calendrier
 # MT: pending native review (fr-FR)
 builtin-view-calendar-description = Tickets placés au jour où ils sont planifiés
