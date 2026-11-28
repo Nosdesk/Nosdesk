@@ -2346,6 +2346,7 @@ sla-explain-targets = { $response } reactie · { $resolution } oplossing
 sla-explain-state-label = Status
 sla-explain-state-running = Klok loopt ({ $state })
 sla-explain-state-paused = Klok gepauzeerd ({ $state })
+sla-explain-state-stopped = Klok gestopt ({ $state })
 sla-explain-fmt-minutes = { $n }m
 sla-explain-fmt-hours = { $n }u
 sla-explain-fmt-days = { $n }d

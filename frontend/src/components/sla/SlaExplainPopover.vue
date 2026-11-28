@@ -198,11 +198,15 @@ const anchorDescriptor = computed(() => ({
         <span class="text-3xs uppercase tracking-wider font-semibold text-tertiary">
           {{ t('sla-explain-state-label') }}
         </span>
+        <!-- INTERIM(SLA clock enum on the wire, until app 1.2.0): a finished
+             ticket also says paused, so stopped is read first. -->
         <span class="text-secondary">
           {{
-            explain.state.paused
-              ? t('sla-explain-state-paused', { state: explain.state.state_name })
-              : t('sla-explain-state-running', { state: explain.state.state_name })
+            explain.state.stopped
+              ? t('sla-explain-state-stopped', { state: explain.state.state_name })
+              : explain.state.paused
+                ? t('sla-explain-state-paused', { state: explain.state.state_name })
+                : t('sla-explain-state-running', { state: explain.state.state_name })
           }}
         </span>
       </div>

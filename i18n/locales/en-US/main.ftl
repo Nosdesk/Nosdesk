@@ -2243,6 +2243,7 @@ sla-explain-targets = { $response } response · { $resolution } resolution
 sla-explain-state-label = Status
 sla-explain-state-running = Clock running ({ $state })
 sla-explain-state-paused = Clock paused ({ $state })
+sla-explain-state-stopped = Clock stopped ({ $state })
 sla-explain-fmt-minutes = { $n }m
 sla-explain-fmt-hours = { $n }h
 sla-explain-fmt-days = { $n }d

@@ -2350,6 +2350,7 @@ sla-explain-targets = { $response } réponse · { $resolution } résolution
 sla-explain-state-label = État
 sla-explain-state-running = Compteur en cours ({ $state })
 sla-explain-state-paused = Compteur en pause ({ $state })
+sla-explain-state-stopped = Compteur arrêté ({ $state })
 sla-explain-fmt-minutes = { $n }m
 sla-explain-fmt-hours = { $n }h
 sla-explain-fmt-days = { $n }j

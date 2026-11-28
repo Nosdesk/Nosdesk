@@ -185,7 +185,13 @@ export interface SlaExplainCalendar {
 }
 
 export interface SlaExplainState {
+  /** The clock isn't counting, finished tickets included. Read
+   *  `stopped` first.
+   *  INTERIM(SLA clock enum on the wire, until app 1.2.0). */
   paused: boolean
+  /** The ticket finished, so the clock stopped. Wins over `paused`.
+   *  Absent from older servers. */
+  stopped?: boolean
   state_name: string
 }
 
