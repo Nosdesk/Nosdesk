@@ -37,12 +37,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useSavedViewsStore } from '@/stores/savedViews'
 import { buildPredicate } from '@nosdesk/core/sync/views/filter'
 import { toCardData } from './cardData'
-import {
-  ALL_ACTIVE_VIEW,
-  MY_DAY_VIEW,
-  MY_OPEN_VIEW,
-  showsHeldRequests,
-} from '@nosdesk/core/sync/views/builtinViews'
+import { ALL_ACTIVE_VIEW, MY_DAY_VIEW, MY_OPEN_VIEW } from '@nosdesk/core/sync/views/builtinViews'
+import { isHeldForApproval, showsHeldRequests } from '@nosdesk/core/sync/views/heldForApproval'
 import { fallsThroughToAllActive } from '@nosdesk/core/sync/views/fallThrough'
 import type { CardData, Priority } from '@nosdesk/core/sync/views/types'
 import {
@@ -174,10 +170,9 @@ const allTickets = ticketsStore.all()
 // A workspace that holds waiting requests back keeps them out of the working
 // queues until they're approved (see `showsHeldRequests`). A saved copy of a
 // built-in holds them as its built-in does.
-const holdWaiting = computed(
-  () =>
-    capabilities.approvalsHeld.value
-    && !showsHeldRequests(activeView.value.baseViewId ?? activeView.value.id),
+const heldContext = computed(() => ({ approvalsHeld: capabilities.approvalsHeld.value }))
+const viewShowsHeld = computed(() =>
+  showsHeldRequests(activeView.value.baseViewId ?? activeView.value.id),
 )
 
 const allCards = computed<CardData[]>(() => {
@@ -185,7 +180,7 @@ const allCards = computed<CardData[]>(() => {
   for (const t of allTickets.value) {
     const card = toCardData(t)
     if (!card) continue
-    if (holdWaiting.value && card.approval_state === 'pending') continue
+    if (!viewShowsHeld.value && isHeldForApproval(card, heldContext.value)) continue
     out.push(card)
   }
   return out
