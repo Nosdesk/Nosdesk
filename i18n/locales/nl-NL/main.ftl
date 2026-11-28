@@ -473,6 +473,18 @@ support-address-copied = Adres gekopieerd
 # Tickets — lege staten + bulkactiebalk.
 ticket-list-loading = Tickets laden…
 # MACHINE TRANSLATION, pending native review
+ticket-list-view-loading = Deze weergave wordt geladen…
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-not-found-title = Deze weergave is niet beschikbaar
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-not-found-description = Deze is misschien verwijderd, of kan niet als lijst worden getoond. Kies een andere weergave.
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-load-failed-title = Opgeslagen weergaven konden niet worden geladen
+# MACHINE TRANSLATION, pending native review
+ticket-list-load-failed-description = Controleer je verbinding en probeer het opnieuw.
+# MACHINE TRANSLATION, pending native review
+ticket-list-retry = Opnieuw proberen
+# MACHINE TRANSLATION, pending native review
 ticket-list-empty-no-assigned-message = Geen open tickets aan u toegewezen.
 ticket-list-empty-showing-all-active = Alle actieve tickets worden weergegeven.
 ticket-list-empty-no-match-title = Geen tickets gevonden.

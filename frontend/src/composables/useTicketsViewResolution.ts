@@ -8,7 +8,8 @@
  * Resolution precedence:
  *   1. `?view=` matches a built-in view id           -> built-in
  *   2. `?view=` matches a saved-view uuid            -> saved
- *   3. MY_OPEN_VIEW                                  -> built-in
+ *   3. otherwise the view can't be shown: loading, failed or
+ *      not-found (see ViewResolution), never another view
  *
  * The earlier "workspace default saved view (is_default)" tier was
  * removed 2026-05-09 along with the `is_default` column itself —
@@ -30,10 +31,10 @@ import type { TicketsListRoute } from '@/composables/useTicketsListRoute'
 import { compactChips, normaliseChips, type ChipState } from '@nosdesk/core/sync/views/chips'
 import { filterForSaving, savedViewBase } from '@nosdesk/core/sync/views/savedViewBase'
 import {
+  ALL_TICKETS_VIEW,
   BUILTIN_VIEWS,
   findBuiltinView,
   isDashboardBuiltinViewId,
-  MY_OPEN_VIEW,
   resolveDashboardViewFilter,
   type BuiltInView,
 } from '@nosdesk/core/sync/views/builtinViews'
@@ -61,7 +62,24 @@ export interface ResolvedView {
   baseViewId?: string
   /** A saved view's chips, set on the list when the view opens. */
   chips?: ChipState
+  /** Set when the URL's view isn't one the list can show (see
+   *  `ViewResolution`): the view then matches no ticket. */
+  unresolved?: true
 }
+
+/**
+ * Whether the URL's view could be shown. A saved view the list can't
+ * find is `loading` until saved views have loaded, `failed` when they
+ * couldn't be, and `not-found` once they have and it isn't among them
+ * (deleted, never existed, or a shape the list doesn't draw, such as a
+ * board). The list says so rather than showing another view in its
+ * place.
+ */
+export type ViewResolution =
+  | { status: 'ok' }
+  | { status: 'loading' }
+  | { status: 'failed'; retry: () => void }
+  | { status: 'not-found' }
 
 /** The filter "Save as view" stores for the shown view and chips. A
  *  built-in (or a saved copy of one) is stored by reference. */
@@ -72,6 +90,7 @@ export function savedFilterFor(view: ResolvedView, chips: ChipState): FilterStat
 
 export interface UseTicketsViewResolution {
   activeView: ComputedRef<ResolvedView>
+  resolution: ComputedRef<ViewResolution>
   savedViews: ComputedRef<SavedView[]>
   /** The PRIMARY built-in views, surfaced as a one-click tab strip
    * in the header (My Open / My day / All Active / Triage, the
@@ -145,10 +164,29 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
     }
   }
 
+  /** Stands in for a view the list can't show: the URL's id, a list
+   *  shape, and a filter no ticket matches. */
+  function unresolvedView(id: string): ResolvedView {
+    return {
+      ...fromBuiltin(ALL_TICKETS_VIEW),
+      id,
+      name: '',
+      description: '',
+      filter: { ...ALL_TICKETS_VIEW.filter, predicate: { combinator: 'OR', children: [] } },
+      source: 'saved',
+      uuid: id,
+      unresolved: true,
+    }
+  }
+
   const capabilities = useWorkspaceCapabilities()
   const savedViewsStore = useSavedViewsStore()
   const savedViewsRef = savedViewsStore.viewsForProject(null)
 
+  const savedViewsStatus = savedViewsStore.loadStatus(null)
+
+  // The saved views the list can show. The resolver and the view menus
+  // both read this, so the menu never offers a view that won't open.
   const savedViews = computed<SavedView[]>(() =>
     savedViewsRef.value.filter((v) => {
       const shapeType = (v.shape as ViewShape | null)?.type
@@ -156,7 +194,7 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
     }),
   )
 
-  const activeView = computed<ResolvedView>(() => {
+  const lookup = computed<{ view: ResolvedView; resolution: ViewResolution }>(() => {
     const { view: requested, window, scope } = listRoute.parsed.value
     const builtin = findBuiltinView(requested)
     if (builtin) {
@@ -164,12 +202,20 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
       if (isDashboardBuiltinViewId(builtin.id)) {
         resolved.filter = resolveDashboardViewFilter(builtin.id, window?.from, window?.to, scope)
       }
-      return resolved
+      return { view: resolved, resolution: { status: 'ok' } }
     }
     const saved = savedViews.value.find((v) => v.uuid === requested)
-    if (saved) return withBase(fromSaved(saved), saved)
-    return fromBuiltin(MY_OPEN_VIEW)
+    if (saved) return { view: withBase(fromSaved(saved), saved), resolution: { status: 'ok' } }
+    const status = savedViewsStatus.value
+    const resolution: ViewResolution =
+      status === 'loaded' ? { status: 'not-found' }
+      : status === 'failed' ? { status: 'failed', retry: () => void savedViewsStore.ensureLoaded(null) }
+      : { status: 'loading' }
+    return { view: unresolvedView(requested), resolution }
   })
+
+  const activeView = computed<ResolvedView>(() => lookup.value.view)
+  const resolution = computed<ViewResolution>(() => lookup.value.resolution)
 
   listRoute.followViewChips(activeView)
 
@@ -239,7 +285,7 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
       private: 'Private',
     } as const
     for (const scope of ['workspace', 'project', 'private'] as const) {
-      const subset = savedViewsRef.value.filter((v) => v.scope === scope)
+      const subset = savedViews.value.filter((v) => v.scope === scope)
       for (const v of subset) {
         // Saved views fall back to a shape-hint icon (list / calendar)
         // since they have no bespoke slice glyph.
@@ -277,6 +323,7 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
 
   return {
     activeView,
+    resolution,
     savedViews,
     tabItems,
     overflowItems,

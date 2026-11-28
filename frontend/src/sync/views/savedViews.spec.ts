@@ -119,6 +119,42 @@ describe('a saved view', () => {
   })
 })
 
+describe('a view the list cannot show', () => {
+  const noticeText = (w: VueWrapper) => w.find('[data-list-notice]').exists() ? w.find('[data-list-notice]').text() : null
+
+  it('says a deleted or unknown view is not available, and shows no other view', async () => {
+    ticketsList.tickets = [ticket('active', ME), ticket('active', null)]
+    const w = await mountAt({ view: '11111111-2222-3333-4444-555555555555' })
+    expect(noticeText(w)).toContain('ticket-list-view-not-found-title')
+    expect(shownIds(w)).toEqual([])
+    expect(router.currentRoute.value.query).toEqual({ view: '11111111-2222-3333-4444-555555555555' })
+  })
+
+  it('says it is loading while saved views load', async () => {
+    ticketsList.tickets = [ticket('active', ME)]
+    ticketsList.savedStatus = 'loading'
+    const w = await mountAt({ view: 'not-yet' })
+    expect(noticeText(w)).toContain('ticket-list-view-loading')
+    expect(shownIds(w)).toEqual([])
+  })
+
+  it('offers to try again when saved views failed to load', async () => {
+    ticketsList.tickets = [ticket('active', ME)]
+    ticketsList.savedStatus = 'failed'
+    const w = await mountAt({ view: 'some-view' })
+    expect(noticeText(w)).toContain('ticket-list-view-load-failed-title')
+    expect(noticeText(w)).toContain('ticket-list-retry')
+  })
+
+  it('treats a board-shaped saved view as not available, and leaves it out of the menu', async () => {
+    ticketsList.tickets = [ticket('active', ME)]
+    ticketsList.saved = [savedView('board', { ...ALL_ACTIVE_VIEW.filter }, { type: 'kanban' })]
+    const w = await mountAt({ view: 'board' })
+    expect(noticeText(w)).toContain('ticket-list-view-not-found-title')
+    expect(headerState(w).menu).not.toContain('board')
+  })
+})
+
 describe('savedViewBase', () => {
   const shape = { type: 'list' as const }
   it('reads the stored reference', () => {

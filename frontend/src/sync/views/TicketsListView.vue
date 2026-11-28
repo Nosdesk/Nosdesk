@@ -89,6 +89,7 @@ import { useFlagTicketMutation } from '@/composables/useKnowledgeGaps'
 import { useToastStore } from '@nosdesk/core/stores/toast'
 import { usePageActionsStore } from '@nosdesk/core/stores/pageActions'
 import FirstTicketsState from '@/components/views/FirstTicketsState.vue'
+import TicketsListNotice from '@/components/views/TicketsListNotice.vue'
 import { onScopeDispose } from 'vue'
 import { useTicketSelection } from '@/composables/useTicketSelection'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
@@ -117,7 +118,7 @@ const { ready: bootstrapped, populated } = useWorkspaceGroupSubscription(() =>
 // `ticketListLink`, on a fresh or a cached list alike.
 const filters = useTicketsFilters()
 const listRoute = useTicketsListRoute(filters)
-const { activeView, tabItems, overflowItems, allViewItems, selectViewById } =
+const { activeView, resolution, tabItems, overflowItems, allViewItems, selectViewById } =
   useTicketsViewResolution(listRoute)
 const { sortField, sortDir, setSort, toggleSort, applySort } = useTicketsSort(activeView)
 const {
@@ -466,6 +467,33 @@ watch(sortedCards, () => {
 const isInitiallyLoading = computed(
   () => !bootstrapped.value && allCards.value.length === 0,
 )
+
+/** What the list says in place of its rows when it can't show them,
+ *  ahead of any empty-state copy. */
+const listNotice = computed<{
+  title: string
+  description?: string
+  actionLabel?: string
+  action?: () => void
+} | null>(() => {
+  const r = resolution.value
+  if (r.status === 'loading') return { title: t('ticket-list-view-loading') }
+  if (r.status === 'failed') {
+    return {
+      title: t('ticket-list-view-load-failed-title'),
+      description: t('ticket-list-load-failed-description'),
+      actionLabel: t('ticket-list-retry'),
+      action: r.retry,
+    }
+  }
+  if (r.status === 'not-found') {
+    return {
+      title: t('ticket-list-view-not-found-title'),
+      description: t('ticket-list-view-not-found-description'),
+    }
+  }
+  return null
+})
 
 function open(cardId: number): void {
   router.push(ticketPathForId(cardId))
@@ -1082,8 +1110,16 @@ function startPaneResize(event: PointerEvent): void {
       <span>{{ $t('ticket-list-empty-showing-all-active') }}</span>
     </div>
 
+    <TicketsListNotice
+      v-if="listNotice"
+      :title="listNotice.title"
+      :description="listNotice.description"
+      :action-label="listNotice.actionLabel"
+      @action="listNotice.action?.()"
+    />
+
     <div
-      v-if="isInitiallyLoading"
+      v-else-if="isInitiallyLoading"
       class="flex-1 flex items-center justify-center text-tertiary text-sm"
     >
       {{ $t('ticket-list-loading') }}

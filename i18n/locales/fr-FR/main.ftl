@@ -477,6 +477,18 @@ support-address-copied = Adresse copiée
 # Tickets — états vides + barre d'actions groupées.
 ticket-list-loading = Chargement des tickets…
 # MACHINE TRANSLATION, pending native review
+ticket-list-view-loading = Chargement de cette vue…
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-not-found-title = Cette vue n'est pas disponible
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-not-found-description = Elle a peut-être été supprimée, ou elle ne peut pas s'afficher sous forme de liste. Choisissez une autre vue.
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-load-failed-title = Les vues enregistrées n'ont pas pu être chargées
+# MACHINE TRANSLATION, pending native review
+ticket-list-load-failed-description = Vérifiez votre connexion, puis réessayez.
+# MACHINE TRANSLATION, pending native review
+ticket-list-retry = Réessayer
+# MACHINE TRANSLATION, pending native review
 ticket-list-empty-no-assigned-message = Aucun ticket ouvert ne vous est assigné.
 ticket-list-empty-showing-all-active = Affichage de tous les tickets actifs à la place.
 ticket-list-empty-no-match-title = Aucun ticket ne correspond.
