@@ -34,6 +34,7 @@ vi.mock('@/components/ticketComponents/MergeTicketsDialog.vue', () => import('@/
 vi.mock('./agenda/AgendaView.vue', () => import('@/test/ticketsListHarness').then((h) => h.stubModule('AgendaView')))
 
 import TicketsListView from './TicketsListView.vue'
+import { ALL_ACTIVE_VIEW, ALL_TICKETS_VIEW, AWAITING_APPROVAL_VIEW } from '@nosdesk/core/sync/views/builtinViews'
 import { applyWorkspaceCapabilities, resetWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 
 let wrapper: VueWrapper | null = null
@@ -129,6 +130,30 @@ describe('a workspace that holds requests for approval', () => {
     expect(shownIds(w).sort()).toEqual([open.id, held.id].sort())
     wrapper?.unmount()
     w = await mountAt({ view: 'dashboard-open' })
+    expect(shownIds(w).sort()).toEqual([open.id, held.id].sort())
+  })
+
+  it('holds requests in a saved copy of a built-in as the built-in does', async () => {
+    holding()
+    const open = ticket('active', null)
+    const held = ticket('triage', null, { approval_state: 'pending' })
+    ticketsList.tickets = [open, held]
+    const copy = (uuid: string, base: typeof ALL_ACTIVE_VIEW) => ({
+      uuid, name: uuid, scope: 'private', scope_id: 'owner-uuid', shape: base.shape,
+      filter: { ...base.filter, base_view: base.id },
+    })
+    ticketsList.saved = [
+      copy('my-approvals', AWAITING_APPROVAL_VIEW),
+      copy('my-active', ALL_ACTIVE_VIEW),
+      copy('everything', ALL_TICKETS_VIEW),
+    ]
+    let w = await mountAt({ view: 'my-approvals' })
+    expect(shownIds(w)).toEqual([held.id])
+    wrapper?.unmount()
+    w = await mountAt({ view: 'my-active' })
+    expect(shownIds(w)).toEqual([open.id])
+    wrapper?.unmount()
+    w = await mountAt({ view: 'everything' })
     expect(shownIds(w).sort()).toEqual([open.id, held.id].sort())
   })
 

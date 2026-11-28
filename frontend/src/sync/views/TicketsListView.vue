@@ -172,9 +172,12 @@ const availableColumns = computed(() =>
 const allTickets = ticketsStore.all()
 
 // A workspace that holds waiting requests back keeps them out of the working
-// queues until they're approved (see `showsHeldRequests`).
+// queues until they're approved (see `showsHeldRequests`). A saved copy of a
+// built-in holds them as its built-in does.
 const holdWaiting = computed(
-  () => capabilities.approvalsHeld.value && !showsHeldRequests(activeView.value.id),
+  () =>
+    capabilities.approvalsHeld.value
+    && !showsHeldRequests(activeView.value.baseViewId ?? activeView.value.id),
 )
 
 const allCards = computed<CardData[]>(() => {
