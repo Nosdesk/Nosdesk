@@ -201,6 +201,10 @@ nav-group-work = Work
 nav-group-resources = Resources
 nav-dashboard = Dashboard
 nav-tickets = Tickets
+nav-triage-count-label = { $count ->
+    [one] 1 ticket waiting for triage
+   *[other] { $count } tickets waiting for triage
+}
 nav-projects = Projects
 nav-assets = Assets
 nav-asset-planner = Asset Planner
@@ -283,6 +287,7 @@ ticket-list-bulk-actions-aria = Bulk actions
 ticket-list-bulk-status = Status
 ticket-list-bulk-priority = Priority
 ticket-list-bulk-assign = Assign
+ticket-list-bulk-mark-triaged = Mark as triaged
 ticket-list-bulk-clear-title = Clear selection (Esc)
 ticket-list-bulk-clear = Clear
 ticket-list-row-density-aria = Row density

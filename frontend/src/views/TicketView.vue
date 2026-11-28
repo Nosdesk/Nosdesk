@@ -32,6 +32,7 @@ import DeviceSelectionModal from "@/components/ticketComponents/AssetSelectionMo
 import CommentsAndAttachments from "@/components/ticketComponents/CommentsAndAttachments.vue";
 import MergedIntoBanner from "@/components/ticketComponents/MergedIntoBanner.vue";
 import SpamBanner from "@/components/ticketComponents/SpamBanner.vue";
+import TriageBanner from "@/components/ticketComponents/TriageBanner.vue";
 import MergedInField from "@/components/ticketComponents/MergedInField.vue";
 import TicketPickerModal from "@/components/ticketComponents/TicketPickerModal.vue";
 import ProjectSelectionModal from "@/components/ticketComponents/ProjectSelectionModal.vue";
@@ -784,6 +785,7 @@ const rootEl = ref<HTMLElement | null>(null);
                                 :ticket-id="ticket.id"
                                 :state="ticket.approval_state"
                             />
+                            <TriageBanner :ticket-id="ticket.id" />
                             <SpamBanner
                                 v-if="ticket.spam_suspected"
                                 :ticket-id="ticket.id"

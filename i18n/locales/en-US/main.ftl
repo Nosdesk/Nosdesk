@@ -410,6 +410,10 @@ nav-group-resources = Resources
 nav-group-plugins = Plugins
 nav-dashboard = Dashboard
 nav-tickets = Tickets
+nav-triage-count-label = { $count ->
+    [one] 1 ticket waiting for triage
+   *[other] { $count } tickets waiting for triage
+}
 nav-projects = Projects
 nav-assets = Assets
 nav-asset-planner = Asset Planner
@@ -540,6 +544,7 @@ ticket-list-bulk-actions-aria = Bulk actions
 ticket-list-bulk-status = Status
 ticket-list-bulk-priority = Priority
 ticket-list-bulk-assign = Assign
+ticket-list-bulk-mark-triaged = Mark as triaged
 ticket-list-bulk-merge = Merge
 ticket-list-bulk-clear-title = Clear selection (Esc)
 ticket-list-bulk-clear = Clear
@@ -5345,6 +5350,8 @@ settings-notifications-type-approval-requested-name = Approval requested
 settings-notifications-type-approval-requested-description = When a request waits for your approval
 settings-notifications-type-approval-decided-name = Approval decided
 settings-notifications-type-approval-decided-description = When your request is approved or declined
+settings-notifications-type-ticket-awaiting-triage-name = New request
+settings-notifications-type-ticket-awaiting-triage-description = When a new request is waiting for triage
 admin-notification-defaults-title = Notification defaults
 admin-notification-defaults-description = Set how members of this workspace are notified by default.
 admin-notification-defaults-back-label = Back to admin
@@ -6537,6 +6544,8 @@ views-ticket-row-spam-tooltip = Flagged as possible spam by the mail filter
 ticket-spam-banner-text = This ticket was flagged as possible spam by the mail filter.
 ticket-spam-not-spam = Not spam
 ticket-spam-delete = Delete
+ticket-triage-banner-text = This request is waiting for triage. Assigning it or setting its status takes it out of triage.
+ticket-triage-mark-triaged = Mark as triaged
 views-ticket-row-sla-breached = Breached
 views-ticket-row-sla-paused = Paused
 views-ticket-row-sla-on-track = On track

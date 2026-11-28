@@ -61,6 +61,7 @@ const TYPE_ICON: Record<string, IconName> = {
   loan_overdue: 'warning',
   approval_requested: 'checkCircle',
   approval_decided: 'checkCircle',
+  ticket_awaiting_triage: 'inbox',
 }
 
 /** Map a notification type code to its display icon. Falls back
