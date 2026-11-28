@@ -137,6 +137,24 @@ pub async fn run_one_drain(
             std::collections::HashMap::new()
         })
     };
+    // Each row's mail names its workspace in the origin marker, platform rows
+    // included (they are still about one workspace). A failed read leaves the
+    // marker without one, which every workspace still holds.
+    let origin_ids: Vec<i32> = claimed
+        .iter()
+        .map(|r| r.workspace_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    // cross-tenant: reads the workspace uuid for each row in a batch spanning workspaces.
+    let origin_uuids =
+        crate::sync::session::background_run(&pool, "background:email_queue_origin", |conn| {
+            crate::repository::workspaces::uuids_for_ids(conn, &origin_ids)
+        })
+        .unwrap_or_else(|e| {
+            warn!(error = %e, "email_queue: reading workspace uuids for the origin marker failed");
+            std::collections::HashMap::new()
+        });
     // `platform` was resolved above for the pre-claim breaker check; reuse it.
 
     for row in claimed {
@@ -161,6 +179,7 @@ pub async fn run_one_drain(
         } else {
             ws_services.get(&row.workspace_id).cloned()
         };
+        let origin = origin_uuids.get(&row.workspace_id).copied();
         async move {
             // Pre-send: skip recipients already on the suppression list
             // (prior hard bounce or complaint) — but ONLY for opt-out-able
@@ -220,7 +239,7 @@ pub async fn run_one_drain(
                         };
                         let breaker = registry.get(key).await;
                         let delivered = delivered_thread_ids(&pool, &row);
-                        dispatch(&row, &delivered, svc, breaker).await
+                        dispatch(&row, &delivered, origin, svc, breaker).await
                     }
                     None => DispatchOutcome::Unconfigured,
                 }
@@ -292,6 +311,7 @@ fn as_delivered(id: &str, delivered: &HashMap<String, String>) -> String {
 async fn dispatch(
     row: &OutboundEmail,
     delivered: &HashMap<String, String>,
+    origin: Option<uuid::Uuid>,
     email: Arc<EmailService>,
     breaker: Arc<CircuitBreaker>,
 ) -> DispatchOutcome {
@@ -364,6 +384,7 @@ async fn dispatch(
         reply_to,
         envelope_from: envelope_from.as_deref(),
         list_unsubscribe,
+        origin_workspace: origin,
     };
 
     match email.send_outbound(&message).await {
