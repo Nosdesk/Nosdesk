@@ -89,6 +89,16 @@ describe('Save as view', () => {
     expect(router.currentRoute.value.query).toEqual({ view: 'created-uuid', q: 'printer', sla: 'breached' })
   })
 
+  it('is not offered, and refuses, for a view the list cannot show', async () => {
+    ticketsList.tickets = [ticket('active', null)]
+    const w = await mountAt({ view: 'no-such-view' })
+    expect(headerState(w).canSaveView).toBe(false)
+    w.findComponent({ name: 'TicketsHeader' }).vm.$emit('save-as-view')
+    w.findComponent({ name: 'SaveViewModal' }).vm.$emit('save', 'Nothing')
+    await settle()
+    expect(ticketsList.created).toEqual([])
+  })
+
   it('keeps the reference when saving a copy of a saved copy', async () => {
     ticketsList.saved = [savedView('copy', { ...MY_OPEN_VIEW.filter, base_view: 'my-open' })]
     const w = await mountAt({ view: 'copy' })

@@ -152,6 +152,7 @@ export function headerModule() {
         filterRequester: { type: Set, default: () => new Set() },
         filterSla: { type: Set, default: () => new Set() },
         filterPriority: { type: Set, default: () => new Set() },
+        canSaveView: { type: Boolean, default: true },
       },
       emits: ['select-view', 'save-as-view', 'toggle-filter', 'set-filter-text', 'clear-filter', 'set-group-by'],
       render() {
@@ -165,6 +166,7 @@ export function headerModule() {
           sla: [...(this.filterSla as Set<string>)],
           priority: [...(this.filterPriority as Set<string>)],
           segments: (this.summarySegments as Array<{ label: string }>).map((s) => s.label),
+          canSaveView: this.canSaveView,
         }))
       },
     }),
@@ -202,6 +204,7 @@ export function headerState(w: VueWrapper): {
   sla: string[]
   priority: string[]
   segments: string[]
+  canSaveView: boolean
 } {
   return JSON.parse(w.find('[data-header]').text())
 }

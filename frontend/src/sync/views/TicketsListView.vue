@@ -925,13 +925,16 @@ const defaultSaveName = computed<string>(() =>
     : activeView.value.name,
 )
 
+// A view the list can't show (loading, missing, unsupported) has nothing
+// to save: its filter is a stand-in that matches no ticket.
 function saveAsView(): void {
+  if (activeView.value.unresolved) return
   showSaveModal.value = true
 }
 
 async function handleSaveAsView(name: string): Promise<boolean> {
   const userUuid = authStore.user?.uuid
-  if (!userUuid) return false
+  if (!userUuid || activeView.value.unresolved) return false
   isSaving.value = true
   try {
     const created = await savedViewsStore.create({
@@ -1117,6 +1120,7 @@ function startPaneResize(event: PointerEvent): void {
       :filter-priority="filters.priority.value"
       :filter-assignee="filters.assignee.value"
       :filter-requester="filters.requester.value"
+      :can-save-view="!activeView.unresolved"
       :filter-sla="filters.sla.value"
       :filter-cycle="filters.cycle.value"
       :split-view-enabled="agendaActive ? agendaPreviewShowing : splitView.enabled.value"
