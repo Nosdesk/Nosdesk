@@ -1041,6 +1041,12 @@ pub async fn process_held(
                 "HELD_MESSAGE_REFUSED",
             ))
         }
+        Err(PipelineError::ReleaseRefused(reason)) => {
+            return Ok(errors::bad_request_with_code(
+                crate::services::channels::pipeline::release_refusal(reason),
+                "HELD_MESSAGE_REFUSED",
+            ))
+        }
         Err(e) => {
             error!(error = %e, channel_id, "processing a held message failed");
             return Ok(server_error("Processing the held message failed"));

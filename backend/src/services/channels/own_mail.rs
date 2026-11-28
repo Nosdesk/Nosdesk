@@ -26,7 +26,11 @@
 //!    a self-hosted From that is an admin's mailbox is held by the marker only.
 //!
 //! A held message is recorded on the channel (see [`record_hold`]) with its
-//! raw message, so an admin can see it and process it anyway.
+//! raw message, so an admin can see it and process it anyway. Processing it
+//! anyway skips the marker hold and nothing else ([`screen_release`]): a
+//! forwarder's rewrite is still attributed to the original sender, and a
+//! message the `From` checks would hold is refused, so our own address never
+//! becomes a requester.
 //!
 //! The same address set keeps our own address out of the people an inbound
 //! message can create or add: the tech-forward attribution and the copied
@@ -233,6 +237,19 @@ pub fn screen(
         // Only other workspaces' markers: not our loop, and nothing more. The
         // `From` checks run as if the message carried no marker.
     }
+    screen_from(conn, channel, msg, own)
+}
+
+/// [`screen`] for a held message an admin processes anyway: the origin marker
+/// hold is skipped, and only it. A rewrite is still attributed; a [`Screen::Hold`]
+/// here is a message the pipeline must refuse to process, since its `From` is
+/// one of ours and names nobody else who could be its requester.
+pub fn screen_release(
+    conn: &mut DbConnection,
+    channel: &Channel,
+    msg: &InboundMessage,
+    own: &[String],
+) -> QueryResult<Screen> {
     screen_from(conn, channel, msg, own)
 }
 
