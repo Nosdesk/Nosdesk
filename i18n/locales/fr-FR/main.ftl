@@ -1954,6 +1954,20 @@ admin-channels-forwarding-copied = Copié
 admin-channels-forwarding-instructions-heading = Comment transférer
 # MT: pending native review (fr-FR)
 admin-channels-forwarding-instructions-body = Dans votre fournisseur de messagerie, ajoutez une règle qui transfère votre boîte de support vers l'adresse ci-dessus. Les nouveaux messages arrivent alors sous forme de tickets.
+# DRAFT: machine-translated, pending native review.
+admin-channels-held-heading = Nos propres e-mails, renvoyés
+admin-channels-held-description = Ces messages sont revenus sur ce canal depuis une adresse d'envoi à nous, ou portent la marque de nos propres e-mails ; rien n'a donc été créé. En général, une boîte aux lettres nous renvoie nos e-mails. Traitez-en un quand même s'il s'agit d'un vrai message.
+admin-channels-held-process = Traiter quand même
+admin-channels-held-no-subject = (sans objet)
+admin-channels-held-no-sender = (sans expéditeur)
+admin-channels-held-reason-origin-marker = Envoyé par cet espace de travail
+admin-channels-held-reason-own-address = Depuis notre adresse d'envoi
+admin-channels-held-reason-own-address-dmarc-fail = Falsifié depuis notre adresse d'envoi
+admin-channels-held-reason-claims-account = Un transfert nomme un membre de l'équipe ou un compte vérifié
+admin-channels-held-result-ticket = Ticket n° { $number } ouvert.
+admin-channels-held-result-reply = Ajouté en réponse au ticket n° { $number }.
+admin-channels-held-result-nothing = Traité ; rien n'a été créé.
+admin-channels-held-error = Impossible de traiter le message
 # MT: pending native review (fr-FR)
 admin-nav-unrouted-inbound-title = Courrier entrant non routé
 # Machine-translated, pending native review (bug-reports admin view).

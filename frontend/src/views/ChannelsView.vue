@@ -16,6 +16,7 @@ import { isInboundForwardingEnabled } from '@nosdesk/core/services/instanceConfi
 import type { IconName } from '@/components/common/icons';
 import Icon from '@/components/common/Icon.vue';
 import Button from '@/components/common/Button.vue';
+import HeldMessagesPanel from '@/components/admin/channels/HeldMessagesPanel.vue';
 import Skeleton from '@/components/common/Skeleton.vue';
 import SkeletonBar from '@/components/common/SkeletonBar.vue';
 
@@ -78,6 +79,7 @@ const channelsQuery = useQuery({
   query: () => channelsService.list(),
 });
 const channels = computed<Channel[]>(() => channelsQuery.data.value ?? []);
+const managedChannels = computed(() => channels.value.filter((c) => c.provider === 'email_managed'));
 const isFirstLoad = computed(
   () => channelsQuery.status.value === 'pending' && channelsQuery.data.value === undefined,
 );
@@ -162,6 +164,13 @@ const STATUS_CLASS: Record<Status, string> = {
             {{ t(`admin-channels-status-${statusOf(ch)}`) }}
           </span>
         </button>
+
+        <!-- The managed address has no settings page; its held mail shows here. -->
+        <HeldMessagesPanel
+          v-for="ch in managedChannels"
+          :key="`held-${ch.id}`"
+          :channel-id="ch.id"
+        />
       </div>
 
       <!-- Empty state. -->
