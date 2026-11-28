@@ -105,6 +105,11 @@ pub enum PipelineError {
     /// A held message could not be processed anyway: no such held message,
     /// or its raw copy is missing or unreadable.
     Release(String),
+    /// A held message processed anyway is still one the `From` checks hold
+    /// (`own_mail::screen_release`): its `From` is our own address and names
+    /// nobody else who could be the requester. Nothing was created and it
+    /// stays held.
+    ReleaseRefused(super::own_mail::HoldReason),
 }
 
 impl std::fmt::Display for PipelineError {
@@ -119,10 +124,28 @@ impl std::fmt::Display for PipelineError {
                 )
             }
             Self::Release(m) => write!(f, "cannot process the held message: {m}"),
+            Self::ReleaseRefused(reason) => f.write_str(release_refusal(*reason)),
         }
     }
 }
 impl std::error::Error for PipelineError {}
+
+/// Why processing a held message anyway was refused, for the admin who asked.
+pub fn release_refusal(reason: super::own_mail::HoldReason) -> &'static str {
+    use super::own_mail::HoldReason;
+    match reason {
+        HoldReason::OwnAddress => {
+            "This message is from our own sending address and names no other sender, \
+             so there is nobody to open the request for"
+        }
+        HoldReason::OwnAddressDmarcFail => {
+            "This message claims our own sending address and failed DMARC, \
+             so nothing in it can name its sender"
+        }
+        HoldReason::ClaimsAccount => "This message names a staff member or a verified account",
+        HoldReason::OriginMarker => "This message is our own mail",
+    }
+}
 
 impl From<diesel::result::Error> for PipelineError {
     fn from(e: diesel::result::Error) -> Self {
@@ -451,11 +474,24 @@ async fn process(
 
     // Our own mail come back through a forwarding mailbox: recorded as held,
     // before anything is created (see `own_mail`). Processing a held message
-    // anyway is an admin's decision to skip this.
+    // anyway is an admin's decision to skip the marker hold, and only that:
+    // the `From` checks still attribute a rewrite, and a message they hold is
+    // refused before anything is written, so it stays held.
     let own =
         super::own_mail::sending_addresses(conn, channel.workspace_id, ctx.resolver.as_deref())?;
     let screen = match release {
-        Some(_) => super::own_mail::Screen::Pass,
+        Some(_) => match super::own_mail::screen_release(conn, channel, &msg, &own)? {
+            super::own_mail::Screen::Hold(reason) => {
+                info!(
+                    channel_id = channel.id,
+                    external_id = %msg.external_id,
+                    outcome = reason.code(),
+                    "refused to process a held message anyway: its From is ours"
+                );
+                return Err(PipelineError::ReleaseRefused(reason));
+            }
+            other => other,
+        },
         None => super::own_mail::screen(conn, channel, &msg, &own)?,
     };
     let attributed = match screen {
