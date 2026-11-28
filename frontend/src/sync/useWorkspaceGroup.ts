@@ -33,11 +33,13 @@ function subscribeShared(group: string): Promise<void> {
  * `ready` says (`subscribe` returns at once for a group already subscribed
  * or a fetch deferred until the runtime is ready). `failed` says the
  * subscribe itself rejected, so a view with no rows can say the load failed
- * rather than that there is nothing; `retry` starts the load over. `afterSubscribe` runs per workspace, after its bootstrap, for
- * workspace-scoped follow-up loads (e.g. saved views).
+ * rather than that there is nothing; `retry` starts the load over.
+ * `alongside` runs per workspace, at the same time as its bootstrap, for
+ * workspace-scoped loads the view also needs (its saved views), so they
+ * don't wait for every ticket.
  */
 export function useWorkspaceGroupSubscription(
-  afterSubscribe?: (workspaceId: number) => unknown,
+  alongside?: (workspaceId: number) => unknown,
 ): {
   ready: Ref<boolean>
   populated: Readonly<Ref<boolean>>
@@ -63,16 +65,14 @@ export function useWorkspaceGroupSubscription(
       if (id == null) return
       ready.value = false
       rejected.value = false
-      try {
-        await subscribeShared(`workspace:${id}`)
-      } catch (error) {
+      const subscribed = subscribeShared(`workspace:${id}`).catch((error) => {
         rejected.value = true
         logger.warn('Subscribing to the workspace failed', { workspaceId: id, error })
-      }
-      // Runs whether or not the bootstrap got through: a warm pool still
+      })
+      // Runs whether or not the bootstrap gets through: a warm pool still
       // shows its rows, and its saved views must load for them.
       try {
-        if (afterSubscribe) await afterSubscribe(id)
+        await Promise.all([subscribed, alongside?.(id)])
       } finally {
         ready.value = true
       }
