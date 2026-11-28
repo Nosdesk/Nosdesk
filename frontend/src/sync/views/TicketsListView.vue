@@ -110,9 +110,12 @@ const savedViewsStore = useSavedViewsStore()
 
 // Subscribe to the active workspace's sync group (re-subscribes on switch) and
 // load that workspace's saved views once its bootstrap settles.
-const { ready: bootstrapped, populated } = useWorkspaceGroupSubscription(() =>
-  savedViewsStore.ensureLoaded(null),
-)
+const {
+  ready: bootstrapped,
+  populated,
+  failed: loadFailed,
+  retry: retryLoad,
+} = useWorkspaceGroupSubscription(() => savedViewsStore.ensureLoaded(null))
 
 // The URL names the view and its chips; links land here through
 // `ticketListLink`, on a fresh or a cached list alike.
@@ -476,6 +479,15 @@ const listNotice = computed<{
   actionLabel?: string
   action?: () => void
 } | null>(() => {
+  // A pool that never loaded says so, not "All caught up".
+  if (loadFailed.value && allCards.value.length === 0) {
+    return {
+      title: t('ticket-list-load-failed-title'),
+      description: t('ticket-list-load-failed-description'),
+      actionLabel: t('ticket-list-retry'),
+      action: retryLoad,
+    }
+  }
   const r = resolution.value
   if (r.status === 'loading') return { title: t('ticket-list-view-loading') }
   if (r.status === 'failed') {

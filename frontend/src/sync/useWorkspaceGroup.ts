@@ -2,6 +2,22 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useMyWorkspacesStore } from '@/stores/myWorkspaces'
 import { caughtUp, subscribe } from '@/sync/lifecycle'
+import { logger } from '@nosdesk/core/utils/logger'
+
+/** The subscribe in flight per group. `subscribe` returns at once for a
+ *  group already subscribed, so a second view (the list opened while the
+ *  dashboard's bootstrap still streams) waits on the first view's call
+ *  instead of reading a load still running as one that failed. */
+const inflight = new Map<string, Promise<void>>()
+
+function subscribeShared(group: string): Promise<void> {
+  let pending = inflight.get(group)
+  if (!pending) {
+    pending = subscribe(group).finally(() => inflight.delete(group))
+    inflight.set(group, pending)
+  }
+  return pending
+}
 
 /**
  * Subscribe the sync pool to the ACTIVE workspace's group, re-subscribing when
@@ -12,12 +28,20 @@ import { caughtUp, subscribe } from '@/sync/lifecycle'
  *
  * Returns a `ready` ref that releases once the subscribe for the current
  * workspace settles, resolved OR errored (via `finally`), so a loading gate
- * never sticks on a bootstrap failure. `afterSubscribe` runs per workspace,
- * after its bootstrap, for workspace-scoped follow-up loads (e.g. saved views).
+ * never sticks on a bootstrap failure. `failed` says the subscribe settled
+ * without the pool catching up with the server, so a view with no rows can
+ * say the load failed rather than that there is nothing; `retry` starts the
+ * load over. `afterSubscribe` runs per workspace, after its bootstrap, for
+ * workspace-scoped follow-up loads (e.g. saved views).
  */
 export function useWorkspaceGroupSubscription(
   afterSubscribe?: (workspaceId: number) => unknown,
-): { ready: Ref<boolean>; populated: Readonly<Ref<boolean>> } {
+): {
+  ready: Ref<boolean>
+  populated: Readonly<Ref<boolean>>
+  failed: Readonly<Ref<boolean>>
+  retry: () => void
+} {
   const { activeWorkspaceId } = storeToRefs(useMyWorkspacesStore())
   const ready = ref(false)
   // True only while the pool reflects the server: `ready` clears loading
@@ -26,6 +50,7 @@ export function useWorkspaceGroupSubscription(
   // simply never loaded. Reactive to the runtime, since a subscribe made
   // before hydration finishes bootstraps later.
   const populated = computed(() => ready.value && caughtUp.value)
+  const failed = computed(() => ready.value && !caughtUp.value)
 
   watch(
     activeWorkspaceId,
@@ -33,7 +58,13 @@ export function useWorkspaceGroupSubscription(
       if (id == null) return
       ready.value = false
       try {
-        await subscribe(`workspace:${id}`)
+        await subscribeShared(`workspace:${id}`)
+      } catch (error) {
+        logger.warn('Subscribing to the workspace failed', { workspaceId: id, error })
+      }
+      // Runs whether or not the bootstrap got through: a warm pool still
+      // shows its rows, and its saved views must load for them.
+      try {
         if (afterSubscribe) await afterSubscribe(id)
       } finally {
         ready.value = true
@@ -42,5 +73,9 @@ export function useWorkspaceGroupSubscription(
     { immediate: true },
   )
 
-  return { ready, populated }
+  // A failed bootstrap leaves its group subscribed, so subscribing again
+  // would not fetch it; a reload hydrates and bootstraps from the start.
+  const retry = () => window.location.reload()
+
+  return { ready, populated, failed, retry }
 }

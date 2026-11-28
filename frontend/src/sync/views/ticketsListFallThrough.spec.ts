@@ -15,7 +15,14 @@ const pool = vi.hoisted(() => ({ tickets: [] as unknown[] }))
 
 vi.mock('@/sync/useWorkspaceGroup', async () => {
   const { ref } = await import('vue')
-  return { useWorkspaceGroupSubscription: () => ({ ready: ref(true), populated: ref(true) }) }
+  return {
+    useWorkspaceGroupSubscription: () => ({
+      ready: ref(true),
+      populated: ref(true),
+      failed: ref(false),
+      retry: () => {},
+    }),
+  }
 })
 vi.mock('@/sync/stores/tickets', async () => {
   const { computed, ref } = await import('vue')

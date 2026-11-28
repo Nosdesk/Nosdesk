@@ -155,6 +155,25 @@ describe('a view the list cannot show', () => {
   })
 })
 
+describe('a list whose tickets did not load', () => {
+  it('says so and offers to try again, not "All caught up"', async () => {
+    ticketsList.populated = false
+    ticketsList.failed = true
+    const w = await mountAt({ view: 'my-open' })
+    expect(w.find('[data-list-notice]').text()).toContain('ticket-list-load-failed-title')
+    expect(w.text()).not.toContain('ticket-list-empty-all-caught-up-title')
+  })
+
+  it('keeps showing rows it has, even when the refresh failed', async () => {
+    const mine = ticket('active', ME)
+    ticketsList.tickets = [mine]
+    ticketsList.failed = true
+    const w = await mountAt({ view: 'my-open' })
+    expect(w.find('[data-list-notice]').exists()).toBe(false)
+    expect(shownIds(w)).toEqual([mine.id])
+  })
+})
+
 describe('savedViewBase', () => {
   const shape = { type: 'list' as const }
   it('reads the stored reference', () => {
