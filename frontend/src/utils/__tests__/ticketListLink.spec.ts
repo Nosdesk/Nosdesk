@@ -101,11 +101,19 @@ describe('tapping Tickets in the nav', () => {
 describe('links into /tickets', () => {
   const repo = resolve(__dirname, '../../../..')
   const roots = ['frontend/src', 'packages/core/src', 'mobile/src']
-  const LITERAL = /(['"`])\/tickets(?=[?'"`])/
+  // A hand-made link into the list: a /tickets string or template, the
+  // route by name, or the builder's path or query with a query made by hand.
+  const HAND_MADE = [
+    /(['"`])\/tickets(?=[?'"`])/,
+    /\}\/tickets(?=[?`])/,
+    /name:\s*['"]tickets['"]/,
+    /TICKET_LIST_PATH\s*,\s*query:\s*\{/,
+    /\.\.\.ticketListQuery\(/,
+  ]
   const allowed: Array<{ file: RegExp; line: RegExp; why: string }> = [
     { file: /^frontend\/src\/portal\//, line: /./, why: 'the requester portal has its own /tickets' },
     { file: /^frontend\/src\/utils\/ticketListLink\.ts$/, line: /TICKET_LIST_PATH = /, why: 'the builder' },
-    { file: /^frontend\/src\/router\/index\.ts$/, line: /^\s*(path|parent): '\/tickets',$/, why: 'the route record' },
+    { file: /^frontend\/src\/router\/index\.ts$/, line: /^\s*(path|parent|name): '(\/)?tickets',$/, why: 'the route record' },
     { file: /^packages\/core\/src\/services\//, line: /(apiClient|publicApi)\.(get|post)/, why: 'API endpoints' },
   ]
 
@@ -119,6 +127,19 @@ describe('links into /tickets', () => {
     }
     return out
   }
+
+  it('catches each hand-made form', () => {
+    const samples = [
+      "router.push('/tickets?view=x')",
+      'const href = `${base}/tickets`',
+      "router.push({ name: 'tickets', query: { view: 'x' } })",
+      "router.push({ path: TICKET_LIST_PATH, query: { sla: 'breached' } })",
+      "router.push({ query: { ...ticketListQuery({ view: 'x' }), extra: '1' } })",
+    ]
+    for (const sample of samples) expect(HAND_MADE.some((p) => p.test(sample)), sample).toBe(true)
+    expect(HAND_MADE.some((p) => p.test("ticketListLink({ view: 'x' })"))).toBe(false)
+    expect(HAND_MADE.some((p) => p.test("{ path: TICKET_LIST_PATH, query: ticketListQuery({ view: 'x' }) }"))).toBe(false)
+  })
 
   it('are all built by ticketListLink', () => {
     const offenders: string[] = []
@@ -135,7 +156,7 @@ describe('links into /tickets', () => {
         readFileSync(path, 'utf8').split('\n').forEach((text, i) => {
           const code = text.trim()
           if (code.startsWith('//') || code.startsWith('*') || code.startsWith('/*') || code.startsWith('<!--')) return
-          if (!LITERAL.test(text)) return
+          if (!HAND_MADE.some((pattern) => pattern.test(text))) return
           if (allowed.some((a) => a.file.test(rel) && a.line.test(text))) return
           offenders.push(`${rel}:${i + 1}: ${code}`)
         })
