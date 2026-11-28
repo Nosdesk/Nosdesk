@@ -402,6 +402,19 @@ export function isDashboardBuiltinViewId(id: string): boolean {
   return DASHBOARD_BUILTIN_VIEWS.some((v) => v.id === id)
 }
 
+/** Whether a view lists requests held for approval in a workspace that
+ *  holds them back. The working queues don't; the approval queue does,
+ *  as do All Tickets (every ticket) and the dashboard drill-downs, whose
+ *  KPIs count held requests, so each list matches the number that led
+ *  to it. */
+export function showsHeldRequests(viewId: string): boolean {
+  return (
+    viewId === AWAITING_APPROVAL_VIEW.id
+    || viewId === ALL_TICKETS_VIEW.id
+    || isDashboardBuiltinViewId(viewId)
+  )
+}
+
 /** Narrowing a drill-down can carry beyond its time window. The
  * Completed work heatmap counts Done tickets only, credited to one
  * person; the Resolved KPI counts every closed ticket but merged ones,
