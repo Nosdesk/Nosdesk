@@ -383,7 +383,8 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
 /// A new request waiting for triage, for each of the workspace's staff but
 /// whoever opened it and whoever sent it in. Read again as it stands now: a
 /// rule may have assigned it, or the workspace hold it for approval, since
-/// the row was written, and then it pages nobody.
+/// the row was written, and then it pages nobody. Nor does a ticket flagged
+/// as suspected spam, which still waits in triage.
 fn awaiting_triage(
     conn: &mut DbConnection,
     row: &SyncActionRow,
@@ -395,6 +396,7 @@ fn awaiting_triage(
         return Ok(Vec::new());
     };
     if ticket.assignee_uuid.is_some()
+        || ticket.spam_suspected
         || !crate::services::triage::ticket_is_awaiting(conn, &ticket)?
     {
         return Ok(Vec::new());
