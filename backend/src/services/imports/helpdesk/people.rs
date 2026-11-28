@@ -1272,7 +1272,7 @@ fn create_account(
         Some("helpdesk_import".to_string()),
         conn,
         None,
-        SeatWriteAuthority::Product,
+        SeatWriteAuthority::Unattended,
     )?
     .into_created()?;
     Ok(user.uuid)
@@ -1288,7 +1288,7 @@ fn create_agent(conn: &mut DbConnection, p: &Person, source: &str) -> QueryResul
         Some("helpdesk_import".to_string()),
         conn,
         None,
-        SeatWriteAuthority::Product,
+        SeatWriteAuthority::Unattended,
     )? {
         CreateUserWithEmailOutcome::Created(user, _) => {
             Ok(Resolved::new(user.uuid, true, true, Outcome::AgentCreated))

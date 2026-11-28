@@ -1632,25 +1632,42 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
 /// demoted (a deleted holder, a lost conflict) and case variants it folded
 /// into one row. Best effort; the rows are in `address_migration_review`.
 fn log_address_migration_review(pool: &Pool) {
-    let counts = pool.get().map_err(|e| e.to_string()).and_then(|mut c| {
-        crate::repository::addresses::migration_review_counts(&mut c).map_err(|e| e.to_string())
-    });
-    match counts {
-        Ok(counts) if counts.is_empty() => {}
-        Ok(counts) => {
-            let total: i64 = counts.iter().map(|(_, n)| n).sum();
-            let by_action = counts
-                .iter()
-                .map(|(action, n)| format!("{action}={n}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            warn!(
-                total,
-                outcome = %by_action,
-                "Address standing migration left rows for review in address_migration_review"
-            );
+    let mut conn = match pool.get() {
+        Ok(c) => c,
+        Err(e) => {
+            warn!(error = %e, "Could not read the address migration review");
+            return;
         }
-        Err(e) => warn!(error = %e, "Could not read the address migration review"),
+    };
+    let (counts, newest) = match crate::repository::addresses::migration_review_counts(&mut conn) {
+        Ok(read) => read,
+        Err(e) => {
+            warn!(error = %e, "Could not read the address migration review");
+            return;
+        }
+    };
+    if counts.is_empty() {
+        return;
+    }
+    let total: i64 = counts.iter().map(|(_, n)| n).sum();
+    let by_action = counts
+        .iter()
+        .map(|(action, n)| format!("{action}={n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // A warning the first boot after rows arrive; an info line after that.
+    if crate::repository::addresses::review_rows_unseen(&mut conn, newest) {
+        warn!(
+            total,
+            outcome = %by_action,
+            "Address standing migration left rows for review in address_migration_review"
+        );
+    } else {
+        info!(
+            total,
+            outcome = %by_action,
+            "Address standing migration rows remain in address_migration_review"
+        );
     }
 }
 

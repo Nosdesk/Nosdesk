@@ -159,10 +159,11 @@ pub fn apply_role_mappings(
             workspace_id,
             user_uuid,
             target.as_str(),
-            // Product authority: LDAP is a directory-sync feature; in hosted a
-            // staff seat is control-plane-owned, so the gate refuses the write
-            // (LDAP is self-hosted-only by design; this is defense in depth).
-            workspaces::SeatWriteAuthority::Product,
+            // Unattended: LDAP is a directory-sync feature with nobody to
+            // answer "address in use"; in hosted a staff seat is
+            // control-plane-owned, so the gate refuses the write (LDAP is
+            // self-hosted-only by design; this is defense in depth).
+            workspaces::SeatWriteAuthority::Unattended,
         ) {
             Ok(UpdateMembershipRoleResult::Updated(_)) => {
                 info!(%user_uuid, role = target.as_str(), "ldap role mapping applied");

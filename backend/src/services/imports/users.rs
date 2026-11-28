@@ -300,7 +300,7 @@ impl Importer for UserImporter {
                         Some("csv_import".to_string()),
                         conn,
                         None,
-                        SeatWriteAuthority::Product,
+                        SeatWriteAuthority::Unattended,
                     )
                     .map_err(seat_limit)?
                     {
@@ -352,7 +352,7 @@ impl Importer for UserImporter {
                             lookup.workspace_id,
                             user_uuid,
                             role.as_str(),
-                            SeatWriteAuthority::Product,
+                            SeatWriteAuthority::Unattended,
                         )
                         .map_err(seat_limit)?
                         {

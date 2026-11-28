@@ -76,6 +76,10 @@ pub enum Claim {
     NoRow,
     /// The account is deleted; nothing changed.
     ClaimantDeleted,
+    /// The person has no account reason (`address_is_account`): nobody but
+    /// an account holds an address, so nothing changed. Not a refusal: a
+    /// workspace's own records (`is_verified`, `proven_at`) still apply.
+    NotAccount,
     /// Another account holds it, and the event was a credential or a staff
     /// seat (D2). Logged.
     InUse,
@@ -95,6 +99,7 @@ impl Claim {
             "outranked" => Self::Outranked,
             "no_row" => Self::NoRow,
             "claimant_deleted" => Self::ClaimantDeleted,
+            "not_account" => Self::NotAccount,
             "in_use" => Self::InUse,
             "conflict" => Self::Conflict,
             _ => Self::NotVerified,
@@ -258,15 +263,124 @@ pub fn claim_primary(conn: &mut DbConnection, user: Uuid, how: How) -> QueryResu
     }
 }
 
-/// A staff seat granted to `user` as `role`: claim their primary address,
-/// held, refusing the grant when another account holds it (D2). Nothing for a
-/// requester seat.
+/// How a staff seat grant answers when another account holds the person's
+/// address (D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatClaim {
+    /// Someone granting it can be answered: refuse the grant as "address in
+    /// use".
+    Refuse,
+    /// Nobody to answer (an import, a directory's role mapping, the control
+    /// plane's projection, which claims the address its own way next): grant
+    /// the seat anyway, leave the address unverified, and keep the refusal in
+    /// the claim log.
+    LogAndGrant,
+}
+
+/// A staff seat granted to `user` as `role`, already written: claim their
+/// primary address, held. Nothing for a requester seat. Called by the seat
+/// writers in `repository::workspaces`, so every path that grants owner,
+/// admin or agent claims.
 // sync-audit-only: see claim
-pub fn claim_staff_seat(conn: &mut DbConnection, user: Uuid, role: &str) -> QueryResult<()> {
+pub fn claim_staff_seat(
+    conn: &mut DbConnection,
+    user: Uuid,
+    role: &str,
+    on_refusal: SeatClaim,
+) -> QueryResult<()> {
     if !crate::repository::workspaces::admits_agent_surface(role) {
         return Ok(());
     }
-    require(claim_primary(conn, user, How::StaffSeat)).map(|_| ())
+    let claim = claim_primary(conn, user, How::StaffSeat);
+    match on_refusal {
+        SeatClaim::Refuse => require(claim).map(|_| ()),
+        SeatClaim::LogAndGrant => claim.map(|_| ()),
+    }
+}
+
+/// A refusal as the person setting their own credential sees it: the neutral
+/// "couldn't verify", never "belongs to another account" (D2's text is for
+/// staff setting someone else's). Any other error passes through.
+pub fn as_own_credential(err: DieselError) -> DieselError {
+    match refusal(&err) {
+        Some(Refusal::InUse) => refused_error(Refusal::NotVerified),
+        _ => err,
+    }
+}
+
+/// Whether `user` has a credential of their own: a local password or a
+/// passkey.
+pub fn has_credential(conn: &mut DbConnection, user: Uuid) -> QueryResult<bool> {
+    use crate::schema::{passkey_credentials, user_auth_identities};
+    let passwords: i64 = user_auth_identities::table
+        .filter(user_auth_identities::user_uuid.eq(user))
+        .filter(user_auth_identities::provider_type.eq("local"))
+        .filter(user_auth_identities::workspace_id.is_null())
+        .filter(user_auth_identities::password_hash.is_not_null())
+        .count()
+        .get_result(conn)?;
+    if passwords > 0 {
+        return Ok(true);
+    }
+    let passkeys: i64 = passkey_credentials::table
+        .filter(passkey_credentials::user_uuid.eq(user))
+        .count()
+        .get_result(conn)?;
+    Ok(passkeys > 0)
+}
+
+/// The address a reset or invitation link proves when it completes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenAddress {
+    /// The address the link was mailed to, still one of the account's rows
+    /// (its exact text).
+    Bound(String),
+    /// The link names an address the account no longer has: it proves
+    /// nothing about the account's addresses now, and is answered neutrally.
+    Gone,
+}
+
+/// The address `user`'s token proves: the `address` its metadata recorded
+/// when it was mailed, compared with the account's rows in SQL's fold, or for
+/// a token minted before tokens recorded it, the account's primary address.
+/// `None` when there is neither.
+pub fn token_address(
+    conn: &mut DbConnection,
+    user: Uuid,
+    metadata: Option<&serde_json::Value>,
+) -> QueryResult<Option<TokenAddress>> {
+    let recorded = metadata
+        .and_then(|m| m.get("address"))
+        .and_then(serde_json::Value::as_str);
+    match recorded {
+        Some(address) => Ok(Some(
+            user_emails::table
+                .filter(user_emails::user_uuid.eq(user))
+                .filter(user_emails::email_key.eq(lower(address.trim())))
+                .select(user_emails::email)
+                .first::<String>(conn)
+                .optional()?
+                .map_or(TokenAddress::Gone, TokenAddress::Bound),
+        )),
+        None => Ok(
+            crate::repository::user_helpers::get_primary_email(&user, conn)
+                .map(TokenAddress::Bound),
+        ),
+    }
+}
+
+/// The address a token's link will prove, read before the token is spent,
+/// for the address lock that comes first.
+pub fn token_lock_address(
+    conn: &mut DbConnection,
+    user: Uuid,
+    metadata: Option<&serde_json::Value>,
+) -> Option<String> {
+    metadata
+        .and_then(|m| m.get("address"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .or_else(|| crate::repository::user_helpers::get_primary_email(&user, conn))
 }
 
 /// An address's global trusted holder, with the row it holds it by.
@@ -276,8 +390,11 @@ pub struct GlobalHolder {
     pub address: UserEmail,
 }
 
-fn key(email: &str) -> String {
-    email.trim().to_lowercase()
+diesel::define_sql_function! {
+    /// Postgres's `lower`, the fold `email_key` is generated with. Every
+    /// comparison with a key folds in SQL on both sides, never with Rust's
+    /// `to_lowercase` (which folds a final sigma differently).
+    fn lower(x: Text) -> Text;
 }
 
 /// `resolve(Global)`: the live account holding `email` as held or proven,
@@ -310,13 +427,12 @@ fn resolve_with(
     email: &str,
     standings: &[&str],
 ) -> QueryResult<Option<GlobalHolder>> {
-    let key = key(email);
-    if key.is_empty() {
+    if email.trim().is_empty() {
         return Ok(None);
     }
     Ok(user_emails::table
         .inner_join(users::table.on(users::uuid.eq(user_emails::user_uuid)))
-        .filter(user_emails::email_key.eq(&key))
+        .filter(user_emails::email_key.eq(lower(email.trim())))
         .filter(user_emails::standing.eq_any(standings))
         .filter(users::deleted_at.is_null())
         .select((users::all_columns, user_emails::all_columns))
@@ -333,13 +449,12 @@ fn resolve_with(
 /// sign-in provider linking onto an account it hasn't seen yet.
 /// The control plane's projection uses it only through [`contact_in`].
 pub fn sole_primary_holder(conn: &mut DbConnection, email: &str) -> QueryResult<Option<User>> {
-    let key = key(email);
-    if key.is_empty() {
+    if email.trim().is_empty() {
         return Ok(None);
     }
     let rows: Vec<(UserEmail, Option<chrono::DateTime<chrono::Utc>>)> = user_emails::table
         .inner_join(users::table.on(users::uuid.eq(user_emails::user_uuid)))
-        .filter(user_emails::email_key.eq(&key))
+        .filter(user_emails::email_key.eq(lower(email.trim())))
         .select((user_emails::all_columns, users::deleted_at))
         .load(conn)?;
     if rows.iter().any(|(row, _)| row.standing != "unverified") {
@@ -370,39 +485,19 @@ pub fn resolve_for_recovery(conn: &mut DbConnection, email: &str) -> QueryResult
 /// tables (Query 2's): a global identity other than a Graph-written
 /// `microsoft` one, a local password, a passkey, a platform role, or a staff
 /// seat in any workspace, current or removed. Everyone else is what slice 1b
-/// calls a contact.
+/// calls a contact. The database's `address_is_account`, which
+/// `address_claim` itself checks, so there is one definition.
+// sync-audit-only: read-only (calls the address_is_account SQL function)
 pub fn is_account(conn: &mut DbConnection, user: &User) -> QueryResult<bool> {
-    use crate::schema::{passkey_credentials, user_auth_identities};
-    if user.platform_role != "user" {
-        return Ok(true);
+    #[derive(QueryableByName)]
+    struct Is {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        account: bool,
     }
-    let identities: i64 = user_auth_identities::table
-        .filter(user_auth_identities::user_uuid.eq(user.uuid))
-        .filter(user_auth_identities::workspace_id.is_null())
-        .filter(
-            user_auth_identities::provider_type
-                .ne_all(["local", "microsoft"])
-                .or(user_auth_identities::provider_type
-                    .eq("local")
-                    .and(user_auth_identities::password_hash.is_not_null())),
-        )
-        .count()
-        .get_result(conn)?;
-    if identities > 0 {
-        return Ok(true);
-    }
-    let passkeys: i64 = passkey_credentials::table
-        .filter(passkey_credentials::user_uuid.eq(user.uuid))
-        .count()
-        .get_result(conn)?;
-    if passkeys > 0 {
-        return Ok(true);
-    }
-    Ok(
-        crate::repository::workspaces::seat_rows_of_user(conn, user.uuid)?
-            .iter()
-            .any(|(_, role)| crate::repository::workspaces::admits_agent_surface(role)),
-    )
+    diesel::sql_query("SELECT public.address_is_account($1) AS account")
+        .bind::<SqlUuid, _>(user.uuid)
+        .get_result::<Is>(conn)
+        .map(|r| r.account)
 }
 
 /// Design 3.4 projection step 3 on today's tables: the contact `workspace_id`
@@ -465,6 +560,28 @@ pub fn log_blocked(
     log_entry(conn, claimant, holder, email, how, "blocked", detail)
 }
 
+/// Log a refusal whose claim was rolled back with the write it came from (a
+/// password the reset or invitation couldn't keep), so the operator still
+/// sees it: `outcome` against the address's trusted holder.
+// sync-audit-only: writes the address claim log, which nothing syncs
+pub fn log_refused(
+    conn: &mut DbConnection,
+    claimant: Uuid,
+    email: &str,
+    how: How,
+    refusal: Refusal,
+) -> QueryResult<()> {
+    let holder = resolve_global(conn, email)?.map(|h| h.user.uuid);
+    let (outcome, detail) = match refusal {
+        Refusal::InUse => ("in_use", "another account holds this address"),
+        Refusal::NotVerified => (
+            "not_verified",
+            "another account holds this address; the operator can reassign it to the account that proved it",
+        ),
+    };
+    log_entry(conn, Some(claimant), holder, email, how, outcome, detail)
+}
+
 /// Log a contact the control plane's projection promoted in place and linked
 /// ([`contact_in`]).
 // sync-audit-only: writes the address claim log, which nothing syncs
@@ -500,7 +617,7 @@ fn log_entry(
     use crate::schema::address_claim_log;
     diesel::insert_into(address_claim_log::table)
         .values((
-            address_claim_log::email_key.eq(key(email)),
+            address_claim_log::email_key.eq(lower(email.trim())),
             address_claim_log::claimant_uuid.eq(claimant),
             address_claim_log::holder_uuid.eq(holder),
             address_claim_log::how.eq(how.as_str()),
@@ -512,13 +629,38 @@ fn log_entry(
 }
 
 /// The address migration's review log, as (action, rows), for the startup
-/// summary.
-pub fn migration_review_counts(conn: &mut DbConnection) -> QueryResult<Vec<(String, i64)>> {
+/// summary, with the newest row's id.
+pub fn migration_review_counts(conn: &mut DbConnection) -> QueryResult<(Vec<(String, i64)>, i64)> {
     use crate::schema::address_migration_review;
-    use diesel::dsl::count_star;
-    address_migration_review::table
+    use diesel::dsl::{count_star, max};
+    let counts = address_migration_review::table
         .group_by(address_migration_review::action)
         .select((address_migration_review::action, count_star()))
         .order(address_migration_review::action.asc())
-        .load(conn)
+        .load(conn)?;
+    let newest: Option<i64> = address_migration_review::table
+        .select(max(address_migration_review::id))
+        .first(conn)?;
+    Ok((counts, newest.unwrap_or(0)))
+}
+
+/// The `system_meta` key holding the newest review row a boot has reported.
+const REVIEW_SEEN_KEY: &str = "address_migration_review_seen_id";
+
+/// Whether the review log has rows newer than the last boot reported, and
+/// record that this boot has seen up to `newest`. Best effort: a mark that
+/// can't be read counts as unseen, one that can't be written is retried next
+/// boot.
+// sync-audit-only: system bookkeeping in system_meta, which nothing syncs
+pub fn review_rows_unseen(conn: &mut DbConnection, newest: i64) -> bool {
+    let seen = crate::sync::system_meta::get(conn, REVIEW_SEEN_KEY)
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if newest > seen {
+        let _ = crate::sync::system_meta::put(conn, REVIEW_SEEN_KEY, &serde_json::json!(newest));
+        return true;
+    }
+    false
 }

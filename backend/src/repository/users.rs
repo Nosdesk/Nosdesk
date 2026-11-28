@@ -1185,19 +1185,14 @@ pub fn set_user_roles(
             users::updated_at.eq(chrono::Utc::now().naive_utc()),
         ))
         .get_result(conn)?;
-    diesel::update(
-        workspace_members::table
-            .filter(workspace_members::workspace_id.eq(workspace_id))
-            .filter(workspace_members::user_uuid.eq(user_uuid))
-            .filter(workspace_members::removed_at.is_null()),
-    )
-    .set(workspace_members::role.eq(workspace_role))
-    .execute(conn)?;
-    // A staff seat granted is an account event: the person's address becomes
-    // their held sign-in identifier, or the change fails as "address in use".
-    if !crate::repository::workspaces::admits_agent_surface(&current) {
-        crate::repository::addresses::claim_staff_seat(conn, user_uuid, workspace_role)?;
-    }
+    // The workspace role, with the staff seat's address claim.
+    crate::repository::workspaces::set_role_beside_platform_role(
+        conn,
+        workspace_id,
+        user_uuid,
+        workspace_role,
+        authority,
+    )?;
     // What this person may open can change with either role.
     crate::repository::documentation::emit_if_access_changed_everywhere(conn, user_uuid, &access)?;
     // Both roles ride on the user row the pools hold. emit::record fires

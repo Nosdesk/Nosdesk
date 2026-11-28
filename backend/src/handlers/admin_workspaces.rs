@@ -649,6 +649,8 @@ pub async fn add_member(
                 "status": "already_member",
             })))
         }
+        // The person's address belongs to another account (D2).
+        Err(e) if crate::repository::addresses::refusal(&e).is_some() => Ok(errors::db_error(&e)),
         Err(e) => {
             error!(error = ?e, workspace_id, %user_uuid, "admin/workspaces add_member failed");
             Err(ApiError::Internal("Failed to add member".into()))
@@ -703,6 +705,8 @@ pub async fn update_member_role(
             "last_owner",
         )),
         Ok(UpdateMembershipRoleResult::ExternallyManaged) => Ok(errors::externally_managed()),
+        // The person's address belongs to another account (D2).
+        Err(e) if crate::repository::addresses::refusal(&e).is_some() => Ok(errors::db_error(&e)),
         Err(e) => {
             error!(error = ?e, workspace_id, %user_uuid, "admin/workspaces update_member_role failed");
             Err(ApiError::Internal("Failed to update member role".into()))

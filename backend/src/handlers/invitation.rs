@@ -275,6 +275,37 @@ pub async fn accept_invitation(
                                 submitted_in(token),
                                 Some(&token.token_hash),
                             )
+                        })
+                        .and_then(|_| {
+                            // The password made the guest an account, and the
+                            // confirmation proved the address it was mailed
+                            // to: an account event, so the address becomes
+                            // proven. An address another account holds is
+                            // refused neutrally and the whole confirmation
+                            // rolls back.
+                            let Some(address) = confirmed_address(token) else {
+                                return Ok(());
+                            };
+                            match repository::addresses::claim(
+                                c,
+                                user.uuid,
+                                &address,
+                                repository::addresses::How::Mailbox,
+                            ) {
+                                Ok(claim) if claim.refusal().is_some() => {
+                                    Err(ApiError::BadRequest(
+                                        repository::addresses::refusal_message(
+                                            repository::addresses::Refusal::NotVerified,
+                                        )
+                                        .into(),
+                                    ))
+                                }
+                                Ok(_) => Ok(()),
+                                Err(e) => {
+                                    error!(user_uuid = %user.uuid, error = %e, "Could not claim the confirmed address");
+                                    Err(ApiError::Internal("Failed to confirm submission".into()))
+                                }
+                            }
                         });
                     done.map_err(|e| {
                         failure = Some(e);
@@ -326,29 +357,42 @@ pub async fn accept_invitation(
 }
 
 /// A staff or requester invitation's account event, in one transaction: the
-/// address lock on the invited address, the token spent (refused if another
-/// accept spent it first), the address claimed as proven (the link came to
-/// it), then the password. An address another account holds is refused with a
-/// neutral answer (D4): the spent token and the claim log's entry commit, and
-/// no password is set.
+/// address lock on the address the link was mailed to, the token spent
+/// (refused if another accept spent it first), then the password and the
+/// proof together: the password makes the person an account, and the link
+/// proved the address, so it becomes proven. An address another account
+/// holds, or one the account no longer has, is refused with a neutral answer
+/// (D4): the spent token and the refusal's log entry commit, and no password
+/// is set.
 fn accept_with_password(
     conn: &mut DbConnection,
     raw_token: &str,
     user: &crate::models::User,
     password_hash: &str,
 ) -> Result<(), ApiError> {
-    let address = repository::user_helpers::get_primary_email(&user.uuid, conn);
+    let lock_address = repository::reset_tokens::find_token_by_hash(
+        conn,
+        &crate::utils::reset_tokens::ResetTokenUtils::hash_token(raw_token),
+    )
+    .ok()
+    .and_then(|t| repository::addresses::token_lock_address(conn, user.uuid, t.metadata.as_ref()));
+    let neutral = || {
+        ApiError::BadRequest(
+            repository::addresses::refusal_message(repository::addresses::Refusal::NotVerified)
+                .into(),
+        )
+    };
     let mut failure: Option<ApiError> = None;
     let done = diesel::Connection::transaction::<_, diesel::result::Error, _>(conn, |c| {
-        if let Some(address) = address.as_deref() {
+        if let Some(address) = lock_address.as_deref() {
             repository::addresses::lock(c, &[address])?;
         }
-        match repository::reset_tokens::validate_and_consume_token(
+        let metadata = match repository::reset_tokens::validate_and_consume_token_with_metadata(
             c,
             raw_token,
             TokenType::Invitation.as_str(),
         ) {
-            Ok(uuid) if uuid == user.uuid => {}
+            Ok((uuid, metadata)) if uuid == user.uuid => metadata,
             Ok(_) => {
                 failure = Some(ApiError::BadRequest("Invalid or expired invitation".into()));
                 return Err(diesel::result::Error::RollbackTransaction);
@@ -358,25 +402,61 @@ fn accept_with_password(
                 failure = Some(ApiError::BadRequest(e));
                 return Err(diesel::result::Error::RollbackTransaction);
             }
-        }
-        if let Some(address) = address.as_deref() {
-            let claim = repository::addresses::claim(
-                c,
-                user.uuid,
-                address,
-                repository::addresses::How::Mailbox,
-            )?;
-            if let Some(refusal) = claim.refusal() {
-                failure = Some(ApiError::BadRequest(
-                    repository::addresses::refusal_message(refusal).into(),
-                ));
+        };
+        let address = match repository::addresses::token_address(c, user.uuid, metadata.as_ref())? {
+            Some(repository::addresses::TokenAddress::Bound(address)) => Some(address),
+            Some(repository::addresses::TokenAddress::Gone) => {
+                failure = Some(neutral());
                 return Ok(false);
             }
+            None => None,
+        };
+        let mut set = None;
+        let kept = diesel::Connection::transaction::<_, diesel::result::Error, _>(c, |c| {
+            if let Err(e) = store_local_password(c, user, password_hash) {
+                set = Some(e);
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+            if let Some(address) = address.as_deref() {
+                let claim = repository::addresses::claim(
+                    c,
+                    user.uuid,
+                    address,
+                    repository::addresses::How::Mailbox,
+                )?;
+                if let Some(refusal) = claim.refusal() {
+                    return Err(repository::addresses::refused_error(refusal));
+                }
+            }
+            Ok(())
+        });
+        let refused = match kept {
+            Ok(()) => false,
+            Err(e) if repository::addresses::refusal(&e).is_some() => true,
+            // store_local_password answers a refused claim on the account's
+            // address itself, with the neutral text.
+            Err(_) if matches!(&set, Some(ApiError::BadRequest(_))) => true,
+            Err(e) => {
+                failure = Some(set.take().unwrap_or_else(|| {
+                    error!(error = %e, "Invitation acceptance failed");
+                    ApiError::Internal("Error setting password".into())
+                }));
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+        };
+        if refused {
+            if let Some(address) = address.as_deref() {
+                repository::addresses::log_refused(
+                    c,
+                    user.uuid,
+                    address,
+                    repository::addresses::How::Mailbox,
+                    repository::addresses::Refusal::NotVerified,
+                )?;
+            }
+            failure = Some(neutral());
+            return Ok(false);
         }
-        store_local_password(c, user, password_hash).map_err(|e| {
-            failure = Some(e);
-            diesel::result::Error::RollbackTransaction
-        })?;
         Ok(true)
     });
     match done {
@@ -448,17 +528,19 @@ fn store_local_password(
     Ok(())
 }
 
-/// The answer to a failed password write: the refusal's own text when the
-/// account's address belongs to another account, else a server error.
+/// The answer to a failed password write. Here the person sets their own
+/// password, so an address another account holds gets the neutral "couldn't
+/// verify" (never D2's "belongs to another account"); anything else is a
+/// server error.
 fn credential_failure(e: &repository::user_auth_identities::LocalCredentialError) -> ApiError {
     match e {
-        repository::user_auth_identities::LocalCredentialError::Db(db) => {
-            match repository::addresses::refusal(db) {
-                Some(refusal) => {
-                    ApiError::BadRequest(repository::addresses::refusal_message(refusal).into())
-                }
-                None => ApiError::Internal("Error setting password".into()),
-            }
+        repository::user_auth_identities::LocalCredentialError::Db(db)
+            if repository::addresses::refusal(db).is_some() =>
+        {
+            ApiError::BadRequest(
+                repository::addresses::refusal_message(repository::addresses::Refusal::NotVerified)
+                    .into(),
+            )
         }
         _ => ApiError::Internal("Error setting password".into()),
     }

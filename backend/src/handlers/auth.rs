@@ -1525,7 +1525,18 @@ pub async fn change_password(
                 &user.uuid,
                 &new_password_hash,
             ) {
-                error!(error = ?e, "Error updating password hash");
+                // The person's own password: an address another account holds
+                // gets the neutral "couldn't verify".
+                if let repository::user_auth_identities::LocalCredentialError::Db(db) = e {
+                    if repository::addresses::refusal(&db).is_some() {
+                        return Err(ApiError::Database(
+                            repository::addresses::as_own_credential(db),
+                        ));
+                    }
+                    error!(error = ?db, "Error updating password hash");
+                } else {
+                    error!(error = ?e, "Error updating password hash");
+                }
                 return Err(ApiError::Internal("Error updating password".into()));
             }
 

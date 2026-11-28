@@ -388,12 +388,19 @@ fn prepare_invitation_from(
 
     // The accept page greets with the workspace the person was invited
     // into (and the inviter, when the caller passes one in `metadata`).
+    // It records the address it is mailed to (the primary), which accepting
+    // it proves, whatever the account's primary is by then.
+    let address = repository::user_helpers::get_primary_email(&user_uuid, conn);
     let metadata = {
         let mut m = metadata.unwrap_or_else(|| serde_json::json!({}));
-        if let Some(ws) = origin.workspace.as_ref() {
-            if let Some(obj) = m.as_object_mut() {
+        if let Some(obj) = m.as_object_mut() {
+            if let Some(ws) = origin.workspace.as_ref() {
                 obj.entry("workspace_name")
                     .or_insert_with(|| serde_json::Value::String(ws.name.clone()));
+            }
+            if let Some(address) = address {
+                obj.entry("address")
+                    .or_insert_with(|| serde_json::Value::String(address));
             }
         }
         Some(m)
@@ -1270,12 +1277,26 @@ pub async fn create_user(
     //
     // Email starts as unverified - will be verified when the user
     // accepts the invitation or verifies the email.
+    // A password the admin sets is hashed before the create, so it is written
+    // in the user's own transaction: a refused claim on the address (D2)
+    // rolls back the whole create as a 409 instead of leaving an account
+    // without its password behind a 201.
+    let staff_set_hash = match user_data.password.as_deref() {
+        Some(password) => match bcrypt::hash(password, DEFAULT_COST) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                error!(error = ?e, "Error hashing password");
+                return Err(ApiError::Internal("Error setting password".into()));
+            }
+        },
+        None => None,
+    };
     let create_actor = helpers::actor_for(&req, "create_user");
     let create_result = crate::sync::session::with_actor_context::<_, diesel::result::Error>(
         &mut conn,
         &create_actor,
         |c| {
-            repository::user_helpers::create_user_with_email(
+            let (user, address) = repository::user_helpers::create_user_with_email(
                 new_user,
                 workspace_role,
                 email.clone(),
@@ -1287,32 +1308,33 @@ pub async fn create_user(
                 // earlier in this handler, so this never gates in practice.
                 repository::workspaces::SeatWriteAuthority::Product,
             )
-            .and_then(|o| o.into_created())
-            .and_then(|(user, address)| {
-                // A staff seat granted is an account event: the address
-                // becomes the new account's held sign-in identifier, or the
-                // create fails as "address in use" (D2).
-                repository::addresses::claim_staff_seat(c, user.uuid, workspace_role.as_str())?;
-                Ok((user, address))
-            })
+            .and_then(|o| o.into_created())?;
+            if let Some(hash) = staff_set_hash.clone() {
+                repository::user_auth_identities::create_local_identity(
+                    crate::models::NewUserAuthIdentity {
+                        user_uuid: user.uuid,
+                        provider_type: "local".to_string(),
+                        external_id: utils::uuid_to_string(&user.uuid),
+                        email: Some(email.clone()),
+                        metadata: None,
+                        password_hash: Some(hash),
+                        workspace_id: None,
+                    },
+                    c,
+                )
+                .map_err(|e| e.into_diesel())?;
+            }
+            Ok((user, address))
         },
     );
     match create_result {
         Ok((user, _email_entry)) => {
             use crate::models::NewUserAuthIdentity;
-            use bcrypt::hash;
 
             // Determine how to handle authentication setup
-            let (password_hash, invitation_sent) = if let Some(ref password) = user_data.password {
-                // Password provided - hash it directly
-                let hash = match hash(password, DEFAULT_COST) {
-                    Ok(h) => h,
-                    Err(e) => {
-                        error!(error = ?e, "Error hashing password");
-                        return Err(ApiError::Internal("Error setting password".into()));
-                    }
-                };
-                (Some(hash), false)
+            let (password_hash, invitation_sent) = if staff_set_hash.is_some() {
+                // The password was written with the user, above.
+                (None, false)
             } else if smtp_configured && send_invitation {
                 // No password, SMTP configured - send invitation email
                 match send_user_invitation(
@@ -1353,7 +1375,23 @@ pub async fn create_user(
 
             debug!(user_uuid = %user.uuid, "Created user");
 
-            // Create local auth identity (with or without password)
+            if staff_set_hash.is_some() {
+                info!(user_name = %user.name, "New user created (password set)");
+                let response =
+                    repository::user_helpers::get_user_with_primary_email(user.clone(), &mut conn);
+                if let serde_json::Value::Object(mut map) =
+                    serde_json::to_value(&response).unwrap_or_default()
+                {
+                    map.insert(
+                        "invitation_sent".to_string(),
+                        serde_json::Value::Bool(false),
+                    );
+                    return Ok(HttpResponse::Created().json(map));
+                }
+                return Ok(HttpResponse::Created().json(response));
+            }
+
+            // Create local auth identity without a password
             let new_identity = NewUserAuthIdentity {
                 user_uuid: user.uuid,
                 provider_type: "local".to_string(),
@@ -2594,8 +2632,15 @@ pub async fn update_user_by_uuid(
         });
 
         if let Err(e) = identity_result {
-            // The account's address belongs to another account (D2).
+            // The account's address belongs to another account: "address in
+            // use" (D2) when staff set it, the neutral "couldn't verify" when
+            // the person set their own.
             if repository::addresses::refusal(&e).is_some() {
+                let e = if claims.sub == user_uuid_parsed.to_string() {
+                    repository::addresses::as_own_credential(e)
+                } else {
+                    e
+                };
                 return errors::db_error(&e);
             }
             error!(error = ?e, "Error rotating local auth identity");
@@ -2725,6 +2770,10 @@ pub async fn update_user_by_uuid(
                 Ok(repository::users::SetUserRolesOutcome::Applied) => {}
                 Ok(repository::users::SetUserRolesOutcome::ExternallyManaged) => {
                     return errors::externally_managed();
+                }
+                // The person's address belongs to another account (D2).
+                Err(e) if repository::addresses::refusal(&e).is_some() => {
+                    return errors::db_error(&e);
                 }
                 Err(e) => {
                     error!(error = ?e, user_uuid = %user_uuid_parsed, "Failed to update user role");
@@ -3082,6 +3131,19 @@ pub async fn update_user_email(
             "message": "Email updated successfully",
             "email": updated_email
         }))),
+        // The new primary belongs to another account: "address in use" when
+        // staff change it, the neutral "couldn't verify" for the person's own.
+        Err(e) if repository::addresses::refusal(&e).is_some() => {
+            let own = req
+                .extensions()
+                .get::<crate::models::Claims>()
+                .is_some_and(|c| c.sub == user.uuid.to_string());
+            Err(ApiError::Database(if own {
+                repository::addresses::as_own_credential(e)
+            } else {
+                e
+            }))
+        }
         Err(e) => {
             error!(error = ?e, "Error updating email");
             Err(ApiError::Internal("Failed to update email".into()))
@@ -3800,6 +3862,7 @@ pub async fn bulk_users(
             let ws_id = actor.workspace_id.unwrap_or_default();
             let mut updated = 0;
             let mut skipped_staff = 0;
+            let mut skipped_address_in_use: Vec<Uuid> = Vec::new();
             for id in ids {
                 let uuid = match Uuid::parse_str(id) {
                     Ok(u) => u,
@@ -3827,14 +3890,22 @@ pub async fn bulk_users(
                     Ok(repository::users::SetUserRolesOutcome::ExternallyManaged) => {
                         skipped_staff += 1
                     }
+                    // The person's address belongs to another account (D2):
+                    // their role is left as it was and the row is reported.
+                    Err(e) if repository::addresses::refusal(&e).is_some() => {
+                        skipped_address_in_use.push(uuid);
+                    }
                     Err(e) => {
                         error!(user_id = %id, error = ?e, "bulk set-role: update failed; skipping");
                     }
                 }
             }
 
-            Ok(HttpResponse::Ok()
-                .json(json!({ "affected": updated, "skipped_staff": skipped_staff })))
+            Ok(HttpResponse::Ok().json(json!({
+                "affected": updated,
+                "skipped_staff": skipped_staff,
+                "skipped_address_in_use": skipped_address_in_use,
+            })))
         }
 
         _ => Ok(errors::bad_request_with_code(

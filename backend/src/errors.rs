@@ -889,6 +889,12 @@ impl ResponseError for ApiError {
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Database(diesel::result::Error::NotFound) => StatusCode::NOT_FOUND,
+            ApiError::Database(e) if crate::repository::addresses::refusal(e).is_some() => {
+                match crate::repository::addresses::refusal(e) {
+                    Some(crate::repository::addresses::Refusal::InUse) => StatusCode::CONFLICT,
+                    _ => StatusCode::BAD_REQUEST,
+                }
+            }
             ApiError::Database(diesel::result::Error::DatabaseError(kind, _)) => {
                 use diesel::result::DatabaseErrorKind as Kind;
                 match kind {

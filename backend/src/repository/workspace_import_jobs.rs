@@ -232,18 +232,11 @@ pub fn remove_created_people(
     workspace_id: i32,
     people: &[Uuid],
 ) -> QueryResult<(usize, usize)> {
-    use crate::schema::workspace_members::dsl as m;
     if people.is_empty() {
         return Ok((0, 0));
     }
     let elsewhere = members_elsewhere(conn, workspace_id, people)?;
-    // members-any-status: the import's people leave this workspace whatever their membership's status
-    diesel::delete(
-        m::workspace_members
-            .filter(m::workspace_id.eq(workspace_id))
-            .filter(m::user_uuid.eq_any(people)),
-    )
-    .execute(conn)?;
+    crate::repository::workspaces::delete_memberships_of(conn, workspace_id, people)?;
     let mut purged = 0;
     for person in people.iter().filter(|p| !elsewhere.contains(p)) {
         // The import's own accounts only: the retention purge's primitive,
