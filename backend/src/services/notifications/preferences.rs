@@ -41,7 +41,9 @@ const RESOLVED_CHANNELS: [NotificationChannel; 3] = [
 /// device.
 ///
 /// Both are addressed to one person by name: an assignment makes a ticket
-/// yours, a mention asks for you specifically. Comment activity is deliberately
+/// yours, a mention asks for you specifically. A new request waiting for
+/// triage is the exception: it is for the whole team, and someone has to pick
+/// it up. Comment activity is deliberately
 /// absent even though it interrupts in-app: on a busy ticket it is the noisiest
 /// thing a helpdesk produces, and a phone buzzing for every reply is how users
 /// learn to disable push entirely. So this is its own list rather than the
@@ -51,7 +53,7 @@ const RESOLVED_CHANNELS: [NotificationChannel; 3] = [
 /// This is a DEFAULT, not a stored preference. It applies only where the user
 /// has no row for (type, push), so an explicit choice, in either direction,
 /// always wins and the settings UI can tell the two apart.
-const PUSH_DEFAULT_TYPES: &[&str] = &["ticket_assigned", "mentioned"];
+const PUSH_DEFAULT_TYPES: &[&str] = &["ticket_assigned", "mentioned", "ticket_awaiting_triage"];
 
 /// How long a cached resolution is trusted. The cache is per process and the
 /// writers that invalidate it (a preference change, a device registering) only
@@ -899,7 +901,7 @@ mod tests {
 
         #[test]
         fn on_for_the_default_types_once_a_device_exists() {
-            for code in ["ticket_assigned", "mentioned"] {
+            for code in ["ticket_assigned", "mentioned", "ticket_awaiting_triage"] {
                 assert_eq!(
                     push(code, true, &HashMap::new()),
                     NotificationFrequency::Instant,

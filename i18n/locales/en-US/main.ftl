@@ -8890,6 +8890,7 @@ ticket-activity-phrase-approval-declined = declined the request
 ticket-activity-phrase-approval-skipped = skipped the approval
 notif-approval-requested = [{ $app }] Approval needed: { $title }
 notif-approval-decided = [{ $app }] { $title }
+notif-ticket-awaiting-triage = [{ $app }] New request: { $title }
 notif-approval-review = Review request
 portal-approval-waiting = This request is waiting for approval. The team will start once it's approved.
 portal-approvals-title = Waiting for your approval

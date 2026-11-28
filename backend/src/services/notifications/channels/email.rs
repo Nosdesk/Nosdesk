@@ -112,6 +112,7 @@ impl EmailChannel {
             NotificationTypeCode::LoanOverdue => "notif-loan-overdue",
             NotificationTypeCode::ApprovalRequested => "notif-approval-requested",
             NotificationTypeCode::ApprovalDecided => "notif-approval-decided",
+            NotificationTypeCode::TicketAwaitingTriage => "notif-ticket-awaiting-triage",
         };
 
         // Pass every possible arg; Fluent silently ignores unused
