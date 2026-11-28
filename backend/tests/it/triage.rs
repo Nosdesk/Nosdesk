@@ -272,6 +272,28 @@ async fn a_request_assigned_before_the_page_goes_out_pages_nobody() {
 }
 
 #[actix_web::test]
+async fn a_request_flagged_as_suspected_spam_opens_untriaged_and_pages_nobody() {
+    let inbox = Inbox::new();
+    staff(&inbox, "Agent", "agent");
+    let ticket = opened(
+        inbox
+            .receive_spam(
+                &message("Win <prize@lottery.example>", "You won", "triage-spam"),
+                Utc::now(),
+            )
+            .await,
+    );
+    let stored = inbox.ticket(ticket);
+    assert!(stored.spam_suspected, "the flag rides onto the ticket");
+    assert_eq!(stored.triage_state.as_deref(), Some("untriaged"));
+    assert_eq!(stored.assignee_uuid, None);
+    assert!(
+        paged(&inbox, &created(&inbox, ticket)).is_empty(),
+        "suspected spam waits in triage without paging anyone"
+    );
+}
+
+#[actix_web::test]
 async fn assigning_moving_or_marking_a_request_takes_it_out_of_triage_in_one_action() {
     let inbox = Inbox::new();
     let agent = staff(&inbox, "Agent", "agent");

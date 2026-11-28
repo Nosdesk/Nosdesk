@@ -185,14 +185,31 @@ impl Inbox {
         received_at: DateTime<Utc>,
         ctx: &PipelineContext,
     ) -> PipelineOutcome {
+        self.receive_flagged(raw, received_at, ctx, false).await
+    }
+
+    /// [`Self::receive`] for a message the mail server flagged as likely spam.
+    pub async fn receive_spam(&self, raw: &str, received_at: DateTime<Utc>) -> PipelineOutcome {
+        self.receive_flagged(raw, received_at, &self.context(), true)
+            .await
+    }
+
+    async fn receive_flagged(
+        &self,
+        raw: &str,
+        received_at: DateTime<Utc>,
+        ctx: &PipelineContext,
+        spam_suspected: bool,
+    ) -> PipelineOutcome {
         // The adapter is built from the stored row, as the registry builds it.
         let channel = as_admin(&self.pool, &self.ws, |c| {
             channels_repo::find(c, self.channel.id)
         });
         let adapter = build_email_imap_adapter(&channel, self.resolver_mail(), self.pool.clone())
             .expect("adapter");
-        let msg =
+        let mut msg =
             parse_rfc822_into_inbound_message(raw.as_bytes(), Some(received_at)).expect("parse");
+        msg.spam_suspected = spam_suspected;
         let mut conn = self.pool.get().expect("conn");
         let actor =
             ActorContext::system("channels:inbound").with_workspace(self.channel.workspace_id);

@@ -119,7 +119,8 @@ fn approvals_held(conn: &mut DbConnection) -> QueryResult<bool> {
 }
 
 /// Whether a new request pages the team: it opened awaiting triage, nobody
-/// is assigned, and it isn't held for its sender to confirm, nor old mail.
+/// is assigned, and it isn't held for its sender to confirm, old mail, or
+/// suspected spam (which still waits in triage for someone to review).
 /// Read from a `ticket.created` row's data.
 pub fn pages_team(data: &serde_json::Value) -> bool {
     let str_at = |key: &str| data.get(key).and_then(serde_json::Value::as_str);
@@ -129,6 +130,10 @@ pub fn pages_team(data: &serde_json::Value) -> bool {
             .is_none_or(serde_json::Value::is_null)
         && str_at("verification_state") != Some(crate::sync::groups::PENDING_VERIFICATION)
         && str_at("submitted_via") != Some(EMAIL_BACKLOG)
+        && data
+            .get("spam_suspected")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
 }
 
 /// Sets `update.triage_state` for what the update does to the ticket's place
@@ -340,6 +345,8 @@ mod tests {
         ));
         assert!(!row(json!({ "verification_state": "pending" })));
         assert!(!row(json!({ "submitted_via": "email_backlog" })));
+        assert!(row(json!({ "spam_suspected": false })));
+        assert!(!row(json!({ "spam_suspected": true })));
     }
 
     mod on_update {
