@@ -167,13 +167,12 @@ fn the_gate_refuses_a_raise_from_every_role_but_address_claim() {
     );
 
     // The test connection is the superuser, the self-hosted default.
-    let who: String = diesel::select(diesel::dsl::sql::<Text>("current_user::text"))
-        .get_result(&mut conn)
-        .expect("current_user");
-    assert_ne!(
-        who, "nosdesk_app",
-        "the default test connection is the superuser"
-    );
+    let superuser: bool = diesel::select(diesel::dsl::sql::<diesel::sql_types::Bool>(
+        "(SELECT rolsuper FROM pg_roles WHERE rolname = current_user)",
+    ))
+    .get_result(&mut conn)
+    .expect("rolsuper");
+    assert!(superuser, "the default test connection is a superuser");
     for sql in [raise, insert.as_str()] {
         assert!(
             refused(&mut conn, sql).contains("address_claim"),
@@ -509,8 +508,17 @@ fn a_staff_set_password_on_an_address_another_account_holds_is_in_use() {
         "the refused password isn't kept"
     );
 
-    // A staff seat granted on it is refused the same way.
-    let seat_claim = addresses::claim_staff_seat(&mut conn, other, "agent").expect_err("in use");
+    // A staff seat granted on it is refused the same way. The seat writers
+    // claim after writing the seat, which is what makes the person an account.
+    seat(&mut conn, 1, other, "agent");
+    let seat_claim =
+        addresses::claim_staff_seat(&mut conn, other, "agent", addresses::SeatClaim::Refuse)
+            .expect_err("in use");
+    // With nobody to answer, the seat's claim is logged and the address left
+    // unverified.
+    addresses::claim_staff_seat(&mut conn, other, "agent", addresses::SeatClaim::LogAndGrant)
+        .expect("granted anyway");
+    assert_eq!(standing(&mut conn, "TAKEN@standing.test"), "unverified");
     assert_eq!(addresses::refusal(&seat_claim), Some(Refusal::InUse));
 }
 
@@ -522,7 +530,9 @@ fn a_mailbox_proof_against_a_credentialed_holder_is_refused_neutrally() {
     address(&mut conn, holder, "owner@standing.test", true);
     set_password(&mut conn, holder, "owner@standing.test");
 
-    let prover = person(&mut conn, "Prover", "member");
+    // An account (a staff seat): a proof by someone who is no account
+    // writes nothing at all (`not_account`, tested below).
+    let prover = person(&mut conn, "Prover", "agent");
     address(&mut conn, prover, "Owner@Standing.test", false);
     let claim =
         addresses::claim(&mut conn, prover, "Owner@Standing.test", How::Mailbox).expect("claim");
@@ -586,6 +596,9 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
         .expect("resolve")
         .expect("found");
     assert_eq!(found.uuid, passwordless);
+    // Before the password the requester is no account, so the proof alone
+    // writes nothing; the password makes them one, and the proof then raises
+    // the address, as the reset does.
     assert_eq!(
         addresses::claim(
             &mut conn,
@@ -594,9 +607,24 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
             How::Mailbox
         )
         .expect("claim"),
-        Claim::Claimed
+        Claim::NotAccount
+    );
+    assert_eq!(
+        standing(&mut conn, "first.time@standing.test"),
+        "unverified"
     );
     set_password(&mut conn, passwordless, "first.time@standing.test");
+    assert_eq!(standing(&mut conn, "first.time@standing.test"), "held");
+    assert_eq!(
+        addresses::claim(
+            &mut conn,
+            passwordless,
+            "first.time@standing.test",
+            How::Mailbox
+        )
+        .expect("claim"),
+        Claim::Raised
+    );
     assert_eq!(standing(&mut conn, "first.time@standing.test"), "proven");
     assert!(backend::utils::login_timing::verify_credentials(
         &mut conn,
@@ -621,4 +649,149 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
             .expect("resolve")
             .is_none()
     );
+}
+
+/// Nobody but an account holds an address, and the function itself checks:
+/// a person with no account reason gets `not_account`, whatever the event,
+/// and nothing is written or logged.
+#[test]
+fn address_claim_writes_nothing_for_someone_who_is_no_account() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let requester = person(&mut conn, "Requester", "member");
+    address(&mut conn, requester, "requester.only@standing.test", true);
+    for how in [
+        How::Credential,
+        How::StaffSeat,
+        How::Mailbox,
+        How::Oidc,
+        How::ControlPlane,
+    ] {
+        assert_eq!(
+            addresses::claim(&mut conn, requester, "requester.only@standing.test", how)
+                .expect("claim"),
+            Claim::NotAccount,
+            "{how:?}"
+        );
+    }
+    assert_eq!(
+        standing(&mut conn, "requester.only@standing.test"),
+        "unverified"
+    );
+    let rows: i64 =
+        diesel::sql_query("SELECT count(*) AS n FROM address_claim_log WHERE claimant_uuid = $1")
+            .bind::<diesel::sql_types::Uuid, _>(requester)
+            .get_result::<Count>(&mut conn)
+            .expect("log")
+            .n;
+    assert_eq!(rows, 0, "nothing logged for someone who is no account");
+
+    // A successful claim is logged with its event, the reason 1b records.
+    let staff = person(&mut conn, "Staff", "agent");
+    address(&mut conn, staff, "staff.claim@standing.test", true);
+    assert_eq!(
+        addresses::claim(
+            &mut conn,
+            staff,
+            "staff.claim@standing.test",
+            How::StaffSeat
+        )
+        .expect("claim"),
+        Claim::Claimed
+    );
+    #[derive(QueryableByName)]
+    struct Logged {
+        #[diesel(sql_type = Text)]
+        how: String,
+    }
+    let how = diesel::sql_query(
+        "SELECT how FROM address_claim_log WHERE claimant_uuid = $1 AND outcome = 'claimed'",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(staff)
+    .get_result::<Logged>(&mut conn)
+    .expect("logged")
+    .how;
+    assert_eq!(how, "staff_seat");
+}
+
+/// A passkey is a credential: registering one claims the account's primary
+/// address held, and an address another account holds refuses it, keeping
+/// no passkey.
+#[test]
+fn a_passkey_registration_claims_the_address() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let passkey = |user: Uuid, id: &str| backend::models::NewPasskeyCredential {
+        user_uuid: user,
+        credential_id: id.to_string(),
+        name: "Key".to_string(),
+        credential: serde_json::json!({}),
+        transports: Vec::new(),
+        backup_eligible: false,
+        backup_state: false,
+    };
+    let requester = person(&mut conn, "Passkey requester", "member");
+    address(&mut conn, requester, "Passkey@Standing.test", true);
+    backend::repository::passkey_credentials::create(&mut conn, passkey(requester, "key-1"))
+        .expect("register");
+    assert_eq!(standing(&mut conn, "Passkey@Standing.test"), "held");
+
+    let other = person(&mut conn, "Other", "member");
+    address(&mut conn, other, "passkey@standing.test", true);
+    let err = backend::repository::passkey_credentials::create(&mut conn, passkey(other, "key-2"))
+        .expect_err("address in use");
+    assert_eq!(addresses::refusal(&err), Some(Refusal::InUse));
+    let kept: i64 =
+        diesel::sql_query("SELECT count(*) AS n FROM passkey_credentials WHERE user_uuid = $1")
+            .bind::<diesel::sql_types::Uuid, _>(other)
+            .get_result::<Count>(&mut conn)
+            .expect("passkeys")
+            .n;
+    assert_eq!(kept, 0, "the refused passkey isn't kept");
+    assert_eq!(standing(&mut conn, "passkey@standing.test"), "unverified");
+}
+
+/// Keys fold in SQL on both sides (`email_key` is Postgres's `lower`), never
+/// with Rust's `to_lowercase`, which folds a final sigma differently.
+/// Addresses outside ASCII can't be stored today (`valid_email_format`), so
+/// the two folds can't disagree on a key yet; the resolver folds in SQL
+/// anyway, and the stored-lowercase helper is Postgres's fold.
+#[test]
+fn addresses_fold_in_sql_on_both_sides() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let greek = "ΟΔΥΣΣΕΥΣ@example.test";
+    let sql: String = diesel::select(diesel::dsl::sql::<Text>(&format!("lower('{greek}')")))
+        .get_result(&mut conn)
+        .expect("sql lower");
+    assert_eq!(user_emails::folded(&mut conn, greek).expect("fold"), sql);
+    assert_ne!(
+        greek.to_lowercase(),
+        sql,
+        "Rust and Postgres fold a final sigma differently, which is why keys fold in SQL"
+    );
+    let user = person(&mut conn, "Greek", "agent");
+    let stored = user_emails::add_email(
+        &mut conn,
+        &NewUserEmail {
+            user_uuid: user,
+            email: greek.to_string(),
+            email_type: "personal".to_string(),
+            is_primary: true,
+            is_verified: false,
+            source: None,
+        },
+    );
+    assert!(
+        stored.is_err(),
+        "addresses outside ASCII aren't stored today"
+    );
+
+    // An ASCII address resolves in any case, folded in SQL.
+    address(&mut conn, user, "Fold@Standing.test", true);
+    addresses::claim(&mut conn, user, "Fold@Standing.test", How::StaffSeat).expect("claim");
+    let found = addresses::resolve_global(&mut conn, "  FOLD@standing.TEST ")
+        .expect("resolve")
+        .expect("found");
+    assert_eq!(found.user.uuid, user);
 }

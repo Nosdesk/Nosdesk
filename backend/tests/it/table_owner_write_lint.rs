@@ -6,7 +6,10 @@
 //! event names: a stock ledger setting `assets.quantity`, the thumbnail job
 //! setting `users.avatar_thumb`, a membership change leaving the user row's
 //! `workspace_role` stale in every pool. `ticket_write_lint` holds `tickets` to
-//! the same rule. This finds, outside a table's owners:
+//! the same rule. `workspace_members` has one owner with no exceptions for a
+//! second reason: every seat writer there claims a staff seat's address
+//! (`repository::addresses`), so a staff seat written anywhere else would skip
+//! the claim. This finds, outside a table's owners:
 //!
 //! - Diesel writes whose target is a path ending in the table (`users::table`,
 //!   `u::users` through a `dsl as u` alias, `crate::schema::comments::table`),
@@ -60,24 +63,6 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
         "repository/feature_flags.rs",
         "users",
         "sets a person's `feature_flag_overrides`, which the synced user row doesn't carry",
-    ),
-    (
-        "repository/user_helpers.rs",
-        "workspace_members",
-        "`create_user_with_email` grants the new account its first membership, and the \
-         `user.created` it sends carries that role",
-    ),
-    (
-        "repository/users.rs",
-        "workspace_members",
-        "`set_user_roles` sets the workspace role beside the platform role and sends \
-         `user.updated` with both",
-    ),
-    (
-        "repository/workspace_import_jobs.rs",
-        "workspace_members",
-        "a reset removes the memberships its import created, in the transaction that \
-         bumps the workspace's data epoch, so every client starts over",
     ),
     (
         "repository/ticket_merge.rs",

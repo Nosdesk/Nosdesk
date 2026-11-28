@@ -43,6 +43,14 @@ fn seed(conn: &mut PgConnection) {
         (10, "LDAP staff", None),
         (11, "Removed agent", None),
         (12, "LDAP staff, unverified primary", None),
+        (13, "Older proof", None),
+        (14, "Newer proof", None),
+        (15, "Older account", None),
+        (16, "Newer account", None),
+        (17, "Lower row", None),
+        (18, "Higher row", None),
+        (19, "Variants without a primary", None),
+        (20, "Deleted with variants", Some("2026-01-01")),
     ];
     let mut sql = String::from(
         "ALTER TABLE users DISABLE TRIGGER USER;\
@@ -69,6 +77,14 @@ fn seed(conn: &mut PgConnection) {
         (10, "agent", false),
         (11, "agent", true),
         (12, "agent", false),
+        (13, "admin", false),
+        (14, "admin", false),
+        (15, "admin", false),
+        (16, "admin", false),
+        (17, "admin", false),
+        (18, "admin", false),
+        (19, "admin", false),
+        (20, "agent", false),
     ] {
         sql.push_str(&format!(
             "INSERT INTO workspace_members (workspace_id, user_uuid, role, removed_at) \
@@ -77,6 +93,11 @@ fn seed(conn: &mut PgConnection) {
             if removed { "now()" } else { "NULL" },
         ));
     }
+    // The two whose tie only the row id settles were created together.
+    sql.push_str(&format!(
+        "UPDATE users SET created_at = '2020-01-17' WHERE uuid = '{}';",
+        uuid(18)
+    ));
     sql.push_str(
         "ALTER TABLE users ENABLE TRIGGER USER;\
          ALTER TABLE workspace_members ENABLE TRIGGER USER;",
@@ -154,6 +175,45 @@ fn seed(conn: &mut PgConnection) {
         (12, "june@mig.test", true, false, "'ldap'", "NULL"),
         (11, "ivy@mig.test", true, false, "NULL", "NULL"),
         (11, "ivy.unverified@mig.test", false, false, "NULL", "NULL"),
+        // Past "has a credential", each tiebreaker in turn. Every one of
+        // these accounts has a primary of its own, and holds the contested
+        // address as a verified secondary: the newest proof wins,
+        (13, "older.proof@mig.test", true, false, "NULL", "NULL"),
+        (
+            13,
+            "tie.proof@mig.test",
+            false,
+            true,
+            "NULL",
+            "'2026-03-01'",
+        ),
+        (14, "newer.proof@mig.test", true, false, "NULL", "NULL"),
+        (
+            14,
+            "TIE.PROOF@mig.test",
+            false,
+            true,
+            "NULL",
+            "'2026-04-01'",
+        ),
+        // then the oldest account,
+        (15, "older.account@mig.test", true, false, "NULL", "NULL"),
+        (15, "tie.age@mig.test", false, true, "NULL", "NULL"),
+        (16, "newer.account@mig.test", true, false, "NULL", "NULL"),
+        (16, "TIE.AGE@mig.test", false, true, "NULL", "NULL"),
+        // then the lowest row id.
+        (17, "lower.row@mig.test", true, false, "NULL", "NULL"),
+        (17, "tie.id@mig.test", false, true, "NULL", "NULL"),
+        (18, "higher.row@mig.test", true, false, "NULL", "NULL"),
+        (18, "TIE.ID@mig.test", false, true, "NULL", "NULL"),
+        // Case variants with no primary among them fold into the most
+        // trusted.
+        (19, "own.primary@mig.test", true, false, "NULL", "NULL"),
+        (19, "NOP@mig.test", false, false, "NULL", "NULL"),
+        (19, "nop@mig.test", false, true, "NULL", "'2026-01-01'"),
+        // A deleted account's variants: demoted, then folded.
+        (20, "del@mig.test", true, true, "NULL", "NULL"),
+        (20, "DEL@mig.test", false, false, "NULL", "NULL"),
     ] {
         sql.push_str(&format!(
             "INSERT INTO user_emails (user_uuid, email, is_primary, is_verified, source, proven_at) \
@@ -301,21 +361,17 @@ fn standing_is_backfilled_conflicts_settled_and_every_change_logged() {
     )
     .load(&mut conn)
     .expect("review");
-    assert_eq!(reviews.len(), 3, "{reviews:?}");
-    let review = |action: &str| {
+    assert_eq!(reviews.len(), 9, "{reviews:?}");
+    let review = |action: &str, email: &str| {
         reviews
             .iter()
-            .find(|r| r.action == action)
-            .unwrap_or_else(|| panic!("no {action} review"))
+            .find(|r| r.action == action && r.email == email)
+            .unwrap_or_else(|| panic!("no {action} review of {email}: {reviews:?}"))
     };
-    let deleted = review("demoted_deleted");
-    assert_eq!(
-        (deleted.email.as_str(), deleted.standing_before.as_str()),
-        ("dave@mig.test", "held")
-    );
+    let deleted = review("demoted_deleted", "dave@mig.test");
+    assert_eq!(deleted.standing_before, "held");
     assert_eq!(deleted.standing_after.as_deref(), Some("unverified"));
-    let folded = review("collapsed");
-    assert_eq!(folded.email, "BOB@mig.test");
+    let folded = review("collapsed", "BOB@mig.test");
     assert_eq!(folded.standing_after, None);
     assert_eq!(folded.kept.as_deref(), Some(uuid(3).as_str()));
     assert_eq!(
@@ -324,9 +380,31 @@ fn standing_is_backfilled_conflicts_settled_and_every_change_logged() {
     );
     assert_eq!(folded.row_data["source"], "portal");
     assert!(folded.row_data["proven_at"].is_string());
-    let lost = review("demoted_conflict");
-    assert_eq!(lost.email, "CAROL@mig.test");
+    let lost = review("demoted_conflict", "CAROL@mig.test");
     assert_eq!(lost.kept.as_deref(), Some(uuid(4).as_str()));
+
+    // The tiebreakers past the credential.
+    let newest_proof = review("demoted_conflict", "tie.proof@mig.test");
+    assert_eq!(newest_proof.kept.as_deref(), Some(uuid(14).as_str()));
+    let oldest_account = review("demoted_conflict", "TIE.AGE@mig.test");
+    assert_eq!(oldest_account.kept.as_deref(), Some(uuid(15).as_str()));
+    let lowest_row = review("demoted_conflict", "TIE.ID@mig.test");
+    assert_eq!(lowest_row.kept.as_deref(), Some(uuid(17).as_str()));
+    assert_eq!(standing("TIE.PROOF@mig.test"), "proven");
+    assert_eq!(standing("tie.proof@mig.test"), "unverified");
+    assert_eq!(standing("tie.age@mig.test"), "held");
+    assert_eq!(standing("tie.id@mig.test"), "held");
+
+    // Variants with no primary: the proven one is kept, the other folded.
+    let no_primary = review("collapsed", "NOP@mig.test");
+    assert_eq!(no_primary.kept.as_deref(), Some(uuid(19).as_str()));
+    assert_eq!(standing("nop@mig.test"), "proven");
+    assert!(!rows.iter().any(|r| r.email == "NOP@mig.test"));
+
+    // A deleted account's variants: its primary demoted, the variant folded.
+    review("demoted_deleted", "del@mig.test");
+    review("collapsed", "DEL@mig.test");
+    assert_eq!(standing("del@mig.test"), "unverified");
 
     // The people with passwords still sign in, in any case.
     let pool = r2d2::Pool::builder()
