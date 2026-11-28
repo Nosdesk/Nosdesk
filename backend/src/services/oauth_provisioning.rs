@@ -51,7 +51,7 @@ use tracing::{error, warn};
 use crate::db::DbConnection;
 use crate::models::{NewUserAuthIdentity, NewUserEmail, PlatformRole, User, WorkspaceRole};
 use crate::repository::{
-    user_auth_identities, user_emails, user_helpers, users as users_repo, workspaces,
+    addresses, user_auth_identities, user_emails, user_helpers, users as users_repo, workspaces,
 };
 use crate::utils::user::NewUserBuilder;
 
@@ -128,6 +128,59 @@ pub struct ProjectedUserInput {
     /// path stuffs the provider's user_info JSON; eager passes
     /// `None` (the control plane already knows what it sent).
     pub metadata: Option<serde_json::Value>,
+    /// Who vouches for a global identity's address, which decides which
+    /// account an unknown `(iss, sub)` may link onto by address and the
+    /// claim the address gets. Ignored for a directory identity
+    /// (`identity_workspace_id = Some`), which never claims.
+    pub global_link: EmailLink,
+}
+
+/// Who asserts a global identity's address, and so what an email-fallback
+/// link may land on (`repository::addresses`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailLink {
+    /// The control plane: its projection, and hosted sign-in through the
+    /// platform's issuer. Links only onto the address's `proven` holder, and
+    /// claims the address as the control plane's, which outranks another
+    /// account's `held` claim.
+    ControlPlane,
+    /// The deployment's own sign-in provider (self-hosted OIDC, Microsoft).
+    /// Links onto the address's held or proven holder, else onto the one
+    /// account holding it as its primary when nobody holds it; the address
+    /// is claimed as proven by the provider.
+    Deployment,
+}
+
+impl EmailLink {
+    /// The link a sign-in that only resolves (never creates) uses: the
+    /// control plane's on hosted, the deployment's own elsewhere.
+    pub fn for_sign_in() -> Self {
+        match crate::middleware::DeploymentMode::current() {
+            crate::middleware::DeploymentMode::Hosted => Self::ControlPlane,
+            crate::middleware::DeploymentMode::SelfHosted => Self::Deployment,
+        }
+    }
+
+    fn how(self) -> addresses::How {
+        match self {
+            Self::ControlPlane => addresses::How::ControlPlane,
+            Self::Deployment => addresses::How::Oidc,
+        }
+    }
+}
+
+/// Claim `email` for `user` as `link` asserts it, when the provider verified
+/// it. A refusal is logged by the claim and leaves sign-in alone: the
+/// identity, not the address, is what signed them in.
+fn claim_linked_address(
+    conn: &mut DbConnection,
+    user: uuid::Uuid,
+    email: &str,
+    link: EmailLink,
+) -> Result<(), String> {
+    addresses::claim(conn, user, email, link.how())
+        .map(|_| ())
+        .map_err(|e| format!("claim the sign-in address: {e:?}"))
 }
 
 /// Outcome of [`find_or_create_projected_user`].
@@ -180,6 +233,7 @@ pub fn resolve_user_by_identity_or_email(
     email_verified: bool,
     metadata: &Option<serde_json::Value>,
     password_hash: &Option<String>,
+    link: EmailLink,
 ) -> Result<Option<User>, String> {
     // Global login identities look up across the instance; directory identities
     // look up within their workspace.
@@ -205,10 +259,10 @@ pub fn resolve_user_by_identity_or_email(
             Ok(None)
         }
         // A directory identity matches the address in any case; a login
-        // identity, the primary one.
+        // identity, the address's global holder as `link` allows.
         Ok(None) => match match identity_workspace_id {
             Some(_) => directory_address_holder(conn, email)?,
-            None => users_repo::get_user_by_email(email, conn),
+            None => global_link_target(conn, email, link)?.ok_or(DieselError::NotFound),
         } {
             Ok(user) => {
                 // A directory speaks for its own workspace's people: its
@@ -257,6 +311,11 @@ pub fn resolve_user_by_identity_or_email(
                         // Mirror the OIDC-provided email into user_emails if it
                         // isn't already there.
                         ensure_email_linked(conn, &user, iss, email);
+                        // A global login identity is an account event: the
+                        // address becomes the account's, as `link` asserts it.
+                        if identity_workspace_id.is_none() {
+                            claim_linked_address(conn, user.uuid, email, link)?;
+                        }
                         Ok(Some(user))
                     }
                     Err(DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _)) => {
@@ -272,6 +331,28 @@ pub fn resolve_user_by_identity_or_email(
             Err(_) => Ok(None),
         },
         Err(e) => Err(format!("find_user_by_identity: {e:?}")),
+    }
+}
+
+/// The account an unknown global identity's verified `email` links onto, as
+/// `link` allows (see [`EmailLink`]); `None` creates (projection) or denies
+/// (resolve-only sign-in).
+fn global_link_target(
+    conn: &mut DbConnection,
+    email: &str,
+    link: EmailLink,
+) -> Result<Option<User>, String> {
+    let read = |e: DieselError| format!("email link: reading the address: {e:?}");
+    match link {
+        EmailLink::ControlPlane => Ok(addresses::resolve_global_proven(conn, email)
+            .map_err(read)?
+            .map(|holder| holder.user)),
+        EmailLink::Deployment => {
+            if let Some(holder) = addresses::resolve_global(conn, email).map_err(read)? {
+                return Ok(Some(holder.user));
+            }
+            addresses::sole_primary_holder(conn, email).map_err(read)
+        }
     }
 }
 
@@ -342,6 +423,7 @@ pub fn find_or_create_projected_user(
         workspace_id,
         password_hash,
         metadata,
+        global_link,
     } = input;
     // A directory's address is stored lowercase, as every lookup compares
     // addresses case-insensitively.
@@ -361,6 +443,7 @@ pub fn find_or_create_projected_user(
         email_verified,
         &metadata,
         &password_hash,
+        global_link,
     )? {
         Some(user) => {
             // Identity orchestration O1: the projecting IdP is authoritative for
@@ -437,6 +520,32 @@ pub fn find_or_create_projected_user(
                 .filter(|n| !n.trim().is_empty())
                 .or_else(|| crate::utils::name_from_email(&email))
                 .unwrap_or_else(|| email.clone());
+            // The exact address is another account's row, which slice 1a
+            // can't move (the exact UNIQUE(email) stays until 1b): an account
+            // that holds it untrusted, or a held holder the control plane
+            // would outrank. Refused loudly rather than as a unique violation.
+            if identity_workspace_id.is_none()
+                && addresses::exact_text_elsewhere(conn, uuid::Uuid::nil(), &email)
+                    .map_err(|e| format!("reading the address: {e:?}"))?
+            {
+                warn!(
+                    %iss,
+                    "projection refused: another account's row holds the exact address, and no \
+                     link to it is allowed"
+                );
+                addresses::log_blocked(
+                    conn,
+                    None,
+                    &email,
+                    global_link.how(),
+                    "no account could be linked or created: another account's row holds the exact address, unproven",
+                )
+                .map_err(|e| format!("logging the blocked projection: {e:?}"))?;
+                return Err(
+                    "the address is another account's, which this identity may not link onto"
+                        .into(),
+                );
+            }
             // A brand-new OIDC user has no platform privileges; their
             // workspace role comes from the projection's requested `role`,
             // set explicitly below.
@@ -473,7 +582,7 @@ pub fn find_or_create_projected_user(
                 user_uuid: user.uuid,
                 provider_type: iss.clone(),
                 external_id: sub.clone(),
-                email: Some(email),
+                email: Some(email.clone()),
                 metadata,
                 password_hash,
                 workspace_id: identity_workspace_id,
@@ -513,6 +622,12 @@ pub fn find_or_create_projected_user(
                     .map_err(|e| format!("reproject avatar: {e:?}"))?;
                 user.avatar_url = av;
             }
+        }
+        // A global login identity is an account event: the address it signed
+        // in or was projected with becomes the account's, as `global_link`
+        // asserts it. A directory identity is a vouch and never claims.
+        if identity_workspace_id.is_none() && email_verified {
+            claim_linked_address(conn, user.uuid, &email, global_link)?;
         }
         // O6: reconcile the verified email set when the projection is
         // authoritative for it. user_emails carries no audit trigger, so these
@@ -578,54 +693,62 @@ pub fn find_or_create_projected_user(
 /// WITHOUT touching the existing primary — the invited/login address stays
 /// primary, so admin-visible surfaces and notification routing don't move and a
 /// member's other addresses never surface to workspace admins. Then drops stale
-/// non-primary rows so a removal at the control plane propagates here. An
-/// address already owned by a DIFFERENT user (emails are globally unique) is
-/// left alone. `user_emails` carries no audit trigger, so these writes need no
+/// non-primary rows so a removal at the control plane propagates here.
+///
+/// Each address is the control plane's assertion, so it is claimed through
+/// `repository::addresses`, every address's lock taken first in one sorted
+/// pass. The control plane outranks another account's `held` claim (demoted
+/// and logged); another account's `proven` one is a conflict, logged. An
+/// address whose exact text is another account's row can't be added while the
+/// exact UNIQUE(email) stands, and is logged as blocked rather than skipped
+/// silently. `user_emails` carries no audit trigger, so these writes need no
 /// actor context.
 fn reconcile_projected_emails(
     conn: &mut DbConnection,
     user_uuid: uuid::Uuid,
     verified_addresses: &[String],
 ) -> Result<(), DieselError> {
-    use crate::schema::user_emails as ue;
-    use diesel::prelude::*;
-    use diesel::PgTextExpressionMethods;
-
     let normalized: Vec<String> = verified_addresses
         .iter()
         .map(|a| a.trim().to_lowercase())
         .filter(|a| !a.is_empty())
         .collect();
+    let locks: Vec<&str> = normalized.iter().map(String::as_str).collect();
+    addresses::lock(conn, &locks)?;
 
     for addr in &normalized {
-        match user_emails::find_user_by_any_email(conn, addr) {
-            // Present and ours -> ensure it reads verified (case-insensitive
-            // match: an existing row may have been stored mixed-case).
-            Ok(owner) if owner.uuid == user_uuid => {
-                diesel::update(
-                    ue::table
-                        .filter(ue::user_uuid.eq(user_uuid))
-                        .filter(ue::email.ilike(crate::repository::escape_like(addr))),
-                )
-                .set(ue::is_verified.eq(true))
-                .execute(conn)?;
+        let held = user_emails::holders_of(conn, addr)?;
+        match held.iter().find(|row| row.user_uuid == user_uuid) {
+            // Present and ours: ensure it reads verified.
+            Some(row) => {
+                user_emails::mark_address_verified(conn, &user_uuid, &row.email)?;
             }
-            // Owned by someone else -> emails are globally unique; leave it.
-            Ok(_) => {}
-            // Absent -> add as a verified, non-primary row.
-            Err(DieselError::NotFound) => {
-                let row = NewUserEmail {
-                    user_uuid,
-                    email: addr.clone(),
-                    email_type: "work".to_string(),
-                    is_primary: false,
-                    is_verified: true,
-                    source: Some("control-plane".to_string()),
-                };
-                diesel::insert_into(ue::table).values(&row).execute(conn)?;
+            None if addresses::exact_text_elsewhere(conn, user_uuid, addr)? => {
+                addresses::log_blocked(
+                    conn,
+                    Some(user_uuid),
+                    addr,
+                    addresses::How::ControlPlane,
+                    "the control plane asserted the address, but another account's row holds its exact text",
+                )?;
+                continue;
             }
-            Err(e) => return Err(e),
+            // Absent: add as a verified, non-primary row.
+            None => {
+                user_emails::add_email(
+                    conn,
+                    &NewUserEmail {
+                        user_uuid,
+                        email: addr.clone(),
+                        email_type: "work".to_string(),
+                        is_primary: false,
+                        is_verified: true,
+                        source: Some("control-plane".to_string()),
+                    },
+                )?;
+            }
         }
+        addresses::claim(conn, user_uuid, addr, addresses::How::ControlPlane)?;
     }
 
     // Drop stale non-primary rows (addresses removed at the control plane),
@@ -712,6 +835,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
         let first = find_or_create_projected_user(&mut conn, eager).expect("eager project");
         assert!(first.is_created(), "eager call must mint the user");
@@ -732,6 +856,7 @@ mod tests {
             workspace_id: 1,
             password_hash: Some("$2b$12$placeholder".to_string()),
             metadata: Some(serde_json::json!({ "source": "lazy_oidc_callback" })),
+            global_link: EmailLink::Deployment,
         };
         let second = find_or_create_projected_user(&mut conn, lazy).expect("lazy project");
         assert!(
@@ -770,6 +895,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
         let name_of = |conn: &mut DbConnection, name: &str| {
             find_or_create_projected_user(conn, input(name))
@@ -828,6 +954,7 @@ mod tests {
                 workspace_id: 1,
                 password_hash: None,
                 metadata: None,
+                global_link: EmailLink::Deployment,
             },
         )
         .expect("create")
@@ -860,6 +987,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
 
         // Create carrying a handle -> stored on the fresh row.
@@ -922,6 +1050,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
 
         // Create carrying an avatar -> stored.
@@ -986,6 +1115,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
 
         // Create with a two-address verified set.
@@ -1061,6 +1191,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
         let first = find_or_create_projected_user(&mut conn, eager).expect("eager project");
         let first_uuid = first.into_user().uuid;
@@ -1080,6 +1211,7 @@ mod tests {
             workspace_id: 1,
             password_hash: Some("$2b$12$placeholder".to_string()),
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
         let second =
             find_or_create_projected_user(&mut conn, drifted).expect("drifted-iss project");
@@ -1135,6 +1267,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
         let owner_uuid = find_or_create_projected_user(&mut conn, owner)
             .expect("seed owner")
@@ -1152,6 +1285,7 @@ mod tests {
             false,
             &None,
             &None,
+            EmailLink::Deployment,
         )
         .expect("resolve must not error");
         assert!(
@@ -1169,6 +1303,7 @@ mod tests {
             true,
             &None,
             &None,
+            EmailLink::Deployment,
         )
         .expect("resolve must not error")
         .expect("verified email links to the email-matched user");
@@ -1206,6 +1341,7 @@ mod tests {
             workspace_id: 1,
             password_hash: None,
             metadata: None,
+            global_link: EmailLink::Deployment,
         };
 
         let first =

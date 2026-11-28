@@ -86,9 +86,12 @@ async fn issue_password_reset(
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| format!("db pool: {e}"))?;
 
-    let user = match repository::get_user_by_email(&email, &mut conn) {
-        Ok(u) => u,
-        Err(_) => {
+    // The address's global holder, else the one account holding it as its
+    // primary when nobody holds it (a passwordless requester's first
+    // password). A reset is an account event, settled when it completes.
+    let user = match repository::addresses::resolve_for_recovery(&mut conn, &email) {
+        Ok(Some(u)) => u,
+        Ok(None) | Err(_) => {
             // Enumeration-safe: never log the raw email (it survives the
             // field allowlist because it's in the message string). The
             // request_id on the canonical event correlates this to the caller.
@@ -270,34 +273,15 @@ pub async fn reset_password_with_token(
         ));
     }
 
-    // Validate and consume the token
-    let user_uuid = match repository::reset_tokens::validate_and_consume_token(
-        &mut conn,
-        &request_data.token,
-        TokenType::PasswordReset.as_str(),
-    ) {
-        Ok(uuid) => uuid,
-        Err(e) => {
-            warn!("Invalid password reset token: {}", e);
-            return Ok(errors::bad_request(e));
-        }
-    };
-
-    // Get the user — active-only. A soft-deleted user with a
-    // valid reset token must not be allowed to set a new password
-    // and re-enter the system. F2C.2 H4. Surfaced upstream as
-    // the same generic "Invalid or expired token" so deletion
-    // state doesn't leak through the response.
-    let user = match repository::users::find_active_by_uuid(&user_uuid, &mut conn) {
-        Ok(user) => user,
-        Err(e) => {
-            error!(
-                "User not found for password reset: user_uuid={}, error={}",
-                user_uuid, e
-            );
-            return Err(ApiError::BadRequest("Invalid or expired token".into()));
-        }
-    };
+    // The token's account, read without spending it, so the address lock
+    // can come first: the address lock, then the token, then the rows.
+    let token_hash = ResetTokenUtils::hash_token(&request_data.token);
+    let pending_user = repository::reset_tokens::find_token_by_hash(&mut conn, &token_hash)
+        .ok()
+        .filter(|t| t.token_type == TokenType::PasswordReset.as_str())
+        .map(|t| t.user_uuid);
+    let address =
+        pending_user.and_then(|uuid| repository::user_helpers::get_primary_email(&uuid, &mut conn));
 
     // Hash the new password
     let new_password_hash = match hash_password(&request_data.new_password) {
@@ -312,97 +296,195 @@ pub async fn reset_password_with_token(
     // can't leave the password changed behind an error. Pre-session flow
     // (token-verified, no JWT), and workspace_members is RLS-isolated, so the
     // lookup runs elevated; unpinned it saw no rows and every reset failed.
-    let workspace_id =
+    let workspace_id = match pending_user {
         // cross-tenant: pre-session workspace resolution: only the token's user is known here.
-        match crate::sync::session::background_run(&db_pool, "background:password_reset_complete", |c| {
-            crate::repository::workspaces::primary_workspace_for_user(c, user.uuid)
-        }) {
-            Ok(ws) => ws,
+        Some(uuid) => match crate::sync::session::background_run(
+            &db_pool,
+            "background:password_reset_complete",
+            |c| crate::repository::workspaces::primary_workspace_for_user(c, uuid),
+        ) {
+            Ok(ws) => Some(ws),
             Err(e) => {
-                error!(user_uuid = %user.uuid, error = ?e, "Failed to resolve primary workspace for password reset");
+                error!(user_uuid = %uuid, error = ?e, "Failed to resolve primary workspace for password reset");
                 return Err(ApiError::Internal("Error updating password".into()));
             }
+        },
+        None => None,
+    };
+
+    let mut failure: Option<ApiError> = None;
+    let fail = |failure: &mut Option<ApiError>, e: ApiError| {
+        *failure = Some(e);
+        diesel::result::Error::RollbackTransaction
+    };
+    let done = diesel::Connection::transaction::<_, diesel::result::Error, _>(&mut conn, |c| {
+        if let Some(address) = address.as_deref() {
+            repository::addresses::lock(c, &[address])?;
+        }
+        // Validate and consume the token
+        let user_uuid = match repository::reset_tokens::validate_and_consume_token(
+            c,
+            &request_data.token,
+            TokenType::PasswordReset.as_str(),
+        ) {
+            Ok(uuid) if Some(uuid) == pending_user => uuid,
+            Ok(_) => {
+                return Err(fail(
+                    &mut failure,
+                    ApiError::BadRequest("Invalid or expired token".into()),
+                ))
+            }
+            Err(e) => {
+                warn!("Invalid password reset token: {}", e);
+                return Err(fail(&mut failure, ApiError::BadRequest(e)));
+            }
         };
 
-    // Set the password: update the local identity, or create it for a user who
-    // never had one (a requester created from an email or by an admin).
-    let now = Utc::now().naive_utc();
-    let updated = match crate::repository::user_auth_identities::update_local_password_hash(
-        &mut conn,
-        &user.uuid,
-        &new_password_hash,
-    ) {
-        Ok(n) => n,
+        // Get the user — active-only. A soft-deleted user with a
+        // valid reset token must not be allowed to set a new password
+        // and re-enter the system. F2C.2 H4. Surfaced upstream as
+        // the same generic "Invalid or expired token" so deletion
+        // state doesn't leak through the response.
+        let user = match repository::users::find_active_by_uuid(&user_uuid, c) {
+            Ok(user) => user,
+            Err(e) => {
+                error!(
+                    "User not found for password reset: user_uuid={}, error={}",
+                    user_uuid, e
+                );
+                return Err(fail(
+                    &mut failure,
+                    ApiError::BadRequest("Invalid or expired token".into()),
+                ));
+            }
+        };
+
+        // The link came to the address, so the reset proves its mailbox. An
+        // address another account holds is refused with a neutral answer
+        // (D4); the spent token and the claim log's entry commit, the
+        // password doesn't change.
+        if let Some(address) = address.as_deref() {
+            let claim = repository::addresses::claim(
+                c,
+                user.uuid,
+                address,
+                repository::addresses::How::Mailbox,
+            )?;
+            if let Some(refusal) = claim.refusal() {
+                failure = Some(ApiError::BadRequest(
+                    repository::addresses::refusal_message(refusal).into(),
+                ));
+                return Ok(None);
+            }
+        }
+
+        // Set the password: update the local identity, or create it for a user who
+        // never had one (a requester created from an email or by an admin).
+        let updated = match crate::repository::user_auth_identities::update_local_password_hash(
+            c,
+            &user.uuid,
+            &new_password_hash,
+        ) {
+            Ok(n) => n,
+            Err(e) => {
+                error!("Failed to update password hash: {:?}", e);
+                return Err(fail(
+                    &mut failure,
+                    ApiError::Internal("Error updating password".into()),
+                ));
+            }
+        };
+        if updated == 0 {
+            let email = repository::user_helpers::get_primary_email(&user.uuid, c)
+                .unwrap_or_else(|| format!("user-{}", user.uuid));
+            let identity = crate::models::NewUserAuthIdentity {
+                user_uuid: user.uuid,
+                provider_type: "local".to_string(),
+                external_id: email.clone(),
+                email: Some(email),
+                metadata: None,
+                password_hash: Some(new_password_hash.clone()),
+                workspace_id: None,
+            };
+            if let Err(e) =
+                crate::repository::user_auth_identities::create_local_identity(identity, c)
+            {
+                error!("Failed to create local identity on password reset: {:?}", e);
+                return Err(fail(
+                    &mut failure,
+                    ApiError::Internal("Error updating password".into()),
+                ));
+            }
+        }
+
+        let Some(workspace_id) = workspace_id else {
+            return Err(fail(
+                &mut failure,
+                ApiError::Internal("Error updating password".into()),
+            ));
+        };
+        let actor = crate::sync::actor::ActorContext::user_at_workspace(user.uuid, workspace_id);
+        crate::sync::session::with_actor_context(c, &actor, |c| {
+            crate::repository::users::set_password_changed_at(c, &user.uuid, Utc::now().naive_utc())
+        })
+        .map_err(|e| {
+            error!("Failed to update password: {:?}", e);
+            fail(
+                &mut failure,
+                ApiError::Internal("Error updating password".into()),
+            )
+        })?;
+        Ok(Some(user))
+    });
+    let user = match done {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return Err(
+                failure.unwrap_or_else(|| ApiError::BadRequest("Invalid or expired token".into()))
+            )
+        }
         Err(e) => {
-            error!("Failed to update password hash: {:?}", e);
-            return Err(ApiError::Internal("Error updating password".into()));
+            return Err(failure.unwrap_or_else(|| {
+                error!(error = %e, "Password reset failed");
+                ApiError::Internal("Error updating password".into())
+            }))
         }
     };
-    if updated == 0 {
-        let email = repository::user_helpers::get_primary_email(&user.uuid, &mut conn)
-            .unwrap_or_else(|| format!("user-{}", user.uuid));
-        let identity = crate::models::NewUserAuthIdentity {
-            user_uuid: user.uuid,
-            provider_type: "local".to_string(),
-            external_id: email.clone(),
-            email: Some(email),
-            metadata: None,
-            password_hash: Some(new_password_hash.clone()),
-            workspace_id: None,
-        };
-        if let Err(e) =
-            crate::repository::user_auth_identities::create_local_identity(identity, &mut conn)
-        {
-            error!("Failed to create local identity on password reset: {:?}", e);
-            return Err(ApiError::Internal("Error updating password".into()));
-        }
+
+    info!(
+        "Password reset successfully for user: {} (uuid={})",
+        user.name, user.uuid
+    );
+
+    // Log security event for password reset
+    if let Err(e) = log_password_reset_event(&user.uuid, &http_request, &mut conn).await {
+        warn!("Failed to log password reset event: {}", e);
+        // Don't fail the password reset if logging fails
     }
 
-    let actor = crate::sync::actor::ActorContext::user_at_workspace(user.uuid, workspace_id);
-    match crate::sync::session::with_actor_context(&mut conn, &actor, |c| {
-        crate::repository::users::set_password_changed_at(c, &user.uuid, now)
-    }) {
-        Ok(_) => {
-            info!(
-                "Password reset successfully for user: {} (uuid={})",
-                user.name, user.uuid
-            );
-
-            // Log security event for password reset
-            if let Err(e) = log_password_reset_event(&user.uuid, &http_request, &mut conn).await {
-                warn!("Failed to log password reset event: {}", e);
-                // Don't fail the password reset if logging fails
+    // Revoke all sessions for security (user must log in again)
+    match crate::repository::active_sessions::revoke_all_sessions(&mut conn, &user.uuid) {
+        Ok(revoked_count) => {
+            if revoked_count > 0 {
+                info!(
+                    "Revoked {} session(s) after password reset for user: {}",
+                    revoked_count, user.name
+                );
             }
-
-            // Revoke all sessions for security (user must log in again)
-            match crate::repository::active_sessions::revoke_all_sessions(&mut conn, &user.uuid) {
-                Ok(revoked_count) => {
-                    if revoked_count > 0 {
-                        info!(
-                            "Revoked {} session(s) after password reset for user: {}",
-                            revoked_count, user.name
-                        );
-                    }
-                }
-                Err(e) => {
-                    warn!(
-                        "Failed to revoke sessions after password reset for user {}: {}",
-                        user.uuid, e
-                    );
-                    // Don't fail the password reset if session revocation fails
-                }
-            }
-
-            Ok(HttpResponse::Ok().json(json!({
-                "status": "success",
-                "message": "Password reset successfully. Please log in with your new password."
-            })))
         }
         Err(e) => {
-            error!("Failed to update password: {:?}", e);
-            Err(ApiError::Internal("Error updating password".into()))
+            warn!(
+                "Failed to revoke sessions after password reset for user {}: {}",
+                user.uuid, e
+            );
+            // Don't fail the password reset if session revocation fails
         }
     }
+
+    Ok(HttpResponse::Ok().json(json!({
+        "status": "success",
+        "message": "Password reset successfully. Please log in with your new password."
+    })))
 }
 
 /// Helper function to log password reset security event

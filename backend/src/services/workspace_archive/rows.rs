@@ -147,7 +147,9 @@ pub fn load_statement(
     ))
 }
 
-/// The live columns of `table`, in table order.
+/// The live columns of `table` a load can write, in table order: a generated
+/// column (`user_emails.email_key`) is the database's to compute, so an
+/// archive's copy of it is left out.
 fn table_columns(conn: &mut DbConnection, table: &str) -> Result<Vec<String>, BackupError> {
     #[derive(QueryableByName)]
     struct Column {
@@ -157,6 +159,7 @@ fn table_columns(conn: &mut DbConnection, table: &str) -> Result<Vec<String>, Ba
     let columns: Vec<Column> = sql_query(
         "SELECT attname::text AS name FROM pg_attribute \
          WHERE attrelid = to_regclass('public.' || $1) AND attnum > 0 AND NOT attisdropped \
+           AND attgenerated = '' \
          ORDER BY attnum",
     )
     .bind::<Text, _>(table)

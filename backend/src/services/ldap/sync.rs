@@ -483,6 +483,7 @@ fn provision_entry(
         workspace_id,
         password_hash: None,
         metadata: None,
+        global_link: crate::services::oauth_provisioning::EmailLink::Deployment,
     };
     match find_or_create_projected_user(conn, input) {
         Ok(outcome) => {

@@ -40,9 +40,20 @@ pub fn create(
     conn: &mut DbConnection,
     new: NewPasskeyCredential,
 ) -> Result<PasskeyCredential, Error> {
-    diesel::insert_into(passkey_credentials::table)
-        .values(&new)
-        .get_result(conn)
+    // A passkey is a credential: the account's primary address becomes its
+    // held sign-in identifier, or the registration fails as "address in use"
+    // and the passkey isn't kept.
+    conn.transaction(|conn| {
+        let created: PasskeyCredential = diesel::insert_into(passkey_credentials::table)
+            .values(&new)
+            .get_result(conn)?;
+        crate::repository::addresses::require(crate::repository::addresses::claim_primary(
+            conn,
+            created.user_uuid,
+            crate::repository::addresses::How::Credential,
+        ))?;
+        Ok(created)
+    })
 }
 
 // sync-audit-only: Sessions / auth tokens (covered by security_events)

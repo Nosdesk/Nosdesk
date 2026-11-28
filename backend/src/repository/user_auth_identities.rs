@@ -89,10 +89,35 @@ pub fn create_local_identity(
     if !crate::middleware::workspace_context::local_credentials_permitted() {
         return Err(LocalCredentialError::LocalAuthDisabled);
     }
-    diesel::insert_into(user_auth_identities::table)
-        .values(new_identity)
-        .get_result::<UserAuthIdentity>(conn)
-        .map_err(LocalCredentialError::Db)
+    let user_uuid = new_identity.user_uuid;
+    let sets_password = new_identity.password_hash.is_some();
+    // One transaction, so a refused claim leaves no password behind.
+    conn.transaction(|conn| {
+        let identity = diesel::insert_into(user_auth_identities::table)
+            .values(new_identity)
+            .get_result::<UserAuthIdentity>(conn)
+            .map_err(LocalCredentialError::Db)?;
+        if sets_password {
+            claim_for_credential(conn, user_uuid)?;
+        }
+        Ok(identity)
+    })
+}
+
+/// A password set is an account event: the account's primary address becomes
+/// its held sign-in identifier, or the write fails as "address in use" when
+/// another account holds it (`repository::addresses`).
+fn claim_for_credential(
+    conn: &mut DbConnection,
+    user_uuid: Uuid,
+) -> Result<(), LocalCredentialError> {
+    crate::repository::addresses::require(crate::repository::addresses::claim_primary(
+        conn,
+        user_uuid,
+        crate::repository::addresses::How::Credential,
+    ))
+    .map(|_| ())
+    .map_err(LocalCredentialError::Db)
 }
 
 // Get all auth identities for a user by UUID
@@ -233,14 +258,21 @@ pub fn update_local_password_hash(
     if !crate::middleware::workspace_context::local_credentials_permitted() {
         return Err(LocalCredentialError::LocalAuthDisabled);
     }
-    diesel::update(
-        user_auth_identities::table
-            .filter(user_auth_identities::user_uuid.eq(user_uuid))
-            .filter(user_auth_identities::provider_type.eq(LOCAL_PROVIDER)),
-    )
-    .set(user_auth_identities::password_hash.eq(new_hash))
-    .execute(conn)
-    .map_err(LocalCredentialError::Db)
+    // One transaction, so a refused claim leaves the old password in place.
+    conn.transaction(|conn| {
+        let rows = diesel::update(
+            user_auth_identities::table
+                .filter(user_auth_identities::user_uuid.eq(user_uuid))
+                .filter(user_auth_identities::provider_type.eq(LOCAL_PROVIDER)),
+        )
+        .set(user_auth_identities::password_hash.eq(new_hash))
+        .execute(conn)
+        .map_err(LocalCredentialError::Db)?;
+        if rows > 0 {
+            claim_for_credential(conn, *user_uuid)?;
+        }
+        Ok(rows)
+    })
 }
 
 /// Get the local-auth password hash for a user, if they have a local

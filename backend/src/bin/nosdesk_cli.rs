@@ -1034,8 +1034,11 @@ fn read_password_from_stdin() -> Result<String> {
 fn admin_reset_password(email: &str, password_stdin: bool) -> Result<()> {
     let mut conn = connect_db()?;
 
-    let user = user_helpers::get_user_by_email(email, &mut conn)
-        .map_err(|e| anyhow!("no user found for {email}: {e}"))?;
+    // The address's global holder, else the one account holding it as its
+    // primary when nobody holds it.
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+        .map_err(|e| anyhow!("looking up {email}: {e}"))?
+        .ok_or_else(|| anyhow!("no user found for {email}"))?;
 
     let new_password = read_new_password(password_stdin)?;
     let hashed = hash(&new_password, DEFAULT_COST).with_context(|| "hashing new password")?;
@@ -1064,8 +1067,11 @@ fn admin_reset_password(email: &str, password_stdin: bool) -> Result<()> {
 fn admin_clear_mfa(email: &str) -> Result<()> {
     let mut conn = connect_db()?;
 
-    let user = user_helpers::get_user_by_email(email, &mut conn)
-        .map_err(|e| anyhow!("no user found for {email}: {e}"))?;
+    // The address's global holder, else the one account holding it as its
+    // primary when nobody holds it.
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+        .map_err(|e| anyhow!("looking up {email}: {e}"))?
+        .ok_or_else(|| anyhow!("no user found for {email}"))?;
 
     // Wrap the audited `users` write in a bootstrap actor context so
     // the audit trigger has a workspace pin (self-hosted == workspace 1).
@@ -1087,8 +1093,11 @@ fn admin_clear_mfa(email: &str) -> Result<()> {
 fn admin_clear_passkeys(email: &str) -> Result<()> {
     let mut conn = connect_db()?;
 
-    let user = user_helpers::get_user_by_email(email, &mut conn)
-        .map_err(|e| anyhow!("no user found for {email}: {e}"))?;
+    // The address's global holder, else the one account holding it as its
+    // primary when nobody holds it.
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+        .map_err(|e| anyhow!("looking up {email}: {e}"))?
+        .ok_or_else(|| anyhow!("no user found for {email}"))?;
 
     let removed = passkey_credentials::delete_all_for_user(&mut conn, &user.uuid)
         .with_context(|| "deleting passkey credentials")?;

@@ -69,10 +69,9 @@ pub fn verify_credentials(conn: &mut DbConnection, email: &str, password: &str) 
 /// distinct "account deleted" error would let an attacker probe
 /// the pending-purge queue by trying every email.
 fn lookup_user_and_hash(conn: &mut DbConnection, email: &str) -> Option<(User, String)> {
-    let user = repository::users::get_user_by_email(email, conn).ok()?;
-    if user.deleted_at.is_some() {
-        return None;
-    }
+    // The address's global holder: an account's held or proven address,
+    // never a deleted account (resolve_global leaves those out).
+    let user = repository::addresses::sign_in_account(conn, email).ok()?;
     let hash: Option<String> = user_auth_identities::table
         .filter(user_auth_identities::user_uuid.eq(user.uuid))
         .filter(user_auth_identities::provider_type.eq("local"))

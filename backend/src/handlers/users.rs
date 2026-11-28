@@ -1288,6 +1288,13 @@ pub async fn create_user(
                 repository::workspaces::SeatWriteAuthority::Product,
             )
             .and_then(|o| o.into_created())
+            .and_then(|(user, address)| {
+                // A staff seat granted is an account event: the address
+                // becomes the new account's held sign-in identifier, or the
+                // create fails as "address in use" (D2).
+                repository::addresses::claim_staff_seat(c, user.uuid, workspace_role.as_str())?;
+                Ok((user, address))
+            })
         },
     );
     match create_result {
@@ -1398,6 +1405,7 @@ pub async fn create_user(
                 }
             }
         }
+        Err(e) if repository::addresses::refusal(&e).is_some() => Ok(errors::db_error(&e)),
         Err(e) => {
             error!(error = ?e, "Error creating user");
 
@@ -2586,6 +2594,10 @@ pub async fn update_user_by_uuid(
         });
 
         if let Err(e) = identity_result {
+            // The account's address belongs to another account (D2).
+            if repository::addresses::refusal(&e).is_some() {
+                return errors::db_error(&e);
+            }
             error!(error = ?e, "Error rotating local auth identity");
             return errors::internal("Error updating password");
         }
@@ -3957,6 +3969,12 @@ pub async fn admin_reset_user_password(
         // available here" rather than a server error.
         Err(repository::user_auth_identities::LocalCredentialError::LocalAuthDisabled) => {
             return Ok(errors::local_auth_disabled())
+        }
+        // The account's address belongs to another account (D2).
+        Err(repository::user_auth_identities::LocalCredentialError::Db(e))
+            if repository::addresses::refusal(&e).is_some() =>
+        {
+            return Ok(errors::db_error(&e));
         }
         Err(repository::user_auth_identities::LocalCredentialError::Db(e)) => {
             error!(error = ?e, "Error updating password hash for user");
