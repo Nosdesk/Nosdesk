@@ -10102,6 +10102,8 @@ ticket-activity-phrase-approval-declined = wees de aanvraag af
 ticket-activity-phrase-approval-skipped = sloeg de goedkeuring over
 notif-approval-requested = [{ $app }] Goedkeuring nodig: { $title }
 notif-approval-decided = [{ $app }] { $title }
+# MACHINE TRANSLATION, pending native review
+notif-ticket-awaiting-triage = [{ $app }] Nieuwe aanvraag: { $title }
 notif-approval-review = Aanvraag bekijken
 portal-approval-waiting = Deze aanvraag wacht op goedkeuring. Het team begint zodra die is goedgekeurd.
 portal-approvals-title = Wacht op jouw goedkeuring

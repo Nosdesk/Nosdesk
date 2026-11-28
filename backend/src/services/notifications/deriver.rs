@@ -64,6 +64,12 @@ pub enum Intent {
         ticket_title: String,
         requester: Uuid,
     },
+    /// A request opened waiting for triage (`services::triage::pages_team`);
+    /// the workspace's staff hear about it.
+    AwaitingTriage {
+        ticket_id: i32,
+        ticket_title: String,
+    },
     /// A comment landed. Recipients and mentions are resolved against the
     /// ticket's watchers and, for an internal note, its staff.
     Commented {
@@ -108,6 +114,7 @@ impl Intent {
             Intent::Assigned { ticket_id, .. }
             | Intent::StatusChanged { ticket_id, .. }
             | Intent::Created { ticket_id, .. }
+            | Intent::AwaitingTriage { ticket_id, .. }
             | Intent::Commented { ticket_id, .. }
             | Intent::ApprovalRequested { ticket_id, .. }
             | Intent::ApprovalDecided { ticket_id, .. }
@@ -273,6 +280,13 @@ pub fn derive(row: &SyncActionRow) -> Vec<Intent> {
         }
     }
 
+    if row.event_type == "ticket.created" && crate::services::triage::pages_team(data) {
+        intents.push(Intent::AwaitingTriage {
+            ticket_id,
+            ticket_title: ticket_title.clone(),
+        });
+    }
+
     if data.get("previous_assignee_uuid").is_some() {
         let previous = uuid_at(data, "previous_assignee_uuid");
         let current = uuid_at(data, "assignee_uuid");
@@ -364,6 +378,51 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
         avatar_thumb: None,
         kind,
     }
+}
+
+/// A new request waiting for triage, for each of the workspace's staff but
+/// whoever opened it and whoever sent it in. Read again as it stands now: a
+/// rule may have assigned it, or the workspace hold it for approval, since
+/// the row was written, and then it pages nobody.
+fn awaiting_triage(
+    conn: &mut DbConnection,
+    row: &SyncActionRow,
+    ticket_id: i32,
+    ticket_title: String,
+    number: i32,
+) -> QueryResult<Vec<NotificationPayload>> {
+    let Ok(ticket) = repository::tickets::get_ticket_by_id(conn, ticket_id) else {
+        return Ok(Vec::new());
+    };
+    if ticket.assignee_uuid.is_some()
+        || !crate::services::triage::ticket_is_awaiting(conn, &ticket)?
+    {
+        return Ok(Vec::new());
+    }
+    let actor = actor_for(conn, row);
+    let mut staff = crate::services::triage::staff_to_page(conn, row.workspace_id, row.actor_uuid)?;
+    staff.retain(|u| Some(*u) != ticket.requester_uuid);
+    Ok(staff
+        .into_iter()
+        .map(|recipient| {
+            NotificationPayload::new(
+                NotificationTypeCode::TicketAwaitingTriage,
+                recipient,
+                actor.clone(),
+                NotificationEntity::Ticket {
+                    id: ticket_id,
+                    number: Some(number),
+                    title: ticket_title.clone(),
+                },
+                row.workspace_id,
+            )
+            .with_title("New request")
+            .with_body(format!(
+                "Request #{number}: {ticket_title} is waiting for triage."
+            ))
+            .from_sync_action(row.sync_id)
+        })
+        .collect())
 }
 
 /// Staff of `workspace_id` among `candidates`: platform admins, or members
@@ -560,6 +619,10 @@ fn resolve_for_anyone(
                 );
             }
         }
+        Intent::AwaitingTriage {
+            ticket_id,
+            ticket_title,
+        } => out.extend(awaiting_triage(conn, row, ticket_id, ticket_title, number)?),
         Intent::ApprovalRequested {
             ticket_id,
             ticket_title,
