@@ -139,8 +139,11 @@ LEFT JOIN seats s ON s.user_uuid = u.uuid;
 --               platform issuer, which projection writes as the source);
 --   held        the primary of an account with a password or a passkey: its
 --               sign-in identifier, whatever wrote it;
---   unverified  rows Entra or an issuer wrote, and verified rows of an
---               account whose only sign-in is a workspace-scoped identity;
+--   held        the primary of an account whose only sign-in is a
+--               workspace-scoped identity, verified or not; its other rows
+--               are unverified (a workspace's SSO or directory vouched for
+--               them, which is no global trust);
+--   unverified  rows Entra or an issuer wrote;
 --   held        the account's primary otherwise, and its other verified rows;
 --   unverified  the rest.
 CREATE TEMP TABLE address_backfill ON COMMIT DROP AS
@@ -153,9 +156,9 @@ SELECT ue.id,
                     WHERE i.user_uuid = ue.user_uuid AND i.workspace_id IS NULL
                       AND i.provider_type = ue.source) THEN 'proven'
            WHEN ue.is_primary AND a.credentialed THEN 'held'
+           WHEN a.scoped_sign_in AND NOT a.credentialed AND NOT a.global_sign_in THEN
+               CASE WHEN ue.is_primary THEN 'held' ELSE 'unverified' END
            WHEN ue.source IN ('microsoft', 'entra') OR ue.source LIKE 'http%' THEN 'unverified'
-           WHEN ue.is_verified AND a.scoped_sign_in
-                AND NOT a.credentialed AND NOT a.global_sign_in THEN 'unverified'
            WHEN ue.is_primary OR ue.is_verified THEN 'held'
            ELSE 'unverified'
        END AS standing
