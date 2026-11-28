@@ -255,18 +255,70 @@ pub struct SlaTimer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub met_at: Option<DateTime<Utc>>,
     pub breached: bool,
+    /// The clock isn't counting: the state pauses it, or the ticket
+    /// finished. True for a finished ticket too, as 1.1.11 and older
+    /// clients expect; newer readers check `stopped` first.
+    /// INTERIM(SLA clock enum on the wire, until app 1.2.0): the two flags
+    /// stand in for one `clock: running | paused | stopped` value.
     pub paused: bool,
+    /// The ticket finished, so the clock stopped for good
+    /// ([`StateClock::Stopped`]). When set, the ticket is neither paused
+    /// nor at risk, whatever `paused` says.
+    pub stopped: bool,
     pub pill_color: &'static str,
     pub seconds_remaining: Option<i64>,
 }
 
 impl SlaTimer {
     /// Does this timer belong in the breach-detection scan? True when
-    /// it's still ticking — neither met (response only) nor paused.
+    /// it's still ticking: not met (response only), paused or stopped.
     /// The stamping helper writes `target_at = NULL` for non-scannable
     /// timers so the partial scan index naturally excludes the row.
     fn is_scannable(&self) -> bool {
-        self.met_at.is_none() && !self.paused
+        self.met_at.is_none() && !self.paused && !self.stopped
+    }
+}
+
+/// A ticket's SLA state for counting, the rule the client's `slaBucket`
+/// applies to the list header, chips and rows. Precedence: breached, at
+/// risk, paused, on track. A finished ticket is `None`: its clock
+/// stopped, so it is neither paused nor at risk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlaBucket {
+    Breached,
+    AtRisk,
+    Paused,
+    OnTrack,
+    None,
+}
+
+impl SlaPill {
+    /// The pill's [`SlaBucket`]. `stopped` wins over everything, `paused`
+    /// included (a finished ticket sends both). `breached` is the ticket's
+    /// (any timer). The rest go by the flattened timer: met is on track,
+    /// and a frozen timer is never at risk, since its clock isn't running.
+    ///
+    /// At risk and breached come from the colour and flag computed at
+    /// `now`, where the client derives them from its own clock. The two
+    /// agree at the same instant; between breach-job runs the client can
+    /// show a ticket breached a little before these counts do.
+    pub fn bucket(&self) -> SlaBucket {
+        let t = &self.primary;
+        // INTERIM(SLA clock enum on the wire, until app 1.2.0): `stopped`
+        // first, since a finished ticket also says `paused`.
+        if t.stopped {
+            SlaBucket::None
+        } else if t.breached {
+            SlaBucket::Breached
+        } else if t.met_at.is_some() {
+            SlaBucket::OnTrack
+        } else if t.paused {
+            SlaBucket::Paused
+        } else if t.pill_color == "amber" {
+            SlaBucket::AtRisk
+        } else {
+            SlaBucket::OnTrack
+        }
     }
 }
 
@@ -298,16 +350,21 @@ pub struct SlaPill {
 
 /// Compute a single timer's render state given its target window and
 /// what has already happened to it. Shared by response + resolution.
+/// `clock` is the effective clock for this policy: a created-clock
+/// policy passes `Running` for a pausing state.
 fn compute_timer(
     target_minutes: i64,
     start_from: DateTime<Utc>,
     events: TimerEvents,
-    paused: bool,
+    clock: StateClock,
     calendar: &WorkingCalendar,
     holidays: &HashSet<NaiveDate>,
     now: DateTime<Utc>,
 ) -> SlaTimer {
     let target_at = add_business_minutes(start_from, target_minutes, calendar, holidays);
+    // Paused or stopped: the clock isn't counting, so the wall clock can't
+    // breach the timer.
+    let frozen = clock != StateClock::Running;
 
     let met_at = events.met_at;
     // A met timer is judged against when it was met, not the wall
@@ -321,7 +378,7 @@ fn compute_timer(
     let stamped = events.breached_at.is_some() && target_at <= now;
     let breached = match met_at {
         Some(met) => met > target_at,
-        None => stamped || (!paused && now > target_at),
+        None => stamped || (!frozen && now > target_at),
     };
 
     let seconds_remaining = if met_at.is_some() {
@@ -337,7 +394,7 @@ fn compute_timer(
     } else if met_at.is_some() {
         // Met on time — the timer is done; show it as green/resolved.
         "green"
-    } else if paused {
+    } else if frozen {
         "amber"
     } else {
         // Within 25% of the window remaining flips to amber so the
@@ -357,7 +414,10 @@ fn compute_timer(
         target_at,
         met_at,
         breached,
-        paused,
+        // INTERIM(SLA clock enum on the wire, until app 1.2.0): a stopped
+        // clock also says paused, which is all 1.1.11 and older apps read.
+        paused: frozen,
+        stopped: clock == StateClock::Stopped,
         pill_color,
         seconds_remaining,
     }
@@ -469,29 +529,35 @@ pub fn compute_pill(
 
     let utc = |t: NaiveDateTime| DateTime::<Utc>::from_naive_utc_and_offset(t, Utc);
     let created_utc = utc(ticket.created_at);
-    let paused = clock != StateClock::Running;
 
-    // Resolve the effective anchor (where the clock counts from) and whether it's
-    // currently frozen, per the policy's clock-start mode. This is the P2 fix for
-    // the created_at-anchored instant-breach.
-    let (anchor, effective_paused) = match ClockStart::parse(&policy.clock_start) {
+    // Resolve the effective anchor (where the clock counts from) and what the
+    // clock is doing now, per the policy's clock-start mode. This is the P2 fix
+    // for the created_at-anchored instant-breach.
+    let (anchor, effective_clock) = match ClockStart::parse(&policy.clock_start) {
         // Runs continuously from submission; the workflow pause doesn't apply
         // (the promise is measured from when the client contacted us). Only a
         // finished ticket stops it.
-        ClockStart::Created => (created_utc, clock == StateClock::Stopped),
+        ClockStart::Created => (
+            created_utc,
+            if clock == StateClock::Stopped {
+                StateClock::Stopped
+            } else {
+                StateClock::Running
+            },
+        ),
         ClockStart::Activated => match ticket.sla_clock_started_at {
             // Started: the anchor already absorbed prior paused time (pushed
             // forward on each resume). Honour the current workflow pause — it
             // freezes the timer now and is subtracted on the next resume.
             Some(started) => (
                 DateTime::<Utc>::from_naive_utc_and_offset(started, Utc),
-                paused,
+                clock,
             ),
             // No anchor yet. A currently-active ticket predates the stamp (a
             // pre-migration row) — fall back to created_at so it keeps showing an
             // SLA and self-heals on its next transition. Currently paused
             // (backlog/triage) means the clock genuinely never started: no pill.
-            None if !paused => (created_utc, false),
+            None if clock == StateClock::Running => (created_utc, StateClock::Running),
             None => return None,
         },
     };
@@ -507,7 +573,7 @@ pub fn compute_pill(
                     met_at: ticket.first_response_at.map(utc),
                     breached_at: ticket.sla_response_breached_at.map(utc),
                 },
-                effective_paused,
+                effective_clock,
                 calendar,
                 holidays,
                 now,
@@ -525,7 +591,7 @@ pub fn compute_pill(
                     met_at: None,
                     breached_at: ticket.sla_resolution_breached_at.map(utc),
                 },
-                effective_paused,
+                effective_clock,
                 calendar,
                 holidays,
                 now,
@@ -1145,19 +1211,19 @@ pub struct PolicyMatchCounts {
 }
 
 impl PolicyMatchCounts {
-    /// Increment `total` and bucket the ticket by its pill state.
-    /// `breached` is the ticket's (any timer breached, see
-    /// [`SlaPill`]), so a ticket counts as breached exactly when the
-    /// pill shows it, and breached wins over paused and at-risk.
-    /// Paused and at-risk go by the timer the pill counts down to.
+    /// Increment `total` and count the ticket in its [`SlaBucket`], the
+    /// rule the list header and chips use, so the two agree. A ticket the
+    /// policy matches but that shows no pill (its clock hasn't started, or
+    /// there's no calendar) counts toward `total` only: the list shows it
+    /// with no SLA, not on track.
     fn add_pill(&mut self, pill: Option<&SlaPill>) {
         self.total += 1;
-        match pill {
-            Some(p) if p.primary.breached => self.breached += 1,
-            Some(p) if p.primary.paused => self.paused += 1,
-            Some(p) if p.primary.pill_color == "amber" => self.at_risk += 1,
-            Some(_) => self.on_track += 1,
-            None => self.on_track += 1,
+        match pill.map_or(SlaBucket::None, SlaPill::bucket) {
+            SlaBucket::Breached => self.breached += 1,
+            SlaBucket::AtRisk => self.at_risk += 1,
+            SlaBucket::Paused => self.paused += 1,
+            SlaBucket::OnTrack => self.on_track += 1,
+            SlaBucket::None => {}
         }
     }
 }
@@ -1248,8 +1314,7 @@ pub fn scan_open_ticket_buckets(
         }
 
         // No calendar in the workspace -> no pill; the policy still
-        // matches the ticket so it counts toward `total` but lands in
-        // `on_track` as a neutral default.
+        // matches the ticket so it counts toward `total`, in no bucket.
         let pill = calendar_for_policy(policy, &ctx.calendars_by_id).and_then(|calendar| {
             let holidays = ctx
                 .holidays_by_calendar
@@ -1646,7 +1711,37 @@ mod tests {
             )
             .expect("a pill");
             assert!(!pill.primary.breached, "{clock_start}");
-            assert!(pill.primary.paused, "{clock_start}");
+            for timer in [
+                Some(&pill.primary),
+                pill.response.as_ref(),
+                pill.resolution.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                // Paused as 1.1.11 clients read it, and stopped for newer ones.
+                assert!(timer.paused, "{clock_start}");
+                assert!(timer.stopped, "{clock_start}");
+                assert!(!timer.is_scannable(), "{clock_start}");
+                assert_eq!(timer.pill_color, "amber", "{clock_start}");
+            }
+            assert_eq!(pill.bucket(), SlaBucket::None, "{clock_start}");
+            let json = serde_json::to_value(&pill).unwrap();
+            assert_eq!(json["paused"], true, "{clock_start}");
+            assert_eq!(json["stopped"], true, "{clock_start}");
+            for timer in ["response", "resolution"] {
+                if !json[timer].is_null() {
+                    assert_eq!(json[timer]["paused"], true, "{timer} {clock_start}");
+                    assert_eq!(json[timer]["stopped"], true, "{timer} {clock_start}");
+                }
+            }
+            let mut counts = PolicyMatchCounts::default();
+            counts.add_pill(Some(&pill));
+            assert_eq!(
+                (counts.paused, counts.on_track, counts.total),
+                (0, 0, 1),
+                "{clock_start}"
+            );
         }
     }
 
@@ -1676,6 +1771,97 @@ mod tests {
             now,
         )
         .expect("a pill")
+    }
+
+    /// The bucket rule, case by case, as the client's `slaBucket` test
+    /// table has it: stopped first, then breached, met (on track),
+    /// paused, at risk, on track.
+    #[test]
+    fn the_bucket_rule_matches_the_client() {
+        let pill = |breached: bool, paused: bool, stopped: bool, met: bool, color: &'static str| {
+            let now = Utc.with_ymd_and_hms(2026, 5, 4, 10, 0, 0).unwrap();
+            SlaPill {
+                primary: SlaTimer {
+                    start_at: now,
+                    target_at: now + Duration::hours(2),
+                    met_at: met.then_some(now),
+                    breached,
+                    paused,
+                    stopped,
+                    pill_color: color,
+                    seconds_remaining: None,
+                },
+                response: None,
+                resolution: None,
+            }
+        };
+        let cases = [
+            (
+                "stopped",
+                pill(false, true, true, false, "amber"),
+                SlaBucket::None,
+            ),
+            (
+                "stopped after a breach",
+                pill(true, true, true, false, "red"),
+                SlaBucket::None,
+            ),
+            (
+                "stopped, not paused",
+                pill(false, false, true, false, "green"),
+                SlaBucket::None,
+            ),
+            (
+                "breached",
+                pill(true, false, false, false, "red"),
+                SlaBucket::Breached,
+            ),
+            (
+                "breached while paused",
+                pill(true, true, false, false, "red"),
+                SlaBucket::Breached,
+            ),
+            (
+                "met late",
+                pill(true, false, false, true, "red"),
+                SlaBucket::Breached,
+            ),
+            (
+                "met on time",
+                pill(false, false, false, true, "green"),
+                SlaBucket::OnTrack,
+            ),
+            (
+                "met on time, now paused",
+                pill(false, true, false, true, "green"),
+                SlaBucket::OnTrack,
+            ),
+            (
+                "paused, amber",
+                pill(false, true, false, false, "amber"),
+                SlaBucket::Paused,
+            ),
+            (
+                "last quarter",
+                pill(false, false, false, false, "amber"),
+                SlaBucket::AtRisk,
+            ),
+            (
+                "on track",
+                pill(false, false, false, false, "green"),
+                SlaBucket::OnTrack,
+            ),
+        ];
+        for (name, pill, expected) in cases {
+            assert_eq!(pill.bucket(), expected, "{name}");
+        }
+        let mut counts = PolicyMatchCounts::default();
+        counts.add_pill(None);
+        assert_eq!(
+            (counts.total, counts.on_track),
+            (1, 0),
+            "no pill counts toward the total only"
+        );
     }
 
     fn bucket(pill: &SlaPill) -> PolicyMatchCounts {
