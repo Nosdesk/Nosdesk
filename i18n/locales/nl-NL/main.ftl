@@ -7430,7 +7430,8 @@ ticket-heatmap-legend-more = Meer
 # Weergaven: filter toevoegen-menu (AddFilterMenu)
 views-add-filter-trigger = Filter toevoegen
 views-add-filter-back-tooltip = Terug (Backspace)
-views-add-filter-search-title-placeholder = Titel zoeken…
+# MACHINE TRANSLATION, pending native review
+views-add-filter-search-title-placeholder = Zoek op titel, nummer of aanvrager…
 views-add-filter-no-matches = Geen overeenkomstige waarden
 views-add-filter-facet-title = Titel
 views-add-filter-facet-status = Status
