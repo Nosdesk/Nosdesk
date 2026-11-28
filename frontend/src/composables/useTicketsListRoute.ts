@@ -12,7 +12,7 @@
  * While another page shows (a ticket opened from the list), the list
  * keeps its last reading and leaves that page's URL alone.
  */
-import { shallowRef, watch, type Ref } from 'vue'
+import { ref, shallowRef, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chipsAreEmpty, chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
 import {
@@ -32,9 +32,9 @@ export interface ChipStateSource {
 export interface TicketsListRoute {
   /** The list's reading of its URL. */
   parsed: Readonly<Ref<ParsedTicketListQuery>>
-  /** Set a saved view's chips when the list opens it by a link that
-   *  carries none. Chips cleared later stay cleared until the view is
-   *  opened again. */
+  /** Set a saved view's chips on every navigation that opens it by a
+   *  link carrying none of its own. Chips cleared on the list (its own URL
+   *  write) stay cleared until a link opens the view again. */
   followViewChips: (view: Readonly<Ref<ViewWithChips>>) => void
 }
 
@@ -58,6 +58,8 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
   // chips alone. One landing drops those written before it, which a newer
   // write cancelled.
   let written: string[] = []
+  // The view whose saved chips the last link asked for, until they're set.
+  const wantViewChips = ref<string | null>(null)
   const keyOf = (query: Record<string, unknown>) =>
     JSON.stringify(Object.keys(query).sort().map((k) => [k, query[k]]))
 
@@ -71,9 +73,11 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
       if (own >= 0) {
         written = written.slice(own + 1)
       } else {
-        // A link from elsewhere: it says what the chips are.
+        // A link from elsewhere: it says what the chips are, or, carrying
+        // none, asks for the view's own.
         written = []
         filters.setChips(next.chips)
+        wantViewChips.value = hasChipParams(route.query) ? null : next.view
       }
       if (!isCanonicalQuery(route.query, next.canonical)) {
         void router.replace({ query: next.canonical })
@@ -97,14 +101,13 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
   })
 
   function followViewChips(view: Readonly<Ref<ViewWithChips>>): void {
-    let opened: string | null = null
+    // A view still loading keeps the ask until it resolves.
     watch(
-      () => [view.value.id, view.value.chips, view.value.unresolved] as const,
-      ([id, chips, unresolved]) => {
-        if (!onList() || unresolved || id === opened) return
-        opened = id
-        if (!chips || chipsAreEmpty(chips) || hasChipParams(route.query)) return
-        filters.setChips(chips)
+      () => [wantViewChips.value, view.value.id, view.value.chips, view.value.unresolved] as const,
+      ([want, id, chips, unresolved]) => {
+        if (!onList() || unresolved || want !== id) return
+        wantViewChips.value = null
+        if (chips && !chipsAreEmpty(chips)) filters.setChips(chips)
       },
       { immediate: true },
     )

@@ -10,9 +10,9 @@
  *
  *   vi.mock('@/sync/useWorkspaceGroup', () => import('@/test/ticketsListHarness').then((h) => h.workspaceGroupModule()))
  */
-import { computed, defineComponent, h, ref } from 'vue'
+import { computed, defineComponent, h, KeepAlive, ref, type Component } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
-import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 import type { WorkflowStateCategory } from '@nosdesk/core/types/workflow'
 
 export const ME = 'owner-uuid'
@@ -210,3 +210,26 @@ export async function settle(): Promise<void> {
   await flushPromises()
   await flushPromises()
 }
+
+/** A router whose list route renders `list`, kept alive the way AppShell
+ *  keeps it, so leaving the list deactivates it rather than unmounting it. */
+export function keptAliveRouter(list: Component): Router {
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/tickets', name: 'tickets', component: list },
+      { path: '/tickets/:number(\\d+)', name: 'ticket-view', component: { name: 'TicketPage', render: () => h('p', 'ticket page') } },
+    ],
+  })
+}
+
+/** The app shell's outlet: a RouterView whose list is cached by KeepAlive. */
+export const KeptAliveShell = defineComponent({
+  name: 'KeptAliveShell',
+  render() {
+    return h(RouterView, null, {
+      default: ({ Component: view }: { Component: Component }) =>
+        h(KeepAlive, { include: ['TicketsListView'] }, [view ? h(view) : null]),
+    })
+  },
+})
