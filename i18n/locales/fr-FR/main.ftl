@@ -7428,6 +7428,8 @@ views-add-filter-facet-title = Titre
 views-add-filter-facet-status = Statut
 views-add-filter-facet-priority = Priorité
 views-add-filter-facet-assignee = Assigné à
+# MACHINE TRANSLATION, pending native review
+views-add-filter-facet-requester = Demandeur
 views-add-filter-facet-sla = SLA
 views-add-filter-facet-cycle = Cycle
 
@@ -8960,6 +8962,8 @@ filter-facet-title = Titre
 filter-facet-status = Statut
 filter-facet-priority = Priorité
 filter-facet-assignee = Assigné
+# MACHINE TRANSLATION, pending native review
+filter-facet-requester = Demandeur
 filter-facet-sla = SLA
 filter-facet-cycle = Cycle
 filter-assignee-unassigned = Non assigné

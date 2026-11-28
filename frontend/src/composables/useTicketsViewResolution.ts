@@ -1,8 +1,9 @@
 /**
  * Resolves the active ticket view from the URL + saved-views
- * store. Owns the canonicalisation pass that adds `?view=<id>`
- * on first mount so reload + share-link navigation always lands
- * on the same view that just rendered.
+ * store. The URL is read by `useTicketsListRoute`, which also
+ * canonicalises it (a URL naming no view gets the default one), so
+ * reload + share-link navigation always lands on the view that
+ * just rendered.
  *
  * Resolution precedence:
  *   1. `?view=` matches a built-in view id           -> built-in
@@ -19,12 +20,13 @@
  * calendar shapes only — board / gantt / cycles live on
  * different routes.
  */
-import { computed, onMounted, type ComputedRef } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, type ComputedRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useSavedViewsStore } from '@/stores/savedViews'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
-import { dashboardDrillDownScopeFromQuery } from '@/utils/dashboardTicketDrillDown'
+import { ticketListLink } from '@/utils/ticketListLink'
+import type { TicketsListRoute } from '@/composables/useTicketsListRoute'
 import {
   BUILTIN_VIEWS,
   findBuiltinView,
@@ -90,8 +92,7 @@ const PRIMARY_VIEW_IDS = new Set<string>([
 ])
 
 
-export function useTicketsViewResolution(): UseTicketsViewResolution {
-  const route = useRoute()
+export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicketsViewResolution {
   const router = useRouter()
   const fluent = useFluent()
   const t = (k: string, fallback: string): string => fluent.$t(k) || fallback
@@ -131,17 +132,12 @@ export function useTicketsViewResolution(): UseTicketsViewResolution {
   )
 
   const activeView = computed<ResolvedView>(() => {
-    const requested = (route.query.view as string | undefined) ?? ''
+    const { view: requested, window, scope } = listRoute.parsed.value
     const builtin = findBuiltinView(requested)
     if (builtin) {
       const resolved = fromBuiltin(builtin)
       if (isDashboardBuiltinViewId(builtin.id)) {
-        resolved.filter = resolveDashboardViewFilter(
-          builtin.id,
-          typeof route.query.from === 'string' ? route.query.from : undefined,
-          typeof route.query.to === 'string' ? route.query.to : undefined,
-          dashboardDrillDownScopeFromQuery(route.query),
-        )
+        resolved.filter = resolveDashboardViewFilter(builtin.id, window?.from, window?.to, scope)
       }
       return resolved
     }
@@ -246,18 +242,11 @@ export function useTicketsViewResolution(): UseTicketsViewResolution {
     ...savedSwitcherItems.value,
   ])
 
+  // Switching view starts it clean: the chips set on the last view go,
+  // so they can't narrow the new one to "No tickets match" unseen.
   function selectViewById(id: string): void {
-    router.push({ path: route.path, query: { ...route.query, view: id } })
+    router.push(ticketListLink({ view: id }))
   }
-
-  onMounted(() => {
-    if (!route.query.view) {
-      router.replace({
-        path: route.path,
-        query: { ...route.query, view: activeView.value.id },
-      })
-    }
-  })
 
   return {
     activeView,

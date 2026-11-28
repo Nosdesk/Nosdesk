@@ -24,7 +24,7 @@
  *   /  — open AddFilterMenu pre-selected to the Title facet
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 
 // Named so <KeepAlive :include> in App.vue can cache this list as a swipe-back
 // target (scroll + state preserved when returning from a ticket).
@@ -57,6 +57,8 @@ import SavedViewEditorModal from '@/components/views/SavedViewEditorModal.vue'
 import SaveViewModal from '@/components/views/SaveViewModal.vue'
 import type { SavedView } from '@/services/savedViewsService'
 import { useTicketsViewResolution } from '@/composables/useTicketsViewResolution'
+import { useTicketsListRoute } from '@/composables/useTicketsListRoute'
+import { ticketListLink } from '@/utils/ticketListLink'
 import { useTicketsSort } from '@/composables/useTicketsSort'
 import { useTicketsColumns } from '@/composables/useTicketsColumns'
 import { useTicketsDensity } from '@/composables/useTicketsDensity'
@@ -99,7 +101,6 @@ import { pooledTicketNumber, ticketNumber, ticketPathForId, ticketRoute } from '
 import { mergeDestination } from '@/utils/mergeDestination'
 
 const router = useRouter()
-const route = useRoute()
 const fluent = useFluent()
 const t = (k: string, args?: Record<string, string | number>) => fluent.$t(k, args)
 const ticketsStore = useSyncTicketsStore()
@@ -112,7 +113,12 @@ const { ready: bootstrapped, populated } = useWorkspaceGroupSubscription(() =>
   savedViewsStore.ensureLoaded(null),
 )
 
-const { activeView, tabItems, overflowItems, allViewItems, selectViewById } = useTicketsViewResolution()
+// The URL names the view and its chips; links land here through
+// `ticketListLink`, on a fresh or a cached list alike.
+const filters = useTicketsFilters()
+const listRoute = useTicketsListRoute(filters)
+const { activeView, tabItems, overflowItems, allViewItems, selectViewById } =
+  useTicketsViewResolution(listRoute)
 const { sortField, sortDir, setSort, toggleSort, applySort } = useTicketsSort(activeView)
 const {
   visibleColumnIds,
@@ -126,65 +132,7 @@ const {
   colStyle,
 } = useTicketsColumns(activeView)
 const { density, setDensity, rowClass, cellPadding } = useTicketsDensity()
-const filters = useTicketsFilters()
 
-// URL-bind the SLA filter so the dashboard "SLA health" widget can
-// deep-link to a filtered list (e.g. `/tickets?sla=breached`) and so
-// the chosen state survives reloads / bookmarks. Comma-separated for
-// multi-select; unknown values are ignored rather than throwing.
-const VALID_SLA_FILTERS: ReadonlySet<SlaFilter> = new Set<SlaFilter>([
-  'breached',
-  'at-risk',
-  'on-track',
-  'paused',
-  'none',
-])
-
-function parseSlaQuery(
-  raw: string | (string | null)[] | null | undefined,
-): SlaFilter[] {
-  if (raw == null) return []
-  const value = Array.isArray(raw)
-    ? raw.filter((s): s is string => typeof s === 'string').join(',')
-    : raw
-  return value
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s): s is SlaFilter => VALID_SLA_FILTERS.has(s as SlaFilter))
-}
-
-onMounted(() => {
-  const parsed = parseSlaQuery(route.query.sla)
-  if (parsed.length > 0) {
-    filters.sla.value = new Set(parsed)
-  }
-})
-
-// Mirror filter changes back into the URL. We watch the ref's
-// identity rather than mutating the Set in place because every
-// toggle in the chip handlers already replaces the Set wholesale —
-// deep tracking isn't needed and would hurt perf for nothing.
-watch(
-  () => filters.sla.value,
-  (next) => {
-    const serialised = Array.from(next).join(',')
-    const currentRaw = route.query.sla
-    const current = Array.isArray(currentRaw)
-      ? currentRaw.filter((s): s is string => typeof s === 'string').join(',')
-      : (currentRaw ?? '')
-    if (serialised === current) return
-    const nextQuery = { ...route.query }
-    if (serialised) {
-      nextQuery.sla = serialised
-    } else {
-      delete nextQuery.sla
-    }
-    // Use `replace` so the filter doesn't pollute browser history;
-    // back-button should escape the list, not step through each
-    // filter tweak.
-    router.replace({ query: nextQuery })
-  },
-)
 const workflowStatesStore = useWorkflowStatesStore()
 const grouping = useTicketsGrouping(
   () => activeView.value.id,
@@ -341,6 +289,7 @@ const bulkCacheKey = computed<string>(() =>
     statuses: Array.from(filters.status.value),
     priorities: Array.from(filters.priority.value),
     assignees: Array.from(filters.assignee.value),
+    requesters: Array.from(filters.requester.value),
     sla: Array.from(filters.sla.value),
     cycles: Array.from(filters.cycle.value),
   }),
@@ -781,6 +730,13 @@ function toggleFilter(facet: FilterFacet, raw: string): void {
     filters.assignee.value = next
     return
   }
+  if (facet === 'requester') {
+    const next = new Set(filters.requester.value)
+    if (next.has(raw)) next.delete(raw)
+    else next.add(raw)
+    filters.requester.value = next
+    return
+  }
   if (facet === 'sla') {
     const next = new Set(filters.sla.value)
     const v = raw as SlaFilter
@@ -924,7 +880,7 @@ async function handleSaveAsView(name: string): Promise<boolean> {
       dataset: 'tickets',
     })
     if (!created) return false
-    router.push({ query: { view: created.uuid } })
+    router.push(ticketListLink({ view: created.uuid }))
     return true
   } finally {
     isSaving.value = false
@@ -953,7 +909,7 @@ async function handleRename(uuid: string, name: string): Promise<boolean> {
 async function handleDelete(uuid: string): Promise<boolean> {
   const ok = await savedViewsStore.deleteView(uuid)
   if (ok && activeView.value.uuid === uuid) {
-    router.push({ query: { view: MY_OPEN_VIEW.id } })
+    router.push(ticketListLink({ view: MY_OPEN_VIEW.id }))
   }
   return ok
 }
@@ -1093,6 +1049,7 @@ function startPaneResize(event: PointerEvent): void {
       :filter-status="filters.status.value"
       :filter-priority="filters.priority.value"
       :filter-assignee="filters.assignee.value"
+      :filter-requester="filters.requester.value"
       :filter-sla="filters.sla.value"
       :filter-cycle="filters.cycle.value"
       :split-view-enabled="agendaActive ? agendaPreviewShowing : splitView.enabled.value"

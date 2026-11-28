@@ -1,4 +1,5 @@
 import type { MyWorkspaceEntry } from '@nosdesk/core/types/workspace';
+import { DEFAULT_TICKET_VIEW, ticketListHref } from '@/utils/ticketListLink';
 
 /** Hostname without port, lowercased. */
 function hostLabel(): string {
@@ -44,7 +45,7 @@ export function workspaceSwitchUrl(
   currentPath = window.location.pathname + window.location.search,
 ): string {
   const { protocol, port } = window.location;
-  const path = /^\/tickets\/(?:id\/)?\d+(?:[/?#]|$)/.test(currentPath) ? '/tickets' : currentPath;
+  const path = /^\/tickets\/(?:id\/)?\d+(?:[/?#]|$)/.test(currentPath) ? ticketListHref({ view: DEFAULT_TICKET_VIEW }) : currentPath;
 
   if (entry.custom_domain) {
     const origin = port

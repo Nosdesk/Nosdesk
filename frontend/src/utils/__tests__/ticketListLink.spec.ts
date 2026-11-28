@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import {
+  parseTicketListQuery,
+  ticketListHref,
+  ticketListLink,
+  ticketListQuery,
+} from '@/utils/ticketListLink'
+import { buildDashboardTicketDrillDown } from '@/utils/dashboardTicketDrillDown'
+
+describe('ticketListLink', () => {
+  it('always names a view and serialises the chips', () => {
+    expect(ticketListLink({ view: 'unassigned' })).toEqual({ path: '/tickets', query: { view: 'unassigned' } })
+    expect(
+      ticketListQuery({
+        view: 'all-active',
+        chips: { text: ' printer ', status: [3, 1], assignee: ['', 'u1'], sla: ['breached'] },
+      }),
+    ).toEqual({ view: 'all-active', q: 'printer', status: '3,1', assignee: 'unassigned,u1', sla: 'breached' })
+    expect(ticketListHref({ view: 'all-active', chips: { sla: ['at-risk'] } })).toBe(
+      '/tickets?view=all-active&sla=at-risk',
+    )
+  })
+
+  it('reads back what it writes', () => {
+    const chips = { text: 'vpn', status: [7], priority: ['high' as const], assignee: [''], requester: ['r1'], sla: ['paused' as const], cycle: [2] }
+    const parsed = parseTicketListQuery(ticketListQuery({ view: 'all-tickets', chips }))
+    expect(parsed.view).toBe('all-tickets')
+    expect(parsed.chips).toEqual(chips)
+  })
+
+  it('carries a drill-down window only on a drill-down view', () => {
+    const window = { from: 'a', to: 'b' }
+    expect(ticketListQuery({ view: 'all-active', window, scope: { doneOnly: true } })).toEqual({ view: 'all-active' })
+    expect(buildDashboardTicketDrillDown('dashboard-resolved', window, { doneOnly: true, creditedTo: 'u' })).toEqual({
+      path: '/tickets',
+      query: { view: 'dashboard-resolved', from: 'a', to: 'b', outcome: 'done', credit: 'u' },
+    })
+  })
+
+  it('fills in a missing view and drops what it does not know', () => {
+    expect(parseTicketListQuery({}).canonical).toEqual({ view: 'my-open' })
+    expect(parseTicketListQuery({ assignee: 'unassigned', status: 'open' }).canonical).toEqual({
+      view: 'all-active',
+      assignee: 'unassigned',
+    })
+    expect(parseTicketListQuery({ view: 'x', priority: 'urgent,nope', segment_value: 'y' }).canonical).toEqual({
+      view: 'x',
+      priority: 'urgent',
+    })
+  })
+})
+
+// Every link into the ticket list comes from the builder above. A literal
+// `/tickets` path in app code is one that doesn't, unless it is listed
+// here with the reason it isn't a link into the list.
+describe('links into /tickets', () => {
+  const repo = resolve(__dirname, '../../../..')
+  const roots = ['frontend/src', 'packages/core/src', 'mobile/src']
+  const LITERAL = /(['"`])\/tickets(?=[?'"`])/
+  const allowed: Array<{ file: RegExp; line: RegExp; why: string }> = [
+    { file: /^frontend\/src\/portal\//, line: /./, why: 'the requester portal has its own /tickets' },
+    { file: /^frontend\/src\/utils\/ticketListLink\.ts$/, line: /TICKET_LIST_PATH = /, why: 'the builder' },
+    { file: /^frontend\/src\/router\/index\.ts$/, line: /^\s*(path|parent): '\/tickets',$/, why: 'the route record' },
+    { file: /^packages\/core\/src\/services\//, line: /(apiClient|publicApi)\.(get|post)/, why: 'API endpoints' },
+  ]
+
+  function files(dir: string): string[] {
+    const out: string[] = []
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === '__tests__') continue
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) out.push(...files(path))
+      else if (/\.(ts|vue)$/.test(name) && !/\.(spec|test)\.ts$/.test(name)) out.push(path)
+    }
+    return out
+  }
+
+  it('are all built by ticketListLink', () => {
+    const offenders: string[] = []
+    for (const root of roots) {
+      let paths: string[]
+      try {
+        paths = files(join(repo, root))
+      } catch {
+        continue
+      }
+      for (const path of paths) {
+        const rel = relative(repo, path)
+        if (rel.startsWith('frontend/src/test/')) continue
+        readFileSync(path, 'utf8').split('\n').forEach((text, i) => {
+          const code = text.trim()
+          if (code.startsWith('//') || code.startsWith('*') || code.startsWith('/*') || code.startsWith('<!--')) return
+          if (!LITERAL.test(text)) return
+          if (allowed.some((a) => a.file.test(rel) && a.line.test(text))) return
+          offenders.push(`${rel}:${i + 1}: ${code}`)
+        })
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})

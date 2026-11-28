@@ -1,0 +1,88 @@
+/**
+ * The ticket list's URL, read as state and kept in step with it.
+ *
+ * The URL is the source of truth for which view shows and which chips
+ * narrow it: a link (built by `ticketListLink`) can land on the list at
+ * any time, including on a cached instance (the list is kept alive), so
+ * the reading is a watcher, not a mount hook. A URL with unknown params,
+ * values a chip can't hold, or no view is replaced by its canonical form.
+ * Chip edits go back into the URL with `replace`, so the back button
+ * leaves the list rather than stepping through each filter tweak.
+ *
+ * While another page shows (a ticket opened from the list), the list
+ * keeps its last reading and leaves that page's URL alone.
+ */
+import { shallowRef, watch, type Ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
+import {
+  isCanonicalQuery,
+  parseTicketListQuery,
+  ticketListQuery,
+  TICKET_LIST_ROUTE_NAME,
+  type ParsedTicketListQuery,
+} from '@/utils/ticketListLink'
+
+export interface ChipStateSource {
+  chips: Readonly<Ref<ChipState>>
+  setChips: (chips: ChipState) => void
+}
+
+export interface TicketsListRoute {
+  /** The list's reading of its URL. */
+  parsed: Readonly<Ref<ParsedTicketListQuery>>
+}
+
+export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute {
+  const route = useRoute()
+  const router = useRouter()
+  const onList = () => route.name === TICKET_LIST_ROUTE_NAME
+
+  const parsed = shallowRef<ParsedTicketListQuery>(parseTicketListQuery(onList() ? route.query : {}))
+
+  // Queries the list wrote itself, oldest first, until each lands. Their
+  // chips are already in the list, and may be behind it by then (a
+  // keystroke since), so landing one updates the reading but leaves the
+  // chips alone. One landing drops those written before it, which a newer
+  // write cancelled.
+  let written: string[] = []
+  const keyOf = (query: Record<string, unknown>) =>
+    JSON.stringify(Object.keys(query).sort().map((k) => [k, query[k]]))
+
+  watch(
+    () => [route.name, route.query] as const,
+    () => {
+      if (!onList()) return
+      const next = parseTicketListQuery(route.query)
+      parsed.value = next
+      const own = written.indexOf(keyOf(route.query))
+      if (own >= 0) {
+        written = written.slice(own + 1)
+      } else {
+        // A link from elsewhere: it says what the chips are.
+        written = []
+        filters.setChips(next.chips)
+      }
+      if (!isCanonicalQuery(route.query, next.canonical)) {
+        void router.replace({ query: next.canonical })
+      }
+    },
+    { immediate: true },
+  )
+
+  watch(filters.chips, (chips) => {
+    if (!onList()) return
+    const current = parsed.value
+    if (chipsEqual(current.chips, chips)) return
+    const query = ticketListQuery({
+      view: current.view,
+      chips,
+      window: current.window,
+      scope: current.scope,
+    })
+    written.push(keyOf(query))
+    void router.replace({ query })
+  })
+
+  return { parsed }
+}

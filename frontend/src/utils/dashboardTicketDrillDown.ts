@@ -1,6 +1,7 @@
 import type { LocationQuery, RouteLocationRaw } from 'vue-router'
 import type { DashboardDrillDownScope } from '@nosdesk/core/sync/views/builtinViews'
 import type { KpiMetric } from '@/services/analyticsService'
+import { ticketListLink } from '@/utils/ticketListLink'
 
 /** Built-in ticket-list view ids used by dashboard KPI drill-down. */
 export const DASHBOARD_METRIC_VIEW_IDS = {
@@ -11,11 +12,6 @@ export const DASHBOARD_METRIC_VIEW_IDS = {
 
 export type DashboardMetricViewId =
   (typeof DASHBOARD_METRIC_VIEW_IDS)[keyof typeof DASHBOARD_METRIC_VIEW_IDS]
-
-const TIME_SCOPED_VIEWS = new Set<DashboardMetricViewId>([
-  'dashboard-created',
-  'dashboard-resolved',
-])
 
 export function dashboardMetricViewId(metric: KpiMetric): DashboardMetricViewId {
   return DASHBOARD_METRIC_VIEW_IDS[metric]
@@ -28,14 +24,7 @@ export function buildDashboardTicketDrillDown(
   window?: { from: string; to: string },
   scope: DashboardDrillDownScope = {},
 ): RouteLocationRaw {
-  const query: Record<string, string> = { view: viewId }
-  if (window && TIME_SCOPED_VIEWS.has(viewId as DashboardMetricViewId)) {
-    query.from = window.from
-    query.to = window.to
-  }
-  if (scope.doneOnly) query.outcome = 'done'
-  if (scope.creditedTo) query.credit = scope.creditedTo
-  return { path: '/tickets', query }
+  return ticketListLink({ view: viewId, window, scope })
 }
 
 /** The narrowing a drill-down URL carries (see `buildDashboardTicketDrillDown`). */

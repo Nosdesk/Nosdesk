@@ -18,6 +18,7 @@ viz_config carries the metric + sparkline flag; the time window
 comes from useTimeRange so the tile re-fetches on time-range change.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -128,7 +129,7 @@ const showSparklineStrip = computed(
 
 const drillTo = computed(() => {
   if (props.viewUuid) {
-    return { path: '/tickets', query: { view: props.viewUuid } }
+    return ticketListLink({ view: props.viewUuid })
   }
   if (props.listViewId) {
     return buildDashboardTicketDrillDown(props.listViewId, timeWindow.value)

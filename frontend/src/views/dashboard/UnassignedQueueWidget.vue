@@ -5,6 +5,7 @@ with other ticket-list widgets; the only widget-specific concern is
 the fetch parameters (open + unassigned + oldest first).
 -->
 <script setup lang="ts">
+import { ticketListHref } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useQuery } from '@pinia/colada'
@@ -49,7 +50,7 @@ const errorMessage = computed(() =>
 <template>
   <DashboardWidgetShell
     :title="t('dashboard-unassigned-queue-title')"
-    action-to="/tickets?assignee=unassigned&status=open"
+    :action-to="ticketListHref({ view: 'unassigned' })"
     :loading="isPending"
     :refreshing="isRefreshing"
     :error="errorMessage"

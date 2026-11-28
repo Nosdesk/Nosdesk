@@ -13,6 +13,7 @@ import ErrorView from '../views/ErrorView.vue'
 import { legacyPdfViewerRedirect } from '@/utils/pdfSource'
 import authService from '@nosdesk/core/services/authService'
 import { preloadDocumentationPage } from './documentationPreload'
+import { DEFAULT_TICKET_VIEW, TICKET_LIST_PATH, ticketListQuery } from '@/utils/ticketListLink'
 // The app's views load with their route, so a signed-out visitor's first
 // screen (sign-in, set-up, an error) doesn't wait for the editor, the
 // sync views and everything they import. The sidebar's links prefetch
@@ -265,7 +266,7 @@ const router = createRouter({
       meta: { requiresAuth: true },
       beforeEnter: async (to) => {
         const number = await ticketNumberForId(Number(to.params.id))
-        if (number === undefined) return { path: '/tickets', replace: true }
+        if (number === undefined) return { path: TICKET_LIST_PATH, query: ticketListQuery({ view: DEFAULT_TICKET_VIEW }), replace: true }
         return {
           name: 'ticket-view',
           params: { ...to.params, id: undefined, number: String(number) },

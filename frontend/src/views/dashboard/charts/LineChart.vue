@@ -11,6 +11,7 @@ measure + time_field + grain (day-only for v1). Drill-through to
 the filtered ticket list lands in Wave 6.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
 import { computed, ref } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -307,7 +308,7 @@ const xLabels = computed<XTick[]>(() => {
     <component
       v-else
       :is="props.viewUuid ? 'router-link' : 'div'"
-      :to="props.viewUuid ? { path: '/tickets', query: { view: props.viewUuid } } : undefined"
+      :to="props.viewUuid ? ticketListLink({ view: props.viewUuid }) : undefined"
       :class="[
         'relative block w-full h-full overflow-hidden',
         props.viewUuid ? 'transition-colors hover:bg-surface-hover rounded' : '',

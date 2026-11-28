@@ -56,6 +56,7 @@ import type { CommentWithAttachments, Attachment } from '@nosdesk/core/types/com
 import type { PlatformRole } from '@nosdesk/core/types/user'
 import type { WorkspaceRole } from '@nosdesk/core/types/workspace'
 import type { TicketCategory } from '@nosdesk/core/types/category'
+import { DEFAULT_TICKET_VIEW, ticketListLink } from '@/utils/ticketListLink'
 
 /** Ticket row as it lands in the pool for the detail view: the board
  * `SyncTicket` plus the detail-only scalars Stage 1 added to the
@@ -604,7 +605,7 @@ export function useTicketDetail(
       )
       return
     }
-    router.push('/tickets')
+    router.push(ticketListLink({ view: DEFAULT_TICKET_VIEW }))
   }
 
   // -------------------- comments --------------------

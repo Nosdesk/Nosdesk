@@ -43,6 +43,7 @@ import { useSyncTicketsStore } from '@/sync/stores/tickets'
 import { RECENT_TICKETS_KEY } from '@/stores/recentTickets'
 import { ticketDetailKey } from '@/queries/ticketDetailKey'
 import { buildCollabDocId } from '@nosdesk/core/utils/collabDocId'
+import { DEFAULT_TICKET_VIEW, ticketListLink } from '@/utils/ticketListLink'
 
 export function useTicketDeletionCleanup(): void {
   const collab = useCollabSessionStore()
@@ -82,7 +83,7 @@ export function useTicketDeletionCleanup(): void {
     // navigate away before the next render tries to read from
     // half-purged state.
     if (route.name === 'ticket-view' && Number(route.params.number) === number) {
-      void router.push('/tickets')
+      void router.push(ticketListLink({ view: DEFAULT_TICKET_VIEW }))
     }
   }
 

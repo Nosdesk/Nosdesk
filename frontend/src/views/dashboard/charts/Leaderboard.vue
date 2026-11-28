@@ -8,6 +8,7 @@ that arrives with the drill-through work in Wave 6. Until then,
 rows render with the truncated uuid as the label.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -72,14 +73,15 @@ function rowLabel(r: LeaderboardRow): string {
 
 function rowLink(r: LeaderboardRow) {
   if (!props.viewUuid) return null
-  return {
-    path: '/tickets',
-    query: {
-      view: props.viewUuid,
-      segment_key: props.actor,
-      segment_value: r.actor_uuid ?? 'unassigned',
-    },
+  // The row's person as a chip on the list. A ticket with no requester
+  // has no chip to say so, so that row opens the whole view.
+  if (props.actor === 'assignee') {
+    return ticketListLink({ view: props.viewUuid, chips: { assignee: [r.actor_uuid ?? ''] } })
   }
+  return ticketListLink({
+    view: props.viewUuid,
+    chips: r.actor_uuid ? { requester: [r.actor_uuid] } : {},
+  })
 }
 </script>
 

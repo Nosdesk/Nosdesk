@@ -22,6 +22,7 @@ import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import PullToRefresh from '@/components/common/PullToRefresh.vue'
 import { useDashboardKeybindings } from '@/composables/useDashboardKeybindings'
 import { widgetById, type ChromeDependency } from './dashboard/widgets'
+import { DEFAULT_TICKET_VIEW, ticketListLink } from '@/utils/ticketListLink'
 
 const authStore = useAuthStore()
 const dashboardLayout = useDashboardLayoutStore()
@@ -88,7 +89,7 @@ const { populated } = useWorkspaceGroupSubscription()
 watch(
   [populated, () => pool.value.length, () => authStore.isTechnician],
   ([known, count, staff]) => {
-    if (known && count === 0 && staff) void router.replace('/tickets')
+    if (known && count === 0 && staff) void router.replace(ticketListLink({ view: DEFAULT_TICKET_VIEW }))
   },
   { immediate: true },
 )

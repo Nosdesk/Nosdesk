@@ -11,6 +11,7 @@ backend breach-detection job) so the breach signal stays current
 without a page reload.
 -->
 <script setup lang="ts">
+import { ticketListHref } from '@/utils/ticketListLink'
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useQuery } from '@pinia/colada'
@@ -64,37 +65,38 @@ onBeforeUnmount(() => {
 // how many are paused. On-track is the implicit remainder so the
 // "tracked" cell is the at-a-glance health number.
 //
-// The drill-down links go to the ticket list pre-filtered by SLA
-// state. These query params are accepted by the existing tickets
-// list filter chain; if a state isn't filterable yet, the link
-// degrades to the unfiltered list, which is still useful.
+// The drill-down links open All Active with an SLA chip set, so the
+// list shows the state the number counts and the pill says so.
 const kpis = computed<Kpi[]>(() => [
   {
     id: 'tracked',
     label: t('dashboard-sla-health-tracked'),
     value: counts.value.total,
-    to: '/tickets',
+    to: ticketListHref({
+      view: 'all-active',
+      chips: { sla: ['breached', 'at-risk', 'on-track', 'paused'] },
+    }),
     tone: 'text-primary',
   },
   {
     id: 'breached',
     label: t('dashboard-sla-health-breached'),
     value: counts.value.breached,
-    to: '/tickets?sla=breached',
+    to: ticketListHref({ view: 'all-active', chips: { sla: ['breached'] } }),
     tone: counts.value.breached > 0 ? 'text-status-error' : 'text-tertiary',
   },
   {
     id: 'at-risk',
     label: t('dashboard-sla-health-at-risk'),
     value: counts.value.at_risk,
-    to: '/tickets?sla=at-risk',
+    to: ticketListHref({ view: 'all-active', chips: { sla: ['at-risk'] } }),
     tone: counts.value.at_risk > 0 ? 'text-status-warning' : 'text-tertiary',
   },
   {
     id: 'paused',
     label: t('dashboard-sla-health-paused'),
     value: counts.value.paused,
-    to: '/tickets?sla=paused',
+    to: ticketListHref({ view: 'all-active', chips: { sla: ['paused'] } }),
     tone: 'text-tertiary',
   },
 ])
