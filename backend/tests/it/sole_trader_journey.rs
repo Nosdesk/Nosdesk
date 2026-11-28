@@ -104,6 +104,26 @@ impl Sent {
             .unwrap_or_default()
     }
 
+    /// Every decoded text part of the message, joined.
+    fn text(&self) -> String {
+        fn collect(part: &mailparse::ParsedMail<'_>, out: &mut String) {
+            if part.subparts.is_empty() {
+                if part.ctype.mimetype.starts_with("text/") {
+                    out.push_str(&part.get_body().unwrap_or_default());
+                    out.push('\n');
+                }
+            } else {
+                for sub in &part.subparts {
+                    collect(sub, out);
+                }
+            }
+        }
+        let parsed = mailparse::parse_mail(self.raw.as_bytes()).expect("parse sent mail");
+        let mut out = String::new();
+        collect(&parsed, &mut out);
+        out
+    }
+
     /// The decoded `From` header.
     fn sender(&self) -> String {
         let parsed = mailparse::parse_mail(self.raw.as_bytes()).expect("parse sent mail");
@@ -495,6 +515,21 @@ impl Shop {
         .expect("notifications")
     }
 
+    /// The title and body of each notification `user` holds about `ticket`.
+    fn notification_text(&self, user: Uuid, ticket: i32) -> Vec<(String, Option<String>)> {
+        use backend::schema::notifications as n;
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            n::table
+                .filter(n::user_uuid.eq(user))
+                .filter(n::entity_type.eq("ticket"))
+                .filter(n::entity_id.eq(ticket))
+                .select((n::title, n::body))
+                .order(n::id)
+                .load(c)
+        })
+        .expect("notification text")
+    }
+
     /// Wait for a notification of `code` for `user` about `ticket`.
     async fn wait_for_notification(&self, user: Uuid, ticket: i32, code: &str) -> Held {
         for _ in 0..150 {
@@ -528,10 +563,16 @@ impl Shop {
     /// Wait for a push about `ticket` to reach the phone; the tokens it was
     /// sent to.
     async fn wait_for_push(&self, ticket: i32) -> Vec<String> {
+        self.wait_for_push_payload(ticket).await.0
+    }
+
+    /// Wait for a push about `ticket` to reach the phone; the tokens it was
+    /// sent to and what it said.
+    async fn wait_for_push_payload(&self, ticket: i32) -> (Vec<String>, PushPayload) {
         for _ in 0..150 {
             let pushed = self.phone.pushed.lock().expect("phone lock").clone();
-            if let Some((to, _)) = pushed.into_iter().find(|(_, p)| p.ticket_id == ticket) {
-                return to;
+            if let Some(found) = pushed.into_iter().find(|(_, p)| p.ticket_id == ticket) {
+                return found;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -759,7 +800,39 @@ async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
         subject.contains("Leaking tap") || subject.contains(&format!("#{number}")),
         "the subject names the request: {subject}"
     );
-    assert_eq!(shop.wait_for_push(ticket).await, ["daves-iphone"]);
+    let (to, pushed) = shop.wait_for_push_payload(ticket).await;
+    assert_eq!(to, ["daves-iphone"]);
+
+    // It says a new request came in. No shipped client shows these tickets
+    // under Triage, so none of it speaks of triage.
+    let text = shop.notification_text(shop.owner, ticket);
+    assert_eq!(text.len(), 1, "{text:?}");
+    let (title, body) = &text[0];
+    let said = [
+        subject.clone(),
+        mail.text(),
+        title.clone(),
+        body.clone().unwrap_or_default(),
+        pushed.title.clone(),
+        pushed.body.clone().unwrap_or_default(),
+    ];
+    assert!(subject.contains("New request"), "{subject}");
+    assert!(title.contains("New request"), "{title}");
+    assert!(
+        body.as_deref().is_some_and(|b| b.contains("came in")),
+        "{body:?}"
+    );
+    assert!(
+        mail.text().contains("came in"),
+        "the mail says so too: {}",
+        mail.text()
+    );
+    for line in &said {
+        assert!(
+            !line.to_lowercase().contains("triage"),
+            "no mention of triage: {line}"
+        );
+    }
     // The other workspace's staff hear nothing.
     assert!(shop
         .notifications(&shop.other, shop.other.admin_uuid, ticket)
