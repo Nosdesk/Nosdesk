@@ -43,6 +43,11 @@ export const TERMINAL_CATEGORIES: ReadonlySet<WorkflowStateCategory> = new Set([
   'merged',
 ])
 
+/** Categories left out of the regular ticket lists, the firehose ones
+ *  (All Tickets, Calendar) included: a merged ticket's work goes on in
+ *  the ticket it was merged into. */
+export const HIDDEN_FROM_LISTS_CATEGORIES: ReadonlySet<WorkflowStateCategory> = new Set(['merged'])
+
 export interface WorkflowState {
   id: number
   name: string

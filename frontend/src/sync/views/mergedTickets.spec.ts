@@ -55,7 +55,7 @@ describe('a merged ticket', () => {
     expect(options.filter((o) => !o.disabled).map((o) => o.value)).toEqual(['1', '2'])
   })
 
-  it('is out of the active views, and in All Tickets', () => {
+  it('is out of the active views and All Tickets', () => {
     const me = 'agent-uuid'
     const card = (s: WorkflowState): CardData => ({
       id: 7,
@@ -77,7 +77,8 @@ describe('a merged ticket', () => {
     expect(shows(UNASSIGNED_VIEW, card(merged))).toBe(false)
     expect(shows(OVERDUE_VIEW, card(merged))).toBe(false)
     expect(shows(MY_DAY_VIEW, mine)).toBe(false)
-    expect(shows(ALL_TICKETS_VIEW, card(merged))).toBe(true)
+    expect(shows(ALL_TICKETS_VIEW, card(merged))).toBe(false)
+    expect(shows(ALL_TICKETS_VIEW, card(open))).toBe(true)
 
     // The same ticket while open is in each of them.
     expect(shows(ALL_ACTIVE_VIEW, card(open))).toBe(true)
