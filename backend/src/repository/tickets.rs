@@ -754,15 +754,25 @@ fn held_created_via(
 }
 
 /// The event a reorder records ([`crate::models::TicketUpdate::sets_only_rank`]):
-/// a quiet one. The ticket's activity feed, notifications, rules and webhooks
-/// leave it out; the pool applies it like any update.
+/// one of the [`QUIET_TICKET_EVENTS`].
 pub const RANK_CHANGED: &str = "ticket.rank_changed";
 
-/// The event [`record_activity`] records: a quiet one, like a reorder. The
-/// activity that moved it (a reply) has its own event, so the activity feed,
-/// notifications, rules and webhooks leave this one out; the pool applies it
-/// like any update, and lists sorted by last activity move the ticket.
+/// The event [`record_activity`] records: one of the [`QUIET_TICKET_EVENTS`].
+/// The activity that moved it (a reply) has its own event; lists sorted by
+/// last activity move the ticket.
 pub const LAST_ACTIVITY_MOVED: &str = "ticket.last_activity_moved";
+
+/// Ticket events that are no change a person reads: the pool applies them
+/// like any update, and everything that reports activity leaves them out,
+/// reading this one set: the ticket's activity feed, the notification
+/// deriver, the rules engine, the webhook mapping, and an import's check for
+/// tickets touched since. A new quiet event joins here, nowhere else.
+pub const QUIET_TICKET_EVENTS: &[&str] = &[RANK_CHANGED, LAST_ACTIVITY_MOVED];
+
+/// Whether `event_type` is one of the [`QUIET_TICKET_EVENTS`].
+pub fn is_quiet_ticket_event(event_type: &str) -> bool {
+    QUIET_TICKET_EVENTS.contains(&event_type)
+}
 
 /// Record activity on a ticket that changes none of its fields (a reply, a
 /// new revision of its description): `updated_at`, which a ticket's sync row

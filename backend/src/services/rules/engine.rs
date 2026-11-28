@@ -328,11 +328,10 @@ impl Event {
                     plugin: None,
                 })
             }
-            // Reordering a ticket within a day is no change a rule reacts
-            // to (the outbox doesn't queue it either), nor is a reply moving
-            // its last activity: the reply's own event runs the reply rules.
-            crate::repository::tickets::RANK_CHANGED
-            | crate::repository::tickets::LAST_ACTIVITY_MOVED => None,
+            // A quiet ticket event (a reorder, a reply moving the last
+            // activity) is no change a rule reacts to; the outbox doesn't
+            // queue them either, and a reply runs the reply rules on its own.
+            t if crate::repository::tickets::is_quiet_ticket_event(t) => None,
             t if t.starts_with("ticket.") => {
                 let changed_fields: Vec<String> = data
                     .get("changed_fields")
