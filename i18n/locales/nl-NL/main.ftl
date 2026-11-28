@@ -7418,6 +7418,8 @@ views-add-filter-facet-title = Titel
 views-add-filter-facet-status = Status
 views-add-filter-facet-priority = Prioriteit
 views-add-filter-facet-assignee = Toegewezen aan
+# MACHINE TRANSLATION, pending native review
+views-add-filter-facet-requester = Aanvrager
 views-add-filter-facet-sla = SLA
 views-add-filter-facet-cycle = Cyclus
 
@@ -8950,6 +8952,8 @@ filter-facet-title = Titel
 filter-facet-status = Status
 filter-facet-priority = Prioriteit
 filter-facet-assignee = Toegewezen aan
+# MACHINE TRANSLATION, pending native review
+filter-facet-requester = Aanvrager
 filter-facet-sla = SLA
 filter-facet-cycle = Cyclus
 filter-assignee-unassigned = Niet toegewezen

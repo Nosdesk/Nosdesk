@@ -14,6 +14,7 @@ drill-through and hover-to-count behaviour lands with the chart
 phases.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -87,7 +88,7 @@ function cellAlpha(dow: number, hour: number): number {
     <component
       v-else
       :is="props.viewUuid ? 'router-link' : 'div'"
-      :to="props.viewUuid ? { path: '/tickets', query: { view: props.viewUuid } } : undefined"
+      :to="props.viewUuid ? ticketListLink({ view: props.viewUuid }) : undefined"
       :class="[
         'flex flex-col gap-1',
         props.viewUuid ? 'transition-colors hover:bg-surface-hover rounded' : '',

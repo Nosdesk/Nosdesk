@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue';
+import { TICKET_LIST_PATH } from '@/utils/ticketListLink';
 
 /**
  * User-customisable selection of routes that get a primary slot in
@@ -19,7 +20,7 @@ const STORAGE_KEY = 'nosdesk.mobileNavPins';
  *  defaulted to these three; we keep them so an upgrade from the
  *  old build doesn't surprise a returning user with a different
  *  set of tiles. */
-export const DEFAULT_MOBILE_PINS: readonly string[] = ['/', '/tickets', '/inbox'];
+export const DEFAULT_MOBILE_PINS: readonly string[] = ['/', TICKET_LIST_PATH, '/inbox'];
 
 /** How many tiles the bottom bar dedicates to user-pinned routes.
  *  The remaining cells are Search + "More" overflow, both

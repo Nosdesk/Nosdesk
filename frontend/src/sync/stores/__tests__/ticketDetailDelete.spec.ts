@@ -43,7 +43,7 @@ describe('deleting a ticket', () => {
     deleteTicket.mockResolvedValueOnce(undefined)
     await useTicketDetail(101).deleteTicket()
 
-    expect(push).toHaveBeenCalledWith('/tickets')
+    expect(push).toHaveBeenCalledWith({ path: '/tickets', query: { view: 'my-open' } })
     expect(toast.error).not.toHaveBeenCalled()
   })
 })

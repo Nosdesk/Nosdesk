@@ -27,6 +27,7 @@ import Popover from "@/components/common/Popover.vue";
 import { getSlotRegistrations } from "@/plugins/loader";
 import { pluginPagePath } from "@/plugins/pluginPage";
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
+import { TICKET_LIST_PATH } from "@/utils/ticketListLink";
 
 // Global search
 const { openSearch } = useGlobalSearch();
@@ -144,7 +145,8 @@ const staticNavGroups: NavGroup[] = [
                 exact: true,
             },
             {
-                to: "/tickets",
+                // The bare path: the list opens its default view, chips cleared.
+                to: TICKET_LIST_PATH,
                 icon: "ticket",
                 text: "nav-tickets",
             },

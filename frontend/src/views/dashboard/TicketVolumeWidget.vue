@@ -6,6 +6,7 @@ keeping those tiles available in the widget picker for users who
 prefer them split.
 -->
 <script setup lang="ts">
+import { ticketListHref } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useTimeRange } from '@/composables/useTimeRange'
@@ -82,7 +83,7 @@ const kpis = computed<VolumeKpi[]>(() => {
   <DashboardWidgetShell
     :title="t('dashboard-widget-ticket-volume-title')"
     :action-label="t('dashboard-ticket-volume-view-all')"
-    action-to="/tickets"
+    :action-to="ticketListHref({ view: 'all-tickets' })"
     :loading="loading"
     :refreshing="isRefreshing"
     :error="errorMessage"

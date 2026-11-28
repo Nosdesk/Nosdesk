@@ -39,12 +39,13 @@ export const FACET_META: Record<FilterFacet, FacetMeta> = {
   status:   { facet: 'status',   labelKey: 'filter-facet-status',   multi: true },
   priority: { facet: 'priority', labelKey: 'filter-facet-priority', multi: true },
   assignee: { facet: 'assignee', labelKey: 'filter-facet-assignee', multi: true },
+  requester: { facet: 'requester', labelKey: 'filter-facet-requester', multi: true },
   sla:      { facet: 'sla',      labelKey: 'filter-facet-sla',      multi: true },
   cycle:    { facet: 'cycle',    labelKey: 'filter-facet-cycle',    multi: true },
 }
 
 export const FACET_ORDER: FilterFacet[] = [
-  'title', 'status', 'priority', 'assignee', 'sla', 'cycle',
+  'title', 'status', 'priority', 'assignee', 'requester', 'sla', 'cycle',
 ]
 
 function priorityOptions(): FilterOption[] {
@@ -111,6 +112,18 @@ export function getOptionsFor(
     return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label))
   }
 
+  if (facet === 'requester') {
+    const loadingLabel = translate('filter-assignee-loading', undefined, 'Loading…')
+    const seen = new Map<string, FilterOption>()
+    for (const c of sourceCards) {
+      const uuid = c.requester_uuid
+      if (!uuid || seen.has(uuid)) continue
+      const u = resolveUser(uuid)
+      seen.set(uuid, { value: uuid, label: u?.name ?? loadingLabel, hint: u?.email ?? undefined })
+    }
+    return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label))
+  }
+
   if (facet === 'cycle') {
     const seen = new Map<number, FilterOption>()
     for (const c of sourceCards) {
@@ -168,10 +181,12 @@ export function selectedAsStringSet(
   assignee: Set<string>,
   sla: Set<SlaFilter>,
   cycle: Set<number>,
+  requester: Set<string> = new Set(),
 ): Set<string> {
   if (facet === 'status') return new Set([...status].map(String))
   if (facet === 'priority') return new Set([...priority])
   if (facet === 'assignee') return new Set(assignee)
+  if (facet === 'requester') return new Set(requester)
   if (facet === 'sla') return new Set([...sla])
   if (facet === 'cycle') return new Set([...cycle].map(String))
   return new Set()

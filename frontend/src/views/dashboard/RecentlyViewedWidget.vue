@@ -11,6 +11,7 @@ key) so this widget and the sidebar dedup into one request per session
 and stay in sync on view / remove.
 -->
 <script setup lang="ts">
+import { DEFAULT_TICKET_VIEW, ticketListHref } from '@/utils/ticketListLink'
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useRecentTicketsStore } from '@/stores/recentTickets'
@@ -36,7 +37,7 @@ const errorMessage = computed(() =>
 <template>
   <DashboardWidgetShell
     :title="t('dashboard-recently-viewed-title')"
-    action-to="/tickets"
+    :action-to="ticketListHref({ view: DEFAULT_TICKET_VIEW })"
     :loading="store.isLoading"
     :refreshing="store.isRefreshing"
     :error="errorMessage"

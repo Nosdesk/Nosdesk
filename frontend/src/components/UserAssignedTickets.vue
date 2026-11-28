@@ -10,6 +10,7 @@ import { useSyncActions } from "@/composables/useSyncActions";
 import { useWidgetConfigState } from "@/composables/useWidgetConfigState";
 import TicketRow from "@/components/TicketRow.vue";
 import { knownTicketNumber, ticketPath } from "@/utils/ticketNumbers";
+import { ticketListHref } from "@/utils/ticketListLink";
 import TicketRowSkeleton from "@/components/TicketRowSkeleton.vue";
 import BaseDropdown, { type DropdownOption } from "@/components/common/BaseDropdown.vue";
 import FilterToggle from "@/components/common/FilterToggle.vue";
@@ -82,10 +83,11 @@ const displayTitle = computed(() => {
         : fluent.$t('user-assigned-tickets-title-assigned');
 });
 
+// Every active ticket of theirs: All Active with the person as a chip.
 const seeAllLink = computed(() => {
-    const paramKey = props.ticketType === 'requested' ? 'requester' : 'assignee';
-    const userParam = props.userUuid || 'current';
-    return `/tickets?${paramKey}=${userParam}`;
+    const uuid = targetUserUuid.value;
+    const chips = !uuid ? {} : props.ticketType === 'requested' ? { requester: [uuid] } : { assignee: [uuid] };
+    return ticketListHref({ view: 'all-active', chips });
 });
 
 // Status filter options. `tones` tags each option with the status

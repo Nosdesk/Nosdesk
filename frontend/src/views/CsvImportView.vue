@@ -46,6 +46,7 @@ import Icon from '@/components/common/Icon.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import SegmentedControl from '@/components/common/SegmentedControl.vue'
 import Spinner from '@/components/common/Spinner.vue'
+import { ticketListLink } from '@/utils/ticketListLink'
 import { formatFileSize } from '@nosdesk/core/utils/formatFileSize'
 import webhookService from '@nosdesk/core/services/webhookService'
 import ImportMapStep from '@/components/import/ImportMapStep.vue'
@@ -782,7 +783,7 @@ function viewImported() {
       router.push('/admin/users')
       return
     case 'tickets':
-      router.push('/tickets')
+      router.push(ticketListLink({ view: 'all-tickets' }))
       return
     case 'asset_records':
       router.push('/assets')

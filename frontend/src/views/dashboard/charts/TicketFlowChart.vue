@@ -23,6 +23,7 @@ Design notes:
   real swing to zero.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
 import { computed, ref } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -346,7 +347,7 @@ const tooltipStyle = computed(() => {
     <component
       v-else
       :is="props.viewUuid ? 'router-link' : 'div'"
-      :to="props.viewUuid ? { path: '/tickets', query: { view: props.viewUuid } } : undefined"
+      :to="props.viewUuid ? ticketListLink({ view: props.viewUuid }) : undefined"
       :class="[
         'relative block w-full h-full overflow-hidden',
         props.viewUuid ? 'transition-colors hover:bg-surface-hover rounded' : '',

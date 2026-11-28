@@ -66,6 +66,7 @@ import PluginSlot from "@/plugins/components/PluginSlot.vue";
 import { usePluginActions, pluginActionScope, parsePluginMenuActionId } from "@/plugins/usePluginActions";
 import { openPluginModal } from "@/plugins/usePluginModal";
 import { useCreateTicketAction } from "@/composables/useCreateTicketAction";
+import { DEFAULT_TICKET_VIEW, ticketListHref } from "@/utils/ticketListLink";
 
 
 const route = useRoute();
@@ -606,7 +607,7 @@ const rootEl = ref<HTMLElement | null>(null);
         <!-- Error state -->
         <div v-if="error" class="flex flex-col items-center justify-center min-h-[calc(100vh-8rem)] px-4 gap-4">
             <NotFoundIllustration />
-            <LinkButton to="/tickets">{{ t('ticket-detail-back-to-tickets') }}</LinkButton>
+            <LinkButton :to="ticketListHref({ view: DEFAULT_TICKET_VIEW })">{{ t('ticket-detail-back-to-tickets') }}</LinkButton>
         </div>
 
         <!-- Ticket content (layout always rendered; skeletons swap to real components) -->
@@ -620,7 +621,7 @@ const rootEl = ref<HTMLElement | null>(null);
             <div class="print:hidden pt-4 max-sm:pt-1 px-4 sm:px-6 flex justify-between items-center">
                 <div class="flex items-center gap-4">
                     <template v-if="ticket">
-                        <BackButton fallbackRoute="/tickets" />
+                        <BackButton :fallbackRoute="ticketListHref({ view: DEFAULT_TICKET_VIEW })" />
 
                         <!-- Presence + connection status. In the steady
                              case (connected, no other viewers) this

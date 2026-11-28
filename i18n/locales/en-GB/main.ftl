@@ -3633,6 +3633,7 @@ views-add-filter-facet-title = Title
 views-add-filter-facet-status = Status
 views-add-filter-facet-priority = Priority
 views-add-filter-facet-assignee = Assignee
+views-add-filter-facet-requester = Requester
 views-add-filter-facet-sla = SLA
 views-add-filter-facet-cycle = Cycle
 
@@ -4616,6 +4617,7 @@ filter-facet-title = Title
 filter-facet-status = Status
 filter-facet-priority = Priority
 filter-facet-assignee = Assignee
+filter-facet-requester = Requester
 filter-facet-sla = SLA
 filter-facet-cycle = Cycle
 filter-assignee-unassigned = Unassigned

@@ -9,6 +9,8 @@ Reads the global time range; viz_config carries group_by + top_n.
 Drill-through to the filtered ticket list lands in Wave 6.
 -->
 <script setup lang="ts">
+import { ticketListLink } from '@/utils/ticketListLink'
+import type { ChipState } from '@nosdesk/core/sync/views/chips'
 import { computed } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
@@ -26,10 +28,8 @@ const props = withDefaults(
     groupBy: BreakdownGroupBy
     topN?: number
     /** Saved-view uuid to drill into on row click. When set, each
-     *  row becomes a router-link to `/tickets?view=<uuid>&segment_key=...&segment_value=...`.
-     *  The segment params are advisory: the ticket list applies the
-     *  saved view's predicate; the segment params are picked up by
-     *  Wave 6+ filter merging on the list side. */
+     *  row links to the list for that view, with the row's priority
+     *  or assignee set as a chip. */
     viewUuid?: string
   }>(),
   {
@@ -112,14 +112,15 @@ function barClass(b: BreakdownBucket, index: number): string {
 
 function rowLink(b: BreakdownBucket) {
   if (!props.viewUuid) return null
-  return {
-    path: '/tickets',
-    query: {
-      view: props.viewUuid,
-      segment_key: props.groupBy,
-      segment_value: b.key,
-    },
-  }
+  return ticketListLink({ view: props.viewUuid, chips: segmentChips(b) })
+}
+
+/** The bar's segment as a chip on the list, where the list has one for
+ *  it. A category has none, so its row opens the whole view. */
+function segmentChips(b: BreakdownBucket): Partial<ChipState> {
+  if (props.groupBy === 'priority') return { priority: [b.key as Priority] }
+  if (props.groupBy === 'assignee') return { assignee: [b.key === 'unassigned' ? '' : b.key] }
+  return {}
 }
 </script>
 

@@ -101,6 +101,7 @@ const props = defineProps<{
   filterStatus: Set<number>
   filterPriority: Set<Priority>
   filterAssignee: Set<string>
+  filterRequester?: Set<string>
   filterSla: Set<SlaFilter>
   filterCycle: Set<number>
   /** Whether the right preview pane is open. Drives the
@@ -163,6 +164,7 @@ function selectedFor(facet: FilterFacet): Set<string> {
     props.filterAssignee,
     props.filterSla,
     props.filterCycle,
+    props.filterRequester,
   )
 }
 
