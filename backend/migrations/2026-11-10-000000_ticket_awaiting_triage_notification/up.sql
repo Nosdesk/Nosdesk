@@ -11,7 +11,7 @@ SELECT pg_catalog.setval(
   true
 );
 INSERT INTO public.notification_types (code, name, description, category, default_channels, interrupts)
-SELECT 'ticket_awaiting_triage', 'New Request', 'When a new request is waiting for triage', 'ticket', '["in_app", "email"]', true
+SELECT 'ticket_awaiting_triage', 'New Request', 'When a new request comes in and nobody is assigned yet', 'ticket', '["in_app", "email"]', true
 WHERE NOT EXISTS (
   SELECT 1 FROM public.notification_types WHERE code = 'ticket_awaiting_triage'
 );

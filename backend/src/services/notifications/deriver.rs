@@ -419,9 +419,7 @@ fn awaiting_triage(
                 row.workspace_id,
             )
             .with_title("New request")
-            .with_body(format!(
-                "Request #{number}: {ticket_title} is waiting for triage."
-            ))
+            .with_body(format!("Request #{number} came in: {ticket_title}"))
             .from_sync_action(row.sync_id)
         })
         .collect())
