@@ -241,6 +241,10 @@ describe('the sole trader on his phone, with one open job of his own', () => {
     expect(cardsShown(w)).toEqual(ids(mail))
   })
 
-  // No nav item counts tickets yet; only the Inbox tile carries a badge.
-  it.todo('waits on fix/112-triage: a nav badge counts the new mail waiting for triage')
+  // On this branch no nav item counts tickets; only the Inbox tile carries a
+  // badge. fix/112-triage adds TriageNavBadge on the Tickets nav item, fed by
+  // useTriageCount, linking to the Triage view. Once it merges: mount the
+  // phone tab bar over this pool and expect the badge to read 2 and link to
+  // ?view=triage.
+  it.todo('waits on fix/112-triage: the Tickets nav badge counts the two new mails and opens Triage')
 })
