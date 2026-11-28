@@ -181,6 +181,11 @@ async fn a_restricted_viewer_does_not_see_internal_notes_or_references() {
         2,
         "staff see both comments: {staff:?}"
     );
+    // A reply moving the ticket's last activity shows as the reply alone.
+    assert!(
+        !staff.contains(&"ticket.last_activity_moved".to_string()),
+        "{staff:?}"
+    );
 
     let restricted = event_types(&spawn(&pool, &requester), ticket.id).await;
     assert_eq!(

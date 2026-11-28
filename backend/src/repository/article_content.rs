@@ -179,15 +179,16 @@ pub fn update_article_yjs_state(
     Ok(result)
 }
 
-// Update parent ticket's updated_at timestamp (call only when content actually changes)
-// sync-audit-only: Yjs document persistence (CRDT substrate, not a sync aggregate)
+/// A new revision of a ticket's description is activity on the ticket
+/// (see `tickets::record_activity`): call it only when the content changed.
+/// Runs in a savepoint, so a failure here leaves the caller's transaction,
+/// and the revision it saves, intact.
 pub fn update_ticket_modified_timestamp(
     conn: &mut DbConnection,
     ticket_id: i32,
 ) -> QueryResult<usize> {
-    diesel::update(tickets::table.find(ticket_id))
-        .set(tickets::updated_at.eq(diesel::dsl::now))
-        .execute(conn)
+    conn.transaction(|conn| crate::repository::tickets::record_activity(conn, ticket_id))
+        .map(|_| 1)
 }
 
 #[cfg(test)]

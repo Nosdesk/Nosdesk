@@ -260,6 +260,8 @@ mod tests {
             // A purge clearing a person from each of their tickets raises
             // nothing: a requester can have thousands.
             ("ticket.people_cleared", None),
+            // Nor a reply moving its last activity: the reply raises its own.
+            ("ticket.last_activity_moved", None),
             ("ticket.deleted", Some(TicketDeleted)),
             ("comment.created", Some(CommentAdded)),
             ("attachment.created", Some(AttachmentAdded)),

@@ -412,6 +412,9 @@ pub async fn get_ticket_activity(
             .filter(sync_actions::aggregate.ne(crate::models::SyncAggregate::Attachment))
             .filter(sync_actions::event_type.ne("comment.moved"))
             .filter(sync_actions::event_type.ne("ticket.people_cleared"))
+            // Nor does a reply moving its last activity (the reply shows on
+            // its own).
+            .filter(sync_actions::event_type.ne(crate::repository::tickets::LAST_ACTIVITY_MOVED))
             .order((
                 sync_actions::occurred_at.desc(),
                 sync_actions::sync_id.desc(),
