@@ -19,9 +19,11 @@ use serde_json::json;
 
 use backend::models::{Channel, NewChannel, NewUserEmail};
 use backend::repository::{channels as channels_repo, outbound_emails, ticket_watchers, tickets};
+use backend::services::channels::email_forward::EmailForwardAdapter;
 use backend::services::channels::email_imap::{
     build_email_imap_adapter, parse_rfc822_into_inbound_message,
 };
+use backend::services::channels::own_mail::HoldReason;
 use backend::services::channels::pipeline::{self, PipelineContext, PipelineOutcome};
 use backend::services::channels::{
     ChannelAdapter, ExternalIdentity, InboundEvent, OutboundContent, ThreadContext,
@@ -182,6 +184,7 @@ impl Desk {
     fn context(&self) -> PipelineContext {
         PipelineContext {
             resolver: Some(self.resolver.clone()),
+            storage: Some(common::test_storage()),
             ..PipelineContext::bare()
         }
     }
@@ -196,6 +199,18 @@ impl Desk {
     }
 
     async fn receive_with(&self, raw: &str, ctx: &PipelineContext) -> PipelineOutcome {
+        self.receive_on(&self.adapter(), &self.channel, raw, ctx)
+            .await
+    }
+
+    /// Run `raw` through the pipeline on `channel`, as `adapter` would.
+    async fn receive_on(
+        &self,
+        adapter: &dyn ChannelAdapter,
+        channel: &Channel,
+        raw: &str,
+        ctx: &PipelineContext,
+    ) -> PipelineOutcome {
         let msg =
             parse_rfc822_into_inbound_message(raw.as_bytes(), Some(Utc::now())).expect("parse");
         let mut conn = self.pool.get().expect("conn");
@@ -203,8 +218,8 @@ impl Desk {
             .with_workspace(self.ws.workspace_id);
         backend::sync::session::elevate_session_role(&mut conn, &actor).expect("elevate");
         let outcome = pipeline::process_event(
-            &self.adapter(),
-            &self.channel,
+            adapter,
+            channel,
             InboundEvent::MessageReceived(msg),
             &mut conn,
             ctx,
@@ -215,14 +230,33 @@ impl Desk {
         outcome
     }
 
+    /// Process held message `id` anyway, as the workspace admin.
+    async fn release(&self, id: i64) -> Result<PipelineOutcome, String> {
+        let mut conn = self.pool.get().expect("conn");
+        let actor = backend::sync::actor::ActorContext::user(self.ws.admin_uuid, None)
+            .with_workspace(self.ws.workspace_id);
+        backend::sync::session::elevate_session_role(&mut conn, &actor).expect("elevate");
+        let outcome =
+            pipeline::release_held(&self.channel, id, actor, &mut conn, &self.context()).await;
+        backend::sync::session::reset_session_role(&mut conn);
+        outcome.map_err(|e| e.to_string())
+    }
+
+    fn held_messages(&self) -> Vec<backend::services::channels::own_mail::HeldMessage> {
+        let rows = in_ws(&self.pool, &self.ws, |c| {
+            channels_repo::list_held(c, self.channel.id)
+        });
+        rows.iter()
+            .filter_map(backend::services::channels::own_mail::HeldMessage::from_row)
+            .collect()
+    }
+
     /// Queue a notification as the notification fan-out does and run the
     /// queue worker once.
     async fn notify(&self, recipient: &str, subject: &str) -> String {
-        let before = self.sink.messages().len();
-        let branding = EmailBranding::new("Acme".into(), None, "https://acme.example".into());
         let row = backend::services::transactional_email::prepare_notification(
             &self.mail,
-            &branding,
+            &branding(),
             recipient,
             subject,
             subject,
@@ -235,6 +269,13 @@ impl Desk {
             &uuid::Uuid::new_v4().to_string(),
             &"en-US".parse().expect("locale"),
         );
+        self.send_queued(row).await
+    }
+
+    /// Queue `row` in the workspace and run the queue worker once; the
+    /// message as it reached the wire.
+    async fn send_queued(&self, row: backend::models::NewOutboundEmail) -> String {
+        let before = self.sink.messages().len();
         in_ws(&self.pool, &self.ws, |c| outbound_emails::enqueue(c, row));
         backend::services::email_queue::run_one_drain(
             self.pool.clone(),
@@ -284,6 +325,10 @@ impl Desk {
         common::seat(&mut self.db.conn(), self.ws.workspace_id, uuid, role);
         uuid
     }
+}
+
+fn branding() -> EmailBranding {
+    EmailBranding::new("Acme".into(), None, "https://acme.example".into())
 }
 
 fn in_ws<T>(
@@ -387,6 +432,25 @@ fn customer_message(from: &str, id: &str, extra: &str) -> String {
     )
 }
 
+/// `raw` without the RFC 3834 and Exchange loop headers, so only the origin
+/// marker can hold it.
+fn without_auto_headers(raw: &str) -> String {
+    without(&without(raw, "Auto-Submitted"), "X-Auto-Response-Suppress")
+}
+
+/// The reason `outcome` held the message.
+fn held(outcome: PipelineOutcome) -> HoldReason {
+    match outcome {
+        PipelineOutcome::HeldOwnMail { reason } => reason,
+        other => panic!("expected the message to be held, got {other:?}"),
+    }
+}
+
+/// A DMARC verdict for `From`, as the receiving server stamps it.
+fn dmarc(result: &str) -> String {
+    format!("Authentication-Results: mx.acme.example; dmarc={result} header.from=acme.example\r\n")
+}
+
 fn opened(outcome: PipelineOutcome) -> i32 {
     match outcome {
         PipelineOutcome::TicketOpened { ticket_id, .. } => ticket_id,
@@ -403,10 +467,7 @@ async fn a_notification_forwarded_back_from_the_owners_mailbox_creates_nothing()
     assert_marked(&sent, Some(desk.ws.workspace_uuid));
 
     let before = desk.footprint();
-    assert_eq!(
-        desk.receive(&forwarded(&sent)).await,
-        PipelineOutcome::SkippedLoop
-    );
+    held(desk.receive(&forwarded(&sent)).await);
     assert_eq!(desk.footprint(), before, "nothing was created");
     assert_eq!(desk.user_by_email(OURS), None, "no person for our address");
 }
@@ -424,7 +485,7 @@ async fn the_marker_alone_holds_our_mail_whatever_its_from_says() {
     );
 
     let before = desk.footprint();
-    assert_eq!(desk.receive(&rewritten).await, PipelineOutcome::SkippedLoop);
+    held(desk.receive(&rewritten).await);
     assert_eq!(desk.footprint(), before);
 }
 
@@ -439,10 +500,7 @@ async fn a_status_notification_to_a_requester_at_our_own_address_creates_nothing
     assert_marked(&sent, Some(desk.ws.workspace_uuid));
 
     let before = desk.footprint();
-    assert_eq!(
-        desk.receive(&forwarded(&sent)).await,
-        PipelineOutcome::SkippedLoop
-    );
+    held(desk.receive(&forwarded(&sent)).await);
     assert_eq!(desk.footprint(), before);
 }
 
@@ -484,10 +542,7 @@ async fn a_reply_the_customers_server_redirects_back_unchanged_creates_nothing()
     assert_marked(&sent, Some(desk.ws.workspace_uuid));
 
     let before = desk.footprint();
-    assert_eq!(
-        desk.receive(&forwarded(&sent)).await,
-        PipelineOutcome::SkippedLoop
-    );
+    held(desk.receive(&forwarded(&sent)).await);
     assert_eq!(desk.footprint(), before, "no comment on the ticket either");
 }
 
@@ -544,7 +599,7 @@ async fn another_workspaces_marker_is_its_mail_to_our_customer_and_is_processed(
         mail_origin::HEADER,
         &instance,
     );
-    assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+    held(desk.receive(&raw).await);
 }
 
 // ---------- Our sending address ----------
@@ -558,10 +613,10 @@ async fn mail_from_our_sending_address_without_a_marker_is_held() {
     assert_eq!(marker(&stripped), None);
 
     let before = desk.footprint();
-    assert_eq!(desk.receive(&stripped).await, PipelineOutcome::SkippedLoop);
+    held(desk.receive(&stripped).await);
     // In any case, as the address is written.
     let shouted = customer_message("Acme <SUPPORT@Acme.Example>", "shout", "");
-    assert_eq!(desk.receive(&shouted).await, PipelineOutcome::SkippedLoop);
+    held(desk.receive(&shouted).await);
     assert_eq!(desk.footprint(), before);
 }
 
@@ -584,23 +639,301 @@ async fn a_forwarder_that_rewrote_from_to_our_address_is_attributed_to_the_origi
         "group-ours",
         &format!("X-Original-From: {OURS}\r\n"),
     );
-    assert_eq!(desk.receive(&ours).await, PipelineOutcome::SkippedLoop);
+    held(desk.receive(&ours).await);
 }
 
 #[actix_web::test]
-async fn a_rewritten_from_cannot_name_a_verified_account_unauthenticated() {
-    // Without a DMARC pass on the rewritten From, the forwarder's header is
-    // anyone's word, so it may not make the mail a staff member's.
+async fn a_rewritten_from_never_claims_a_staff_identity_even_with_a_dmarc_pass() {
+    // The pass is for our own rewritten From; the forwarder's headers are
+    // anyone's word, so they may not make the mail a staff member's.
     let desk = Desk::new();
     verified_email(&desk.db, desk.ws.admin_uuid, "admin@acme.example");
+    let vera = common::insert_plain_user(&mut desk.db.conn(), "Vera");
+    verified_email(&desk.db, vera, "vera@customer.example");
+    let before = desk.footprint();
+
+    // A Google Groups style rewrite whose Reply-To names the admin.
+    let via = customer_message(
+        &format!("'Admin' via Support <{OURS}>"),
+        "via-admin",
+        &format!("{}Reply-To: admin@acme.example\r\n", dmarc("pass")),
+    );
+    assert_eq!(held(desk.receive(&via).await), HoldReason::ClaimsAccount);
+
+    // A forged X-Original-From naming the admin.
+    let forged = customer_message(
+        &format!("Support <{OURS}>"),
+        "forged-admin",
+        &format!(
+            "{}X-Original-From: Admin <admin@acme.example>\r\n",
+            dmarc("pass")
+        ),
+    );
+    assert_eq!(held(desk.receive(&forged).await), HoldReason::ClaimsAccount);
+
+    // A verified account that isn't staff is just as worth claiming.
+    let named = customer_message(
+        &format!("Support <{OURS}>"),
+        "forged-vera",
+        &format!(
+            "{}X-Original-From: vera@customer.example\r\n",
+            dmarc("pass")
+        ),
+    );
+    assert_eq!(held(desk.receive(&named).await), HoldReason::ClaimsAccount);
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn mail_from_our_address_failing_dmarc_is_held_whatever_it_names() {
+    let desk = Desk::new();
     let raw = customer_message(
         &format!("Support <{OURS}>"),
-        "group-staff",
-        "X-Original-From: Admin <admin@acme.example>\r\n",
+        "dmarc-fail",
+        &format!("{}X-Original-From: Ada <{CUSTOMER}>\r\n", dmarc("fail")),
     );
     let before = desk.footprint();
-    assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+    assert_eq!(
+        held(desk.receive(&raw).await),
+        HoldReason::OwnAddressDmarcFail
+    );
     assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn an_attributed_sender_is_a_plain_requester_even_with_forward_markers() {
+    // The attributed sender is unauthenticated: a body that looks like a
+    // forward never redirects attribution through it.
+    let desk = Desk::new();
+    let raw = format!(
+        "From: 'Ada' via Support <{OURS}>\r\nReply-To: {CUSTOMER}\r\n{}To: {OURS}\r\n\
+         Subject: Fwd: help\r\nMessage-ID: <attr-fwd@customer.example>\r\n\
+         Date: Mon, 1 Jan 2024 09:00:00 +0000\r\n\r\n\
+         ---------- Forwarded message ---------\r\nFrom: Bo <bo@elsewhere.example>\r\n\r\nhi\r\n",
+        dmarc("pass")
+    );
+    let ticket = opened(desk.receive(&raw).await);
+    let ada = desk.user_by_email(CUSTOMER).expect("Ada is a guest");
+    assert_eq!(desk.requester(ticket), Some(ada));
+    assert_eq!(desk.user_by_email("bo@elsewhere.example"), None);
+}
+
+#[actix_web::test]
+async fn a_staff_members_own_mailbox_as_the_sending_address_is_held_only_by_the_marker() {
+    // Self-hosted with the SMTP From set to the admin's own mailbox: the
+    // admin's own mail is theirs, but our notifications still come back held.
+    let desk = Desk::new();
+    verified_email(&desk.db, desk.ws.admin_uuid, OURS);
+    let raw = customer_message(&format!("Admin <{OURS}>"), "admin-own", "");
+    let ticket = opened(desk.receive(&raw).await);
+    assert_eq!(desk.requester(ticket), Some(desk.ws.admin_uuid));
+
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    assert_eq!(
+        held(desk.receive(&forwarded(&sent)).await),
+        HoldReason::OriginMarker
+    );
+}
+
+#[actix_web::test]
+async fn the_forwarding_and_managed_channels_hold_our_mail_too() {
+    let desk = Desk::new();
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    let forward = in_ws(&desk.pool, &desk.ws, |c| {
+        channels_repo::create(
+            c,
+            NewChannel {
+                provider: "email_forward".into(),
+                name: "Forwarding".into(),
+                enabled: true,
+                config: json!({}),
+            },
+        )
+    });
+    let managed = {
+        let mut conn = desk.pool.get().expect("conn");
+        let actor = backend::sync::actor::ActorContext::system("inbound:ingest")
+            .with_workspace(desk.ws.workspace_id);
+        backend::sync::session::elevate_session_role(&mut conn, &actor).expect("elevate");
+        let ch = channels_repo::ensure_managed_channel(&mut conn, desk.ws.workspace_id)
+            .expect("managed channel");
+        backend::sync::session::reset_session_role(&mut conn);
+        ch
+    };
+    let before = desk.footprint();
+    for (adapter, channel) in [
+        (EmailForwardAdapter::new(forward.id), &forward),
+        (EmailForwardAdapter::managed(managed.id), &managed),
+    ] {
+        let ctx = desk.context();
+        assert_eq!(
+            held(
+                desk.receive_on(&adapter, channel, &forwarded(&sent), &ctx)
+                    .await
+            ),
+            HoldReason::OriginMarker
+        );
+        let ours = customer_message(
+            &format!("Support <{OURS}>"),
+            &format!("ours-{}", channel.id),
+            "",
+        );
+        assert_eq!(
+            held(desk.receive_on(&adapter, channel, &ours, &ctx).await),
+            HoldReason::OwnAddress
+        );
+    }
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn platform_mail_in_the_queue_names_its_workspace() {
+    let desk = Desk::new();
+    let row = backend::services::transactional_email::prepare_password_reset(
+        &desk.mail,
+        &branding(),
+        OWNER,
+        "Connor",
+        "reset-token",
+        &"en-US".parse().expect("locale"),
+    );
+    assert_eq!(
+        row.sender_identity,
+        backend::models::outbound_email_sender_identity::PLATFORM
+    );
+    let sent = desk.send_queued(row).await;
+    assert_marked(&sent, Some(desk.ws.workspace_uuid));
+    // It says Auto-Submitted, which holds it already; without that header
+    // the marker alone does.
+    let rewritten = with(
+        &without_auto_headers(&forwarded(&sent)),
+        "From",
+        "Someone <someone@elsewhere.example>",
+    );
+    assert_eq!(
+        held(desk.receive(&rewritten).await),
+        HoldReason::OriginMarker
+    );
+}
+
+#[actix_web::test]
+async fn a_customer_reply_that_quotes_or_attaches_our_mail_is_processed() {
+    let desk = Desk::new();
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    let quoted: String = sent.lines().map(|l| format!("> {l}\r\n")).collect();
+    let raw = format!(
+        "From: Ada <{CUSTOMER}>\r\nTo: {OURS}\r\nSubject: Re: Ticket #1 was resolved\r\n\
+         Message-ID: <quote@customer.example>\r\nDate: Mon, 1 Jan 2024 09:00:00 +0000\r\n\
+         MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nIt is not fixed.\r\n\r\n{quoted}\r\n\
+         --b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"ours.eml\"\r\n\r\n\
+         {sent}\r\n--b--\r\n"
+    );
+    opened(desk.receive(&raw).await);
+}
+
+#[actix_web::test]
+async fn several_markers_hold_if_any_is_ours() {
+    let desk = Desk::new();
+    let key = mail_origin::key().expect("JWT_SECRET is set for tests");
+    let ours = mail_origin::stamp_with(&key, Some(desk.ws.workspace_uuid), 1);
+    let theirs = mail_origin::stamp_with(&key, Some(desk.other.workspace_uuid), 1);
+    let forged = mail_origin::stamp_with(
+        &mail_origin::key_from_secret(b"another deployment"),
+        Some(desk.ws.workspace_uuid),
+        1,
+    );
+    let header = |v: &str| format!("{}: {v}\r\n", mail_origin::HEADER);
+    let from = "Them <help@other.example>";
+    for (i, headers) in [
+        format!("{}{}", header(&forged), header(&ours)),
+        format!("{}{}", header(&ours), header(&ours)),
+        format!("{}{}", header(&theirs), header(&ours)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let raw = customer_message(from, &format!("many-{i}"), headers);
+        assert_eq!(held(desk.receive(&raw).await), HoldReason::OriginMarker);
+    }
+    // Another workspace's marker and a forged one: theirs, and processed.
+    let raw = customer_message(
+        from,
+        "many-theirs",
+        &format!("{}{}", header(&theirs), header(&forged)),
+    );
+    opened(desk.receive(&raw).await);
+}
+
+#[actix_web::test]
+async fn the_admin_test_letter_names_its_workspace_and_comes_back_held() {
+    let desk = Desk::new();
+    desk.mail
+        .send_test(
+            OWNER,
+            &branding(),
+            &"en-US".parse().expect("locale"),
+            Some(desk.ws.workspace_uuid),
+        )
+        .await
+        .expect("test letter sent");
+    let sent = desk.sink.nth(1).await;
+    assert_marked(&sent, Some(desk.ws.workspace_uuid));
+    let rewritten = with(
+        &forwarded(&sent),
+        "From",
+        "Someone <someone@elsewhere.example>",
+    );
+    assert_eq!(
+        held(desk.receive(&rewritten).await),
+        HoldReason::OriginMarker
+    );
+}
+
+#[actix_web::test]
+async fn a_held_message_is_listed_and_can_be_processed_anyway() {
+    let desk = Desk::new();
+    // Real mail from an address we also send from, with no marker.
+    let raw = customer_message(&format!("Acme Support <{OURS}>"), "real-mail", "");
+    assert_eq!(held(desk.receive(&raw).await), HoldReason::OwnAddress);
+
+    let listed = desk.held_messages();
+    assert_eq!(listed.len(), 1);
+    let message = &listed[0];
+    assert_eq!(message.reason, "own_address");
+    assert_eq!(message.from.as_deref(), Some(OURS));
+    assert_eq!(message.subject.as_deref(), Some("Printer"));
+
+    // Its redelivery is a duplicate of the held record.
+    assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedDuplicate);
+
+    // Processing it anyway opens the ticket, as the admin.
+    let ticket = opened(desk.release(message.id).await.expect("processed"));
+    assert!(desk.held_messages().is_empty(), "no longer held");
+    let row = in_ws(&desk.pool, &desk.ws, |c| {
+        channels_repo::find_message(c, desk.channel.id, message.id)
+    })
+    .expect("the record stays");
+    assert_eq!(row.ticket_id, Some(ticket));
+    let released = &row.raw_metadata.as_ref().expect("metadata")["released"];
+    assert_eq!(
+        released["by"].as_str(),
+        Some(desk.ws.admin_uuid.to_string().as_str())
+    );
+    // The audit trail names the admin as the ticket's creator.
+    {
+        use backend::schema::sync_actions as s;
+        let by_admin: i64 = s::table
+            .filter(s::actor_uuid.eq(desk.ws.admin_uuid))
+            .filter(s::event_type.like("ticket%"))
+            .count()
+            .get_result(&mut desk.db.conn())
+            .expect("sync actions");
+        assert!(by_admin > 0, "the ticket is written as the admin");
+    }
+
+    // Twice is refused.
+    assert!(desk.release(message.id).await.is_err());
 }
 
 #[actix_web::test]
@@ -679,12 +1012,20 @@ async fn every_kind_of_mail_we_send_carries_the_marker_and_comes_back_as_nothing
     // Stripped of every other loop signal, each still comes back as nothing.
     let before = desk.footprint();
     for raw in [&ack, &notification, &instance] {
-        let raw = without(
-            &without(&forwarded(raw), "Auto-Submitted"),
-            "X-Auto-Response-Suppress",
+        let raw = with(
+            &without_auto_headers(&forwarded(raw)),
+            "From",
+            "Someone <someone@elsewhere.example>",
         );
-        let raw = with(&raw, "From", "Someone <someone@elsewhere.example>");
-        assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+        match desk.receive(&raw).await {
+            PipelineOutcome::HeldOwnMail { reason } => {
+                assert_eq!(reason, HoldReason::OriginMarker)
+            }
+            // The acknowledgement's Message-ID is on record as one this
+            // channel sent, once its send is recorded: a duplicate.
+            PipelineOutcome::SkippedDuplicate => {}
+            other => panic!("expected our own mail to create nothing, got {other:?}"),
+        }
     }
     assert_eq!(desk.footprint(), before);
 }
