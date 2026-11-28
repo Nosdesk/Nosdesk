@@ -41,6 +41,10 @@ function deltaPctDisplay(result: KpiResult | undefined): string | null {
   return `${Math.abs(pct).toFixed(1)}%`
 }
 
+// "View tickets" opens what the widget counts first: the tickets created in
+// the window, as the Created tile's drill-down does.
+const viewAllHref = computed(() => ticketListHref({ view: 'dashboard-created', window: timeWindow.value }))
+
 const kpis = computed<VolumeKpi[]>(() => {
   const bundle = data.value
   const window = timeWindow.value
@@ -83,7 +87,7 @@ const kpis = computed<VolumeKpi[]>(() => {
   <DashboardWidgetShell
     :title="t('dashboard-widget-ticket-volume-title')"
     :action-label="t('dashboard-ticket-volume-view-all')"
-    :action-to="ticketListHref({ view: 'all-tickets' })"
+    :action-to="viewAllHref"
     :loading="loading"
     :refreshing="isRefreshing"
     :error="errorMessage"

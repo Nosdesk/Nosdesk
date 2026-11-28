@@ -209,7 +209,7 @@ export const ALL_ACTIVE_VIEW: BuiltInView = {
 export const ALL_TICKETS_VIEW: BuiltInView = {
   id: 'all-tickets',
   name: 'All Tickets',
-  description: 'Every ticket, including resolved and cancelled',
+  description: 'Every ticket but merged ones, resolved and cancelled included',
   nameKey: 'builtin-view-all-tickets-name',
   descriptionKey: 'builtin-view-all-tickets-description',
   shape: { ...baseListShape, columns: defaultColumns },
