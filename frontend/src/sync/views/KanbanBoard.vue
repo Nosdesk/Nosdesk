@@ -41,6 +41,8 @@ import { paletteForColor } from '@nosdesk/core/utils/workflowColors'
 import { formatDateTime } from '@nosdesk/core/utils/dateUtils'
 import { useDragDrop } from './drag'
 import type { CardData } from '@nosdesk/core/sync/views/types'
+import { slaBucket } from '@nosdesk/core/sync/views/slaBucket'
+import { slaNow } from '@/composables/useSlaState'
 import PriorityIndicator from '@/components/common/PriorityIndicator.vue'
 import Icon from '@/components/common/Icon.vue'
 import TicketDragPreview from '@/components/common/TicketDragPreview.vue'
@@ -829,10 +831,10 @@ function hasPills(card: CardData): boolean {
  * Only red and amber surface visually; green / paused stay
  * neutral so the eye picks out at-risk cards at a glance. */
 function slaIconTone(card: CardData): string {
-  const sla = card.sla
-  if (!sla) return ''
-  if (sla.breached) return 'text-status-error'
-  if (sla.pill_color === 'amber') return 'text-status-warning'
+  if (!card.sla) return ''
+  const bucket = slaBucket(card, slaNow())
+  if (bucket === 'breached') return 'text-status-error'
+  if (bucket === 'at-risk') return 'text-status-warning'
   return 'text-tertiary'
 }
 
@@ -840,8 +842,10 @@ function slaTooltip(card: CardData): string {
   const sla = card.sla
   if (!sla) return ''
   const target = formatDateTime(sla.target_at)
-  if (sla.breached) return `SLA breached (target ${target})`
-  if (sla.paused) return `SLA paused (target ${target})`
+  const bucket = slaBucket(card, slaNow())
+  if (bucket === 'none') return `SLA stopped (target ${target})`
+  if (bucket === 'breached') return `SLA breached (target ${target})`
+  if (bucket === 'paused') return `SLA paused (target ${target})`
   const remaining = sla.seconds_remaining ?? 0
   let formatted = ''
   if (remaining < 3600) formatted = `${Math.ceil(remaining / 60)}m`
