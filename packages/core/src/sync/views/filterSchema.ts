@@ -31,7 +31,17 @@ export const FILTER_SCHEMA = {
     'my-open', 'my-day', 'all-active', 'all-tickets', 'unassigned', 'overdue', 'triage',
     'awaiting-approval', 'calendar',
   ],
-  chips: ['text', 'status', 'priority', 'assignee', 'requester', 'sla', 'cycle'],
+  // Each chip's value: a string, a list of integers or strings, or a list
+  // drawn from the values given.
+  chips: {
+    text: 'string',
+    status: 'integers',
+    priority: ['urgent', 'high', 'medium', 'low', 'none'],
+    assignee: 'strings',
+    requester: 'strings',
+    sla: ['breached', 'at-risk', 'on-track', 'paused', 'none'],
+    cycle: 'integers',
+  },
   duration_pattern: '^[1-9][0-9]{0,4}[mhdw]$',
   max_depth: 8,
 } as const
@@ -85,9 +95,23 @@ export function unsupportedFilterParts(filter: unknown): string[] {
   }
   if (filter.chips !== undefined) {
     if (!isObject(filter.chips)) out.push('chips')
-    else for (const k of Object.keys(filter.chips)) if (!has(FILTER_SCHEMA.chips, k)) out.push(`chip "${k}"`)
+    else {
+      for (const [k, v] of Object.entries(filter.chips)) {
+        const kind = (FILTER_SCHEMA.chips as Record<string, string | readonly string[]>)[k]
+        if (kind === undefined) out.push(`chip "${k}"`)
+        else if (!chipValueFits(kind, v)) out.push(`value of chip "${k}"`)
+      }
+    }
   }
   return out
+}
+
+function chipValueFits(kind: string | readonly string[], value: unknown): boolean {
+  if (kind === 'string') return typeof value === 'string'
+  if (!Array.isArray(value)) return false
+  if (kind === 'integers') return value.every((v) => Number.isInteger(v))
+  if (kind === 'strings') return value.every((v) => typeof v === 'string')
+  return value.every((v) => typeof v === 'string' && kind.includes(v))
 }
 
 function node(value: unknown, depth: number, out: string[]): void {
