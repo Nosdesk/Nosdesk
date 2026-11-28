@@ -56,7 +56,7 @@ import TicketPreviewPane from '@/components/views/TicketPreviewPane.vue'
 import SavedViewEditorModal from '@/components/views/SavedViewEditorModal.vue'
 import SaveViewModal from '@/components/views/SaveViewModal.vue'
 import type { SavedView } from '@/services/savedViewsService'
-import { useTicketsViewResolution } from '@/composables/useTicketsViewResolution'
+import { savedFilterFor, useTicketsViewResolution } from '@/composables/useTicketsViewResolution'
 import { useTicketsListRoute } from '@/composables/useTicketsListRoute'
 import { ticketListLink } from '@/utils/ticketListLink'
 import { useTicketsSort } from '@/composables/useTicketsSort'
@@ -872,7 +872,7 @@ async function handleSaveAsView(name: string): Promise<boolean> {
       scope_id: userUuid,
       name: name.trim(),
       shape: activeView.value.shape,
-      filter: activeView.value.filter,
+      filter: savedFilterFor(activeView.value, filters.chips.value),
       // Explicit so the row's dataset is set by the client
       // rather than relying on the backend default. Makes the
       // intent obvious in the diff and matches how the asset /
@@ -880,7 +880,7 @@ async function handleSaveAsView(name: string): Promise<boolean> {
       dataset: 'tickets',
     })
     if (!created) return false
-    router.push(ticketListLink({ view: created.uuid }))
+    router.push(ticketListLink({ view: created.uuid, chips: filters.chips.value }))
     return true
   } finally {
     isSaving.value = false

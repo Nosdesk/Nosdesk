@@ -14,8 +14,9 @@
  */
 import { shallowRef, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
+import { chipsAreEmpty, chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
 import {
+  hasChipParams,
   isCanonicalQuery,
   parseTicketListQuery,
   ticketListQuery,
@@ -31,6 +32,15 @@ export interface ChipStateSource {
 export interface TicketsListRoute {
   /** The list's reading of its URL. */
   parsed: Readonly<Ref<ParsedTicketListQuery>>
+  /** Set a saved view's chips when the list opens it by a link that
+   *  carries none. Chips cleared later stay cleared until the view is
+   *  opened again. */
+  followViewChips: (view: Readonly<Ref<ViewWithChips>>) => void
+}
+
+export interface ViewWithChips {
+  id: string
+  chips?: ChipState
 }
 
 export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute {
@@ -84,5 +94,19 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
     void router.replace({ query })
   })
 
-  return { parsed }
+  function followViewChips(view: Readonly<Ref<ViewWithChips>>): void {
+    let opened: string | null = null
+    watch(
+      () => [view.value.id, view.value.chips] as const,
+      ([id, chips]) => {
+        if (!onList() || id === opened) return
+        opened = id
+        if (!chips || chipsAreEmpty(chips) || hasChipParams(route.query)) return
+        filters.setChips(chips)
+      },
+      { immediate: true },
+    )
+  }
+
+  return { parsed, followViewChips }
 }
