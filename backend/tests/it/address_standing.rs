@@ -357,12 +357,14 @@ fn projection(
         workspace_id: 1,
         password_hash: None,
         metadata: None,
-        global_link: EmailLink::ControlPlane,
+        global_link: EmailLink::ControlPlane {
+            projecting_into: Some(1),
+        },
     }
 }
 
 #[test]
-fn projection_links_only_onto_a_proven_holder_and_outranks_held() {
+fn projection_links_a_proven_holder_or_the_workspace_contact_and_outranks_held() {
     let db = TestDb::new();
     let mut conn = db.conn();
     let iss = "https://id.standing.test";
@@ -397,22 +399,51 @@ fn projection_links_only_onto_a_proven_holder_and_outranks_held() {
     assert_eq!(standing(&mut conn, "Held@Standing.test"), "unverified");
     assert_eq!(logged(&mut conn, "outranked", held), 1);
 
-    // An unverified holder (a requester) is not linked either. Its row holds
-    // the exact text, so no account is created: refused, and logged.
-    let requester = person(&mut conn, "Requester", "member");
-    address(&mut conn, requester, "requester@standing.test", true);
-    let refused = find_or_create_projected_user(
+    // Workspace 1's contact (a requester seated there alone, with no account
+    // reason) is promoted in place: linked, and its address proven.
+    let contact = person(&mut conn, "Contact", "member");
+    address(&mut conn, contact, "contact@standing.test", true);
+    let promoted = find_or_create_projected_user(
         &mut conn,
-        projection(iss, "sub-requester", None, "requester@standing.test"),
-    );
-    assert!(refused.is_err(), "never linked onto an unverified holder");
-    assert_eq!(standing(&mut conn, "requester@standing.test"), "unverified");
-    assert_eq!(logged(&mut conn, "blocked", requester), 1);
-    let identities = user_auth_identities::get_user_identities(&requester, &mut conn).expect("ids");
-    assert!(
-        identities.is_empty(),
-        "no identity attached to the requester"
-    );
+        projection(iss, "sub-contact", None, "contact@standing.test"),
+    )
+    .expect("project");
+    assert!(!promoted.is_created(), "no second person for the contact");
+    assert_eq!(promoted.into_user().uuid, contact);
+    assert_eq!(standing(&mut conn, "contact@standing.test"), "proven");
+    assert_eq!(logged(&mut conn, "promoted_contact", contact), 1);
+
+    // Anyone else holding the exact text untrusted, or held, is out of reach:
+    // no link, and no account can be created beside the row, so the
+    // projection is refused and logged. A requester seated in another
+    // workspace too:
+    let elsewhere_ws = crate::common::mint_workspace(&mut conn, "standing-elsewhere", "Elsewhere");
+    let elsewhere = person(&mut conn, "Requester elsewhere", "member");
+    seat(&mut conn, elsewhere_ws, elsewhere, "member");
+    address(&mut conn, elsewhere, "elsewhere@standing.test", true);
+    // and a held holder with a password, at the exact text (the case variant
+    // above is the outrank case):
+    let credentialed = person(&mut conn, "Credentialed", "member");
+    address(&mut conn, credentialed, "credentialed@standing.test", true);
+    set_password(&mut conn, credentialed, "credentialed@standing.test");
+    for (holder, email, standing_after) in [
+        (elsewhere, "elsewhere@standing.test", "unverified"),
+        (credentialed, "credentialed@standing.test", "held"),
+    ] {
+        let refused = find_or_create_projected_user(
+            &mut conn,
+            projection(iss, &format!("sub-{email}"), None, email),
+        );
+        assert!(refused.is_err(), "{email}: not linked");
+        assert_eq!(standing(&mut conn, email), standing_after);
+        assert_eq!(logged(&mut conn, "blocked", holder), 1, "{email}");
+        let identities =
+            user_auth_identities::get_user_identities(&holder, &mut conn).expect("ids");
+        assert!(
+            identities.iter().all(|i| i.provider_type == "local"),
+            "{email}: no identity attached"
+        );
+    }
 
     // The verified set the control plane sends is claimed too, and a held
     // holder of one of its addresses is outranked.

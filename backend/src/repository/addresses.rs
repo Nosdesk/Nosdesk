@@ -331,8 +331,7 @@ fn resolve_with(
 /// `resolve(W)` contact lookup, for password reset (a passwordless requester
 /// sets a first password by "forgot password") and a deployment's own
 /// sign-in provider linking onto an account it hasn't seen yet.
-/// The control plane's projection never uses it: it links onto a `proven`
-/// holder only.
+/// The control plane's projection uses it only through [`contact_in`].
 pub fn sole_primary_holder(conn: &mut DbConnection, email: &str) -> QueryResult<Option<User>> {
     let key = key(email);
     if key.is_empty() {
@@ -367,6 +366,71 @@ pub fn resolve_for_recovery(conn: &mut DbConnection, email: &str) -> QueryResult
     sole_primary_holder(conn, email)
 }
 
+/// Whether `user` is an account by the reasons slice 1a derives from today's
+/// tables (Query 2's): a global identity other than a Graph-written
+/// `microsoft` one, a local password, a passkey, a platform role, or a staff
+/// seat in any workspace, current or removed. Everyone else is what slice 1b
+/// calls a contact.
+pub fn is_account(conn: &mut DbConnection, user: &User) -> QueryResult<bool> {
+    use crate::schema::{passkey_credentials, user_auth_identities};
+    if user.platform_role != "user" {
+        return Ok(true);
+    }
+    let identities: i64 = user_auth_identities::table
+        .filter(user_auth_identities::user_uuid.eq(user.uuid))
+        .filter(user_auth_identities::workspace_id.is_null())
+        .filter(
+            user_auth_identities::provider_type
+                .ne_all(["local", "microsoft"])
+                .or(user_auth_identities::provider_type
+                    .eq("local")
+                    .and(user_auth_identities::password_hash.is_not_null())),
+        )
+        .count()
+        .get_result(conn)?;
+    if identities > 0 {
+        return Ok(true);
+    }
+    let passkeys: i64 = passkey_credentials::table
+        .filter(passkey_credentials::user_uuid.eq(user.uuid))
+        .count()
+        .get_result(conn)?;
+    if passkeys > 0 {
+        return Ok(true);
+    }
+    Ok(
+        crate::repository::workspaces::seat_rows_of_user(conn, user.uuid)?
+            .iter()
+            .any(|(_, role)| crate::repository::workspaces::admits_agent_surface(role)),
+    )
+}
+
+/// Design 3.4 projection step 3 on today's tables: the contact `workspace_id`
+/// maps `email` to, which the control plane's projection into that workspace
+/// promotes in place and links. It is the one live user holding `email` as
+/// its primary when nobody holds it as held or proven
+/// ([`sole_primary_holder`]), with no account reason ([`is_account`]) and
+/// seat rows in `workspace_id` alone (at least one there, none elsewhere,
+/// removed seats counted). Anyone else stays out of reach of the projection,
+/// which links onto a `proven` holder only.
+pub fn contact_in(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    email: &str,
+) -> QueryResult<Option<User>> {
+    let Some(user) = sole_primary_holder(conn, email)? else {
+        return Ok(None);
+    };
+    if is_account(conn, &user)? {
+        return Ok(None);
+    }
+    let seats = crate::repository::workspaces::seat_rows_of_user(conn, user.uuid)?;
+    if seats.is_empty() || seats.iter().any(|(ws, _)| *ws != workspace_id) {
+        return Ok(None);
+    }
+    Ok(Some(user))
+}
+
 /// Whether another live or deleted account holds `email`'s exact text, which
 /// the exact `UNIQUE(email)` gives to one row only. Slice 1a can't move that
 /// row, so a claim for a different account stops here.
@@ -381,9 +445,9 @@ pub fn exact_text_elsewhere(conn: &mut DbConnection, user: Uuid, email: &str) ->
 
 /// Log a claim the caller couldn't make at all (the address's exact text is
 /// another account's row), beside the refusals `address_claim` logs.
-// sync-audit-only: writes the address claim log, which nothing syncs
 /// `claimant` is `None` for an account not created because of it (a
 /// projection that can't link and can't create).
+// sync-audit-only: writes the address claim log, which nothing syncs
 pub fn log_blocked(
     conn: &mut DbConnection,
     claimant: Option<Uuid>,
@@ -391,7 +455,6 @@ pub fn log_blocked(
     how: How,
     detail: &str,
 ) -> QueryResult<()> {
-    use crate::schema::address_claim_log;
     let holder: Option<Uuid> = user_emails::table
         .filter(user_emails::email.eq(email))
         .filter(user_emails::user_uuid.ne(claimant.unwrap_or_else(Uuid::nil)))
@@ -399,13 +462,49 @@ pub fn log_blocked(
         .first(conn)
         .optional()?;
     tracing::warn!(outcome = "blocked", "address claim blocked for an account event ({}): another account's row holds the exact address", how.as_str());
+    log_entry(conn, claimant, holder, email, how, "blocked", detail)
+}
+
+/// Log a contact the control plane's projection promoted in place and linked
+/// ([`contact_in`]).
+// sync-audit-only: writes the address claim log, which nothing syncs
+pub fn log_promoted_contact(
+    conn: &mut DbConnection,
+    contact: Uuid,
+    email: &str,
+    workspace_id: i32,
+) -> QueryResult<()> {
+    tracing::info!(user_uuid = %contact, workspace_id, outcome = "promoted_contact", "control plane projection promoted the workspace's contact in place");
+    log_entry(
+        conn,
+        Some(contact),
+        Some(contact),
+        email,
+        How::ControlPlane,
+        "promoted_contact",
+        &format!(
+            "the control plane projected the address into workspace {workspace_id}, whose contact held it; the contact was linked and became the account"
+        ),
+    )
+}
+
+fn log_entry(
+    conn: &mut DbConnection,
+    claimant: Option<Uuid>,
+    holder: Option<Uuid>,
+    email: &str,
+    how: How,
+    outcome: &str,
+    detail: &str,
+) -> QueryResult<()> {
+    use crate::schema::address_claim_log;
     diesel::insert_into(address_claim_log::table)
         .values((
             address_claim_log::email_key.eq(key(email)),
             address_claim_log::claimant_uuid.eq(claimant),
             address_claim_log::holder_uuid.eq(holder),
             address_claim_log::how.eq(how.as_str()),
-            address_claim_log::outcome.eq("blocked"),
+            address_claim_log::outcome.eq(outcome),
             address_claim_log::detail.eq(detail),
         ))
         .execute(conn)

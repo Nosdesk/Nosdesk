@@ -140,10 +140,16 @@ pub struct ProjectedUserInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmailLink {
     /// The control plane: its projection, and hosted sign-in through the
-    /// platform's issuer. Links only onto the address's `proven` holder, and
+    /// platform's issuer. Links onto the address's `proven` holder, and
     /// claims the address as the control plane's, which outranks another
-    /// account's `held` claim.
-    ControlPlane,
+    /// account's `held` claim. A projection into a workspace also promotes
+    /// that workspace's contact holding the address in place
+    /// (`addresses::contact_in`, design 3.4 step 3); a sign-in never does.
+    ControlPlane {
+        /// The workspace a projection seats the person in; `None` for a
+        /// sign-in, which only resolves.
+        projecting_into: Option<i32>,
+    },
     /// The deployment's own sign-in provider (self-hosted OIDC, Microsoft).
     /// Links onto the address's held or proven holder, else onto the one
     /// account holding it as its primary when nobody holds it; the address
@@ -156,14 +162,16 @@ impl EmailLink {
     /// control plane's on hosted, the deployment's own elsewhere.
     pub fn for_sign_in() -> Self {
         match crate::middleware::DeploymentMode::current() {
-            crate::middleware::DeploymentMode::Hosted => Self::ControlPlane,
+            crate::middleware::DeploymentMode::Hosted => Self::ControlPlane {
+                projecting_into: None,
+            },
             crate::middleware::DeploymentMode::SelfHosted => Self::Deployment,
         }
     }
 
     fn how(self) -> addresses::How {
         match self {
-            Self::ControlPlane => addresses::How::ControlPlane,
+            Self::ControlPlane { .. } => addresses::How::ControlPlane,
             Self::Deployment => addresses::How::Oidc,
         }
     }
@@ -344,9 +352,19 @@ fn global_link_target(
 ) -> Result<Option<User>, String> {
     let read = |e: DieselError| format!("email link: reading the address: {e:?}");
     match link {
-        EmailLink::ControlPlane => Ok(addresses::resolve_global_proven(conn, email)
-            .map_err(read)?
-            .map(|holder| holder.user)),
+        EmailLink::ControlPlane { projecting_into } => {
+            if let Some(holder) = addresses::resolve_global_proven(conn, email).map_err(read)? {
+                return Ok(Some(holder.user));
+            }
+            let Some(ws) = projecting_into else {
+                return Ok(None);
+            };
+            let contact = addresses::contact_in(conn, ws, email).map_err(read)?;
+            if let Some(contact) = &contact {
+                addresses::log_promoted_contact(conn, contact.uuid, email, ws).map_err(read)?;
+            }
+            Ok(contact)
+        }
         EmailLink::Deployment => {
             if let Some(holder) = addresses::resolve_global(conn, email).map_err(read)? {
                 return Ok(Some(holder.user));

@@ -42,6 +42,7 @@ fn seed(conn: &mut PgConnection) {
         (9, "Control plane staff", None),
         (10, "LDAP staff", None),
         (11, "Removed agent", None),
+        (12, "LDAP staff, unverified primary", None),
     ];
     let mut sql = String::from(
         "ALTER TABLE users DISABLE TRIGGER USER;\
@@ -67,6 +68,7 @@ fn seed(conn: &mut PgConnection) {
         (9, "owner", false),
         (10, "agent", false),
         (11, "agent", true),
+        (12, "agent", false),
     ] {
         sql.push_str(&format!(
             "INSERT INTO workspace_members (workspace_id, user_uuid, role, removed_at) \
@@ -87,6 +89,7 @@ fn seed(conn: &mut PgConnection) {
         (7, "microsoft", "ms7", false, "NULL"),
         (9, "https://id.example", "sub9", false, "NULL"),
         (10, "ldap", "ldap10", false, "1"),
+        (12, "ldap", "ldap12", false, "1"),
     ] {
         sql.push_str(&format!(
             "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, \
@@ -143,8 +146,12 @@ fn seed(conn: &mut PgConnection) {
             "'control-plane'",
             "NULL",
         ),
-        // Only a workspace-scoped sign-in vouches for it.
+        // Only a workspace-scoped sign-in: the primary is the sign-in
+        // identifier, verified or not; the scoped provider's vouch for any
+        // other row is no global trust.
         (10, "hal@mig.test", true, true, "'ldap'", "NULL"),
+        (10, "hal.alias@mig.test", false, true, "'ldap'", "NULL"),
+        (12, "june@mig.test", true, false, "'ldap'", "NULL"),
         (11, "ivy@mig.test", true, false, "NULL", "NULL"),
         (11, "ivy.unverified@mig.test", false, false, "NULL", "NULL"),
     ] {
@@ -268,8 +275,18 @@ fn standing_is_backfilled_conflicts_settled_and_every_change_logged() {
     );
     assert_eq!(
         standing("hal@mig.test"),
+        "held",
+        "a scoped-only account's verified primary"
+    );
+    assert_eq!(
+        standing("june@mig.test"),
+        "held",
+        "a scoped-only account's unverified primary"
+    );
+    assert_eq!(
+        standing("hal.alias@mig.test"),
         "unverified",
-        "only a scoped sign-in vouched"
+        "a scoped-only account's other rows"
     );
     assert_eq!(
         standing("ivy@mig.test"),
