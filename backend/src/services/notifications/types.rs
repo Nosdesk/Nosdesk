@@ -31,6 +31,9 @@ pub enum NotificationTypeCode {
     ApprovalRequested,
     /// The recipient's request was approved, declined or skipped.
     ApprovalDecided,
+    /// A new request waits for triage (`services::triage`): for the
+    /// workspace's staff.
+    TicketAwaitingTriage,
 }
 
 impl NotificationTypeCode {
@@ -49,6 +52,7 @@ impl NotificationTypeCode {
             Self::LoanOverdue => "loan_overdue",
             Self::ApprovalRequested => "approval_requested",
             Self::ApprovalDecided => "approval_decided",
+            Self::TicketAwaitingTriage => "ticket_awaiting_triage",
         }
     }
 
@@ -67,6 +71,7 @@ impl NotificationTypeCode {
             "loan_overdue" => Some(Self::LoanOverdue),
             "approval_requested" => Some(Self::ApprovalRequested),
             "approval_decided" => Some(Self::ApprovalDecided),
+            "ticket_awaiting_triage" => Some(Self::TicketAwaitingTriage),
             _ => None,
         }
     }
@@ -87,6 +92,7 @@ impl NotificationTypeCode {
             Self::LoanOverdue => "Loan Overdue",
             Self::ApprovalRequested => "Approval Requested",
             Self::ApprovalDecided => "Approval Decided",
+            Self::TicketAwaitingTriage => "New Request",
         }
     }
 
@@ -131,6 +137,7 @@ impl NotificationTypeCode {
             Self::LoanOverdue => "Overdue".to_string(),
             Self::ApprovalRequested => "Waiting for your approval".to_string(),
             Self::ApprovalDecided => "Approval decided".to_string(),
+            Self::TicketAwaitingTriage => "New request waiting for triage".to_string(),
         }
     }
 }

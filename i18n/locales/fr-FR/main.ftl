@@ -10111,6 +10111,8 @@ ticket-activity-phrase-approval-declined = a refusé la demande
 ticket-activity-phrase-approval-skipped = a passé outre l'approbation
 notif-approval-requested = [{ $app }] Approbation requise : { $title }
 notif-approval-decided = [{ $app }] { $title }
+# MACHINE TRANSLATION, pending native review
+notif-ticket-awaiting-triage = [{ $app }] Nouvelle demande : { $title }
 notif-approval-review = Examiner la demande
 portal-approval-waiting = Cette demande attend une approbation. L'équipe commencera dès qu'elle sera approuvée.
 portal-approvals-title = En attente de votre approbation
