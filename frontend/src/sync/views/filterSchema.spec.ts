@@ -10,6 +10,8 @@ import {
 } from '@nosdesk/core/sync/views/builtinViews'
 import { CHIP_KEYS } from '@nosdesk/core/sync/views/chips'
 import type { CardData, FilterState } from '@nosdesk/core/sync/views/types'
+import type { SyncTicket } from '@/sync/stores/tickets'
+import { toCardData } from './cardData'
 
 const scope = { project_ids: 'all', cycle_ids: 'all', group_ids: 'all', include_archived: false } as const
 
@@ -52,6 +54,28 @@ describe('the saved-filter schema', () => {
     }
     const window = resolveDashboardViewFilter('dashboard-resolved', 'a', 'b', { doneOnly: true, creditedTo: 'u' })
     expect(unsupportedFilterParts(window)).toEqual([])
+  })
+})
+
+describe('the schema fields', () => {
+  it('are all on the card the list filters, so none reads as absent on every ticket', () => {
+    const synced = {
+      id: 1, number: 1, uuid: 'u', title: 't', workflow_state_id: 1,
+      workflow_state: { id: 1, name: 'Open', category: 'active', color: 'gray' },
+      priority: 'none', spam_suspected: false, approval_state: null,
+      requester_uuid: null, assignee_uuid: null, category_id: null, triage_state: null,
+      due_date: null, start_date: null, due_time: null, start_time: null, rank: null,
+      estimate_minutes: null, kb_gap_signal: 'none', affected_devices: null, cycle_id: null,
+      created_at: 'c', updated_at: 'u', last_activity_at: 'l', closed_at: null, closed_by: null,
+      sla: null, recurrence_rule: null, recurrence_template_id: null,
+    } as unknown as SyncTicket
+    const card = toCardData(synced) as unknown as Record<string, Record<string, unknown>>
+    const missing = FILTER_SCHEMA.fields.filter((field) => {
+      const [head, tail] = field.split('.')
+      if (!(head in card)) return true
+      return tail !== undefined && !(tail in card[head])
+    })
+    expect(missing).toEqual([])
   })
 })
 
