@@ -380,6 +380,11 @@ nav-group-resources = Bronnen
 nav-group-plugins = Plug-ins
 nav-dashboard = Dashboard
 nav-tickets = Tickets
+# MACHINE TRANSLATION, pending native review
+nav-triage-count-label = { $count ->
+    [one] 1 ticket wacht op triage
+   *[other] { $count } tickets wachten op triage
+}
 nav-projects = Projecten
 nav-assets = Activa
 nav-asset-planner = Activaplanner
@@ -526,6 +531,8 @@ ticket-list-bulk-actions-aria = Bulkacties
 ticket-list-bulk-status = Status
 ticket-list-bulk-priority = Prioriteit
 ticket-list-bulk-assign = Toewijzen
+# MACHINE TRANSLATION, pending native review
+ticket-list-bulk-mark-triaged = Markeren als getrieerd
 ticket-list-bulk-clear-title = Selectie wissen (Esc)
 ticket-list-bulk-clear = Wissen
 
@@ -6099,6 +6106,9 @@ settings-notifications-type-approval-requested-name = Goedkeuring gevraagd
 settings-notifications-type-approval-requested-description = Wanneer een aanvraag op uw goedkeuring wacht
 settings-notifications-type-approval-decided-name = Goedkeuringsbesluit
 settings-notifications-type-approval-decided-description = Wanneer uw aanvraag is goedgekeurd of afgewezen
+# MACHINE TRANSLATION, pending native review
+settings-notifications-type-ticket-awaiting-triage-name = Nieuwe aanvraag
+settings-notifications-type-ticket-awaiting-triage-description = Wanneer een nieuwe aanvraag op triage wacht
 admin-notification-defaults-title = Standaard meldingsinstellingen
 # Herziene teksten voor standaard meldingsinstellingen (machine, na te kijken door een moedertaalspreker).
 admin-notification-defaults-description = Stel in hoe leden van deze werkruimte standaard meldingen krijgen.
@@ -7350,6 +7360,9 @@ ticket-spam-banner-text = Dit ticket is door het mailfilter gemarkeerd als mogel
 ticket-spam-not-spam = Geen spam
 # MT: pending native review (nl-NL)
 ticket-spam-delete = Verwijderen
+# MACHINE TRANSLATION, pending native review
+ticket-triage-banner-text = Deze aanvraag wacht op triage. Toewijzen of de status wijzigen haalt haar uit triage.
+ticket-triage-mark-triaged = Markeren als getrieerd
 views-ticket-row-sla-breached-tooltip = SLA overschreden
 views-ticket-row-sla-breached = Overschreden
 views-ticket-row-sla-paused = Gepauzeerd

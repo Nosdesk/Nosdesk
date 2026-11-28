@@ -354,7 +354,7 @@ export const removeRecentTicket = async (ticketId: number) => {
 
 // Bulk operations
 export interface BulkActionRequest {
-  action: 'delete' | 'set-status' | 'set-priority' | 'assign';
+  action: 'delete' | 'set-status' | 'set-priority' | 'assign' | 'mark-triaged';
   ids: number[];
   value?: string;
 }

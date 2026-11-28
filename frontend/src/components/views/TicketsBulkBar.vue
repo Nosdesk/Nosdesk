@@ -38,6 +38,10 @@ import { WORKFLOW_CATEGORIES, getCategoryLabel, type WorkflowStateCategory } fro
 import { useSyncTicketsStore } from '@/sync/stores/tickets'
 import { getSlotRegistrations } from '@/plugins/loader'
 import { openPluginModal } from '@/plugins/usePluginModal'
+import { bulkAction } from '@nosdesk/core/services/ticketService'
+import { isAwaitingTriage } from '@nosdesk/core/sync/views/triage'
+import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
+import { logger } from '@nosdesk/core/utils/logger'
 
 const props = defineProps<{
   /** Selected ticket ids (strings, since useBulkSelection's set
@@ -212,6 +216,30 @@ const canMerge = computed(() => selectedTickets.value.length >= 2)
 function onMerged(): void {
   showMergeDialog.value = false
   emit('clear')
+}
+
+// ---- Mark as triaged ------------------------------------------
+// Offered when any selected ticket waits for triage. Each leaves the Triage
+// view through the pool update its write emits.
+const { approvalsHeld } = useWorkspaceCapabilities()
+const awaitingTriageIds = computed<number[]>(() =>
+  ids.value.filter((id) => {
+    const t = ticketsStore.byId(id).value
+    return !!t && isAwaitingTriage(t, { approvalsHeld: approvalsHeld.value })
+  }),
+)
+const markingTriaged = ref(false)
+async function markTriaged(): Promise<void> {
+  if (markingTriaged.value || awaitingTriageIds.value.length === 0) return
+  markingTriaged.value = true
+  try {
+    await bulkAction({ action: 'mark-triaged', ids: awaitingTriageIds.value })
+    emit('clear')
+  } catch (error) {
+    logger.error('Failed to mark tickets triaged', { error })
+  } finally {
+    markingTriaged.value = false
+  }
 }
 
 // ---- Plugin bulk actions --------------------------------------
@@ -394,6 +422,19 @@ function runPluginBulkAction(reg: { pluginUuid: string; componentName: string })
         >
           <Icon name="user" class="w-3.5 h-3.5" />
           <span>{{ $t('ticket-list-bulk-assign') }}</span>
+        </button>
+      </ToolbarButton>
+
+      <!-- Mark as triaged: only when a selected ticket waits for triage. -->
+      <ToolbarButton v-if="awaitingTriageIds.length > 0" as-child>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs text-secondary hover:text-primary hover:bg-surface-hover transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+          :disabled="markingTriaged"
+          @click="markTriaged"
+        >
+          <Icon name="check" class="w-3.5 h-3.5" />
+          <span>{{ $t('ticket-list-bulk-mark-triaged') }}</span>
         </button>
       </ToolbarButton>
 

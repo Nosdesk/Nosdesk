@@ -28,6 +28,8 @@ import { getSlotRegistrations } from "@/plugins/loader";
 import { pluginPagePath } from "@/plugins/pluginPage";
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
 import { TICKET_LIST_PATH } from "@/utils/ticketListLink";
+import { useTriageCount } from "@/composables/useTriageCount";
+import TriageNavBadge from "@/components/TriageNavBadge.vue";
 
 // Global search
 const { openSearch } = useGlobalSearch();
@@ -37,6 +39,10 @@ const { openSearch } = useGlobalSearch();
 // the inbox view's count without an extra round-trip. The query
 // cache deduplicates, so this extra consumer is free.
 const { unreadCount } = useNotificationFeed('all');
+
+// Tickets waiting for triage, on the Tickets item wherever it shows (staff
+// only; zero otherwise). The badge links to the Triage view.
+const triageCount = useTriageCount();
 
 // Keyboard shortcut hint based on platform
 const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -467,44 +473,54 @@ const isOverflowRouteActive = computed(() =>
                  small uppercase headers (Work / Resources).
             -->
             <div v-if="isCompactNav && !isCollapsed" class="flex flex-col gap-0.5">
-                <RouterLink
-                    v-for="link in navLinks"
-                    :key="link.to"
-                    :to="link.to"
-                    v-prefetch="link.to"
-                    class="rounded-md transition-colors duration-200 flex items-center px-2.5 py-0.5 gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                    :class="
-                        isRouteActive(link.to, link.exact)
-                            ? 'bg-surface-alt/80 text-primary font-medium'
-                            : 'text-secondary hover:bg-surface-hover hover:text-primary'
-                    "
-                >
-                    <NavLinkIcon :icon="link.icon" :icon-url="link.iconUrl" />
-                    <span class="text-sm whitespace-nowrap">{{ link.rawLabel ?? $t(link.text) }}</span>
-                </RouterLink>
-            </div>
-
-            <div v-else-if="isCollapsed" class="flex flex-col gap-0.5">
-                <Tooltip
-                    v-for="link in navLinks"
-                    :key="link.to"
-                    :text="link.rawLabel ?? $t(link.text)"
-                    side="right"
-                >
+                <div v-for="link in navLinks" :key="link.to" class="relative flex flex-col">
                     <RouterLink
                         :to="link.to"
                         v-prefetch="link.to"
-                        class="rounded-md transition-colors duration-200 flex items-center px-2 py-1.5 justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                        class="rounded-md transition-colors duration-200 flex items-center px-2.5 py-0.5 gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                         :class="
                             isRouteActive(link.to, link.exact)
-                                ? 'bg-surface-alt/80 text-accent'
+                                ? 'bg-surface-alt/80 text-primary font-medium'
                                 : 'text-secondary hover:bg-surface-hover hover:text-primary'
                         "
-                        :aria-label="link.rawLabel ?? $t(link.text)"
                     >
                         <NavLinkIcon :icon="link.icon" :icon-url="link.iconUrl" />
+                        <span class="text-sm whitespace-nowrap">{{ link.rawLabel ?? $t(link.text) }}</span>
                     </RouterLink>
-                </Tooltip>
+                    <TriageNavBadge
+                        v-if="link.to === TICKET_LIST_PATH"
+                        :count="triageCount"
+                        class="absolute right-2 top-1/2 -translate-y-1/2"
+                    />
+                </div>
+            </div>
+
+            <div v-else-if="isCollapsed" class="flex flex-col gap-0.5">
+                <div v-for="link in navLinks" :key="link.to" class="relative flex flex-col">
+                    <Tooltip
+                        :text="link.rawLabel ?? $t(link.text)"
+                        side="right"
+                    >
+                        <RouterLink
+                            :to="link.to"
+                            v-prefetch="link.to"
+                            class="rounded-md transition-colors duration-200 flex items-center px-2 py-1.5 justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                            :class="
+                                isRouteActive(link.to, link.exact)
+                                    ? 'bg-surface-alt/80 text-accent'
+                                    : 'text-secondary hover:bg-surface-hover hover:text-primary'
+                            "
+                            :aria-label="link.rawLabel ?? $t(link.text)"
+                        >
+                            <NavLinkIcon :icon="link.icon" :icon-url="link.iconUrl" />
+                        </RouterLink>
+                    </Tooltip>
+                    <TriageNavBadge
+                        v-if="link.to === TICKET_LIST_PATH"
+                        :count="triageCount"
+                        class="absolute -top-1 -right-1"
+                    />
+                </div>
                 <div class="border-t border-default/50 my-1"></div>
                 <Tooltip :text="$t('nav-section-recent-tickets')" side="right">
                     <button
@@ -552,19 +568,26 @@ const isOverflowRouteActive = computed(() =>
                         {{ $t(group.label) }}
                     </h3>
                     <template v-for="link in group.links" :key="link.to">
-                        <RouterLink
-                            :to="link.to"
-                            v-prefetch="link.to"
-                            class="rounded-md transition-colors duration-200 flex items-center px-2.5 py-1 gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                            :class="
-                                isRouteActive(link.to, link.exact)
-                                    ? 'bg-surface-alt/80 text-primary font-medium'
-                                    : 'text-secondary hover:bg-surface-hover hover:text-primary'
-                            "
-                        >
-                            <NavLinkIcon :icon="link.icon" :icon-url="link.iconUrl" />
-                            <span class="text-sm whitespace-nowrap">{{ link.rawLabel ?? $t(link.text) }}</span>
-                        </RouterLink>
+                        <div class="relative flex flex-col">
+                            <RouterLink
+                                :to="link.to"
+                                v-prefetch="link.to"
+                                class="rounded-md transition-colors duration-200 flex items-center px-2.5 py-1 gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                                :class="
+                                    isRouteActive(link.to, link.exact)
+                                        ? 'bg-surface-alt/80 text-primary font-medium'
+                                        : 'text-secondary hover:bg-surface-hover hover:text-primary'
+                                "
+                            >
+                                <NavLinkIcon :icon="link.icon" :icon-url="link.iconUrl" />
+                                <span class="text-sm whitespace-nowrap">{{ link.rawLabel ?? $t(link.text) }}</span>
+                            </RouterLink>
+                            <TriageNavBadge
+                                v-if="link.to === TICKET_LIST_PATH"
+                                :count="triageCount"
+                                class="absolute right-2 top-1/2 -translate-y-1/2"
+                            />
+                        </div>
                         <!-- Nested links (plugin `nav.assets.item`), indented
                              under their parent. -->
                         <div v-if="link.children?.length" class="flex flex-col gap-0.5 pl-5">
@@ -655,32 +678,43 @@ const isOverflowRouteActive = computed(() =>
         v-if="isMobile"
     >
         <div class="flex justify-around items-center h-12">
-            <RouterLink
+            <div
                 v-for="link in primaryMobileLinks"
                 :key="link.to"
-                :to="link.to"
-                v-prefetch="link.to"
-                class="relative flex items-center justify-center p-3 rounded-lg transition-all duration-200 active:scale-95 flex-1 min-h-[44px]"
-                :class="
-                    isRouteActive(link.to, link.exact) ? 'text-accent' : 'text-secondary'
-                "
-                :aria-label="link.to === '/inbox' && unreadCount > 0
-                    ? `${$t(link.text)}, ${unreadCount} unread`
-                    : $t(link.text)"
-                :title="$t(link.text)"
+                class="relative flex flex-1"
             >
-                <Icon v-if="link.icon" :name="link.icon" size="lg" />
-                <!-- Unread badge: only the Inbox tile is wired to
-                     the notification feed. Positioned over the
-                     top-right of the icon (Twitter / GitHub Mobile
-                     convention). The badge component handles the
-                     hide-when-zero and 99+ cap rules. -->
-                <UnreadBadge
-                    v-if="link.to === '/inbox'"
-                    :count="unreadCount"
-                    class="absolute top-1.5 right-1/2 translate-x-[14px]"
+                <RouterLink
+                    :to="link.to"
+                    v-prefetch="link.to"
+                    class="relative flex items-center justify-center p-3 rounded-lg transition-all duration-200 active:scale-95 flex-1 min-h-[44px]"
+                    :class="
+                        isRouteActive(link.to, link.exact) ? 'text-accent' : 'text-secondary'
+                    "
+                    :aria-label="link.to === '/inbox' && unreadCount > 0
+                        ? `${$t(link.text)}, ${unreadCount} unread`
+                        : $t(link.text)"
+                    :title="$t(link.text)"
+                >
+                    <Icon v-if="link.icon" :name="link.icon" size="lg" />
+                    <!-- Unread badge: only the Inbox tile is wired to
+                         the notification feed. Positioned over the
+                         top-right of the icon (Twitter / GitHub Mobile
+                         convention). The badge component handles the
+                         hide-when-zero and 99+ cap rules. -->
+                    <UnreadBadge
+                        v-if="link.to === '/inbox'"
+                        :count="unreadCount"
+                        class="absolute top-1.5 right-1/2 translate-x-[14px]"
+                    />
+                </RouterLink>
+                <!-- Tickets waiting for triage: its own tap target over the
+                     icon's corner, to the Triage view. -->
+                <TriageNavBadge
+                    v-if="link.to === TICKET_LIST_PATH"
+                    :count="triageCount"
+                    class="absolute top-1.5 right-1/2 translate-x-[14px] before:absolute before:-inset-2 before:content-['']"
                 />
-            </RouterLink>
+            </div>
 
             <button
                 type="button"
@@ -777,6 +811,10 @@ const isOverflowRouteActive = computed(() =>
                             <Icon v-if="link.icon" :name="link.icon" size="md" class="flex-shrink-0" />
                             <span class="min-w-0 text-sm font-medium break-words">{{ $t(link.text) }}</span>
                         </RouterLink>
+                        <TriageNavBadge
+                            v-if="link.to === TICKET_LIST_PATH && !isPinEditMode"
+                            :count="triageCount"
+                        />
                         <!-- Star toggle: only in edit mode. Disabled
                              when the cap is full AND this row isn't
                              already pinned (so the user can still

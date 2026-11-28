@@ -136,6 +136,9 @@ export interface Ticket {
   spam_suspected?: boolean
   /** Where an approval stands; null when none is involved. */
   approval_state?: 'pending' | 'approved' | 'declined' | 'skipped' | null
+  /** Whether the ticket waits for triage (`sync/views/triage`). A client
+   *  sends only `'triaged'` ("Mark as triaged"); the server sets the rest. */
+  triage_state?: 'untriaged' | 'triaged' | 'rejected' | null
 }
 
 /** One merge that consumed sources into a ticket, from the

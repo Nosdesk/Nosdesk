@@ -383,6 +383,11 @@ nav-group-resources = Ressources
 nav-group-plugins = Extensions
 nav-dashboard = Tableau de bord
 nav-tickets = Tickets
+# MACHINE TRANSLATION, pending native review
+nav-triage-count-label = { $count ->
+    [one] 1 ticket en attente de tri
+   *[other] { $count } tickets en attente de tri
+}
 nav-projects = Projets
 nav-assets = Ressources matérielles
 nav-asset-planner = Planificateur d'actifs
@@ -530,6 +535,8 @@ ticket-list-bulk-actions-aria = Actions groupées
 ticket-list-bulk-status = Statut
 ticket-list-bulk-priority = Priorité
 ticket-list-bulk-assign = Assigner
+# MACHINE TRANSLATION, pending native review
+ticket-list-bulk-mark-triaged = Marquer comme trié
 ticket-list-bulk-clear-title = Effacer la sélection (Échap)
 ticket-list-bulk-clear = Effacer
 
@@ -6109,6 +6116,9 @@ settings-notifications-type-approval-requested-name = Approbation demandée
 settings-notifications-type-approval-requested-description = Lorsqu'une demande attend votre approbation
 settings-notifications-type-approval-decided-name = Décision d'approbation
 settings-notifications-type-approval-decided-description = Lorsque votre demande est approuvée ou refusée
+# MACHINE TRANSLATION, pending native review
+settings-notifications-type-ticket-awaiting-triage-name = Nouvelle demande
+settings-notifications-type-ticket-awaiting-triage-description = Lorsqu'une nouvelle demande attend d'être triée
 admin-notification-defaults-title = Paramètres de notification par défaut
 # Textes revus des paramètres de notification par défaut (machine, à relire par un locuteur natif).
 admin-notification-defaults-description = Définissez comment les membres de cet espace de travail sont notifiés par défaut.
@@ -7360,6 +7370,9 @@ ticket-spam-banner-text = Ce ticket a été signalé comme spam potentiel par le
 ticket-spam-not-spam = Pas un spam
 # MT: pending native review (fr-FR)
 ticket-spam-delete = Supprimer
+# MACHINE TRANSLATION, pending native review
+ticket-triage-banner-text = Cette demande attend d'être triée. L'attribuer ou changer son statut la sort du tri.
+ticket-triage-mark-triaged = Marquer comme trié
 views-ticket-row-sla-breached-tooltip = SLA dépassé
 views-ticket-row-sla-breached = Dépassé
 views-ticket-row-sla-paused = En pause
