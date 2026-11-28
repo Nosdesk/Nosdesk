@@ -81,6 +81,11 @@ pub fn is_awaiting(
         return false;
     }
     triage_state == Some(UNTRIAGED)
+        // INTERIM(backfill of triage_state with sync events): the legacy
+        // branch, for tickets that sat in a triage state before 1.1.12 (and
+        // ones staff open there). `on_update` marks every later move into a
+        // triage state untriaged, so once those rows carry the mark this
+        // branch goes, here and in the client's predicate. compat(app < 1.2.0)
         || (triage_state.is_none() && category == WorkflowStateCategory::Triage)
 }
 
@@ -276,58 +281,41 @@ mod tests {
         assert_eq!(opening(kept).triage_state.as_deref(), Some(TRIAGED));
     }
 
+    /// The shared case table, which the client's suite reads too
+    /// (`frontend/src/utils/__tests__/awaitingTriage.spec.ts`).
     #[test]
-    fn the_definition_matches_the_clients() {
-        // The same rows as frontend/src/utils/__tests__/awaitingTriage.spec.ts.
-        let rows: [(Cat, Option<&str>, Option<&str>, bool, bool); 17] = [
-            (Cat::Backlog, Some("untriaged"), None, true, true),
-            (Cat::Active, Some("untriaged"), None, true, true),
-            (Cat::InReview, Some("untriaged"), None, true, true),
-            (Cat::Triage, Some("untriaged"), None, true, true),
-            (Cat::Done, Some("untriaged"), None, false, false),
-            (Cat::Cancelled, Some("untriaged"), None, false, false),
-            (Cat::Merged, Some("untriaged"), None, false, false),
-            (Cat::Backlog, Some("triaged"), None, false, false),
-            (Cat::Backlog, None, None, false, false),
-            (Cat::Backlog, Some("rejected"), None, false, false),
-            (Cat::Triage, None, None, true, true),
-            (Cat::Triage, Some("triaged"), None, false, false),
-            (Cat::Triage, Some("rejected"), None, false, false),
-            (
-                Cat::Backlog,
-                Some("untriaged"),
-                Some("pending"),
-                true,
-                false,
-            ),
-            (Cat::Triage, None, Some("pending"), true, false),
-            (
-                Cat::Backlog,
-                Some("untriaged"),
-                Some("approved"),
-                true,
-                true,
-            ),
-            (
-                Cat::Backlog,
-                Some("untriaged"),
-                Some("declined"),
-                true,
-                true,
-            ),
-        ];
-        for (category, triage, approval, shown, held) in rows {
-            let row = format!("{category:?} / {triage:?} / {approval:?}");
-            assert_eq!(
-                is_awaiting(triage, Some(category), approval, false),
-                shown,
-                "{row}"
+    fn the_definition_gives_the_shared_verdicts() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            category: Cat,
+            triage_state: Option<String>,
+            approval_state: Option<String>,
+            awaiting: bool,
+            held: bool,
+        }
+        #[derive(serde::Deserialize)]
+        struct Table {
+            cases: Vec<Case>,
+        }
+        let table: Table =
+            serde_json::from_str(include_str!("../../tests/fixtures/awaiting_triage.json"))
+                .expect("awaiting_triage.json");
+        assert!(!table.cases.is_empty());
+        for c in table.cases {
+            let row = format!(
+                "{:?} / {:?} / {:?}",
+                c.category, c.triage_state, c.approval_state
             );
-            assert_eq!(
-                is_awaiting(triage, Some(category), approval, true),
-                held,
-                "{row} held"
-            );
+            let verdict = |held| {
+                is_awaiting(
+                    c.triage_state.as_deref(),
+                    Some(c.category),
+                    c.approval_state.as_deref(),
+                    held,
+                )
+            };
+            assert_eq!(verdict(false), c.awaiting, "{row}");
+            assert_eq!(verdict(true), c.held, "{row} held");
         }
         assert!(!is_awaiting(Some(UNTRIAGED), None, None, false));
     }
