@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { FILTER_SCHEMA, unsupportedFilterParts } from '@nosdesk/core/sync/views/filterSchema'
+import { buildPredicate } from '@nosdesk/core/sync/views/filter'
+import {
+  BUILTIN_VIEWS,
+  DASHBOARD_BUILTIN_VIEWS,
+  resolveDashboardViewFilter,
+} from '@nosdesk/core/sync/views/builtinViews'
+import { CHIP_KEYS } from '@nosdesk/core/sync/views/chips'
+import type { CardData, FilterState } from '@nosdesk/core/sync/views/types'
+
+const scope = { project_ids: 'all', cycle_ids: 'all', group_ids: 'all', include_archived: false } as const
+
+function card(extra: Partial<CardData> = {}): CardData {
+  return {
+    id: 1,
+    number: 1,
+    title: 'Printer jam',
+    workflow_state: { id: 1, name: 'Open', category: 'active', color: 'gray' },
+    priority: 'high',
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-27T12:00:00Z',
+    last_activity_at: '2026-11-27T12:00:00Z',
+    ...extra,
+  }
+}
+
+function filter(children: unknown[], quick: string[] = []): FilterState {
+  return { predicate: { combinator: 'AND', children }, quick_filters: quick, scope } as unknown as FilterState
+}
+
+const keep = (f: FilterState, c: CardData = card()) => buildPredicate(f, { currentUserUuid: 'me' })(c)
+
+afterEach(() => vi.useRealTimers())
+
+describe('the saved-filter schema', () => {
+  it('is the one the server checks', () => {
+    const path = resolve(__dirname, '../../../../backend/src/handlers/saved_views/filter_schema.json')
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(FILTER_SCHEMA)
+  })
+
+  it('names every built-in a saved view can stand for, and every chip', () => {
+    expect([...FILTER_SCHEMA.base_views]).toEqual(BUILTIN_VIEWS.map((v) => v.id))
+    expect([...FILTER_SCHEMA.chips]).toEqual([...CHIP_KEYS])
+  })
+
+  it('holds every built-in filter, so none is refused or shown as unsupported', () => {
+    for (const view of [...BUILTIN_VIEWS, ...DASHBOARD_BUILTIN_VIEWS]) {
+      expect(unsupportedFilterParts(view.filter), view.id).toEqual([])
+    }
+    const window = resolveDashboardViewFilter('dashboard-resolved', 'a', 'b', { doneOnly: true, creditedTo: 'u' })
+    expect(unsupportedFilterParts(window)).toEqual([])
+  })
+})
+
+describe('a filter part the evaluator cannot apply', () => {
+  const cases: Array<[string, FilterState]> = [
+    ['an unknown operator', filter([{ field: 'priority', op: 'contains', value: 'h' }])],
+    ['a field cards do not carry', filter([{ field: 'tag_ids', op: 'has', value: 3 }])],
+    ['a quick filter with nothing to test', filter([], ['sla_at_risk'])],
+    ['an unknown quick filter', filter([], ['made_up'])],
+    ['a narrowed scope', { ...filter([]), scope: { ...scope, project_ids: [9] } } as FilterState],
+  ]
+
+  for (const [name, f] of cases) {
+    it(`matches no ticket and is reported: ${name}`, () => {
+      expect(unsupportedFilterParts(f)).not.toEqual([])
+      expect(keep(f)).toBe(false)
+    })
+  }
+})
+
+describe('filter parts the evaluator applies', () => {
+  it('changed_in_last keeps what changed within the window', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-28T00:00:00Z'))
+    const f = filter([{ field: 'updated_at', op: 'changed_in_last', value: '1d' }])
+    expect(unsupportedFilterParts(f)).toEqual([])
+    expect(keep(f, card({ updated_at: '2026-11-27T12:00:00Z' }))).toBe(true)
+    expect(keep(f, card({ updated_at: '2026-11-20T12:00:00Z' }))).toBe(false)
+  })
+
+  it('has_kb_gap keeps tickets with a knowledge-gap signal', () => {
+    const f = filter([], ['has_kb_gap'])
+    expect(keep(f, card({ kb_gap_signal: 'weak' }))).toBe(true)
+    expect(keep(f, card({ kb_gap_signal: 'none' }))).toBe(false)
+  })
+})

@@ -30,6 +30,7 @@ import { ticketListLink } from '@/utils/ticketListLink'
 import type { TicketsListRoute } from '@/composables/useTicketsListRoute'
 import { compactChips, normaliseChips, type ChipState } from '@nosdesk/core/sync/views/chips'
 import { filterForSaving, savedViewBase } from '@nosdesk/core/sync/views/savedViewBase'
+import { unsupportedFilterParts } from '@nosdesk/core/sync/views/filterSchema'
 import {
   ALL_TICKETS_VIEW,
   BUILTIN_VIEWS,
@@ -72,14 +73,16 @@ export interface ResolvedView {
  * find is `loading` until saved views have loaded, `failed` when they
  * couldn't be, and `not-found` once they have and it isn't among them
  * (deleted, never existed, or a shape the list doesn't draw, such as a
- * board). The list says so rather than showing another view in its
- * place.
+ * board). A saved view whose filter has parts outside the filter
+ * schema is `unsupported`. The list says so rather than showing another
+ * view in its place.
  */
 export type ViewResolution =
   | { status: 'ok' }
   | { status: 'loading' }
   | { status: 'failed'; retry: () => void }
   | { status: 'not-found' }
+  | { status: 'unsupported'; parts: string[] }
 
 /** The filter "Save as view" stores for the shown view and chips. A
  *  built-in (or a saved copy of one) is stored by reference. */
@@ -205,7 +208,13 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
       return { view: resolved, resolution: { status: 'ok' } }
     }
     const saved = savedViews.value.find((v) => v.uuid === requested)
-    if (saved) return { view: withBase(fromSaved(saved), saved), resolution: { status: 'ok' } }
+    if (saved) {
+      const parts = unsupportedFilterParts(saved.filter)
+      if (parts.length > 0) {
+        return { view: unresolvedView(requested), resolution: { status: 'unsupported', parts } }
+      }
+      return { view: withBase(fromSaved(saved), saved), resolution: { status: 'ok' } }
+    }
     const status = savedViewsStatus.value
     const resolution: ViewResolution =
       status === 'loaded' ? { status: 'not-found' }

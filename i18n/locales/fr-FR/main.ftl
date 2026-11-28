@@ -483,6 +483,10 @@ ticket-list-view-not-found-title = Cette vue n'est pas disponible
 # MACHINE TRANSLATION, pending native review
 ticket-list-view-not-found-description = Elle a peut-être été supprimée, ou elle ne peut pas s'afficher sous forme de liste. Choisissez une autre vue.
 # MACHINE TRANSLATION, pending native review
+ticket-list-view-unsupported-title = Cette vue utilise un filtre que la liste ne peut pas appliquer
+# MACHINE TRANSLATION, pending native review
+ticket-list-view-unsupported-description = Aucun ticket n'est affiché plutôt que les mauvais. Choisissez une autre vue, ou supprimez celle-ci et enregistrez-la à nouveau.
+# MACHINE TRANSLATION, pending native review
 ticket-list-view-load-failed-title = Les vues enregistrées n'ont pas pu être chargées
 # MACHINE TRANSLATION, pending native review
 ticket-list-load-failed-title = Les tickets n'ont pas pu être chargés
