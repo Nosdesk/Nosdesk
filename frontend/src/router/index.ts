@@ -13,7 +13,7 @@ import ErrorView from '../views/ErrorView.vue'
 import { legacyPdfViewerRedirect } from '@/utils/pdfSource'
 import authService from '@nosdesk/core/services/authService'
 import { preloadDocumentationPage } from './documentationPreload'
-import { DEFAULT_TICKET_VIEW, TICKET_LIST_PATH, ticketListQuery } from '@/utils/ticketListLink'
+import { canonicalTicketListEntry, DEFAULT_TICKET_VIEW, TICKET_LIST_PATH, ticketListQuery } from '@/utils/ticketListLink'
 // The app's views load with their route, so a signed-out visitor's first
 // screen (sign-in, set-up, an error) doesn't wait for the editor, the
 // sync views and everything they import. The sidebar's links prefetch
@@ -1412,6 +1412,8 @@ async function checkRouteAccess(to: RouteLocationNormalized) {
 router.beforeEach(checkOnboarding);
 router.beforeEach(checkAuthentication);
 router.beforeEach(checkRouteAccess);
+// A bare /tickets opens the default view, in place when the list already shows.
+router.beforeEach(canonicalTicketListEntry);
 
 // Diagnostic breadcrumb on every successful navigation. Uses
 // `to.path` (no query/fragment) and scrubUrl masks UUID segments

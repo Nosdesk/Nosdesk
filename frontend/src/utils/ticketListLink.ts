@@ -17,7 +17,7 @@
  *   from, to   a dashboard drill-down's time window
  *   outcome, credit   a dashboard drill-down's narrowing
  */
-import type { LocationQuery, RouteLocationRaw } from 'vue-router'
+import type { LocationQuery, RouteLocationNormalized, RouteLocationRaw } from 'vue-router'
 import {
   CHIP_KEYS,
   chipsAreEmpty,
@@ -189,4 +189,23 @@ export function isCanonicalQuery(query: LocationQuery, canonical: Record<string,
 /** Whether a query carries any chip param. */
 export function hasChipParams(query: LocationQuery): boolean {
   return CHIP_KEYS.some((k) => query[CHIP_PARAM[k]] != null)
+}
+
+/**
+ * Router guard: a bare `/tickets` (the nav entry) opens the default view.
+ * Done here, as the navigation is made, rather than by the list after it
+ * lands, so tapping Tickets while the list shows replaces the entry in
+ * place and adds no history step for back (or iOS swipe-back) to walk.
+ */
+export function canonicalTicketListEntry(
+  to: RouteLocationNormalized,
+  from: RouteLocationNormalized,
+): RouteLocationRaw | undefined {
+  if (to.name !== TICKET_LIST_ROUTE_NAME || Object.keys(to.query).length > 0) return undefined
+  return {
+    path: to.path,
+    query: ticketListQuery({ view: DEFAULT_TICKET_VIEW }),
+    hash: to.hash,
+    replace: from.name === TICKET_LIST_ROUTE_NAME,
+  }
 }
