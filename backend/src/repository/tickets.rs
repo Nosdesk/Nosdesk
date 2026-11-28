@@ -384,6 +384,7 @@ pub fn create_ticket_with_annotation(
     link_project_id: Option<i32>,
 ) -> QueryResult<Ticket> {
     conn.transaction(|conn| {
+        let new_ticket = crate::services::triage::opening(new_ticket);
         let ticket: Ticket = diesel::insert_into(tickets::table)
             .values(&new_ticket)
             .get_result(conn)?;
@@ -770,6 +771,8 @@ pub fn update_ticket_partial(
             .find(ticket_id)
             .for_no_key_update()
             .first::<Ticket>(conn)?;
+        // Into or out of triage, on this write (`services::triage`).
+        crate::services::triage::on_update(conn, &locked, &mut ticket_update)?;
         // A merged ticket is closed for good: its conversation and work moved
         // to the ticket it was merged into. Checked under the lock, which a
         // merge also takes on the ticket, so a write racing a merge sees it
