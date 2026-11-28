@@ -15,6 +15,7 @@
 
 import type { WorkflowStateCategory } from '../../types/workflow'
 import type { TicketPriority } from '../../constants/ticketOptions'
+import type { ChipState } from './chips'
 
 // ===================== CardData =====================
 //
@@ -245,6 +246,13 @@ export interface FilterState {
     include_archived: boolean
   }
   text_query?: string
+  /** The built-in view this filter stands for, by id. A saved view made
+   * from a built-in keeps the reference, so a later fix to the built-in
+   * reaches it; `predicate` and `quick_filters` still hold a copy for
+   * clients that don't read this. */
+  base_view?: string
+  /** The list's chips, saved with the view. */
+  chips?: Partial<ChipState>
 }
 
 // ===================== Render contract =====================

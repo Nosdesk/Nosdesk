@@ -27,6 +27,8 @@ import { useSavedViewsStore } from '@/stores/savedViews'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { ticketListLink } from '@/utils/ticketListLink'
 import type { TicketsListRoute } from '@/composables/useTicketsListRoute'
+import { compactChips, normaliseChips, type ChipState } from '@nosdesk/core/sync/views/chips'
+import { filterForSaving, savedViewBase } from '@nosdesk/core/sync/views/savedViewBase'
 import {
   BUILTIN_VIEWS,
   findBuiltinView,
@@ -55,6 +57,17 @@ export interface ResolvedView {
   filter: FilterState
   source: 'builtin' | 'saved'
   uuid?: string
+  /** The built-in a saved view stands for; its filter is the built-in's. */
+  baseViewId?: string
+  /** A saved view's chips, set on the list when the view opens. */
+  chips?: ChipState
+}
+
+/** The filter "Save as view" stores for the shown view and chips. A
+ *  built-in (or a saved copy of one) is stored by reference. */
+export function savedFilterFor(view: ResolvedView, chips: ChipState): FilterState {
+  const baseViewId = view.source === 'builtin' ? view.id : view.baseViewId
+  return filterForSaving(view.filter, baseViewId, compactChips(chips))
 }
 
 export interface UseTicketsViewResolution {
@@ -120,6 +133,18 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
     }
   }
 
+  /** A saved view with its chips, showing the current filter of the
+   *  built-in it is a copy of, when it is one. */
+  function withBase(resolved: ResolvedView, view: SavedView): ResolvedView {
+    const base = savedViewBase(view.filter, view.shape)
+    return {
+      ...resolved,
+      filter: base ? base.filter : resolved.filter,
+      baseViewId: base?.id,
+      chips: normaliseChips(view.filter?.chips),
+    }
+  }
+
   const capabilities = useWorkspaceCapabilities()
   const savedViewsStore = useSavedViewsStore()
   const savedViewsRef = savedViewsStore.viewsForProject(null)
@@ -142,9 +167,11 @@ export function useTicketsViewResolution(listRoute: TicketsListRoute): UseTicket
       return resolved
     }
     const saved = savedViews.value.find((v) => v.uuid === requested)
-    if (saved) return fromSaved(saved)
+    if (saved) return withBase(fromSaved(saved), saved)
     return fromBuiltin(MY_OPEN_VIEW)
   })
+
+  listRoute.followViewChips(activeView)
 
   // Each built-in tab gets a slice-specific icon, not a shape
   // hint. Three list-shape views all painted with the same `list`
