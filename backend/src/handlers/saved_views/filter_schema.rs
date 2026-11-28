@@ -23,7 +23,9 @@ struct Schema {
     quick_filters: Vec<String>,
     scope: Map<String, Value>,
     base_views: Vec<String>,
-    chips: Vec<String>,
+    /// Each chip's value: "string", "integers", "strings", or the list
+    /// of values it may hold.
+    chips: Map<String, Value>,
     duration_pattern: String,
     max_depth: usize,
 }
@@ -95,15 +97,37 @@ pub fn unsupported_parts(filter: &Value) -> Vec<String> {
     match filter.get("chips") {
         None => {}
         Some(Value::Object(chips)) => {
-            for k in chips.keys() {
-                if !SCHEMA.chips.iter().any(|c| c == k) {
-                    out.push(format!("chip \"{k}\""));
+            for (k, v) in chips {
+                match SCHEMA.chips.get(k) {
+                    None => out.push(format!("chip \"{k}\"")),
+                    Some(kind) if !chip_value_fits(kind, v) => {
+                        out.push(format!("value of chip \"{k}\""))
+                    }
+                    Some(_) => {}
                 }
             }
         }
         Some(_) => out.push("chips".to_string()),
     }
     out
+}
+
+fn chip_value_fits(kind: &Value, value: &Value) -> bool {
+    match kind.as_str() {
+        Some("string") => value.is_string(),
+        Some("integers") => value
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| v.as_i64().is_some())),
+        Some("strings") => value
+            .as_array()
+            .is_some_and(|a| a.iter().all(Value::is_string)),
+        _ => match (kind.as_array(), value.as_array()) {
+            (Some(allowed), Some(values)) => {
+                values.iter().all(|v| v.is_string() && allowed.contains(v))
+            }
+            _ => false,
+        },
+    }
 }
 
 fn node(value: &Value, depth: usize, out: &mut Vec<String>) {
@@ -201,7 +225,7 @@ mod tests {
             "quick_filters": ["sla_at_risk", "made_up"],
             "scope": { "project_ids": [9] },
             "base_view": "dashboard-open",
-            "chips": { "colour": ["red"] },
+            "chips": { "colour": ["red"], "status": ["open"], "sla": ["late"], "text": 3 },
             "sort": "x",
         });
         let parts = unsupported_parts(&filter);
@@ -217,6 +241,9 @@ mod tests {
             "scope \"project_ids\"",
             "base view \"dashboard-open\"",
             "chip \"colour\"",
+            "value of chip \"status\"",
+            "value of chip \"sla\"",
+            "value of chip \"text\"",
         ] {
             assert!(
                 parts.iter().any(|p| p == expected),

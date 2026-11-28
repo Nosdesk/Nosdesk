@@ -20,7 +20,15 @@
     "my-open", "my-day", "all-active", "all-tickets", "unassigned", "overdue", "triage",
     "awaiting-approval", "calendar"
   ],
-  "chips": ["text", "status", "priority", "assignee", "requester", "sla", "cycle"],
+  "chips": {
+    "text": "string",
+    "status": "integers",
+    "priority": ["urgent", "high", "medium", "low", "none"],
+    "assignee": "strings",
+    "requester": "strings",
+    "sla": ["breached", "at-risk", "on-track", "paused", "none"],
+    "cycle": "integers"
+  },
   "duration_pattern": "^[1-9][0-9]{0,4}[mhdw]$",
   "max_depth": 8
 }

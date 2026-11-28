@@ -244,11 +244,13 @@ pub async fn create(
     if let Err(msg) = validate_scope_pair(&body.scope, &body.scope_id, &auth) {
         return errors::bad_request(msg);
     }
-    if let Err(msg) = validate_filter(dataset, &body.filter) {
-        return errors::bad_request(msg);
-    }
     if !user_can_write_scope(&body.scope, &auth) {
         return errors::forbidden(write_denied_message(&body.scope));
+    }
+    // After the permission check: a caller who may not write here hears
+    // that, not what is wrong with the filter.
+    if let Err(msg) = validate_filter(dataset, &body.filter) {
+        return errors::bad_request(msg);
     }
 
     let viz_type = body.viz_type.as_deref().unwrap_or("list");

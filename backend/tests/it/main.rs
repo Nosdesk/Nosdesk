@@ -233,6 +233,7 @@ mod rules_plugin_trigger;
 mod rules_preview_match;
 mod rules_recursion;
 mod rules_run_on_ticket;
+mod saved_view_filters;
 mod scheduler_status;
 mod search_by_ticket_number;
 mod session_csrf_lifetime;

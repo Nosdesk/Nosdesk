@@ -8,7 +8,7 @@ import {
   DASHBOARD_BUILTIN_VIEWS,
   resolveDashboardViewFilter,
 } from '@nosdesk/core/sync/views/builtinViews'
-import { CHIP_KEYS } from '@nosdesk/core/sync/views/chips'
+import { CHIP_KEYS, PRIORITY_CHIP_VALUES, SLA_CHIP_VALUES } from '@nosdesk/core/sync/views/chips'
 import type { CardData, FilterState } from '@nosdesk/core/sync/views/types'
 import type { SyncTicket } from '@/sync/stores/tickets'
 import { toCardData } from './cardData'
@@ -45,7 +45,9 @@ describe('the saved-filter schema', () => {
 
   it('names every built-in a saved view can stand for, and every chip', () => {
     expect([...FILTER_SCHEMA.base_views]).toEqual(BUILTIN_VIEWS.map((v) => v.id))
-    expect([...FILTER_SCHEMA.chips]).toEqual([...CHIP_KEYS])
+    expect(Object.keys(FILTER_SCHEMA.chips)).toEqual([...CHIP_KEYS])
+    expect(FILTER_SCHEMA.chips.priority).toEqual([...PRIORITY_CHIP_VALUES])
+    expect(FILTER_SCHEMA.chips.sla).toEqual([...SLA_CHIP_VALUES])
   })
 
   it('holds every built-in filter, so none is refused or shown as unsupported', () => {
@@ -85,6 +87,8 @@ describe('a filter part the evaluator cannot apply', () => {
     ['a field cards do not carry', filter([{ field: 'tag_ids', op: 'has', value: 3 }])],
     ['a quick filter with nothing to test', filter([], ['sla_at_risk'])],
     ['an unknown quick filter', filter([], ['made_up'])],
+    ['a chip value of the wrong type', { ...filter([]), chips: { status: ['open'] } } as unknown as FilterState],
+    ['a chip value it does not know', { ...filter([]), chips: { sla: ['late'] } } as unknown as FilterState],
     ['a narrowed scope', { ...filter([]), scope: { ...scope, project_ids: [9] } } as FilterState],
   ]
 
