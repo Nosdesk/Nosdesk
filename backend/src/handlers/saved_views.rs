@@ -29,6 +29,8 @@ use serde_json::Value;
 use tracing::{error, info};
 use uuid::Uuid;
 
+mod filter_schema;
+
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
 use crate::models::{NewSavedView, SavedView, SavedViewUpdate};
@@ -242,6 +244,9 @@ pub async fn create(
     if let Err(msg) = validate_scope_pair(&body.scope, &body.scope_id, &auth) {
         return errors::bad_request(msg);
     }
+    if let Err(msg) = validate_filter(dataset, &body.filter) {
+        return errors::bad_request(msg);
+    }
     if !user_can_write_scope(&body.scope, &auth) {
         return errors::forbidden(write_denied_message(&body.scope));
     }
@@ -283,6 +288,7 @@ enum PatchOutcome {
     Ok(SavedView),
     NotFound,
     Forbidden(&'static str),
+    Invalid(String),
 }
 
 pub async fn patch(
@@ -320,6 +326,13 @@ pub async fn patch(
         if !user_can_write_view(&view, &auth) {
             return Ok(PatchOutcome::Forbidden(write_denied_message(&view.scope)));
         }
+        // A rename leaves the stored filter as it is; a new filter must be
+        // one the list can apply.
+        if let Some(filter) = &patch.filter {
+            if let Err(msg) = validate_filter(&view.dataset, filter) {
+                return Ok(PatchOutcome::Invalid(msg));
+            }
+        }
         let updated = repo::update(conn, uuid, patch)?;
         Ok(PatchOutcome::Ok(updated))
     });
@@ -328,6 +341,7 @@ pub async fn patch(
         Ok(PatchOutcome::Ok(updated)) => HttpResponse::Ok().json(updated),
         Ok(PatchOutcome::NotFound) => errors::not_found_msg("Saved view not found"),
         Ok(PatchOutcome::Forbidden(msg)) => errors::forbidden(msg),
+        Ok(PatchOutcome::Invalid(msg)) => errors::bad_request(msg),
         Err(e) => {
             error!(error = %e, %uuid, "failed to update saved view");
             errors::internal("Failed to update saved view")
@@ -387,6 +401,24 @@ fn validate_dataset(dataset: &str) -> Result<(), &'static str> {
     match dataset {
         "tickets" | "assets" | "users" => Ok(()),
         _ => Err("dataset must be one of: tickets, assets, users"),
+    }
+}
+
+/// A ticket view's filter must be one the ticket list can apply (see
+/// `filter_schema`). Asset and user views keep a filter of their own
+/// shape, which this leaves alone.
+fn validate_filter(dataset: &str, filter: &Value) -> Result<(), String> {
+    if dataset != "tickets" {
+        return Ok(());
+    }
+    let parts = filter_schema::unsupported_parts(filter);
+    if parts.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The filter has parts the ticket list can't apply: {}",
+            parts.join(", ")
+        ))
     }
 }
 
@@ -462,5 +494,23 @@ fn write_denied_message(scope: &str) -> &'static str {
         "project" => "Only technicians and admins can edit project saved views",
         "private" => "You can only edit your own private saved views",
         _ => "You don't have permission to edit this saved view",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_filter;
+    use serde_json::json;
+
+    #[test]
+    fn checks_ticket_filters_only() {
+        let odd = json!({ "status": ["in_use"], "search": "laptop" });
+        assert!(validate_filter("assets", &odd).is_ok());
+        assert!(validate_filter("users", &odd).is_ok());
+        let err = validate_filter("tickets", &odd).unwrap_err();
+        assert!(err.contains("key \"status\""), "{err}");
+        let ok =
+            json!({ "predicate": { "combinator": "AND", "children": [] }, "quick_filters": [] });
+        assert!(validate_filter("tickets", &ok).is_ok());
     }
 }
