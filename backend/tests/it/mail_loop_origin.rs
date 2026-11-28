@@ -602,6 +602,40 @@ async fn another_workspaces_marker_is_its_mail_to_our_customer_and_is_processed(
     held(desk.receive(&raw).await);
 }
 
+#[actix_web::test]
+async fn another_workspaces_marker_on_mail_from_our_address_is_held_by_its_from() {
+    // Another workspace's marker says only that this isn't our loop. Mail
+    // From our own address that carries one is checked as if it had none.
+    let desk = Desk::new();
+    let key = mail_origin::key().expect("JWT_SECRET is set for tests");
+    let theirs = mail_origin::stamp_with(&key, Some(desk.other.workspace_uuid), 1);
+    let before = desk.footprint();
+
+    let forged = with(
+        &customer_message(
+            &format!("Support <{OURS}>"),
+            "theirs-forged",
+            &format!("{}X-Original-From: Ada <{CUSTOMER}>\r\n", dmarc("fail")),
+        ),
+        mail_origin::HEADER,
+        &theirs,
+    );
+    assert_eq!(
+        held(desk.receive(&forged).await),
+        HoldReason::OwnAddressDmarcFail
+    );
+
+    let plain = with(
+        &customer_message(&format!("Support <{OURS}>"), "theirs-plain", ""),
+        mail_origin::HEADER,
+        &theirs,
+    );
+    assert_eq!(held(desk.receive(&plain).await), HoldReason::OwnAddress);
+
+    assert_eq!(desk.footprint(), before, "nothing was created");
+    assert_eq!(desk.user_by_email(OURS), None);
+}
+
 // ---------- Our sending address ----------
 
 #[actix_web::test]
