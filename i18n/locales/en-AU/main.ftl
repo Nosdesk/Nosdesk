@@ -268,6 +268,7 @@ ticket-list-view-loading = Loading this view…
 ticket-list-view-not-found-title = This view isn't available
 ticket-list-view-not-found-description = It may have been deleted, or it can't be shown as a list. Pick another view.
 ticket-list-view-load-failed-title = Saved views couldn't be loaded
+ticket-list-load-failed-title = Tickets couldn't be loaded
 ticket-list-load-failed-description = Check your connection, then try again.
 ticket-list-retry = Try again
 ticket-list-empty-no-assigned-message = No open tickets assigned to you.

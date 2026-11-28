@@ -481,6 +481,8 @@ ticket-list-view-not-found-description = Deze is misschien verwijderd, of kan ni
 # MACHINE TRANSLATION, pending native review
 ticket-list-view-load-failed-title = Opgeslagen weergaven konden niet worden geladen
 # MACHINE TRANSLATION, pending native review
+ticket-list-load-failed-title = Tickets konden niet worden geladen
+# MACHINE TRANSLATION, pending native review
 ticket-list-load-failed-description = Controleer je verbinding en probeer het opnieuw.
 # MACHINE TRANSLATION, pending native review
 ticket-list-retry = Opnieuw proberen

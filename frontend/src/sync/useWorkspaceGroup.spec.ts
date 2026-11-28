@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 const lifecycle = vi.hoisted(() => ({
   subscribe: vi.fn(async () => {}),
@@ -47,8 +47,7 @@ beforeEach(() => {
 describe('useWorkspaceGroupSubscription', () => {
   it('is ready but not populated when the bootstrap did not complete', async () => {
     const { w, out } = mountIt()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(lifecycle.subscribe).toHaveBeenCalledWith('workspace:7')
     expect(out.ready.value).toBe(true)
     expect(out.populated.value).toBe(false)
@@ -57,8 +56,7 @@ describe('useWorkspaceGroupSubscription', () => {
 
   it('becomes populated when a deferred bootstrap completes later', async () => {
     const { w, out } = mountIt()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(out.populated.value).toBe(false)
     lifecycle.caughtUp.value = true
     await nextTick()
@@ -66,11 +64,71 @@ describe('useWorkspaceGroupSubscription', () => {
     w.unmount()
   })
 
+  it('reports a load that settled without catching up as failed, until it catches up', async () => {
+    const { w, out } = mountIt()
+    await flushPromises()
+    expect(out.failed.value).toBe(true)
+    lifecycle.caughtUp.value = true
+    await nextTick()
+    expect(out.failed.value).toBe(false)
+    w.unmount()
+  })
+
+  it('is not failed while the subscribe is still running', async () => {
+    let finish: () => void = () => {}
+    lifecycle.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+    const { w, out } = mountIt()
+    await flushPromises()
+    expect(out.ready.value).toBe(false)
+    expect(out.failed.value).toBe(false)
+    finish()
+    await flushPromises()
+    w.unmount()
+  })
+
+  it('waits on a subscribe another view started, rather than reading it as failed', async () => {
+    let finish: () => void = () => {}
+    lifecycle.subscribe.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+    // The second call would return at once, as subscribe() does for a group
+    // already subscribed.
+    const first = mountIt()
+    const second = mountIt()
+    await flushPromises()
+    expect(second.out.ready.value).toBe(false)
+    expect(second.out.failed.value).toBe(false)
+    lifecycle.caughtUp.value = true
+    finish()
+    await flushPromises()
+    expect(second.out.ready.value).toBe(true)
+    expect(second.out.failed.value).toBe(false)
+    first.w.unmount()
+    second.w.unmount()
+  })
+
+  it('still runs the follow-up load when the subscribe rejects', async () => {
+    lifecycle.subscribe.mockImplementationOnce(async () => {
+      throw new Error('offline')
+    })
+    const after = vi.fn()
+    let out!: ReturnType<typeof useWorkspaceGroupSubscription>
+    const C = defineComponent({
+      setup() {
+        out = useWorkspaceGroupSubscription(after)
+        return () => h('div')
+      },
+    })
+    const w = mount(C)
+    await flushPromises()
+    expect(after).toHaveBeenCalledWith(7)
+    expect(out.ready.value).toBe(true)
+    expect(out.failed.value).toBe(true)
+    w.unmount()
+  })
+
   it('is populated once the pool is caught up', async () => {
     lifecycle.caughtUp.value = true
     const { w, out } = mountIt()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(out.ready.value).toBe(true)
     expect(out.populated.value).toBe(true)
     w.unmount()

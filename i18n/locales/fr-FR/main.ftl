@@ -485,6 +485,8 @@ ticket-list-view-not-found-description = Elle a peut-être été supprimée, ou 
 # MACHINE TRANSLATION, pending native review
 ticket-list-view-load-failed-title = Les vues enregistrées n'ont pas pu être chargées
 # MACHINE TRANSLATION, pending native review
+ticket-list-load-failed-title = Les tickets n'ont pas pu être chargés
+# MACHINE TRANSLATION, pending native review
 ticket-list-load-failed-description = Vérifiez votre connexion, puis réessayez.
 # MACHINE TRANSLATION, pending native review
 ticket-list-retry = Réessayer
