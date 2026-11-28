@@ -128,26 +128,27 @@ pub fn is_workspace_staff(conn: &mut DbConnection, user: uuid::Uuid, workspace_i
 /// A requester replying to their own done or cancelled request reopens it in
 /// the workspace's default state. The change is written as the requester's,
 /// because their reply made it, so they aren't then emailed about their own
-/// action; the caller's actor is restored afterwards.
+/// action; the caller's actor is restored afterwards. True when it reopened
+/// the ticket: its update then carried the ticket's new `updated_at`.
 fn reopen_on_requester_reply(
     conn: &mut DbConnection,
     parent: &Ticket,
     author: uuid::Uuid,
-) -> QueryResult<()> {
+) -> QueryResult<bool> {
     use crate::models::WorkflowStateCategory as Cat;
     if parent.requester_uuid != Some(author) {
-        return Ok(());
+        return Ok(false);
     }
     let category = crate::repository::workflow_states::category_of(conn, parent.workflow_state_id)?;
     if !matches!(category, Some(Cat::Done | Cat::Cancelled))
         || is_workspace_staff(conn, author, parent.workspace_id)
     {
-        return Ok(());
+        return Ok(false);
     }
     // A merged request isn't reopened: it was merged into another one, which
     // carries the conversation on.
     if crate::repository::ticket_merge::is_merge_source(conn, parent.id)? {
-        return Ok(());
+        return Ok(false);
     }
     let open = crate::repository::workflow_states::default_state(conn)?;
 
@@ -202,7 +203,7 @@ fn reopen_on_requester_reply(
     };
     restore(conn)?;
     restarted?;
-    reopened.map(|_| ()).map_err(Into::into)
+    reopened.map(|_| true).map_err(Into::into)
 }
 
 /// Bare create — UI handlers, the import binary, and any caller
@@ -256,16 +257,6 @@ pub fn create_comment_with_annotation(
         let comment: Comment = diesel::insert_into(comments::table)
             .values(&new_comment)
             .get_result(conn)?;
-
-        // Bump the parent ticket's updated_at so list views surface
-        // the activity. Failure here would be surprising once we've
-        // already loaded the parent successfully, so let it bubble
-        // (an UPDATE on a row we just SELECT'd will only fail under
-        // pathological tx isolation issues — better to fail the
-        // comment write than to silently drift updated_at).
-        diesel::update(tickets::table.find(ticket_id))
-            .set(tickets::updated_at.eq(diesel::dsl::now))
-            .execute(conn)?;
 
         let groups = groups::for_ticket(conn, &parent)?;
 
@@ -329,9 +320,11 @@ pub fn create_comment_with_annotation(
 
         record_ticket_references(conn, &comment, &parent)?;
 
-        if !comment.is_internal && !annotation.imported {
-            reopen_on_requester_reply(conn, &parent, new_comment.user_uuid)?;
-        }
+        let reopened = if !comment.is_internal && !annotation.imported {
+            reopen_on_requester_reply(conn, &parent, new_comment.user_uuid)?
+        } else {
+            false
+        };
 
         // SLA response-timer stamp. The first non-internal comment by
         // a staff member (admin / technician) marks the moment the
@@ -377,6 +370,13 @@ pub fn create_comment_with_annotation(
                     )?;
                 }
             }
+        }
+
+        // The reply is the ticket's latest activity: lists sorted by it move
+        // the ticket up on every client, from the one event that says so.
+        // A reopen's update already carried it.
+        if !reopened {
+            crate::repository::tickets::record_activity(conn, ticket_id)?;
         }
 
         Ok(comment)
@@ -1175,6 +1175,75 @@ mod tests {
             .first(&mut conn)
             .unwrap();
         assert_eq!(actor, Some(requester.uuid), "the reopen is the requester's");
+    }
+
+    /// The ticket events a reply wrote, oldest first: `(event_type, data)`.
+    fn ticket_events_since(
+        conn: &mut DbConnection,
+        ticket_id: i32,
+        since: i64,
+    ) -> Vec<(String, serde_json::Value)> {
+        use crate::schema::sync_actions;
+        sync_actions::table
+            .filter(sync_actions::aggregate.eq(crate::models::SyncAggregate::Ticket))
+            .filter(sync_actions::aggregate_id.eq(ticket_id.to_string()))
+            .filter(sync_actions::sync_id.gt(since))
+            .order(sync_actions::sync_id.asc())
+            .select((sync_actions::event_type, sync_actions::data))
+            .load(conn)
+            .unwrap()
+    }
+
+    fn last_sync_id(conn: &mut DbConnection) -> i64 {
+        use crate::schema::sync_actions;
+        sync_actions::table
+            .select(diesel::dsl::max(sync_actions::sync_id))
+            .first::<Option<i64>>(conn)
+            .unwrap()
+            .unwrap_or(0)
+    }
+
+    /// A reply moves its ticket's last activity with one ticket event that
+    /// carries it, so lists sorted by it move the ticket on every client. A
+    /// reply that reopens the ticket sends that one event as the reopen.
+    #[test]
+    fn a_reply_moves_the_last_activity_with_one_ticket_event() {
+        use crate::models::WorkflowStateCategory as Cat;
+        use crate::repository::workflow_states;
+        let mut conn = setup_test_connection();
+        let requester = TestFixtures::create_user(&mut conn, "lastact_requester", "user");
+        let ticket = TestFixtures::create_ticket(&mut conn, "VPN", Some(requester.uuid), None);
+
+        let since = last_sync_id(&mut conn);
+        reply(&mut conn, ticket.id, requester.uuid);
+        let after = crate::repository::tickets::get_ticket_by_id(&mut conn, ticket.id).unwrap();
+        let events = ticket_events_since(&mut conn, ticket.id, since);
+        assert_eq!(events.len(), 1, "{events:?}");
+        let (event_type, data) = &events[0];
+        assert_eq!(event_type, crate::repository::tickets::LAST_ACTIVITY_MOVED);
+        assert_eq!(data["id"], json!(ticket.id));
+        assert_eq!(data["last_activity_at"], json!(after.updated_at));
+        assert_eq!(data["updated_at"], json!(after.updated_at));
+
+        // Done, then the requester replies: the reopen carries it.
+        let done = workflow_states::first_in_category(&mut conn, Cat::Done).unwrap();
+        crate::repository::tickets::update_ticket_partial(
+            &mut conn,
+            ticket.id,
+            crate::models::TicketUpdate {
+                workflow_state_id: Some(done.id),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let since = last_sync_id(&mut conn);
+        reply(&mut conn, ticket.id, requester.uuid);
+        let after = crate::repository::tickets::get_ticket_by_id(&mut conn, ticket.id).unwrap();
+        let events = ticket_events_since(&mut conn, ticket.id, since);
+        let types: Vec<&str> = events.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(types, vec!["ticket.workflow_state_changed"]);
+        assert_eq!(events[0].1["last_activity_at"], json!(after.updated_at));
     }
 
     /// A requester's reply to a request merged away doesn't reopen it, even

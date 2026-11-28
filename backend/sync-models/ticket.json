@@ -48,7 +48,8 @@
     { "type": "ticket.watcher_removed", "op": "U" },
     { "type": "ticket.watcher_pref_changed", "op": "U" },
     { "type": "ticket.people_cleared", "op": "U" },
-    { "type": "ticket.rank_changed", "op": "U" }
+    { "type": "ticket.rank_changed", "op": "U" },
+    { "type": "ticket.last_activity_moved", "op": "U" }
   ],
   "groups": [
     "workspace:1",
