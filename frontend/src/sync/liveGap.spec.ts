@@ -182,6 +182,9 @@ const {
   resumeSync,
   refreshFromServer,
   caughtUp,
+  syncLoadState,
+  useSyncLoadState,
+  retrySyncLoad,
   tearDown,
 } = await import('./lifecycle')
 const { onSyncActions } = await import('@nosdesk/core/sync/observers')
@@ -441,5 +444,64 @@ describe('a ticket fetched for an update the pool had no row for', () => {
     await tearDown()
     await hydrate('u1', 'h', '', 'acme', '')
     expect(pool.has('ticket', 300)).toBe(true)
+  })
+})
+
+describe('a group load state', () => {
+  it('reads loading, then ready, and reconnecting across a gap', async () => {
+    const live = useSyncLoadState(WORKSPACE)
+    expect(live.value).toBe('idle')
+    await hydrate('u1', 'h', '', 'acme', '')
+    const subscribing = subscribe(WORKSPACE)
+    expect(live.value).toBe('loading')
+    await subscribing
+    expect(live.value).toBe('ready')
+
+    let openGate!: () => void
+    server.deltaGate = new Promise<void>((resolve) => (openGate = resolve))
+    const resumed = resumeSync(true)
+    expect(live.value).toBe('reconnecting')
+    openGate()
+    await resumed
+    expect(live.value).toBe('ready')
+  })
+
+  it('reads failed only for a snapshot that did not complete, until a retry loads it', async () => {
+    server.failBootstraps = 1
+    await hydrate('u1', 'h', '', 'acme', '')
+    await subscribe(WORKSPACE)
+    expect(syncLoadState(WORKSPACE)).toBe('failed')
+    // A delta getting through is not a load of a group never snapshotted.
+    await pullDelta()
+    expect(syncLoadState(WORKSPACE)).toBe('failed')
+
+    const retrying = retrySyncLoad()
+    await vi.waitFor(() => expect(syncLoadState(WORKSPACE)).not.toBe('failed'))
+    await retrying
+    await vi.waitFor(() => expect(syncLoadState(WORKSPACE)).toBe('ready'))
+    expect(pool.has('ticket', 1)).toBe(true)
+  })
+
+  it('stays ready when a refresh of a loaded group fails', async () => {
+    await launch()
+    server.failBootstraps = 1
+    await retrySyncLoad()
+    expect(syncLoadState(WORKSPACE)).toBe('ready')
+    // Nothing owed: the poll doesn't take it again.
+    server.requests = []
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(bootstraps()).toEqual([])
+  })
+
+  it('reads loading for a warm group until a delta catches its cached rows up', async () => {
+    await launch()
+    await tearDown()
+    server.failDeltas = 1
+    await hydrate('u1', 'h', '', 'acme', '')
+    expect(pool.has('ticket', 1), 'cached rows paint').toBe(true)
+    await subscribe(WORKSPACE)
+    expect(syncLoadState(WORKSPACE)).toBe('loading')
+    await pullDelta()
+    expect(syncLoadState(WORKSPACE)).toBe('ready')
   })
 })

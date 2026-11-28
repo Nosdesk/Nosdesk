@@ -58,7 +58,10 @@ export interface LifecycleState {
   /** Sync ids of live events observers were told about ahead of the cursor
    * (which no live frame moves). The delta that later replays them applies
    * them again but tells observers only once, and forgets each it replayed.
-   * Bounded; emptied when no group is subscribed. */
+   * Bounded; emptied when no group is subscribed.
+   * INTERIM(per-row versions in the pool): it exists because applying an event twice isn't idempotent for
+   * observers. Once each pooled row keeps the sync id it was last written at,
+   * a replayed event is recognised as old and this set goes. */
   notifiedAhead: Set<number>
   /** Set when the server said the cursor is past what it can replay (or the
    * workspace's data was replaced), until a snapshot sets a new one. No delta
@@ -73,6 +76,13 @@ export interface LifecycleState {
    * (performance.now). The poll tries them again; `subscribe` alone would
    * not, the group being subscribed already. Replaced on tear-down. */
   snapshotsOwed: Map<string, number>
+  /** Subscribed groups this session has brought current: a snapshot of them
+   * completed, or a delta caught their cached rows up. Read by the group load
+   * state (see loadState.ts). Replaced on tear-down. */
+  loadedGroups: Set<string>
+  /** Warm-cached groups waiting for a delta to catch their cached rows up;
+   * the next delta that gets through moves them to `loadedGroups`. */
+  catchingUp: Set<string>
 }
 
 export const state: LifecycleState = {
@@ -92,6 +102,16 @@ export const state: LifecycleState = {
   cursorExpired: false,
   streamGeneration: 0,
   snapshotsOwed: new Map(),
+  loadedGroups: new Set(),
+  catchingUp: new Set(),
+}
+
+/** Bumped whenever something a group's load state derives from changes
+ * (see loadState.ts); `caughtUp` is reactive on its own. */
+const loadTickRef = ref(0)
+export const loadTick = readonly(loadTickRef)
+export function noteLoadChange(): void {
+  loadTickRef.value++
 }
 
 /** Waiting for an expired cursor to settle (see whenCursorSettles). */

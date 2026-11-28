@@ -213,7 +213,7 @@ export function applyActions(actions: SyncAction[]): void {
 }
 
 /** How many notified-ahead sync ids to remember (see
- * LifecycleState.notifiedAhead). */
+ * LifecycleState.notifiedAhead). INTERIM(per-row versions in the pool). */
 const NOTIFIED_AHEAD_CAP = 5_000
 
 /** Live actions applied while a delta was in flight, for the delta to apply
@@ -229,6 +229,10 @@ const liveLog: Array<{ seq: number; action: SyncAction }> = []
  * the page after that frame would put its row back to the older state until
  * the next poll. The delta applies these again after its page instead. Call
  * `end` exactly once.
+ *
+ * INTERIM(per-row versions in the pool): it compensates for rows carrying no version. Once each
+ * pooled row keeps the sync id it was last written at and apply refuses an
+ * older write, delta and live can land in any order and this goes.
  */
 export function liveWindow(): { end: () => SyncAction[] } {
   const from = liveSeq

@@ -30,6 +30,7 @@ import {
   cursorHeld,
   isHydrated,
   nextSyncSettle,
+  noteLoadChange,
   setCaughtUp,
   settleCursorWaiters,
   state,
@@ -62,6 +63,7 @@ import type {
 } from '@nosdesk/core/sync/types'
 
 export { caughtUp } from './runtimeState'
+export { syncLoadState, useSyncLoadState, type SyncLoadState } from './loadState'
 export { followAssetVisibility, reconcileByOwner } from './reconcile'
 export { applySseFrame } from './apply'
 
@@ -95,6 +97,11 @@ async function bringGroupsCurrent(groups: string[]): Promise<void> {
   // Cached rows the cursor tracks: the bootstrap below must not jump the
   // cursor past their events, whether or not the delta catch-up got through.
   const cached = warm.length > 0 || stale.length > 0
+  // Loaded once a delta gets through (see pullDelta).
+  for (const g of [...warm, ...stale]) {
+    if (!state.loadedGroups.has(g)) state.catchingUp.add(g)
+  }
+  noteLoadChange()
   // Marked pending through the catch-up too, so a refresh in that window
   // doesn't snapshot them a second time.
   await whileBootstrapping(cold, async () => {
@@ -184,16 +191,22 @@ export async function refreshFromServer(): Promise<void> {
   if (!canFetchWorkspace()) return
   // Read with the groups, before any await (see runBootstrap's `stillOurs`).
   const subscribedAt = pool.currentSubscriptionTick()
+  // An owed group is the retry's; a refresh of a loaded one that fails owes
+  // nothing: the group keeps what it showed.
   const groups = Array.from(pool.getSubscribedGroups()).filter(
-    (g) => isWorkspaceGroup(g) && !state.bootstrapping.has(g),
+    (g) => isWorkspaceGroup(g) && !state.bootstrapping.has(g) && !state.snapshotsOwed.has(g),
   )
   retryOwedSnapshots(Infinity)
   if (groups.length === 0) {
     await catchUpViaDelta()
     return
   }
-  await runBootstrap(groups, { subscribedAt, holdCursor: true, owe: true })
+  await runBootstrap(groups, { subscribedAt, holdCursor: true })
 }
+
+/** Retry a group load that `failed` (see loadState.ts), and refresh the
+ * workspace snapshot: what a view's "try again" calls. */
+export const retrySyncLoad = refreshFromServer
 
 /**
  * Wait out a resync in flight (the cursor is expired until its snapshot sets
@@ -215,6 +228,7 @@ async function afterResync(): Promise<boolean> {
 async function whileBootstrapping<T>(groups: readonly string[], work: () => Promise<T>): Promise<T> {
   const pending = state.bootstrapping
   for (const g of groups) pending.set(g, (pending.get(g) ?? 0) + 1)
+  noteLoadChange()
   try {
     return await work()
   } finally {
@@ -223,6 +237,7 @@ async function whileBootstrapping<T>(groups: readonly string[], work: () => Prom
       if (left > 0) pending.set(g, left)
       else pending.delete(g)
     }
+    noteLoadChange()
     announceSyncSettle()
   }
 }
@@ -691,6 +706,7 @@ export async function fetchServerIdentity(): Promise<{
 export async function subscribe(group: string): Promise<void> {
   if (pool.getSubscribedGroups().has(group)) return
   pool.subscribe(group)
+  noteLoadChange()
   if (!canFetchWorkspace()) {
     // Runtime not hydrated, or no workspace selected yet: the group stays in the
     // pool set and its bootstrap is drained by bootstrapDeferredGroups once
@@ -719,6 +735,9 @@ export async function unsubscribe(group: string): Promise<void> {
   }
   if (!pool.unsubscribe(group)) return
   state.snapshotsOwed.delete(group)
+  state.loadedGroups.delete(group)
+  state.catchingUp.delete(group)
+  noteLoadChange()
   const handle = state.handle
   // Both issued before any await, so a quick re-subscribe's watermark and
   // snapshot rows are written after these, not undone by them.
@@ -769,6 +788,7 @@ async function resyncFromScratch(newWorkspaceEpoch?: string): Promise<void> {
     // The resync snapshots every subscribed group; a failure is retried as a
     // resync, not per group.
     state.snapshotsOwed = new Map()
+    noteLoadChange()
     if (newWorkspaceEpoch) {
       logger.warn('sync: workspace data replaced; wiping every local cache and re-bootstrapping', {
         previousEpoch: state.workspaceEpoch,
@@ -859,6 +879,10 @@ async function wipeForNewEpoch(newWorkspaceEpoch: string): Promise<void> {
   // otherwise warn on a mismatch against an empty string every resync.
   pool.reset()
   state.notifiedAhead = new Set()
+  // Every row is gone: nothing is loaded until the snapshot lands again.
+  state.loadedGroups = new Set()
+  state.catchingUp = new Set()
+  noteLoadChange()
   pool.setSchemaHash(state.schemaHash)
   for (const g of groups) pool.subscribe(g)
 }
@@ -933,7 +957,7 @@ export async function pullDelta(): Promise<boolean> {
     applyActions(body.actions)
     // A frame that landed while this page was in flight can be past its
     // horizon: the page just put that row back to an older state. Apply the
-    // frame again over it (it is the newer of the two).
+    // frame again over it (it is the newer of the two). INTERIM(per-row versions in the pool).
     const returned = new Set(body.actions.map((a) => a.sync_id))
     const newer = live.end().filter((a) => !returned.has(a.sync_id))
     if (newer.length > 0) applyActions(newer)
@@ -944,6 +968,13 @@ export async function pullDelta(): Promise<boolean> {
     // Not while a workspace snapshot is owed: an empty pool then means
     // "never loaded", not "nothing there".
     if (!workspaceSnapshotOwed()) setCaughtUp(true)
+    if (state.catchingUp.size > 0) {
+      for (const g of state.catchingUp) {
+        if (pool.getSubscribedGroups().has(g)) state.loadedGroups.add(g)
+      }
+      state.catchingUp.clear()
+      noteLoadChange()
+    }
     pool.setCursor(body.last_xid8, body.last_sync_id)
     if (state.handle) {
       await idb.setLastSyncId(state.handle, body.last_sync_id)
@@ -955,6 +986,7 @@ export async function pullDelta(): Promise<boolean> {
     // cursor never moves on a frame) are applied again here but not told
     // twice; once re-delivered, they are forgotten. A frame landing after
     // this page was read stays remembered for the delta that brings it.
+    // INTERIM(per-row versions in the pool).
     const ahead = state.notifiedAhead
     notifySyncActions(
       ahead.size > 0 ? body.actions.filter((a) => !ahead.has(a.sync_id)) : body.actions,
@@ -1040,9 +1072,14 @@ export async function runBootstrap(groups: string[], options: BootstrapOptions =
   // Torn down or superseded meanwhile: the owed set is the next run's.
   if (pool.currentEpoch() === epoch && state.streamGeneration === generation) {
     for (const g of groups) {
-      if (done) state.snapshotsOwed.delete(g)
-      else if (owe && stillOurs(g)) state.snapshotsOwed.set(g, performance.now())
+      if (done) {
+        state.snapshotsOwed.delete(g)
+        if (stillOurs(g)) state.loadedGroups.add(g)
+      } else if (owe && stillOurs(g)) {
+        state.snapshotsOwed.set(g, performance.now())
+      }
     }
+    noteLoadChange()
   }
   return done
 }
@@ -1382,6 +1419,9 @@ export async function tearDown(): Promise<void> {
   state.bootstrapping = new Map()
   state.notifiedAhead = new Set()
   state.snapshotsOwed = new Map()
+  state.loadedGroups = new Set()
+  state.catchingUp = new Set()
+  noteLoadChange()
   state.cursorExpired = false
   settleCursorWaiters()
   announceSyncSettle()
