@@ -18,6 +18,7 @@ import { compareAnyTime, compareBooked } from './planOrder'
 import { toCalendarDateString } from '../../utils/dateMath'
 import { dueBucket, planDay, planningTimezone, type Day } from '../../utils/ticketDates'
 import { planField, planTime } from '../../utils/ticketPlan'
+import { TERMINAL_CATEGORIES } from '../../types/workflow'
 
 /** A month as `YYYY-MM`. */
 export type Month = string
@@ -218,9 +219,10 @@ export function cellLines<T>(jobs: readonly T[], lines: number): { shown: T[]; m
 // Done and late
 // ---------------------------------------------------------------
 
-/** Finished or called off: nothing left to do. */
+/** Finished, called off or merged into another ticket: nothing left to
+ *  do here. The terminal categories are `TERMINAL_CATEGORIES`. */
 export function isClosed(card: CardData): boolean {
-  return card.workflow_state.category === 'done' || card.workflow_state.category === 'cancelled'
+  return TERMINAL_CATEGORIES.has(card.workflow_state.category)
 }
 
 /** Open and past its due day, by the rule the rest of the app uses
