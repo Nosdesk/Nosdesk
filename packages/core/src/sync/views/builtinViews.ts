@@ -10,6 +10,7 @@
  */
 import type { AgendaViewShape, CalendarViewShape, FilterState, ListViewShape } from './types'
 import { HIDDEN_FROM_LISTS_CATEGORIES, TERMINAL_CATEGORIES } from '../../types/workflow'
+import { AWAITING_TRIAGE_PREDICATE } from './triage'
 
 export interface BuiltInView {
   /** Stable id used in the URL (`?view=my-open`). */
@@ -264,26 +265,19 @@ export const OVERDUE_VIEW: BuiltInView = {
   },
 }
 
+/** Tickets waiting for someone on the team to look at them
+ * (`isAwaitingTriage`): requests nobody has assigned, moved or marked
+ * triaged yet, and tickets moved into a triage state by hand. */
 export const TRIAGE_VIEW: BuiltInView = {
   id: 'triage',
   name: 'Triage',
-  description: 'Tickets awaiting initial categorisation',
+  description: 'New requests nobody has picked up yet',
   nameKey: 'builtin-view-triage-name',
   descriptionKey: 'builtin-view-triage-description',
   shape: { ...baseListShape, columns: defaultColumns },
   filter: {
     ...baseFilter,
-    // Architecture spec calls for `triage_state = 'untriaged' AND cycle = null`
-    // but neither field is in the current schema. Stand-in: filter
-    // on workflow_state.category. Semantically equivalent today
-    // and the predicate switches over to the spec'd fields when
-    // they ship in Phase 6.
-    predicate: {
-      combinator: 'AND',
-      children: [
-        { field: 'workflow_state.category', op: 'eq', value: 'triage' },
-      ],
-    },
+    predicate: AWAITING_TRIAGE_PREDICATE,
     quick_filters: [],
   },
 }

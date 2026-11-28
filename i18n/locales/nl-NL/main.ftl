@@ -495,8 +495,10 @@ ticket-list-empty-no-assigned-message = Geen open tickets aan u toegewezen.
 ticket-list-empty-showing-all-active = Alle actieve tickets worden weergegeven.
 ticket-list-empty-no-match-title = Geen tickets gevonden.
 ticket-list-empty-no-match-description = Verwijder filters om meer te zien.
-ticket-list-empty-triage-clear-title = Triage afgerond.
-ticket-list-empty-triage-clear-description = Nieuwe tickets die nog ingedeeld moeten worden, verschijnen hier.
+# MACHINE TRANSLATION, pending native review
+ticket-list-empty-triage-clear-title = Er wacht niets op triage.
+# MACHINE TRANSLATION, pending native review
+ticket-list-empty-triage-clear-description = Nieuwe aanvragen wachten hier tot iemand ze toewijst, een andere status geeft of als getrieerd markeert.
 ticket-list-empty-all-caught-up-title = Alles bijgewerkt.
 ticket-list-empty-all-caught-up-description = Geen open tickets aan u toegewezen.
 ticket-list-empty-no-active-title = Geen actieve tickets.
@@ -9059,7 +9061,8 @@ tickets-due-later = Later
 tickets-due-none = Geen datum
 ticket-list-my-day-nothing-today = Niets gepland voor vandaag. Geef een ticket een vervaldatum om je dag te plannen.
 builtin-view-triage-name = Triage
-builtin-view-triage-description = Tickets die nog ingedeeld moeten worden
+# MACHINE TRANSLATION, pending native review
+builtin-view-triage-description = Nieuwe aanvragen die nog niemand heeft opgepakt
 builtin-view-calendar-name = Agenda
 # MT: pending native review (nl-NL)
 builtin-view-calendar-description = Tickets op de dag waarvoor ze gepland zijn
