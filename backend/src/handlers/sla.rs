@@ -461,7 +461,11 @@ pub struct SlaExplainCalendar {
 
 #[derive(Debug, Serialize)]
 pub struct SlaExplainState {
+    /// The clock isn't counting: the state pauses it, or the ticket
+    /// finished (as 1.1.11 and older clients read it).
     pub paused: bool,
+    /// The ticket finished, so the clock stopped. Wins over `paused`.
+    pub stopped: bool,
     pub state_name: String,
 }
 
@@ -549,15 +553,18 @@ pub async fn explain_for_ticket(mut tc: TenantConn, access: TicketAccess) -> imp
                 }
             });
 
+        // The state's own effect: its pause flag, or stopped for a
+        // finished ticket. A created-clock policy ignores the pause flag,
+        // so in a pausing state this says paused while that policy's pill
+        // keeps counting.
+        let clock = crate::services::sla::StateClock::of(&state);
         Ok(Some(SlaExplain {
             policy: explain_policy,
             state: SlaExplainState {
-                // The state's own effect: its pause flag, or held for a
-                // finished ticket. A created-clock policy ignores the pause
-                // flag, so in a pausing state this says paused while that
-                // policy's pill keeps counting.
-                paused: crate::services::sla::StateClock::of(&state)
-                    != crate::services::sla::StateClock::Running,
+                // INTERIM(SLA clock enum on the wire, until app 1.2.0): a
+                // finished ticket says paused too, for 1.1.11 and older apps.
+                paused: clock != crate::services::sla::StateClock::Running,
+                stopped: clock == crate::services::sla::StateClock::Stopped,
                 state_name: state.name,
             },
         }))
