@@ -94,12 +94,21 @@ pub struct PasskeyListResponse {
 // Registration Handlers
 // =============================================================================
 
+/// What a passkey registration answers in hosted mode.
+const PASSKEY_REGISTRATION_DISABLED: &str =
+    "Passkeys are not available here. Sign in with your organisation account.";
+
 /// Start passkey registration - generates challenge and options
 pub async fn start_passkey_registration(
     req: HttpRequest,
     pool: web::Data<Pool>,
     _body: web::Json<StartRegistrationRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    // Passkeys are off in hosted mode, as passkey sign-in is: a passkey is a
+    // credential, and hosted staff and requesters have none of their own.
+    if crate::handlers::auth::hosted_local_auth_disabled() {
+        return Err(ApiError::Forbidden(PASSKEY_REGISTRATION_DISABLED.into()));
+    }
     // Get authenticated user
     let claims = match req.extensions().get::<Claims>() {
         Some(claims) => claims.clone(),
@@ -256,6 +265,11 @@ pub async fn finish_passkey_registration(
     pool: web::Data<Pool>,
     body: web::Json<FinishRegistrationRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    // Passkeys are off in hosted mode, as passkey sign-in is: a passkey is a
+    // credential, and hosted staff and requesters have none of their own.
+    if crate::handlers::auth::hosted_local_auth_disabled() {
+        return Err(ApiError::Forbidden(PASSKEY_REGISTRATION_DISABLED.into()));
+    }
     // Get authenticated user
     let claims = match req.extensions().get::<Claims>() {
         Some(claims) => claims.clone(),
@@ -973,6 +987,11 @@ pub async fn start_passkey_setup_login(
     pool: web::Data<Pool>,
     body: web::Json<PasskeySetupStartRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    // Passkeys are off in hosted mode, as passkey sign-in is: a passkey is a
+    // credential, and hosted staff and requesters have none of their own.
+    if crate::handlers::auth::hosted_local_auth_disabled() {
+        return Err(ApiError::Forbidden(PASSKEY_REGISTRATION_DISABLED.into()));
+    }
     let redis_url = get_redis_url();
     let email_lower = body.email.to_lowercase();
     let client_ip = crate::utils::client_ip::from_http_request(&req);
@@ -1165,6 +1184,11 @@ pub async fn finish_passkey_setup_login(
     pool: web::Data<Pool>,
     body: web::Json<PasskeySetupFinishRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    // Passkeys are off in hosted mode, as passkey sign-in is: a passkey is a
+    // credential, and hosted staff and requesters have none of their own.
+    if crate::handlers::auth::hosted_local_auth_disabled() {
+        return Err(ApiError::Forbidden(PASSKEY_REGISTRATION_DISABLED.into()));
+    }
     let redis_url = get_redis_url();
     let email_lower = body.email.to_lowercase();
     let client_ip = crate::utils::client_ip::from_http_request(&req);

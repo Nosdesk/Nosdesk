@@ -22,6 +22,7 @@ mod hosted_file_access;
 mod hosted_guest_confirm;
 mod hosted_helpdesk_import;
 mod hosted_ldap_refused;
+mod hosted_passkey_registration_refused;
 mod hosted_person_settings;
 mod hosted_portal_requester;
 mod hosted_scheduler_status;
