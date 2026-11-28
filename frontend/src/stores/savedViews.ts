@@ -25,12 +25,26 @@ import {
 
 type CacheKey = string
 
+/** Where a project's saved views stand: not asked for yet, on their way,
+ *  in the cache, or the last load failed. */
+export type SavedViewsLoadStatus = 'idle' | 'loading' | 'loaded' | 'failed'
+
 export const useSavedViewsStore = defineStore('savedViews', () => {
   const cache = ref<Map<CacheKey, SavedView[]>>(new Map())
   // In-flight fetch registry. Concurrent callers for the same key
   // share one Promise rather than polling each other to settle.
   const inflight = new Map<CacheKey, Promise<SavedView[]>>()
   const lastError = ref<string | null>(null)
+  const failed = ref<Set<CacheKey>>(new Set())
+  const loading = ref<Set<CacheKey>>(new Set())
+
+  function mark(set: typeof failed, key: CacheKey, on: boolean): void {
+    if (set.value.has(key) === on) return
+    const next = new Set(set.value)
+    if (on) next.add(key)
+    else next.delete(key)
+    set.value = next
+  }
 
   function keyFor(projectId: number | null | undefined): CacheKey {
     return projectId == null ? 'workspace-only' : `project:${projectId}`
@@ -41,18 +55,35 @@ export const useSavedViewsStore = defineStore('savedViews', () => {
     const cached = cache.value.get(key)
     if (cached) return cached
     return dedupeInFlight(inflight, key, async () => {
+      mark(loading, key, true)
       try {
         const rows = await savedViewsService.list(projectId ?? undefined)
         cache.value.set(key, rows)
+        mark(failed, key, false)
         return rows
       } catch (e) {
+        mark(failed, key, true)
         logger.warn('Failed to load saved views', { projectId, error: e })
         lastError.value =
           e instanceof Error
             ? e.message
             : translate('error-store-saved-views-load', undefined, 'Failed to load saved views')
         return []
+      } finally {
+        mark(loading, key, false)
       }
+    })
+  }
+
+  /** Whether a project's saved views are loaded, so a view the list
+   *  can't find yet reads as loading, missing or failed, not as absent. */
+  function loadStatus(projectId: number | null | undefined) {
+    const key = keyFor(projectId)
+    return computed<SavedViewsLoadStatus>(() => {
+      if (cache.value.has(key)) return 'loaded'
+      if (loading.value.has(key)) return 'loading'
+      if (failed.value.has(key)) return 'failed'
+      return 'idle'
     })
   }
 
@@ -156,6 +187,8 @@ export const useSavedViewsStore = defineStore('savedViews', () => {
   function reset(): void {
     cache.value.clear()
     inflight.clear()
+    failed.value = new Set()
+    loading.value = new Set()
     lastError.value = null
   }
 
@@ -165,6 +198,7 @@ export const useSavedViewsStore = defineStore('savedViews', () => {
     ensureLoaded,
     prime,
     viewsForProject,
+    loadStatus,
     findByUuid,
     create,
     update,

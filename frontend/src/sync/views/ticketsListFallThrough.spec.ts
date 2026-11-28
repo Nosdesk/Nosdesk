@@ -33,10 +33,11 @@ vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: { uuid: 'owner-uuid' }, isAdmin: true }),
 }))
 vi.mock('@/stores/savedViews', async () => {
-  const { ref } = await import('vue')
+  const { computed, ref } = await import('vue')
   return {
     useSavedViewsStore: () => ({
       viewsForProject: () => ref([]),
+      loadStatus: () => computed(() => 'loaded'),
       ensureLoaded: async () => {},
       create: async () => null,
       update: async () => null,

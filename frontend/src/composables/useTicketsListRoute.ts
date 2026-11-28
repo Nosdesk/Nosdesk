@@ -41,6 +41,8 @@ export interface TicketsListRoute {
 export interface ViewWithChips {
   id: string
   chips?: ChipState
+  /** A view still loading (or missing) is not opened yet. */
+  unresolved?: true
 }
 
 export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute {
@@ -97,9 +99,9 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
   function followViewChips(view: Readonly<Ref<ViewWithChips>>): void {
     let opened: string | null = null
     watch(
-      () => [view.value.id, view.value.chips] as const,
-      ([id, chips]) => {
-        if (!onList() || id === opened) return
+      () => [view.value.id, view.value.chips, view.value.unresolved] as const,
+      ([id, chips, unresolved]) => {
+        if (!onList() || unresolved || id === opened) return
         opened = id
         if (!chips || chipsAreEmpty(chips) || hasChipParams(route.query)) return
         filters.setChips(chips)
