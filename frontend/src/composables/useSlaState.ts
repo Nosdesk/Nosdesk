@@ -21,7 +21,17 @@
  * subscription so we run one timer regardless of how many tickets
  * are on screen.
  */
-import { computed, onMounted, onUnmounted, ref, type ComputedRef, type Ref } from 'vue'
+import {
+  computed,
+  getCurrentScope,
+  onMounted,
+  onScopeDispose,
+  onUnmounted,
+  ref,
+  type ComputedRef,
+  type Ref,
+} from 'vue'
+import { slaBucket, slaTimerBucket, type SlaBucket } from '@nosdesk/core/sync/views/slaBucket'
 import type { CardData } from '@nosdesk/core/sync/views/types'
 import type { SlaTimer } from '@nosdesk/core/types/sla'
 import { getDateConfig } from '@nosdesk/core/utils/dateUtils'
@@ -39,6 +49,7 @@ let tickSubs = 0
 function subscribeTick(): void {
   tickSubs += 1
   if (tickHandle === null) {
+    tickNow.value = Date.now()
     tickHandle = setInterval(() => {
       tickNow.value = Date.now()
     }, TICK_INTERVAL_MS)
@@ -51,6 +62,24 @@ function unsubscribeTick(): void {
     clearInterval(tickHandle)
     tickHandle = null
   }
+}
+
+/** The wall clock every SLA reader shares. While anything subscribes
+ *  (a mounted list, pill or [`useSlaNow`] caller) it is the shared 30s
+ *  tick, read reactively, so the row colour, the header counts, the
+ *  chips and the groups all see the same instant and re-evaluate
+ *  together. With no subscriber it is `Date.now()`. */
+export function slaNow(): number {
+  return tickSubs > 0 ? tickNow.value : Date.now()
+}
+
+/** Subscribe the current effect scope to the shared tick, for the
+ *  lifetime of that scope. For composables that classify tickets with
+ *  [`slaBucket`] and must agree with the rows on screen. */
+export function useSlaNow(): void {
+  if (!getCurrentScope()) return
+  subscribeTick()
+  onScopeDispose(unsubscribeTick)
 }
 
 export interface SlaState {
@@ -74,6 +103,9 @@ export interface SlaState {
   breached: boolean
   /** True when the timer is paused. */
   paused: boolean
+  /** The bucket the state was derived from (see `slaBucket`). Tone is a
+   *  function of it alone. */
+  bucket: SlaBucket
 }
 
 function fullDateTime(iso: string): string {
@@ -132,6 +164,24 @@ function breachedState(sla: SlaTimer, target: string): SlaState {
     target,
     breached: true,
     paused: false,
+    bucket: 'breached',
+  }
+}
+
+/** A finished ticket's timer: its clock stopped, so it shows neutral
+ *  whatever it reached. The detail line keeps whether it breached. */
+function stoppedState(sla: SlaTimer, target: string): SlaState {
+  return {
+    compactLabel: 'Stopped',
+    statusLabel: 'Stopped',
+    toneClass: 'text-tertiary',
+    barClass: 'bg-zinc-400',
+    fraction: 1,
+    detail: sla.breached ? `Breached · target ${target}` : `Target ${target}`,
+    target,
+    breached: false,
+    paused: false,
+    bucket: 'none',
   }
 }
 
@@ -153,7 +203,7 @@ export function deriveSlaState(
 ): SlaState | null
 export function deriveSlaState(
   source: CardData | SlaPayload | null | undefined,
-  now: number = Date.now(),
+  now: number = slaNow(),
 ): SlaState | null {
   if (!source) return null
   // Discriminate on shape: CardData carries an `sla` field;
@@ -167,13 +217,21 @@ export function deriveSlaState(
   if (!sla) return null
   const target = fullDateTime(sla.target_at)
 
+  // The bucket is `slaBucket`'s, the one the header counts, chips and
+  // groups read; every branch below renders one bucket, so the row can't
+  // show a state its bucket disagrees with. A card's terminal category
+  // stops the clock even when an older server's pill says paused.
+  const bucket =
+    'target_at' in source ? slaTimerBucket(sla, now) : slaBucket(source as CardData, now)
+  if (bucket === 'none') return stoppedState(sla, target)
+
   // `breached` is the ticket's: true when any of its timers breached,
   // the same breach the notification reported, whatever else is true.
   // The flattened timer is the one to count down to (the next unmet
   // target), so a ticket can be breached and still counting down.
   // With nothing left to count down to (met, or frozen), a breach shows
   // as plain Breached.
-  if ((sla.met_at || sla.paused) && sla.breached) return breachedState(sla, target)
+  if (bucket === 'breached' && (sla.met_at || sla.paused)) return breachedState(sla, target)
 
   // Met on time: the timer is done, render as done. `met_at` is
   // server-authoritative (set when first_response_at lands); we don't
@@ -189,13 +247,14 @@ export function deriveSlaState(
       target,
       breached: false,
       paused: false,
+      bucket,
     }
   }
 
   // Paused freezes the visual — the server's `paused` flag is the
   // source of truth (we don't have the workflow_state category here
   // to derive pause client-side).
-  if (sla.paused) {
+  if (bucket === 'paused') {
     return {
       compactLabel: 'Paused',
       statusLabel: 'Paused',
@@ -206,6 +265,7 @@ export function deriveSlaState(
       target,
       breached: false,
       paused: true,
+      bucket,
     }
   }
 
@@ -216,14 +276,14 @@ export function deriveSlaState(
   // to breach. The breach-detection job catches up within 60s and emits an
   // authoritative sla_updated that is consistent with what we already
   // showed; pre-flipping avoids a 60s window of stale on-track tone.
-  if (remaining < 0) return breachedState(sla, target)
+  if (bucket === 'breached' && remaining < 0) return breachedState(sla, target)
 
   const compact = compactRemaining(remaining)
   const detail = `${detailRemaining(remaining)} · target ${target}`
   const fraction = progressFraction(sla.start_at, sla.target_at, now)
 
   // Another timer breached: red, still counting down to this target.
-  if (sla.breached) {
+  if (bucket === 'breached') {
     return {
       compactLabel: compact,
       statusLabel: 'Breached',
@@ -234,17 +294,14 @@ export function deriveSlaState(
       target,
       breached: true,
       paused: false,
+      bucket,
     }
   }
 
   // At-risk client-side: within 25% of the window remaining flips
   // amber. Computed from start_at + target_at + now so the green →
   // amber transition is live, not bounded by the next server emit.
-  const windowSeconds =
-    (new Date(sla.target_at).getTime() - new Date(sla.start_at).getTime()) / 1000
-  const atRisk = remaining * 4 < windowSeconds
-
-  if (atRisk) {
+  if (bucket === 'at-risk') {
     return {
       compactLabel: compact,
       statusLabel: 'At risk',
@@ -255,6 +312,7 @@ export function deriveSlaState(
       target,
       breached: false,
       paused: false,
+      bucket,
     }
   }
 
@@ -268,6 +326,7 @@ export function deriveSlaState(
     target,
     breached: false,
     paused: false,
+    bucket,
   }
 }
 
@@ -299,7 +358,7 @@ export function useSlaState(
  */
 export function deriveSlaTimers(
   source: CardData | SlaPayload | null | undefined,
-  now: number = Date.now(),
+  now: number = slaNow(),
 ): { response: SlaState | null; resolution: SlaState | null } {
   if (!source) return { response: null, resolution: null }
   const sla =
@@ -307,10 +366,14 @@ export function deriveSlaTimers(
       ? (source as SlaPayload)
       : ((source as CardData).sla as SlaPayload | null | undefined)
   if (!sla) return { response: null, resolution: null }
-  return {
-    response: sla.response ? deriveSlaState(sla.response, now) : null,
-    resolution: sla.resolution ? deriveSlaState(sla.resolution, now) : null,
+  // A finished card stops both timers, whatever an older server's
+  // sub-timers say, as it stops the pill.
+  const stopped = !('target_at' in source) && slaBucket(source as CardData, now) === 'none'
+  const one = (timer: SlaTimer | undefined): SlaState | null => {
+    if (!timer) return null
+    return stopped ? stoppedState(timer, fullDateTime(timer.target_at)) : deriveSlaState(timer, now)
   }
+  return { response: one(sla.response), resolution: one(sla.resolution) }
 }
 
 /** Reactive form of [`deriveSlaTimers`] — pairs the same shared 30s

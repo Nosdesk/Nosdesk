@@ -10,6 +10,8 @@
 import { translate } from '@/i18n'
 import { PRIORITY_OPTIONS } from '@nosdesk/core/constants/ticketOptions'
 import type { CardData, Priority } from '@nosdesk/core/sync/views/types'
+import { slaBucket } from '@nosdesk/core/sync/views/slaBucket'
+import { slaNow } from '@/composables/useSlaState'
 
 /** PriorityIndicator only knows about three levels; collapse
  * `urgent` to `high` for that visualization, and `none` to null. */
@@ -72,13 +74,13 @@ export function priorityToneClass(p: Priority): string {
 }
 
 /** Leading row stripe encoding SLA urgency, used by the table.
- * Returns the bg class for the 3px strip — empty string when
- * the row has no SLA tone to communicate so we don't burn
- * visual budget on a transparent strip. */
-export function rowSlaToneClass(card: CardData): string {
-  const sla = card.sla
-  if (!sla) return ''
-  if (sla.breached) return 'bg-rose-500'
-  if (sla.pill_color === 'amber') return 'bg-amber-500'
+ * Returns the bg class for the 3px strip, or an empty string when
+ * the row has no SLA tone to communicate so we don't burn visual
+ * budget on a transparent strip. Read from `slaBucket`, so the
+ * stripe agrees with the SLA chips and the header counts. */
+export function rowSlaToneClass(card: CardData, now: number = slaNow()): string {
+  const bucket = slaBucket(card, now)
+  if (bucket === 'breached') return 'bg-rose-500'
+  if (bucket === 'at-risk') return 'bg-amber-500'
   return ''
 }

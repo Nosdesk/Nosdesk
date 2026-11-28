@@ -14,9 +14,12 @@
  * making the user reason about pill colours.
  */
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { slaBucket, type SlaBucket } from '@nosdesk/core/sync/views/slaBucket'
 import type { CardData, Priority } from '@nosdesk/core/sync/views/types'
+import { slaNow, useSlaNow } from '@/composables/useSlaState'
 
-export type SlaFilter = 'breached' | 'at-risk' | 'on-track' | 'paused' | 'none'
+/** An SLA chip value: a `slaBucket`, spelled as `SLA_BUCKETS` spells it. */
+export type SlaFilter = SlaBucket
 
 /** Facet identifiers used by the AddFilterMenu and the filter
  * pill renderer. Kept as a string union so consumers can
@@ -40,16 +43,14 @@ export interface UseTicketsFilters {
   describe: ComputedRef<string[]>
 }
 
-function classifySla(card: CardData): SlaFilter {
-  const sla = card.sla
-  if (!sla) return 'none'
-  if (sla.breached) return 'breached'
-  if (sla.paused) return 'paused'
-  if (sla.pill_color === 'amber') return 'at-risk'
-  return 'on-track'
+/** The SLA chip a card falls under: its `slaBucket`, the same one the
+ * header counts and the row colour read. */
+export function classifySla(card: CardData, now: number = slaNow()): SlaFilter {
+  return slaBucket(card, now)
 }
 
 export function useTicketsFilters(): UseTicketsFilters {
+  useSlaNow()
   const title = ref<string>('')
   const status = ref<Set<number>>(new Set())
   const priority = ref<Set<Priority>>(new Set())
@@ -63,6 +64,10 @@ export function useTicketsFilters(): UseTicketsFilters {
     const pr = priority.value
     const as = assignee.value
     const sl = sla.value
+    // One instant for the whole pass, the shared tick the rows read.
+    // Read only while an SLA chip is on, so the tick doesn't rebuild an
+    // unfiltered list.
+    const at = sl.size === 0 ? 0 : slaNow()
     const cy = cycle.value
     const anyTitle = t.length === 0
     const anyStatus = st.size === 0
@@ -78,7 +83,7 @@ export function useTicketsFilters(): UseTicketsFilters {
         const a = card.assignee_uuid ?? ''
         if (!as.has(a)) return false
       }
-      if (!anySla && !sl.has(classifySla(card))) return false
+      if (!anySla && !sl.has(classifySla(card, at))) return false
       if (!anyCycle) {
         const cid = card.cycle_id ?? -1
         if (!cy.has(cid)) return false

@@ -92,6 +92,8 @@ import { useTicketSelection } from '@/composables/useTicketSelection'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { FACET_ORDER } from '@/components/views/filterFacets'
 import { TICKET_COLUMNS } from '@nosdesk/core/sync/views/ticketColumns'
+import { slaBucket } from '@nosdesk/core/sync/views/slaBucket'
+import { slaNow } from '@/composables/useSlaState'
 import { shareableTicketUrl } from '@/utils/shareUrl'
 import { pooledTicketNumber, ticketNumber, ticketPathForId, ticketRoute } from '@/utils/ticketNumbers'
 import { mergeDestination } from '@/utils/mergeDestination'
@@ -1011,7 +1013,8 @@ const slaOverlays = computed<CalendarOverlay[]>(() => {
   const out: CalendarOverlay[] = []
   for (const card of afterViewFilter.value) {
     const sla = card.sla
-    if (!sla || sla.paused) continue
+    // A paused or finished ticket's target isn't coming up.
+    if (!sla || sla.paused || slaBucket(card, slaNow()) === 'none') continue
     const target = new Date(sla.target_at)
     if (Number.isNaN(target.getTime())) continue
     // `target_at` is the next unmet target; `breached` is the ticket's.

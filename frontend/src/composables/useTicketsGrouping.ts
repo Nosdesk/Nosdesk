@@ -26,6 +26,8 @@ import { priorityLabel } from '@/utils/priorityHelpers'
 import { useToday } from '@/composables/useToday'
 import { DUE_BUCKETS, dueBucket, type DueBucket } from '@nosdesk/core/utils/ticketDates'
 import type { ViewShape } from '@nosdesk/core/sync/views/types'
+import { slaNow, useSlaNow } from '@/composables/useSlaState'
+import { SLA_BUCKETS, slaBucket } from '@nosdesk/core/sync/views/slaBucket'
 
 export type GroupBy =
   | 'none'
@@ -56,7 +58,6 @@ export interface UseTicketsGrouping {
 // read top-to-bottom in severity order, regardless of bucket
 // label localisation.
 const PRIORITY_ORDER: Priority[] = PRIORITY_OPTIONS.map((o) => o.value)
-const SLA_ORDER = ['breached', 'at-risk', 'on-track', 'paused', 'none'] as const
 
 function slaLabel(k: string): string {
   if (k === 'breached') return translate('sla-breached', undefined, 'Breached')
@@ -91,6 +92,7 @@ export function useTicketsGrouping(
 ): UseTicketsGrouping {
   const { getUser } = useUsersDirectory()
   const today = useToday()
+  useSlaNow()
 
   const axes: GroupAxisDef<CardData>[] = [
     {
@@ -142,22 +144,14 @@ export function useTicketsGrouping(
     {
       key: 'sla',
       labelKey: 'views-display-menu-group-sla',
+      // The card's `slaBucket`, as its chip and row colour read it.
       bucketFor: (card) => {
-        const sla = card.sla
-        const k = !sla
-          ? 'none'
-          : sla.breached
-            ? 'breached'
-            : sla.paused
-              ? 'paused'
-              : sla.pill_color === 'amber'
-                ? 'at-risk'
-                : 'on-track'
+        const k = slaBucket(card, slaNow())
         return { key: `sla:${k}`, label: slaLabel(k) }
       },
       sortBy: (bucketKey) => {
-        const v = bucketKey.replace('sla:', '') as (typeof SLA_ORDER)[number]
-        const idx = SLA_ORDER.indexOf(v)
+        const v = bucketKey.replace('sla:', '') as (typeof SLA_BUCKETS)[number]
+        const idx = SLA_BUCKETS.indexOf(v)
         return idx === -1 ? 999 : idx
       },
     },
