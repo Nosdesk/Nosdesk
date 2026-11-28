@@ -79,6 +79,11 @@ class SSEService {
   private connectGeneration = 0;
   /** The device went offline since the last `online` event. */
   private wentOffline = false;
+  /** Whether the stream has opened since `start`. Every open after the first
+   *  follows a gap in which events may have been missed. */
+  private openedSinceStart = false;
+  /** Told each time the stream opens again after a gap (see `onReopen`). */
+  private reopenListeners = new Set<() => void>();
 
   private wanted(): boolean {
     return this.started;
@@ -267,6 +272,9 @@ class SSEService {
       logger.debug("[SSE Connection] connected successfully", {
         timestamp: new Date().toISOString(),
       });
+      const reopened = this.openedSinceStart;
+      this.openedSinceStart = true;
+      if (reopened) this.notifyReopen();
     };
 
     this.eventSource.onerror = () => {
@@ -328,6 +336,7 @@ class SSEService {
 
   /** Open the stream for the sync runtime; held until `stop`. */
   start(): void {
+    if (!this.started) this.openedSinceStart = false;
     this.started = true;
     void this.connect();
   }
@@ -335,7 +344,31 @@ class SSEService {
   /** Close the stream (workspace teardown, logout). */
   stop(): void {
     this.started = false;
+    this.openedSinceStart = false;
     this.disconnect();
+  }
+
+  /**
+   * Run `listener` each time the stream opens again after having been open
+   * since `start`: a reconnect, whatever caused it. The stream carries no
+   * replay, so whatever was sent while it was down is the listener's to
+   * fetch. Returns a function that removes it.
+   */
+  onReopen(listener: () => void): () => void {
+    this.reopenListeners.add(listener);
+    return () => {
+      this.reopenListeners.delete(listener);
+    };
+  }
+
+  private notifyReopen(): void {
+    for (const listener of this.reopenListeners) {
+      try {
+        listener();
+      } catch (error) {
+        logger.error("[SSE] Error in reopen listener:", error);
+      }
+    }
   }
 
   // Connect to SSE
@@ -507,6 +540,7 @@ export function useSSE() {
     stop: sseService.stop.bind(sseService),
     addEventListener: sseService.addEventListener.bind(sseService),
     removeEventListener: sseService.removeEventListener.bind(sseService),
+    onReopen: sseService.onReopen.bind(sseService),
     triggerReconnection: sseService.triggerReconnection.bind(sseService),
   };
 }

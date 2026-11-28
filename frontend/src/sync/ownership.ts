@@ -2,8 +2,11 @@
  * Which rows the owner model governs, and the rules that keep a row's owners
  * in step with its groups' watermarks.
  */
+import { logger } from '@nosdesk/core/utils/logger'
 import * as pool from '@nosdesk/core/sync/pool'
 import * as idb from './idb'
+import { state } from './runtimeState'
+import { SCHEMA_VERSIONS } from './schemaVersions'
 import type { SyncAggregate } from '@nosdesk/core/sync/types'
 
 /**
@@ -26,6 +29,45 @@ export const SNAPSHOT_BACKED: ReadonlySet<SyncAggregate> = new Set<SyncAggregate
   'ticket_asset',
   'linked_ticket',
 ])
+
+/**
+ * The owners to cache with a row: its pool owners less `local`, which is
+ * session scoped (see the pool's LOCAL_OWNER).
+ */
+export function cachedOwners(aggregate: SyncAggregate, id: string | number): string[] {
+  const owners: string[] = []
+  for (const owner of pool.ownersOf(aggregate, id)) {
+    if (owner !== pool.LOCAL_OWNER) owners.push(owner)
+  }
+  return owners
+}
+
+/**
+ * Cache rows as the pool holds them now, with their cached owners. A row of a
+ * snapshot-backed aggregate that only `local` owns is left out: the next
+ * hydrate would drop it. Used for rows that reach the pool outside a snapshot
+ * or a live action (the lazy fetch of a row an action named), so the next
+ * launch has them although the cursor has moved past their events.
+ */
+export async function cachePooledRows(keys: ReadonlyArray<[SyncAggregate, string]>): Promise<void> {
+  const handle = state.handle
+  if (!handle) return
+  const rows: idb.ModelRow[] = []
+  for (const [aggregate, id] of keys) {
+    const version = SCHEMA_VERSIONS[aggregate]
+    const row = pool.get<Record<string, unknown>>(aggregate, id)
+    if (version == null || !row) continue
+    const owners = cachedOwners(aggregate, id)
+    if (SNAPSHOT_BACKED.has(aggregate) && owners.length === 0) continue
+    rows.push({ aggregate, id, schema_version: version, data: { ...row }, owners })
+  }
+  if (rows.length === 0) return
+  try {
+    await idb.putModels(handle, rows)
+  } catch (error) {
+    logger.warn('sync: caching fetched rows failed', { error })
+  }
+}
 
 function onlyLocal(owners: ReadonlySet<string>): boolean {
   for (const o of owners) if (o !== pool.LOCAL_OWNER) return false

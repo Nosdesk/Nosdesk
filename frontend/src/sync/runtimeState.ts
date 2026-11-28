@@ -27,13 +27,11 @@ export interface LifecycleState {
    * wipes and reopens, and `IdbHandle` carries only the derived name, so the
    * inputs have to be kept rather than reverse-engineered from it. */
   openArgs: { userUuid: string; workspaceSlug: string | null } | null
-  /** False until this session's first successful catch-up (a delta apply or
-   * a bootstrap end). Until then an SSE frame may apply its rows but must
-   * NOT advance the cursor: the SSE bridge attaches while the launch
-   * catch-up is still in flight, and a frame that jumped the cursor to
-   * "now" would make the catch-up delta skip the whole offline span. The
-   * frame's events are also in `sync_actions`, so the catch-up re-delivers
-   * them; holding the cursor back loses nothing. */
+  /** Whether the pool is known to reflect the server: true once a delta or
+   * a bootstrap end has brought it current, false again when the live stream
+   * reconnects after a gap until a delta has run. While false, a snapshot
+   * that carries every subscribed group may move the cursor to its end (a
+   * launch). No SSE frame ever moves the cursor (see applySseFrame). */
   caughtUp: boolean
   /** The workspace data epoch the local caches hold rows from ('' when none
    * is known). The server moves it when the workspace's data is replaced (an
@@ -57,10 +55,10 @@ export interface LifecycleState {
    * refresh skips them rather than start a second snapshot. Replaced on
    * tear-down like `cursorHolds`. */
   bootstrapping: Map<string, number>
-  /** Sync ids of live events observers were told about while the cursor
-   * stayed behind them (before the first catch-up, or under a hold). The
-   * delta that later replays them applies them again but tells observers
-   * only once. Emptied once a delta has caught up with no hold active. */
+  /** Sync ids of live events observers were told about ahead of the cursor
+   * (which no live frame moves). The delta that later replays them applies
+   * them again but tells observers only once, and forgets each it replayed.
+   * Bounded; emptied when no group is subscribed. */
   notifiedAhead: Set<number>
   /** Set when the server said the cursor is past what it can replay (or the
    * workspace's data was replaced), until a snapshot sets a new one. No delta
@@ -70,6 +68,11 @@ export interface LifecycleState {
   /** Bumped by a resync and a tear-down. A bootstrap streaming under an
    * older generation read a snapshot from before them and stops. */
   streamGeneration: number
+  /** Subscribed groups whose snapshot didn't complete when they were brought
+   * current (a cut stream, a failed request), with when it was last tried
+   * (performance.now). The poll tries them again; `subscribe` alone would
+   * not, the group being subscribed already. Replaced on tear-down. */
+  snapshotsOwed: Map<string, number>
 }
 
 export const state: LifecycleState = {
@@ -88,6 +91,7 @@ export const state: LifecycleState = {
   notifiedAhead: new Set(),
   cursorExpired: false,
   streamGeneration: 0,
+  snapshotsOwed: new Map(),
 }
 
 /** Waiting for an expired cursor to settle (see whenCursorSettles). */

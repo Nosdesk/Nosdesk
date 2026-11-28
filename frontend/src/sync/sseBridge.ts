@@ -12,7 +12,7 @@
 import { logger } from '@nosdesk/core/utils/logger'
 import { useSSE } from '@/services/sseService'
 import { unwrapEventData } from '@nosdesk/core/types/sse'
-import { applySseFrame } from './lifecycle'
+import { applySseFrame, resumeSync } from './lifecycle'
 import type { SyncAction } from '@nosdesk/core/sync/types'
 
 interface SyncActionsFrame {
@@ -22,6 +22,7 @@ interface SyncActionsFrame {
 }
 
 let attachedHandler: ((data: unknown) => void) | null = null
+let detachReopen: (() => void) | null = null
 
 /**
  * Register the listener. Idempotent — calling twice replaces the
@@ -39,6 +40,10 @@ export function attachSseBridge(): void {
   }
   attachedHandler = handler
   sse.addEventListener('sync-actions', handler)
+  // A reconnect follows a gap the stream doesn't replay: catch up by delta
+  // from the cursor, which no frame moved.
+  detachReopen?.()
+  detachReopen = sse.onReopen(() => void resumeSync(true))
   sse.start()
 }
 
@@ -47,6 +52,8 @@ export function detachSseBridge(): void {
   const sse = useSSE()
   sse.removeEventListener('sync-actions', attachedHandler)
   attachedHandler = null
+  detachReopen?.()
+  detachReopen = null
   sse.stop()
 }
 
