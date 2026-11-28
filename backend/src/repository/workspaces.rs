@@ -227,6 +227,20 @@ pub fn uuid_for_id(conn: &mut DbConnection, id: i32) -> QueryResult<Option<Uuid>
         .optional()
 }
 
+/// [`uuid_for_id`] for several ids in one read, regardless of archive state:
+/// the queue worker stamps each row's mail with its workspace's uuid.
+pub fn uuids_for_ids(
+    conn: &mut DbConnection,
+    ids: &[i32],
+) -> QueryResult<std::collections::HashMap<i32, Uuid>> {
+    Ok(workspaces::table
+        .filter(workspaces::id.eq_any(ids))
+        .select((workspaces::id, workspaces::uuid))
+        .load::<(i32, Uuid)>(conn)?
+        .into_iter()
+        .collect())
+}
+
 /// Load a workspace by its public uuid. Used by selection-based
 /// resolution (Model C): the agent app sends the chosen workspace
 /// uuid in the `X-Nosdesk-Workspace` header and the auth gate

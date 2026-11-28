@@ -282,6 +282,7 @@ pub async fn send_auto_ack(
         // VERP token against; bounces fall back to Message-ID correlation.
         envelope_from: None,
         list_unsubscribe: None,
+        origin_workspace: crate::utils::mail_origin::workspace_uuid(pool, ticket.workspace_id),
     };
 
     // Don't auto-reply to an address that previously hard-bounced or complained:
