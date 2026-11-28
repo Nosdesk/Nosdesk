@@ -216,7 +216,8 @@ pub async fn send_auto_ack(
     // Close with a way back to the request (signed in on hosted), then the
     // workspace's security note. Pinned to the ticket's workspace: the link,
     // the requester's locale and the sending address are tenant reads.
-    let body = crate::sync::session::run_in_workspace(
+    // The same pinned read gives the workspace uuid the origin marker names.
+    let (body, origin_workspace) = crate::sync::session::run_in_workspace(
         pool,
         "background:auto_ack_link",
         ticket.workspace_id,
@@ -250,10 +251,11 @@ pub async fn send_auto_ack(
             ) {
                 body = format!("{body}\n\n{note}");
             }
-            Ok::<_, diesel::result::Error>(body)
+            let origin = crate::repository::workspaces::uuid_for_id(conn, ticket.workspace_id)?;
+            Ok::<_, diesel::result::Error>((body, origin))
         },
     )
-    .unwrap_or(body);
+    .unwrap_or((body, None));
 
     // Build outbound email. The Message-ID is stamped by the threading
     // helper so the recipient's reply matches back to this ticket via
@@ -282,7 +284,7 @@ pub async fn send_auto_ack(
         // VERP token against; bounces fall back to Message-ID correlation.
         envelope_from: None,
         list_unsubscribe: None,
-        origin_workspace: crate::utils::mail_origin::workspace_uuid(pool, ticket.workspace_id),
+        origin_workspace,
     };
 
     // Don't auto-reply to an address that previously hard-bounced or complained:
