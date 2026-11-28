@@ -39,6 +39,15 @@ describe('ticketListLink', () => {
     })
   })
 
+  it("reads an old link's `current` person as the signed-in user", () => {
+    expect(parseTicketListQuery({ assignee: 'current' }, { currentUserUuid: 'me' }).canonical).toEqual({
+      view: 'all-active',
+      assignee: 'me',
+    })
+    expect(parseTicketListQuery({ requester: 'current' }, { currentUserUuid: 'me' }).chips.requester).toEqual(['me'])
+    expect(parseTicketListQuery({ requester: 'current' }).canonical).toEqual({ view: 'my-open' })
+  })
+
   it('fills in a missing view and drops what it does not know', () => {
     expect(parseTicketListQuery({}).canonical).toEqual({ view: 'my-open' })
     expect(parseTicketListQuery({ assignee: 'unassigned', status: 'open' }).canonical).toEqual({

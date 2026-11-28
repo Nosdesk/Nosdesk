@@ -44,6 +44,8 @@ const TIME_SCOPED_VIEWS = new Set(['dashboard-created', 'dashboard-resolved'])
 const DRILL_DOWN_VIEW_PREFIX = 'dashboard-'
 
 const UNASSIGNED_TOKEN = 'unassigned'
+/** Older links named the signed-in user as `current`. */
+const CURRENT_USER_TOKEN = 'current'
 
 const CHIP_PARAM: Record<ChipKey, string> = {
   text: 'q',
@@ -139,15 +141,21 @@ export interface ParsedTicketListQuery {
   canonical: Record<string, string>
 }
 
-/** Read the list's URL. Chip values a chip can't hold are dropped, and a
- *  URL naming no view opens the default one. */
-export function parseTicketListQuery(query: LocationQuery): ParsedTicketListQuery {
+/** Read the list's URL. Chip values a chip can't hold are dropped, an old
+ *  link's `current` person is the signed-in user, and a URL naming no view
+ *  opens the default one. */
+export function parseTicketListQuery(
+  query: LocationQuery,
+  context: { currentUserUuid?: string | null } = {},
+): ParsedTicketListQuery {
+  const person = (values: string[]) =>
+    values.flatMap((v) => (v !== CURRENT_USER_TOKEN ? [v] : context.currentUserUuid ? [context.currentUserUuid] : []))
   const chips = normaliseChips({
     text: first(query[CHIP_PARAM.text]) ?? '',
     status: list(query[CHIP_PARAM.status]),
     priority: list(query[CHIP_PARAM.priority]),
-    assignee: list(query[CHIP_PARAM.assignee]).map((v) => (v === UNASSIGNED_TOKEN ? '' : v)),
-    requester: list(query[CHIP_PARAM.requester]),
+    assignee: person(list(query[CHIP_PARAM.assignee])).map((v) => (v === UNASSIGNED_TOKEN ? '' : v)),
+    requester: person(list(query[CHIP_PARAM.requester])),
     sla: list(query[CHIP_PARAM.sla]),
     cycle: list(query[CHIP_PARAM.cycle]),
   })
