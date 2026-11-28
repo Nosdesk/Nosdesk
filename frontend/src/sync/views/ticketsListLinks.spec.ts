@@ -180,6 +180,14 @@ describe('links into the ticket list', () => {
     expect(headerState(w).facets).toEqual([])
   })
 
+  it("narrows an old profile link's `current` to you", async () => {
+    const yours = ticket('active', ME)
+    ticketsList.tickets = [yours, ticket('active', 'other')]
+    const w = await mountAt({ assignee: 'current' })
+    expect(router.currentRoute.value.query).toEqual({ view: 'all-active', assignee: ME })
+    expect(shownIds(w)).toEqual([yours.id])
+  })
+
   it('narrows to a requester from a profile link', async () => {
     const theirs = ticket('active', null, { requester_uuid: 'them' })
     ticketsList.tickets = [theirs, ticket('active', null, { requester_uuid: 'other' })]

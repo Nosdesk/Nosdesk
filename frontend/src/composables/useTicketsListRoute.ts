@@ -14,6 +14,7 @@
  */
 import { ref, shallowRef, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import { chipsAreEmpty, chipsEqual, type ChipState } from '@nosdesk/core/sync/views/chips'
 import {
   hasChipParams,
@@ -48,9 +49,12 @@ export interface ViewWithChips {
 export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute {
   const route = useRoute()
   const router = useRouter()
+  const authStore = useAuthStore()
   const onList = () => route.name === TICKET_LIST_ROUTE_NAME
+  const read = (query: typeof route.query) =>
+    parseTicketListQuery(query, { currentUserUuid: authStore.user?.uuid ?? null })
 
-  const parsed = shallowRef<ParsedTicketListQuery>(parseTicketListQuery(onList() ? route.query : {}))
+  const parsed = shallowRef<ParsedTicketListQuery>(read(onList() ? route.query : {}))
 
   // Queries the list wrote itself, oldest first, until each lands. Their
   // chips are already in the list, and may be behind it by then (a
@@ -67,7 +71,7 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
     () => [route.name, route.query] as const,
     () => {
       if (!onList()) return
-      const next = parseTicketListQuery(route.query)
+      const next = read(route.query)
       parsed.value = next
       const own = written.indexOf(keyOf(route.query))
       if (own >= 0) {
