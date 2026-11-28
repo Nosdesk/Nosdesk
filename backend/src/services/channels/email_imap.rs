@@ -1896,7 +1896,57 @@ fn detect_loop_markers(headers: &[mailparse::MailHeader]) -> LoopMarkers {
         is_auto_reply,
         is_bulk,
         is_suppressed,
+        origin_markers: header_all(headers, crate::utils::mail_origin::HEADER),
+        forwarded_for: forwarded_for(headers),
     }
+}
+
+/// The original sender when a forwarder rewrote `From` to its own address:
+/// `X-Original-From`, else a `"X via Y"` display name (Google Groups, Mailman)
+/// whose `Reply-To` names a different address. Only a single mailbox that
+/// differs from `From` counts.
+fn forwarded_for(headers: &[mailparse::MailHeader]) -> Option<(String, String)> {
+    // A header naming exactly one mailbox, as (display name, address).
+    let mailbox = |name: &str| -> Option<(Option<String>, String)> {
+        let header = headers
+            .iter()
+            .find(|h| h.get_key_ref().eq_ignore_ascii_case(name))?;
+        match &mailparse::addrparse_header(header).ok()?[..] {
+            [mailparse::MailAddr::Single(one)] => Some((
+                one.display_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string),
+                one.addr.trim().to_string(),
+            )),
+            _ => None,
+        }
+    };
+    let (from_name, from_email) = mailbox("From")?;
+    let someone_else = |name: &str| {
+        mailbox(name)
+            .filter(|(_, email)| email.contains('@') && !email.eq_ignore_ascii_case(&from_email))
+    };
+    let named = |display: Option<String>, fallback: Option<String>, email: String| {
+        let name = display
+            .or(fallback)
+            .or_else(|| crate::utils::name_from_email(&email))
+            .unwrap_or_else(|| email.clone());
+        (name, email)
+    };
+    if let Some((display, email)) = someone_else("X-Original-From") {
+        return Some(named(display, None, email));
+    }
+    let from_name = from_name.unwrap_or_default();
+    let via = from_name.to_ascii_lowercase().find(" via ")?;
+    let before = from_name[..via].trim().trim_matches(['\'', '"']).trim();
+    let (display, email) = someone_else("Reply-To")?;
+    Some(named(
+        display,
+        (!before.is_empty()).then(|| before.to_string()),
+        email,
+    ))
 }
 
 fn parse_rfc2822_to_utc(raw: String) -> Option<DateTime<Utc>> {
@@ -2653,6 +2703,73 @@ mod tests {
     #[test]
     fn tokenize_message_ids_ignores_unterminated() {
         assert_eq!(tokenize_message_ids("<no-end@h"), Vec::<String>::new());
+    }
+
+    // ---------- own-mail signals ----------
+
+    fn markers_of(headers: &str) -> LoopMarkers {
+        let raw = format!(
+            "{headers}Subject: hi\r\nMessage-ID: <m@x>\r\nDate: Mon, 1 Jan 2024 09:00:00 +0000\r\n\r\nbody\r\n"
+        );
+        parse_rfc822_into_inbound_message(raw.as_bytes(), None)
+            .expect("parse")
+            .loop_markers
+    }
+
+    #[test]
+    fn origin_markers_are_collected_unfolded_and_not_a_loop_on_their_own() {
+        let lm = markers_of(
+            "From: a@x.example\r\nX-Nosdesk-Origin: v1; ts=1;\r\n sig=abc\r\nx-nosdesk-origin: v1; ts=2; sig=def\r\n",
+        );
+        assert_eq!(lm.origin_markers.len(), 2);
+        assert!(lm.origin_markers[0].contains("sig=abc"));
+        assert!(!lm.any(), "verified in the pipeline, not here");
+    }
+
+    #[test]
+    fn x_original_from_names_the_original_sender() {
+        let lm = markers_of(
+            "From: Support <support@acme.example>\r\nX-Original-From: Ada Lovelace <ada@customer.example>\r\n",
+        );
+        assert_eq!(
+            lm.forwarded_for,
+            Some((
+                "Ada Lovelace".to_string(),
+                "ada@customer.example".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_via_display_name_takes_the_reply_to() {
+        let lm = markers_of(
+            "From: 'Ada Lovelace' via Support <support@acme.example>\r\nReply-To: ada@customer.example\r\n",
+        );
+        assert_eq!(
+            lm.forwarded_for,
+            Some((
+                "Ada Lovelace".to_string(),
+                "ada@customer.example".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn no_rewrite_signal_names_nobody() {
+        // A Reply-To alone is ordinary mail, and an X-Original-From equal to
+        // From names nobody new.
+        assert_eq!(
+            markers_of(
+                "From: Support <support@acme.example>\r\nReply-To: ada@customer.example\r\n"
+            )
+            .forwarded_for,
+            None
+        );
+        assert_eq!(
+            markers_of("From: support@acme.example\r\nX-Original-From: SUPPORT@acme.example\r\n")
+                .forwarded_for,
+            None
+        );
     }
 
     // ---------- detect_loop_markers ----------

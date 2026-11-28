@@ -41,6 +41,7 @@ pub mod email_trackers;
 pub mod forward_parser;
 pub mod mail_auth;
 pub mod outbound;
+pub mod own_mail;
 pub mod pipeline;
 pub mod quote_previous;
 pub mod registry;
@@ -308,6 +309,16 @@ pub struct LoopMarkers {
     pub is_auto_reply: bool,
     pub is_bulk: bool,
     pub is_suppressed: bool,
+    /// Every `X-Nosdesk-Origin` value the message carries, unverified. The
+    /// pipeline checks them against this deployment's key and the channel's
+    /// workspace ([`own_mail`]), so they are not part of [`Self::any`].
+    pub origin_markers: Vec<String>,
+    /// `(name, address)` of the original sender when a forwarder rewrote
+    /// `From` to its own address: `X-Original-From`, or a Google Groups style
+    /// `"X via Y"` display name with a `Reply-To` naming someone else.
+    /// Unauthenticated; [`own_mail`] reads it only when `From` is the
+    /// workspace's own sending address.
+    pub forwarded_for: Option<(String, String)>,
 }
 
 impl LoopMarkers {
