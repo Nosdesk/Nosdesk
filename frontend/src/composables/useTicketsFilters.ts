@@ -17,6 +17,7 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { slaBucket, type SlaBucket } from '@nosdesk/core/sync/views/slaBucket'
 import type { CardData, Priority } from '@nosdesk/core/sync/views/types'
 import { chipsEqual, normaliseChips, type ChipState } from '@nosdesk/core/sync/views/chips'
+import { matchesTicketSearch } from '@nosdesk/core/sync/views/ticketSearch'
 import { slaNow, useSlaNow } from '@/composables/useSlaState'
 
 /** An SLA chip value: a `slaBucket`, spelled as `SLA_BUCKETS` spells it. */
@@ -85,7 +86,7 @@ export function useTicketsFilters(): UseTicketsFilters {
     const anySla = sl.size === 0
     const anyCycle = cy.size === 0
     return (card) => {
-      if (!anyTitle && !card.title.toLowerCase().includes(t)) return false
+      if (!anyTitle && !matchesTicketSearch(card, t)) return false
       if (!anyStatus && !st.has(card.workflow_state.id)) return false
       if (!anyPriority && !pr.has(card.priority)) return false
       if (!anyAssignee) {

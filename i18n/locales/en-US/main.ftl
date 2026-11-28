@@ -6616,7 +6616,7 @@ ticket-heatmap-legend-more = More
 # picker. Facet labels override the FACET_META English fallback.
 views-add-filter-trigger = Add filter
 views-add-filter-back-tooltip = Back (Backspace)
-views-add-filter-search-title-placeholder = Search title…
+views-add-filter-search-title-placeholder = Search title, number or requester…
 views-add-filter-no-matches = No values match
 views-add-filter-facet-title = Title
 views-add-filter-facet-status = Status

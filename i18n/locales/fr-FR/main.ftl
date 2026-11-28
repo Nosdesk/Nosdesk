@@ -7440,7 +7440,8 @@ ticket-heatmap-legend-more = Plus
 # Vues : menu d'ajout de filtre (AddFilterMenu)
 views-add-filter-trigger = Ajouter un filtre
 views-add-filter-back-tooltip = Retour (Retour arrière)
-views-add-filter-search-title-placeholder = Rechercher un titre…
+# MACHINE TRANSLATION, pending native review
+views-add-filter-search-title-placeholder = Rechercher un titre, un numéro ou un demandeur…
 views-add-filter-no-matches = Aucune valeur correspondante
 views-add-filter-facet-title = Titre
 views-add-filter-facet-status = Statut
