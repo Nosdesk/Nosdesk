@@ -21,7 +21,7 @@ const PASSWORD: &str = "correct horse battery staple";
 /// The tests here change process-wide environment variables.
 static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn seed_user(conn: &mut PgConnection, email: &str, mfa: bool) -> User {
+fn seed_user(conn: &mut backend::db::DbConnection, email: &str, mfa: bool) -> User {
     use backend::schema::{user_auth_identities, user_emails, users};
     let uuid = Uuid::new_v4();
     let (mfa_secret, mfa_secret_kek_id) = if mfa {
@@ -66,6 +66,16 @@ fn seed_user(conn: &mut PgConnection, email: &str, mfa: bool) -> User {
         ))
         .execute(conn)
         .expect("insert local identity");
+    // The password is an account event: it makes the address the account's
+    // held sign-in identifier, which sign-in resolves. The raw insert above
+    // skips the credential writer that claims it, so claim it here.
+    backend::repository::addresses::claim(
+        conn,
+        uuid,
+        email,
+        backend::repository::addresses::How::Credential,
+    )
+    .expect("claim the address");
     user
 }
 
