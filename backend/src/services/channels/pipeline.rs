@@ -7,7 +7,9 @@
 //!      phase 1. Edits/deletes log and skip — task #15 / #18 will wire
 //!      them in once the lifecycle model is settled.
 //!   2. **Loop filter.** `LoopMarkers::any()` aborts before any DB work,
-//!      so our auto-reply never ping-pongs with an out-of-office.
+//!      so our auto-reply never ping-pongs with an out-of-office. Our own
+//!      mail sent back by a forwarding mailbox is held the same way
+//!      ([`super::own_mail`]).
 //!   3. **Dedup.** `channel_messages.(channel_id, external_id, direction)`
 //!      is unique; if we've already ingested this message we stop.
 //!   4. **Thread resolve.** Adapter-supplied cascade (defaults to
@@ -148,7 +150,7 @@ pub async fn process_event(
     conn: &mut DbConnection,
     ctx: &PipelineContext,
 ) -> Result<PipelineOutcome, PipelineError> {
-    let msg = match event {
+    let mut msg = match event {
         InboundEvent::MessageReceived(m) => m,
         InboundEvent::MessageEdited { external_id, .. } => {
             debug!(channel_id = channel.id, %external_id, "skip: edit events not yet handled");
@@ -346,6 +348,33 @@ pub async fn process_event(
         return Ok(PipelineOutcome::SkippedLoop);
     }
 
+    // Our own mail come back through a forwarding mailbox: held like a loop,
+    // before anything is created (see `own_mail`).
+    let own =
+        super::own_mail::sending_addresses(conn, channel.workspace_id, ctx.resolver.as_deref())?;
+    match super::own_mail::screen(conn, channel, &msg, &own)? {
+        super::own_mail::Screen::Pass => {}
+        super::own_mail::Screen::Hold(hold) => {
+            info!(
+                channel_id = channel.id,
+                external_id = %msg.external_id,
+                outcome = hold,
+                "skip: our own mail came back"
+            );
+            return Ok(PipelineOutcome::SkippedLoop);
+        }
+        super::own_mail::Screen::Attribute(original) => {
+            info!(
+                channel_id = channel.id,
+                external_id = %msg.external_id,
+                "a forwarder rewrote From to our sending address; attributing to the original sender"
+            );
+            super::own_mail::attribute(&mut msg, original);
+        }
+    }
+    // Our own addresses never join a request as copied participants.
+    let copied = super::own_mail::without_own(&msg.recipients, &own);
+
     // Dedup: if the same inbound external_id is already recorded, stop.
     if channels_repo::find_by_external_id(conn, channel.id, &msg.external_id)?.is_some() {
         debug!(
@@ -450,7 +479,7 @@ pub async fn process_event(
             // forwarding a customer's mail redirects attribution to that
             // customer. See `resolve_identity` for the full decision tree.
             let (sender, forwarded_by_uuid) =
-                resolve_identity(channel, &msg, &sender_email, conn, ctx)?;
+                resolve_identity(channel, &msg, &sender_email, &own, conn, ctx)?;
             let sender_uuid = sender.uuid;
             // Accounts are shared across workspaces: one that only ever wrote
             // to another workspace gets its requester seat here, or its View
@@ -508,7 +537,7 @@ pub async fn process_event(
             // the request. Best effort, in a savepoint so a failure here can't
             // abort the ingest.
             if let Err(e) = conn.transaction(|c| {
-                add_copied_participants(c, &ticket, &msg.recipients, sender_uuid, &sender_email)
+                add_copied_participants(c, &ticket, &copied, sender_uuid, &sender_email)
             }) {
                 tracing::warn!(error = ?e, ticket_id = ticket.id, "inbound: could not add copied participants");
             }
@@ -647,6 +676,7 @@ fn resolve_identity(
     channel: &Channel,
     msg: &InboundMessage,
     sender_email: &str,
+    own: &[String],
     conn: &mut DbConnection,
     ctx: &PipelineContext,
 ) -> Result<(crate::models::User, Option<uuid::Uuid>), PipelineError> {
@@ -664,7 +694,11 @@ fn resolve_identity(
         // customer is the requester and the staff member is the forwarder.
         // Staff of this workspace: a role anywhere else earns no trust here.
         if user_can_handle_tickets_in(conn, channel.workspace_id, &sender) {
-            if let Some(fwd) = super::forward_parser::extract(msg) {
+            // Never our own sending address: forwarding one of our own
+            // notifications must not make that address a requester.
+            if let Some(fwd) = super::forward_parser::extract(msg)
+                .filter(|fwd| !super::own_mail::is_own(own, &fwd.email))
+            {
                 let display = fwd
                     .display_name
                     .clone()
