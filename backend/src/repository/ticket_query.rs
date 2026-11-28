@@ -69,6 +69,9 @@ pub struct TicketQuery {
     assignee_uuid: Option<Uuid>,
     assignee_unassigned: bool,
     requester_uuid: Option<Uuid>,
+    /// Leave out requests held for approval, when the workspace holds them
+    /// back, as the working queues do.
+    hide_held: bool,
 
     // Date filters
     created_after: Option<chrono::NaiveDateTime>,
@@ -150,6 +153,13 @@ impl TicketQuery {
                 self.assignee_uuid = Uuid::parse_str(&a).ok();
             }
         }
+        self
+    }
+
+    /// Leave out requests waiting for approval in a workspace that holds
+    /// them back, so a list matches the queue it leads to.
+    pub fn hide_held(mut self, hide: bool) -> Self {
+        self.hide_held = hide;
         self
     }
 
@@ -339,6 +349,13 @@ impl TicketQuery {
                 .is_null()
                 .or(tickets::verification_state.ne("pending")),
         );
+        if self.hide_held {
+            query = query.filter(
+                tickets::approval_state
+                    .is_null()
+                    .or(tickets::approval_state.ne(crate::repository::ticket_approvals::PENDING)),
+            );
+        }
 
         // Visibility filter - user sees own tickets + tickets in visible categories
         if let Some(user_uuid) = self.visible_to_user {
@@ -496,6 +513,9 @@ impl TicketQuery {
         // Resolve category visibility for non-admin users
         self.resolve_visibility(conn);
         self.resolve_status_filter(conn);
+        if self.hide_held && !crate::repository::ticket_approvals::holds_waiting_requests(conn)? {
+            self.hide_held = false;
+        }
 
         // Build count query
         let count_query = self.apply_filters(tickets::table.into_boxed());

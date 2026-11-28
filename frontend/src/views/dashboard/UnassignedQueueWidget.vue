@@ -31,6 +31,8 @@ const { data, isPending, isLoading, error } = useQuery({
         pageSize: 5,
         status: 'open',
         assignee: 'unassigned',
+        // The Unassigned view it links to leaves held requests out.
+        hideHeld: true,
         sortField: 'created_at',
         sortDirection: 'asc',
       },

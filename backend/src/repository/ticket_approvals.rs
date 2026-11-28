@@ -775,6 +775,66 @@ mod tests {
         assert_eq!(t.workflow_state_id, merged, "it stays merged");
     }
 
+    /// A request waiting for approval in a workspace that holds them back is
+    /// left out of a ticket list that hides held requests, as the queues
+    /// it leads to do, and out of the SLA counts; one that holds nothing
+    /// back keeps it in both.
+    #[test]
+    fn a_held_request_is_left_out_of_lists_and_sla_counts_that_follow_the_queues() {
+        use crate::repository::ticket_query::TicketQuery;
+        let mut conn = setup_test_connection();
+        let requester = TestFixtures::create_user(&mut conn, "held_list_req", "user");
+        crate::repository::sla_admin::create_policy(
+            &mut conn,
+            crate::repository::sla_admin::SlaPolicyBody {
+                name: "held list policy".to_string(),
+                target_response_minutes: Some(60),
+                target_resolution_minutes: None,
+                working_calendar_id: None,
+                priority_filter: None,
+                category_id_filter: None,
+                assignee_group_id_filter: None,
+                is_default: Some(true),
+                no_sla: None,
+                clock_start: Some("created".to_string()),
+            },
+            None,
+        )
+        .unwrap();
+        let held =
+            TestFixtures::create_ticket(&mut conn, "Held laptop", Some(requester.uuid), None);
+        diesel::update(tickets::table.find(held.id))
+            .set(tickets::approval_state.eq(Some(PENDING)))
+            .execute(&mut conn)
+            .unwrap();
+        let listed = |conn: &mut DbConnection| {
+            TicketQuery::new()
+                .hide_held(true)
+                .paginate(1, 1000)
+                .execute_with_users(conn)
+                .unwrap()
+                .data
+                .iter()
+                .any(|item| item.ticket.id == held.id)
+        };
+        let counted = |conn: &mut DbConnection| {
+            crate::services::sla::scan_open_ticket_buckets(conn, 100_000)
+                .unwrap()
+                .workspace_total
+                .total
+        };
+
+        assert!(listed(&mut conn), "shown while nothing is held back");
+        let shown_total = counted(&mut conn);
+        hold_waiting_requests(&mut conn);
+        assert!(!listed(&mut conn), "left out once held");
+        assert_eq!(
+            counted(&mut conn),
+            shown_total - 1,
+            "its timer leaves the count"
+        );
+    }
+
     /// Make the test workspace hold requests back while they wait.
     fn hold_waiting_requests(conn: &mut DbConnection) {
         crate::repository::site_settings::get_site_settings(conn).unwrap();

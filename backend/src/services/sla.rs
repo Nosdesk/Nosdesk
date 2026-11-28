@@ -1272,6 +1272,15 @@ pub fn scan_open_ticket_buckets(
         .filter(tickets::workflow_state_id.eq_any(&open_state_ids))
         .limit(limit)
         .load(conn)?;
+    // A workspace that holds requests back while they wait for approval
+    // keeps them out of the working queues, so their timers aren't counted
+    // with the queues' either.
+    let hold = crate::repository::ticket_approvals::holds_waiting_requests(conn)?;
+    let held = crate::repository::ticket_approvals::PENDING;
+    let open_tickets: Vec<Ticket> = open_tickets
+        .into_iter()
+        .filter(|t| !(hold && t.approval_state.as_deref() == Some(held)))
+        .collect();
 
     // Batch-load assignee group memberships so the matcher can honour
     // assignee_group_id_filter without N+1.
