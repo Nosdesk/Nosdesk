@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { createRouter, createWebHistory } from 'vue-router'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import {
+  canonicalTicketListEntry,
   parseTicketListQuery,
   ticketListHref,
   ticketListLink,
@@ -58,6 +60,38 @@ describe('ticketListLink', () => {
       view: 'x',
       priority: 'urgent',
     })
+  })
+})
+
+describe('tapping Tickets in the nav', () => {
+  function navRouter() {
+    const router = createRouter({
+      history: createWebHistory(),
+      routes: [
+        { path: '/tickets', name: 'tickets', component: { render: () => null } },
+        { path: '/inbox', name: 'inbox', component: { render: () => null } },
+      ],
+    })
+    router.beforeEach(canonicalTicketListEntry)
+    return router
+  }
+
+  it('while the list shows, opens the default view in place, with no history step', async () => {
+    const router = navRouter()
+    await router.push('/tickets?view=all-active&sla=breached')
+    const before = window.history.length
+    await router.push('/tickets')
+    expect(router.currentRoute.value.query).toEqual({ view: 'my-open' })
+    expect(window.history.length).toBe(before)
+  })
+
+  it('from another page, opens the default view as one history step', async () => {
+    const router = navRouter()
+    await router.push('/inbox')
+    const before = window.history.length
+    await router.push('/tickets')
+    expect(router.currentRoute.value.query).toEqual({ view: 'my-open' })
+    expect(window.history.length).toBe(before + 1)
   })
 })
 
