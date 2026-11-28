@@ -204,6 +204,7 @@ mod sla_defaults;
 mod sla_health_counts;
 mod sla_policy_changes;
 mod sla_policy_priority;
+mod sole_trader_journey;
 mod sse_workspace_binding;
 mod step_up_confirm;
 mod sync_audiences;
