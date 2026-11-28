@@ -38,7 +38,7 @@ const OLD_TRIAGE: FilterGroup = {
   children: [{ field: 'workflow_state.category', op: 'eq', value: 'triage' }],
 }
 
-/** INTERIM(server migration 2026-11-28-100000_saved_view_builtin_references, until the app's MIN_SERVER_VERSION is 1.2.0) */
+/** INTERIM(server migration 2026-11-28-100000_saved_view_builtin_references, until the app's MIN_SERVER_VERSION reaches 1.2.0) */
 export const LEGACY_FILTERS: ReadonlyArray<{ view: BuiltInView['id']; predicate: FilterGroup; quick: string[] }> = [
   { view: 'my-open', predicate: NOTHING, quick: ['mine'] },
   { view: 'my-open', predicate: OLD_ACTIVE, quick: ['mine'] },
@@ -95,7 +95,9 @@ export function savedViewBase(
 }
 
 /** The filter "Save as view" stores: the shown filter, a reference to
- *  the built-in it came from (when it did), and the chips. */
+ *  the built-in it came from (when it did), and the chips. The predicate
+ *  is a copy beside the reference for apps that don't read `base_view`.
+ *  INTERIM(the reference alone, until app 1.2.0) */
 export function filterForSaving(
   shown: FilterState,
   baseViewId: string | undefined,

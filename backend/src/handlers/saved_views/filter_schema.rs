@@ -6,6 +6,8 @@
 //! outside it would pass every ticket or none on the client, so it is
 //! refused on save. Only ticket views are checked: asset and user views
 //! store a filter of their own shape.
+//!
+//! INTERIM(1.2 shared contracts, one walker over the one schema for both sides)
 
 use std::sync::LazyLock;
 

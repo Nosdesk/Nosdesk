@@ -30,7 +30,7 @@ export function isHeldForApproval(
  * requests, so each list matches the number that led to it. Pass a saved
  * copy's built-in id, so the copy behaves as the built-in does.
  *
- * INTERIM(what a view includes declared on the view, 1.2 view catalogue)
+ * INTERIM(what a view includes, declared on the view in the 1.2 view catalogue)
  */
 export function showsHeldRequests(viewId: string): boolean {
   return (

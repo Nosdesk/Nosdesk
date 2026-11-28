@@ -922,6 +922,7 @@ const defaultSaveName = computed<string>(() =>
 
 // A view the list can't show (loading, missing, unsupported) has nothing
 // to save: its filter is a stand-in that matches no ticket.
+// INTERIM(a ViewResolution that carries the view in 1.2, leaving no stand-in to guard)
 function saveAsView(): void {
   if (activeView.value.unresolved) return
   showSaveModal.value = true

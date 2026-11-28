@@ -7,6 +7,8 @@
  * schema, and a spec fails when the two differ. A filter outside it is
  * not evaluated: the list says the view uses a filter it can't apply,
  * rather than letting an unknown part pass every ticket or none.
+ *
+ * INTERIM(1.2 shared contracts, with the JSON as the only copy and imported here)
  */
 
 export const FILTER_SCHEMA = {
