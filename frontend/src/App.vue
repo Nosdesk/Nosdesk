@@ -1,5 +1,6 @@
 // App.vue
 <script setup lang="ts">
+import { takeInitialDeepLink } from '@/utils/initialDeepLink'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { computed, ref, onMounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import { needsServerSelection } from '@/platform/serverGate'
@@ -222,7 +223,8 @@ if (isTauriRuntime()) {
         }
       }
 
-      const initial = await getInitialDeepLink()
+      // Once per launch: a reload (Try again) must not follow it again.
+      const initial = takeInitialDeepLink(await getInitialDeepLink())
       if (initial) handleDeepLink(initial)
       await onDeepLink(handleDeepLink)
     } catch {
