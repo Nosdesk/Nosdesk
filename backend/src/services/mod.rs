@@ -45,6 +45,7 @@ pub mod ticket_mail_redaction;
 pub mod ticket_plan;
 pub mod ticket_updates;
 pub mod transactional_email;
+pub mod triage;
 pub mod upload_intake;
 pub mod uploaded_archive;
 pub mod webhooks;

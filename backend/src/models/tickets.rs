@@ -748,6 +748,8 @@ impl NewTicket {
             category_id: self.category_id,
             workflow_state_id: default_state_id,
             requester_uuid: Some(requester),
+            // Their own request, which waits for the team (`services::triage`).
+            triage_state: Some(crate::services::triage::UNTRIAGED.to_string()),
             ..Self::default()
         }
     }
@@ -846,7 +848,8 @@ impl TicketUpdate {
     /// The server sets `closed_at` (from the workflow state) and `updated_at`,
     /// and the inbound pipeline and recurrence scheduler own provenance,
     /// verification, triage and the spam flag, so an update naming them is
-    /// refused; clearing the spam flag ("not spam") is the one exception.
+    /// refused. Two exceptions: clearing the spam flag ("not spam"), and
+    /// marking the ticket triaged ("Mark as triaged"; `services::triage`).
     /// Destructured field by field so that adding a column to `TicketUpdate`
     /// fails to compile here until someone decides whether clients may set it.
     pub fn client_columns(self) -> Result<Self, ServerOwnedColumn> {
@@ -877,7 +880,9 @@ impl TicketUpdate {
         if closed_at.is_some()
             || verification_state.is_some()
             || origin_channel_id.is_some()
-            || triage_state.is_some()
+            || triage_state
+                .as_ref()
+                .is_some_and(|t| t.as_deref() != Some(crate::services::triage::TRIAGED))
             || recurrence_template_id.is_some()
             || spam_suspected == Some(true)
         {
@@ -885,6 +890,7 @@ impl TicketUpdate {
         }
         Ok(Self {
             title,
+            triage_state,
             workflow_state_id,
             priority,
             requester_uuid,
@@ -1572,19 +1578,32 @@ mod new_ticket_write_tests {
     }
 
     #[test]
-    fn a_client_may_clear_the_spam_flag_and_set_no_other_server_column() {
+    fn a_client_may_clear_the_spam_flag_and_mark_triaged_and_set_no_other_server_column() {
         let not_spam = TicketUpdate {
             spam_suspected: Some(false),
             ..TicketUpdate::default()
         };
         assert!(not_spam.client_columns().is_ok());
+        let triaged = TicketUpdate {
+            triage_state: Some(Some("triaged".into())),
+            ..TicketUpdate::default()
+        };
+        assert_eq!(
+            triaged.client_columns().unwrap().triage_state,
+            Some(Some("triaged".into())),
+            "Mark as triaged"
+        );
         for refused in [
             TicketUpdate {
                 spam_suspected: Some(true),
                 ..TicketUpdate::default()
             },
             TicketUpdate {
-                triage_state: Some(Some("triaged".into())),
+                triage_state: Some(Some("untriaged".into())),
+                ..TicketUpdate::default()
+            },
+            TicketUpdate {
+                triage_state: Some(None),
                 ..TicketUpdate::default()
             },
             TicketUpdate {
@@ -1623,6 +1642,7 @@ mod new_ticket_write_tests {
         assert_eq!(out.title, "Retitled by the requester");
         assert_eq!(out.category_id, Some(997));
         assert_eq!(out.requester_uuid, Some(me));
+        assert_eq!(out.triage_state.as_deref(), Some("untriaged"));
         assert_eq!(out.workflow_state_id, 7);
         assert_eq!(out.assignee_uuid, None);
         assert_eq!(out.priority, TicketPriority::default());
