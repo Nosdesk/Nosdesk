@@ -1,0 +1,24 @@
+{
+  "about": "Whether a ticket waits for triage. Read by services/triage.rs (is_awaiting) and by frontend/src/utils/__tests__/awaitingTriage.spec.ts (isAwaitingTriage in packages/core/src/sync/views/triage.ts), so both sides give the same verdict. `held` is the verdict when the workspace holds requests waiting for approval out of the queues.",
+  "cases": [
+    { "category": "backlog", "triage_state": "untriaged", "approval_state": null, "awaiting": true, "held": true },
+    { "category": "active", "triage_state": "untriaged", "approval_state": null, "awaiting": true, "held": true },
+    { "category": "in_review", "triage_state": "untriaged", "approval_state": null, "awaiting": true, "held": true },
+    { "category": "triage", "triage_state": "untriaged", "approval_state": null, "awaiting": true, "held": true },
+    { "category": "done", "triage_state": "untriaged", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "cancelled", "triage_state": "untriaged", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "merged", "triage_state": "untriaged", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "backlog", "triage_state": "triaged", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "backlog", "triage_state": null, "approval_state": null, "awaiting": false, "held": false },
+    { "category": "backlog", "triage_state": "rejected", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "triage", "triage_state": null, "approval_state": null, "awaiting": true, "held": true },
+    { "category": "triage", "triage_state": "triaged", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "triage", "triage_state": "rejected", "approval_state": null, "awaiting": false, "held": false },
+    { "category": "done", "triage_state": null, "approval_state": null, "awaiting": false, "held": false },
+    { "category": "backlog", "triage_state": "untriaged", "approval_state": "pending", "awaiting": true, "held": false },
+    { "category": "triage", "triage_state": null, "approval_state": "pending", "awaiting": true, "held": false },
+    { "category": "backlog", "triage_state": "untriaged", "approval_state": "approved", "awaiting": true, "held": true },
+    { "category": "backlog", "triage_state": "untriaged", "approval_state": "declined", "awaiting": true, "held": true },
+    { "category": "backlog", "triage_state": "untriaged", "approval_state": "skipped", "awaiting": true, "held": true }
+  ]
+}
