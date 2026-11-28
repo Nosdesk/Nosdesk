@@ -122,6 +122,10 @@ impl WebhookEventType {
     /// several specific ticket-change event_types all collapse to
     /// `ticket.updated` (one webhook per change).
     pub fn from_sync_action(event_type: &str) -> Option<Self> {
+        // A quiet ticket event is no update anyone outside hears of.
+        if crate::repository::tickets::is_quiet_ticket_event(event_type) {
+            return None;
+        }
         Some(match event_type {
             "ticket.created" => Self::TicketCreated,
             "ticket.updated"
