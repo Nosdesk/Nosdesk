@@ -40,6 +40,27 @@ export interface Channel {
   managed_address?: string;
 }
 
+/**
+ * A message the channel held as our own mail sent back to us (a mailbox that
+ * forwards into the channel returned one of our notifications). Nothing was
+ * created for it; an admin can process it anyway.
+ */
+export interface HeldMessage {
+  id: number;
+  received_at: string;
+  from: string | null;
+  subject: string | null;
+  /** `origin_marker`, `own_address`, `own_address_dmarc_fail` or `claims_account`. */
+  reason: string;
+}
+
+/** What processing a held message anyway produced. */
+export interface ProcessHeldResult {
+  outcome: 'ticket_opened' | 'reply_appended' | 'nothing_created';
+  ticket_id: number | null;
+  ticket_number: number | null;
+}
+
 /** Known shape of `config` for the `email_imap` provider. */
 export interface ImapChannelConfig {
   host: string;
@@ -145,6 +166,18 @@ export const channelsService = {
 
   async clearCredential(id: number): Promise<void> {
     await apiClient.delete(`/admin/channels/${id}/credentials`);
+  },
+
+  async listHeld(id: number): Promise<HeldMessage[]> {
+    const { data } = await apiClient.get<HeldMessage[]>(`/admin/channels/${id}/held`);
+    return data;
+  },
+
+  async processHeld(id: number, messageId: number): Promise<ProcessHeldResult> {
+    const { data } = await apiClient.post<ProcessHeldResult>(
+      `/admin/channels/${id}/held/${messageId}/process`,
+    );
+    return data;
   },
 
   /**
