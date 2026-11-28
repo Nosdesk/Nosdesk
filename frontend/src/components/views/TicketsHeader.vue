@@ -90,6 +90,9 @@ const props = defineProps<{
   sortDir: SortDir
   visibleColumns: ColumnId[]
   canSaveLayoutToView: boolean
+  /** False while the view can't be shown (loading, missing, or with a
+   * filter the list can't apply): there is nothing to save as a view. */
+  canSaveView?: boolean
   layoutDirty: boolean
   /** Summary segments rendered inline with the title. */
   summarySegments: { label: string; tone: 'default' | 'amber' | 'red' }[]
@@ -451,6 +454,7 @@ defineExpose({ openAddFilter })
         </template>
       </AddFilterMenu>
       <button
+        v-if="canSaveView !== false"
         type="button"
         class="text-2xs text-tertiary hover:text-primary px-2 h-6 rounded-md hover:bg-surface-hover transition-colors"
         :title="$t('ticket-list-save-view-title')"
