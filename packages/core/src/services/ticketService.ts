@@ -45,6 +45,8 @@ export interface TicketPaginationParams {
   closedAfter?: string;
   closedBefore?: string;
   closedOn?: string;
+  /** Leave out requests held for approval, as the working queues do. */
+  hideHeld?: boolean;
 }
 
 // API functions for tickets

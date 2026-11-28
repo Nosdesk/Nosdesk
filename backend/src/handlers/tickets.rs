@@ -254,6 +254,9 @@ pub struct PaginationParams {
     closed_before: Option<String>,
     #[serde(rename = "closedOn")]
     closed_on: Option<String>,
+    /// Leave out requests held for approval, as the working queues do.
+    #[serde(rename = "hideHeld", default)]
+    hide_held: bool,
 }
 
 // Paginated response
@@ -304,6 +307,7 @@ pub async fn get_paginated_tickets(
             .modified_on(query.modified_on.clone())
             .closed_between(query.closed_after.clone(), query.closed_before.clone())
             .closed_on(query.closed_on.clone())
+            .hide_held(query.hide_held)
             .paginate(query.page.unwrap_or(1), query.page_size.unwrap_or(10))
             .sort(query.sort_field.clone(), query.sort_direction.clone())
             .execute_with_users(conn)
