@@ -203,10 +203,23 @@ fn the_gate_refuses_a_raise_from_every_role_but_address_claim() {
         .execute(&mut app)
         .expect("reset");
 
-    // The runtime role may not become the gate role.
-    assert!(diesel::sql_query("SET ROLE nosdesk_address_gate")
-        .execute(&mut app)
-        .is_err());
+    // Neither the runtime role nor the owner role it switches to can become
+    // the gate role. (Read from the catalog: this pool's session user is the
+    // test superuser, which may SET ROLE to anything.)
+    #[derive(QueryableByName)]
+    struct Member {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        member: bool,
+    }
+    for role in ["nosdesk_app", "nosdesk_admin"] {
+        let member =
+            diesel::sql_query("SELECT pg_has_role($1, 'nosdesk_address_gate', 'MEMBER') AS member")
+                .bind::<Text, _>(role)
+                .get_result::<Member>(&mut conn)
+                .expect("role membership")
+                .member;
+        assert!(!member, "{role} must not be able to act as the gate role");
+    }
 
     // Through address_claim, as the runtime role, it rises.
     assert_eq!(

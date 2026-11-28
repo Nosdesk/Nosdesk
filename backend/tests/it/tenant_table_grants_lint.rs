@@ -37,6 +37,10 @@ const APPEND_ONLY_ALLOWLIST: &[&str] = &[
     // Disposal compliance record: written once with the disposed transition,
     // never edited. Asset, workspace and actor FK actions run as the owner.
     "asset_disposals",
+    // Address claim log: the app logs a claim it couldn't make at all, and
+    // address_claim logs the rest as the gate role; entries are never edited.
+    // A user purge removes them through the FK cascade, which runs as owner.
+    "address_claim_log",
 ];
 
 #[derive(QueryableByName, Debug)]
