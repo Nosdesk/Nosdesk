@@ -184,6 +184,7 @@ fn a_member_removed_under_1_0_stays_a_person_and_can_sign_in_again() {
                     workspace_id: seeded.workspace,
                     password_hash: None,
                     metadata: None,
+                    global_link: backend::services::oauth_provisioning::EmailLink::Deployment,
                 },
             )
             .unwrap_or_else(|e| panic!("sign-in provisioning: {e}"));
