@@ -165,3 +165,12 @@ describe('a workspace that holds requests for approval', () => {
     expect(w.text()).toContain('ticket-list-empty-no-active-title')
   })
 })
+
+describe('isHeldForApproval', () => {
+  it('holds a pending request only where the workspace holds them back', async () => {
+    const { isHeldForApproval } = await import('@nosdesk/core/sync/views/heldForApproval')
+    expect(isHeldForApproval({ approval_state: 'pending' }, { approvalsHeld: true })).toBe(true)
+    expect(isHeldForApproval({ approval_state: 'pending' }, { approvalsHeld: false })).toBe(false)
+    expect(isHeldForApproval({ approval_state: 'approved' }, { approvalsHeld: true })).toBe(false)
+  })
+})
