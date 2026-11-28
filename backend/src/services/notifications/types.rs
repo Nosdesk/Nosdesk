@@ -137,7 +137,7 @@ impl NotificationTypeCode {
             Self::LoanOverdue => "Overdue".to_string(),
             Self::ApprovalRequested => "Waiting for your approval".to_string(),
             Self::ApprovalDecided => "Approval decided".to_string(),
-            Self::TicketAwaitingTriage => "New request waiting for triage".to_string(),
+            Self::TicketAwaitingTriage => "New request".to_string(),
         }
     }
 }

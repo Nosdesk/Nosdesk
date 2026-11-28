@@ -6108,7 +6108,8 @@ settings-notifications-type-approval-decided-name = Goedkeuringsbesluit
 settings-notifications-type-approval-decided-description = Wanneer uw aanvraag is goedgekeurd of afgewezen
 # MACHINE TRANSLATION, pending native review
 settings-notifications-type-ticket-awaiting-triage-name = Nieuwe aanvraag
-settings-notifications-type-ticket-awaiting-triage-description = Wanneer een nieuwe aanvraag op triage wacht
+# MACHINE TRANSLATION, pending native review
+settings-notifications-type-ticket-awaiting-triage-description = Wanneer er een nieuwe aanvraag binnenkomt en nog niemand is toegewezen
 admin-notification-defaults-title = Standaard meldingsinstellingen
 # Herziene teksten voor standaard meldingsinstellingen (machine, na te kijken door een moedertaalspreker).
 admin-notification-defaults-description = Stel in hoe leden van deze werkruimte standaard meldingen krijgen.

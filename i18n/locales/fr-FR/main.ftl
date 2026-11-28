@@ -6118,7 +6118,8 @@ settings-notifications-type-approval-decided-name = Décision d'approbation
 settings-notifications-type-approval-decided-description = Lorsque votre demande est approuvée ou refusée
 # MACHINE TRANSLATION, pending native review
 settings-notifications-type-ticket-awaiting-triage-name = Nouvelle demande
-settings-notifications-type-ticket-awaiting-triage-description = Lorsqu'une nouvelle demande attend d'être triée
+# MACHINE TRANSLATION, pending native review
+settings-notifications-type-ticket-awaiting-triage-description = Lorsqu'une nouvelle demande arrive et que personne n'est encore assigné
 admin-notification-defaults-title = Paramètres de notification par défaut
 # Textes revus des paramètres de notification par défaut (machine, à relire par un locuteur natif).
 admin-notification-defaults-description = Définissez comment les membres de cet espace de travail sont notifiés par défaut.
