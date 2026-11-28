@@ -153,7 +153,7 @@ export function headerModule() {
         filterSla: { type: Set, default: () => new Set() },
         filterPriority: { type: Set, default: () => new Set() },
       },
-      emits: ['select-view', 'save-as-view', 'toggle-filter', 'set-filter-text', 'clear-filter'],
+      emits: ['select-view', 'save-as-view', 'toggle-filter', 'set-filter-text', 'clear-filter', 'set-group-by'],
       render() {
         return h('div', { 'data-header': '1' }, JSON.stringify({
           view: this.activeViewId,

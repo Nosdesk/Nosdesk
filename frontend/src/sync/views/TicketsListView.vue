@@ -298,10 +298,24 @@ const bulkCacheKey = computed<string>(() =>
     cycles: Array.from(filters.cycle.value),
   }),
 )
+// The rows on screen: a collapsed group's rows are hidden, so select-all
+// and shift-ranges reach only the rest, and a row whose group collapses
+// leaves the selection, as a bulk action must not touch what you can't see.
+const visibleCards = computed<CardData[]>(() =>
+  buckets.value.length === 0
+    ? sortedCards.value
+    : buckets.value.filter((b) => !grouping.isCollapsed(b.key)).flatMap((b) => b.cards),
+)
 const bulkSelection = useBulkSelection<CardData>({
-  items: sortedCards,
+  items: visibleCards,
   cacheKey: bulkCacheKey,
-  totalCount: computed(() => sortedCards.value.length),
+  totalCount: computed(() => visibleCards.value.length),
+})
+watch(visibleCards, (cards) => {
+  const shown = new Set(cards.map((c) => String(c.id)))
+  for (const id of bulkSelection.selectedIds.value) {
+    if (!shown.has(id)) bulkSelection.toggle(id)
+  }
 })
 // The ticket last ticked on is where a bulk merge goes by default.
 const bulkMergeDestinationId = computed<number | null>(() => {
@@ -1342,7 +1356,7 @@ function startPaneResize(event: PointerEvent): void {
          floats above the split-pane preview when active. -->
     <TicketsBulkBar
       :selected-ids="bulkSelection.selectedIds.value"
-      :total-count="sortedCards.length"
+      :total-count="visibleCards.length"
       :preferred-destination-id="bulkMergeDestinationId"
       @select-all="selectAllCards"
       @clear="bulkSelection.clear"
