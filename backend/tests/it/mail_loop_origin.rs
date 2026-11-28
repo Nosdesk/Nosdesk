@@ -927,22 +927,37 @@ async fn the_admin_test_letter_names_its_workspace_and_comes_back_held() {
 #[actix_web::test]
 async fn a_held_message_is_listed_and_can_be_processed_anyway() {
     let desk = Desk::new();
-    // Real mail from an address we also send from, with no marker.
-    let raw = customer_message(&format!("Acme Support <{OURS}>"), "real-mail", "");
-    assert_eq!(held(desk.receive(&raw).await), HoldReason::OwnAddress);
+    // A customer's mail a group rewrote to our address, carrying our marker
+    // (it quoted one of our notifications, headers and all).
+    let key = mail_origin::key().expect("JWT_SECRET is set for tests");
+    let ours = mail_origin::stamp_with(&key, Some(desk.ws.workspace_uuid), 1);
+    let raw = with(
+        &customer_message(
+            &format!("'Ada Lovelace' via Support <{OURS}>"),
+            "real-mail",
+            &format!("X-Original-From: Ada Lovelace <{CUSTOMER}>\r\nReply-To: {CUSTOMER}\r\n"),
+        ),
+        mail_origin::HEADER,
+        &ours,
+    );
+    assert_eq!(held(desk.receive(&raw).await), HoldReason::OriginMarker);
 
     let listed = desk.held_messages();
     assert_eq!(listed.len(), 1);
     let message = &listed[0];
-    assert_eq!(message.reason, "own_address");
+    assert_eq!(message.reason, "origin_marker");
     assert_eq!(message.from.as_deref(), Some(OURS));
     assert_eq!(message.subject.as_deref(), Some("Printer"));
 
     // Its redelivery is a duplicate of the held record.
     assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedDuplicate);
 
-    // Processing it anyway opens the ticket, as the admin.
+    // Processing it anyway opens the ticket, as the admin. Only the marker
+    // hold is skipped: the rewrite is still attributed to Ada.
     let ticket = opened(desk.release(message.id).await.expect("processed"));
+    let ada = desk.user_by_email(CUSTOMER).expect("Ada is the requester");
+    assert_eq!(desk.requester(ticket), Some(ada));
+    assert_eq!(desk.user_by_email(OURS), None, "never our own address");
     assert!(desk.held_messages().is_empty(), "no longer held");
     let row = in_ws(&desk.pool, &desk.ws, |c| {
         channels_repo::find_message(c, desk.channel.id, message.id)
@@ -968,6 +983,64 @@ async fn a_held_message_is_listed_and_can_be_processed_anyway() {
 
     // Twice is refused.
     assert!(desk.release(message.id).await.is_err());
+}
+
+#[actix_web::test]
+async fn processing_anyway_never_makes_our_own_address_a_requester() {
+    // Each of these is held by its From, and nothing in it names a sender who
+    // can be the requester: processing it anyway is refused, creates nothing
+    // and leaves it held.
+    let desk = Desk::new();
+    verified_email(&desk.db, desk.ws.admin_uuid, "admin@acme.example");
+    let cases = [
+        (
+            customer_message(&format!("Acme Support <{OURS}>"), "own-plain", ""),
+            HoldReason::OwnAddress,
+            "names no other sender",
+        ),
+        (
+            customer_message(
+                &format!("Support <{OURS}>"),
+                "own-forged",
+                &format!("{}X-Original-From: Ada <{CUSTOMER}>\r\n", dmarc("fail")),
+            ),
+            HoldReason::OwnAddressDmarcFail,
+            "failed DMARC",
+        ),
+        (
+            customer_message(
+                &format!("Support <{OURS}>"),
+                "own-claims",
+                &format!(
+                    "{}X-Original-From: Admin <admin@acme.example>\r\n",
+                    dmarc("pass")
+                ),
+            ),
+            HoldReason::ClaimsAccount,
+            "staff member or a verified account",
+        ),
+    ];
+    let before = desk.footprint();
+    for (raw, reason, _) in &cases {
+        assert_eq!(held(desk.receive(raw).await), *reason);
+    }
+    let listed = desk.held_messages();
+    assert_eq!(listed.len(), cases.len());
+    for (_, reason, says) in &cases {
+        let message = listed
+            .iter()
+            .find(|m| m.reason == reason.code())
+            .expect("listed");
+        let refused = desk
+            .release(message.id)
+            .await
+            .expect_err("processing it anyway is refused");
+        assert!(refused.contains(says), "{reason:?}: {refused}");
+    }
+    assert_eq!(desk.footprint(), before, "nothing was created");
+    assert_eq!(desk.user_by_email(OURS), None);
+    assert_eq!(desk.user_by_email(CUSTOMER), None);
+    assert_eq!(desk.held_messages().len(), cases.len(), "all still held");
 }
 
 #[actix_web::test]
