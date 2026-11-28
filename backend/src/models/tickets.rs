@@ -209,6 +209,10 @@ impl FromSql<crate::schema::sql_types::TicketPriority, Pg> for TicketPriority {
     }
 }
 
+/// `submitted_via` of a ticket opened by mail its mailbox held before the
+/// email channel connected (a backlog the admin asked for).
+pub const EMAIL_BACKLOG: &str = "email_backlog";
+
 #[derive(Debug, Clone, Serialize, Deserialize, Identifiable, Queryable)]
 #[diesel(table_name = crate::schema::tickets)]
 pub struct Ticket {

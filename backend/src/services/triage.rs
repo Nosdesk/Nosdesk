@@ -28,10 +28,6 @@ pub const TRIAGED: &str = "triaged";
 /// carries `origin_channel_id` instead.
 const REQUEST_SOURCES: [&str; 3] = ["portal", "guest", "api"];
 
-/// The `submitted_via` of mail a mailbox held before its channel connected:
-/// old mail the admin asked for, which waits for triage but pages nobody.
-const EMAIL_BACKLOG: &str = "email_backlog";
-
 /// Whether a new ticket opens awaiting triage: a request sent in from outside
 /// the team (or filed by someone who doesn't handle tickets, which
 /// `NewTicket::as_filed_by` marks), with nobody assigned. The next occurrence
@@ -129,7 +125,7 @@ pub fn pages_team(data: &serde_json::Value) -> bool {
             .get("assignee_uuid")
             .is_none_or(serde_json::Value::is_null)
         && str_at("verification_state") != Some(crate::sync::groups::PENDING_VERIFICATION)
-        && str_at("submitted_via") != Some(EMAIL_BACKLOG)
+        && str_at("submitted_via") != Some(crate::models::EMAIL_BACKLOG)
         && data
             .get("spam_suspected")
             .and_then(serde_json::Value::as_bool)

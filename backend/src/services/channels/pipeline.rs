@@ -534,7 +534,8 @@ async fn process(
 
     // Mail the mailbox held before the channel connected (a backlog the
     // admin asked for, or a rescan) is history: nobody is waiting on an
-    // answer to it.
+    // answer to it. Its ticket opens `submitted_via` email_backlog, which
+    // waits in triage but pages nobody (`triage::pages_team`).
     let before_connection = adapter
         .connected_at()
         .is_some_and(|at| super::predates_connection(at, msg.received_at));
@@ -628,7 +629,13 @@ async fn process(
                     (ticket, comment, false)
                 }
                 None => {
-                    let ticket = open_ticket_from_message(conn, channel, &msg, sender_uuid)?;
+                    let ticket = open_ticket_from_message(
+                        conn,
+                        channel,
+                        &msg,
+                        sender_uuid,
+                        before_connection,
+                    )?;
                     let comment = insert_inbound_comment(
                         conn,
                         ticket.id,
@@ -922,6 +929,7 @@ fn open_ticket_from_message(
     channel: &Channel,
     msg: &InboundMessage,
     requester_uuid: uuid::Uuid,
+    before_connection: bool,
 ) -> Result<Ticket, diesel::result::Error> {
     let title = msg
         .subject
@@ -938,7 +946,11 @@ fn open_ticket_from_message(
         title,
         workflow_state_id: default_state.id,
         requester_uuid: Some(requester_uuid),
-        submitted_via: Some(channel.provider.clone()),
+        submitted_via: Some(if before_connection {
+            crate::models::EMAIL_BACKLOG.to_string()
+        } else {
+            channel.provider.clone()
+        }),
         origin_channel_id: Some(channel.id),
         triage_state: Some("untriaged".into()),
         // Spam-flagged mail still opens a ticket (never dropped), but badged
