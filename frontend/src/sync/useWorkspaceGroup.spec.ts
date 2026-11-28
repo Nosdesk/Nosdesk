@@ -64,13 +64,43 @@ describe('useWorkspaceGroupSubscription', () => {
     w.unmount()
   })
 
-  it('reports a load that settled without catching up as failed, until it catches up', async () => {
+  it('reads a subscribe that returned at once without catching up as loading, not failed', async () => {
+    // A group already in the pool, or a fetch deferred until hydration:
+    // subscribe() resolves while the bootstrap is still to come.
+    const { w, out } = mountIt()
+    await flushPromises()
+    expect(out.ready.value).toBe(true)
+    expect(out.populated.value).toBe(false)
+    expect(out.failed.value).toBe(false)
+    w.unmount()
+  })
+
+  it('reports a rejected subscribe as failed, until the pool catches up', async () => {
+    lifecycle.subscribe.mockImplementationOnce(async () => {
+      throw new Error('offline')
+    })
     const { w, out } = mountIt()
     await flushPromises()
     expect(out.failed.value).toBe(true)
     lifecycle.caughtUp.value = true
     await nextTick()
     expect(out.failed.value).toBe(false)
+    w.unmount()
+  })
+
+  it('clears a failure when the kept-alive view moves to another workspace', async () => {
+    lifecycle.subscribe.mockImplementationOnce(async () => {
+      throw new Error('offline')
+    })
+    const { w, out } = mountIt()
+    await flushPromises()
+    expect(out.failed.value).toBe(true)
+    workspaceId.value = 8
+    await flushPromises()
+    expect(lifecycle.subscribe).toHaveBeenLastCalledWith('workspace:8')
+    expect(out.failed.value).toBe(false)
+    expect(out.populated.value).toBe(false)
+    workspaceId.value = 7
     w.unmount()
   })
 

@@ -176,6 +176,17 @@ describe('a list whose tickets did not load', () => {
     expect(w.text()).not.toContain('ticket-list-empty-all-caught-up-title')
   })
 
+  it('shows loading, not a failure or "All caught up", while the pool has not caught up', async () => {
+    // The subscribe returned at once: another view's bootstrap is still
+    // streaming, or the fetch waits for the runtime.
+    ticketsList.populated = false
+    ticketsList.failed = false
+    const w = await mountAt({ view: 'my-open' })
+    expect(w.text()).toContain('ticket-list-loading')
+    expect(w.find('[data-list-notice]').exists()).toBe(false)
+    expect(w.text()).not.toContain('ticket-list-empty-all-caught-up-title')
+  })
+
   it('keeps showing rows it has, even when the refresh failed', async () => {
     const mine = ticket('active', ME)
     ticketsList.tickets = [mine]
