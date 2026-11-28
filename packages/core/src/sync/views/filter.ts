@@ -16,6 +16,7 @@ import type { CardData } from './types'
 import type { FilterGroup, FilterPredicate, FilterState, QuickFilter } from './types'
 import { isOverdue } from '../../utils/ticketDates'
 import { durationMs, unsupportedFilterParts } from './filterSchema'
+import { matchesTicketSearch } from './ticketSearch'
 
 /**
  * Build a card predicate from a FilterState. Composes:
@@ -182,8 +183,10 @@ function quickFilterPredicate(
   return (card) => checks.every((check) => check(card))
 }
 
+/** A saved filter's text matches as the list's search does
+ *  (`matchesTicketSearch`), so the list has one text rule. */
 function textPredicate(query: string | undefined): (card: CardData) => boolean {
   if (!query || query.trim().length === 0) return () => true
   const lower = query.trim().toLowerCase()
-  return (card) => card.title.toLowerCase().includes(lower)
+  return (card) => matchesTicketSearch(card, lower)
 }

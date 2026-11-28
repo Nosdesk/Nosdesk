@@ -110,6 +110,12 @@ describe('filter parts the evaluator applies', () => {
     expect(keep(f, card({ updated_at: '2026-11-20T12:00:00Z' }))).toBe(false)
   })
 
+  it("a saved text_query matches as the list's search does: title or ticket number", () => {
+    const f = { ...filter([]), text_query: '#42' } as FilterState
+    expect(keep(f, card({ number: 42, title: 'Boiler' }))).toBe(true)
+    expect(keep(f, card({ number: 7, title: 'Boiler' }))).toBe(false)
+  })
+
   it('has_kb_gap keeps tickets with a knowledge-gap signal', () => {
     const f = filter([], ['has_kb_gap'])
     expect(keep(f, card({ kb_gap_signal: 'weak' }))).toBe(true)
