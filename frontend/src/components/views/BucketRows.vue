@@ -14,6 +14,7 @@ import TicketRow from '@/components/views/TicketRow.vue'
 import { rowMemoKey, type ListColumn } from '@nosdesk/core/sync/views/ticketColumns'
 import type { CardData } from '@nosdesk/core/sync/views/types'
 import type { BulkSelection } from '@/composables/useBulkSelection'
+import { slaNow } from '@/composables/useSlaState'
 
 defineProps<{
   cards: CardData[]
@@ -40,7 +41,7 @@ defineEmits<{
     v-for="card in cards"
     :key="card.id"
     v-memo="[
-      ...rowMemoKey(card),
+      ...rowMemoKey(card, slaNow()),
       visibleColumns,
       cellPadding,
       rowClass,

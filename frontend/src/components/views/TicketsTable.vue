@@ -54,6 +54,7 @@ import TicketDragPreview from '@/components/common/TicketDragPreview.vue'
 import TicketRow from '@/components/views/TicketRow.vue'
 import BucketRows from '@/components/views/BucketRows.vue'
 import { rowMemoKey, type ListColumn } from '@nosdesk/core/sync/views/ticketColumns'
+import { slaNow } from '@/composables/useSlaState'
 import type { useColumnLayout } from '@/composables/useColumnLayout'
 import type { CardData } from '@nosdesk/core/sync/views/types'
 import type { TicketGroupBucket as GroupBucket } from '@/composables/useTicketsGrouping'
@@ -326,7 +327,7 @@ const dragged = computed(() =>
             v-for="card in cards"
             :key="card.id"
             v-memo="[
-              ...rowMemoKey(card),
+              ...rowMemoKey(card, slaNow()),
               visibleColumns,
               cellPadding,
               rowClass,

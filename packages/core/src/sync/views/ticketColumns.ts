@@ -12,6 +12,7 @@
  * editable, can be promoted to the saved view's `shape.columns`.
  */
 import type { CardData } from './types'
+import { slaBucket } from './slaBucket'
 
 export type ColumnId =
   | 'id'
@@ -72,9 +73,12 @@ export interface ListColumn {
  * The set of fields on `CardData` whose change should re-render a
  * row. Used as the v-memo key inside the table so SSE updates
  * land surgically: changing one ticket's status mutates one row
- * rather than the entire visible list.
+ * rather than the entire visible list. Pass `now` as the SLA clock
+ * the list's counts and chips read (`slaNow()`): the row then
+ * re-renders when its `slaBucket` moves, so its colour never lags
+ * its chip.
  */
-export function rowMemoKey(card: CardData): unknown[] {
+export function rowMemoKey(card: CardData, now: number = Date.now()): unknown[] {
   return [
     card.id,
     card.title,
@@ -93,6 +97,7 @@ export function rowMemoKey(card: CardData): unknown[] {
     card.sla?.target_at,
     card.sla?.breached,
     card.sla?.paused,
+    slaBucket(card, now),
     card.affected_devices?.count,
     card.recurrence_rule,
   ]
