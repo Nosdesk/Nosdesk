@@ -57,6 +57,14 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     .route(
         "/admin/channels/email/test",
         web::post().to(crate::handlers::channels::test_email),
+    )
+    .route(
+        "/admin/channels/{id}/held",
+        web::get().to(crate::handlers::channels::list_held),
+    )
+    .route(
+        "/admin/channels/{id}/held/{message_id}/process",
+        web::post().to(crate::handlers::channels::process_held),
     );
 }
 
@@ -926,4 +934,161 @@ mod tests {
         let body: serde_json::Value = actix_test::read_body_json(resp).await;
         assert_eq!(body["code"], "IMAP_PASSWORD_REQUIRED");
     }
+}
+
+// ---------- Held messages ----------
+
+/// GET /api/admin/channels/{id}/held
+///
+/// The messages this channel held as our own mail come back, newest first,
+/// not yet processed anyway (see `services::channels::own_mail`).
+pub async fn list_held(
+    mut tc: TenantConn,
+    path: web::Path<i32>,
+    req: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    require_workspace_role(&req, WorkspaceRole::Admin)?;
+    let channel_id = path.into_inner();
+    let rows = tc.run(|conn| {
+        channels_repo::find(conn, channel_id)?;
+        channels_repo::list_held(conn, channel_id)
+    });
+    match rows {
+        Ok(rows) => {
+            let held: Vec<_> = rows
+                .iter()
+                .filter_map(crate::services::channels::own_mail::HeldMessage::from_row)
+                .collect();
+            Ok(HttpResponse::Ok().json(held))
+        }
+        Err(diesel::result::Error::NotFound) => Err(ApiError::NotFoundMsg("Not found".into())),
+        Err(e) => {
+            error!(error = %e, "failed to list held messages");
+            Ok(server_error("Failed to list held messages"))
+        }
+    }
+}
+
+/// What processing a held message anyway produced.
+#[derive(Debug, Serialize)]
+struct ProcessHeldResponse {
+    outcome: &'static str,
+    ticket_id: Option<i32>,
+    ticket_number: Option<i32>,
+}
+
+/// POST /api/admin/channels/{id}/held/{message_id}/process
+///
+/// Process a held message anyway: the archived raw message runs through the
+/// inbound pipeline without the own-mail hold. The ticket or reply it creates
+/// is written as the admin who asked, so the audit trail names them, and the
+/// held record is linked to it.
+#[allow(clippy::too_many_arguments)]
+pub async fn process_held(
+    mut tc: TenantConn,
+    path: web::Path<(i32, i64)>,
+    req: HttpRequest,
+    pool: web::Data<crate::db::Pool>,
+    storage: web::Data<std::sync::Arc<dyn crate::utils::storage::Storage>>,
+    resolver: web::Data<std::sync::Arc<crate::services::outbound_email::OutboundEmailResolver>>,
+    search: Option<web::Data<std::sync::Arc<crate::services::search::SearchService>>>,
+) -> Result<HttpResponse, ApiError> {
+    use crate::services::channels::pipeline::{
+        self, PipelineContext, PipelineError, PipelineOutcome,
+    };
+    let claims = require_workspace_role(&req, WorkspaceRole::Admin)?;
+    let user = uuid::Uuid::parse_str(&claims.sub)
+        .map_err(|_| ApiError::BadRequest("invalid user id".into()))?;
+    let Some(workspace_id) = tc.workspace_id() else {
+        return Err(ApiError::BadRequest("no workspace context".into()));
+    };
+    let (channel_id, message_id) = path.into_inner();
+    let channel = match tc.run(|conn| channels_repo::find(conn, channel_id)) {
+        Ok(c) => c,
+        Err(diesel::result::Error::NotFound) => {
+            return Err(ApiError::NotFoundMsg("Not found".into()))
+        }
+        Err(e) => {
+            error!(error = %e, "failed to load channel");
+            return Ok(server_error("Failed to load channel"));
+        }
+    };
+
+    let ctx = PipelineContext {
+        storage: Some(storage.get_ref().clone()),
+        resolver: Some(resolver.get_ref().clone()),
+        search: search.map(|s| s.get_ref().clone()),
+        ..PipelineContext::bare()
+    };
+    let actor = crate::sync::actor::ActorContext::user(user, None).with_workspace(workspace_id);
+    let result = run_release(&pool, &channel, message_id, actor, &ctx).await?;
+
+    let (outcome, ticket_id) = match result {
+        Ok(PipelineOutcome::TicketOpened { ticket_id, .. }) => ("ticket_opened", ticket_id),
+        Ok(PipelineOutcome::ReplyAppended { ticket_id, .. }) => ("reply_appended", ticket_id),
+        Ok(other) => {
+            warn!(channel_id, outcome = ?other, "held message processed to no ticket");
+            return Ok(HttpResponse::Ok().json(ProcessHeldResponse {
+                outcome: "nothing_created",
+                ticket_id: None,
+                ticket_number: None,
+            }));
+        }
+        Err(PipelineError::Release(m)) => {
+            return Ok(errors::bad_request_with_code(m, "HELD_MESSAGE_UNAVAILABLE"))
+        }
+        Err(PipelineError::RefusedAttribution) => {
+            return Ok(errors::bad_request_with_code(
+                "This message names a staff member or a verified account",
+                "HELD_MESSAGE_REFUSED",
+            ))
+        }
+        Err(e) => {
+            error!(error = %e, channel_id, "processing a held message failed");
+            return Ok(server_error("Processing the held message failed"));
+        }
+    };
+    info!(channel_id, ticket_id, user_uuid = %user, "held message processed anyway");
+    let ticket_number = tc
+        .run(|conn| crate::repository::tickets::get_ticket_by_id(conn, ticket_id))
+        .ok()
+        .map(|t| t.number);
+    Ok(HttpResponse::Ok().json(ProcessHeldResponse {
+        outcome,
+        ticket_id: Some(ticket_id),
+        ticket_number,
+    }))
+}
+
+/// Run [`pipeline::release_held`] on a connection of its own, elevated and
+/// pinned to the channel's workspace for the pipeline's writes, as the
+/// inbound paths run it.
+///
+/// [`pipeline::release_held`]: crate::services::channels::pipeline::release_held
+async fn run_release(
+    pool: &crate::db::Pool,
+    channel: &crate::models::Channel,
+    message_id: i64,
+    actor: crate::sync::actor::ActorContext,
+    ctx: &crate::services::channels::pipeline::PipelineContext,
+) -> Result<
+    Result<
+        crate::services::channels::pipeline::PipelineOutcome,
+        crate::services::channels::pipeline::PipelineError,
+    >,
+    ApiError,
+> {
+    let mut conn = pool
+        .get()
+        .map_err(|e| ApiError::Internal(format!("pool acquire: {e}")))?;
+    // elevated-in-workspace: processing a held message runs the inbound pipeline, which holds
+    // this connection across awaits; it is pinned to this workspace and reset before release.
+    crate::sync::session::elevate_session_role(&mut conn, &actor)
+        .map_err(|e| ApiError::Internal(format!("elevate session: {e}")))?;
+    let result = crate::services::channels::pipeline::release_held(
+        channel, message_id, actor, &mut conn, ctx,
+    )
+    .await;
+    crate::sync::session::reset_session_role(&mut conn);
+    Ok(result)
 }

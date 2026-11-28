@@ -444,6 +444,66 @@ pub fn find_by_external_id(
         .optional()
 }
 
+/// The messages held on `channel_id` as our own mail come back
+/// (`services::channels::own_mail`) and not yet processed anyway, newest
+/// first: inbound rows with no ticket whose metadata carries a `held` record
+/// and no `released` one.
+pub fn list_held(conn: &mut DbConnection, channel_id: i32) -> QueryResult<Vec<ChannelMessage>> {
+    use crate::schema::channel_messages::dsl as cm;
+    use diesel::dsl::sql;
+    use diesel::sql_types::Bool;
+    cm::channel_messages
+        .filter(cm::channel_id.eq(channel_id))
+        .filter(cm::direction.eq(crate::models::CHANNEL_DIRECTION_INBOUND))
+        .filter(cm::ticket_id.is_null())
+        .filter(sql::<Bool>(
+            "raw_metadata ? 'held' AND NOT (raw_metadata ? 'released')",
+        ))
+        .order(cm::id.desc())
+        .limit(200)
+        .load(conn)
+}
+
+/// One `channel_messages` row on `channel_id` by its id.
+pub fn find_message(
+    conn: &mut DbConnection,
+    channel_id: i32,
+    id: i64,
+) -> QueryResult<Option<ChannelMessage>> {
+    use crate::schema::channel_messages::dsl as cm;
+    cm::channel_messages
+        .filter(cm::channel_id.eq(channel_id))
+        .filter(cm::id.eq(id))
+        .first(conn)
+        .optional()
+}
+
+// sync-audit-only: links a held channel_messages row (the operational dedup ledger) to the ticket and comment processing it anyway produced; those emit through their own aggregates, attributed to the admin who released it.
+/// Link a held message to what processing it produced, with `raw_metadata`
+/// carrying the release. Only a row still held (no ticket yet) is updated.
+pub fn mark_released(
+    conn: &mut DbConnection,
+    id: i64,
+    ticket_id: i32,
+    comment_id: i32,
+    author_user_uuid: uuid::Uuid,
+    raw_metadata: serde_json::Value,
+) -> QueryResult<usize> {
+    use crate::schema::channel_messages::dsl as cm;
+    diesel::update(
+        cm::channel_messages
+            .filter(cm::id.eq(id))
+            .filter(cm::ticket_id.is_null()),
+    )
+    .set((
+        cm::ticket_id.eq(ticket_id),
+        cm::comment_id.eq(comment_id),
+        cm::author_user_uuid.eq(author_user_uuid),
+        cm::raw_metadata.eq(raw_metadata),
+    ))
+    .execute(conn)
+}
+
 /// Look up the channel-recorded `from_address` for each of the given
 /// comment ids in a single query. Returned as a `HashMap` keyed by
 /// `comment_id` so callers can do a cheap O(1) merge with the rest of
