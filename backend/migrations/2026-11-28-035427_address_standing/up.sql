@@ -43,7 +43,7 @@ ALTER TABLE public.user_emails
 -- What the backfill changed that someone may want to look at: a row demoted
 -- because its holder is deleted or lost a conflict, and a same-account case
 -- variant folded into its twin (copied in full before it was removed).
-CREATE TABLE public.address_migration_review (
+CREATE TABLE IF NOT EXISTS public.address_migration_review (
     id bigserial PRIMARY KEY,
     action text NOT NULL
         CONSTRAINT address_migration_review_action_check
@@ -65,7 +65,7 @@ CREATE TABLE public.address_migration_review (
 );
 ALTER TABLE public.address_migration_review OWNER TO nosdesk_admin;
 ALTER SEQUENCE public.address_migration_review_id_seq OWNER TO nosdesk_admin;
-CREATE INDEX idx_address_migration_review_user ON public.address_migration_review (user_uuid);
+CREATE INDEX IF NOT EXISTS idx_address_migration_review_user ON public.address_migration_review (user_uuid);
 GRANT SELECT ON TABLE public.address_migration_review TO nosdesk_app;
 
 -- What `address_claim` refused or settled at run time: another account's
@@ -95,27 +95,38 @@ GRANT USAGE ON SEQUENCE public.address_claim_log_id_seq TO nosdesk_app;
 -- Keep each row's updated_at: standing is new, not an edit of the row.
 ALTER TABLE public.user_emails DISABLE TRIGGER set_updated_at;
 
--- Who is an account, from today's tables. A Graph-written global `microsoft`
--- identity is left out: directory sync writes those. Staff seats count
--- whether current or removed.
+-- Who is an account, from today's tables: a global identity (leaving out a
+-- Graph-written global `microsoft` one: directory sync writes those), a local
+-- password, a passkey, a platform role, or a staff seat in any workspace,
+-- current or removed. One definition, which the backfill and address_claim
+-- both read. SECURITY DEFINER as the BYPASSRLS owner: a claim must see the
+-- person's seats in every workspace, not the one the connection is pinned to.
+CREATE FUNCTION public.address_is_account(p_user uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = pg_catalog, public
+    AS $$
+    SELECT EXISTS (SELECT 1 FROM public.user_auth_identities i
+                   WHERE i.user_uuid = p_user AND i.workspace_id IS NULL
+                     AND i.provider_type NOT IN ('local', 'microsoft'))
+        OR EXISTS (SELECT 1 FROM public.user_auth_identities i
+                   WHERE i.user_uuid = p_user AND i.workspace_id IS NULL
+                     AND i.provider_type = 'local' AND i.password_hash IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM public.passkey_credentials p WHERE p.user_uuid = p_user)
+        OR EXISTS (SELECT 1 FROM public.users u
+                   WHERE u.uuid = p_user AND u.platform_role <> 'user')
+        OR EXISTS (SELECT 1 FROM public.workspace_members m
+                   WHERE m.user_uuid = p_user AND m.role IN ('owner', 'admin', 'agent'))
+$$;
+ALTER FUNCTION public.address_is_account(uuid) OWNER TO nosdesk_admin;
+REVOKE ALL ON FUNCTION public.address_is_account(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.address_is_account(uuid)
+    TO nosdesk_app, nosdesk_admin, nosdesk_address_gate;
+
 CREATE TEMP TABLE address_accounts ON COMMIT DROP AS
-WITH seats AS (
-    SELECT user_uuid, bool_or(role IN ('owner', 'admin', 'agent')) AS staff
-    FROM public.workspace_members
-    GROUP BY user_uuid
-)
 SELECT u.uuid,
        u.created_at,
        u.deleted_at IS NOT NULL AS deleted,
-       (   EXISTS (SELECT 1 FROM public.user_auth_identities i
-                   WHERE i.user_uuid = u.uuid AND i.workspace_id IS NULL
-                     AND i.provider_type NOT IN ('local', 'microsoft'))
-        OR EXISTS (SELECT 1 FROM public.user_auth_identities i
-                   WHERE i.user_uuid = u.uuid AND i.workspace_id IS NULL
-                     AND i.provider_type = 'local' AND i.password_hash IS NOT NULL)
-        OR EXISTS (SELECT 1 FROM public.passkey_credentials p WHERE p.user_uuid = u.uuid)
-        OR u.platform_role <> 'user'
-        OR coalesce(s.staff, false)) AS account,
+       public.address_is_account(u.uuid) AS account,
        -- A password or a passkey: the conflict ranking's first key, and what
        -- keeps an account's primary its sign-in identifier.
        (   EXISTS (SELECT 1 FROM public.user_auth_identities i
@@ -130,8 +141,7 @@ SELECT u.uuid,
                  AND i.provider_type <> 'local') AS global_sign_in,
        EXISTS (SELECT 1 FROM public.user_auth_identities i
                WHERE i.user_uuid = u.uuid AND i.workspace_id IS NOT NULL) AS scoped_sign_in
-FROM public.users u
-LEFT JOIN seats s ON s.user_uuid = u.uuid;
+FROM public.users u;
 
 -- The partition, first match wins. Only an account's rows can be trusted.
 --   proven      a proof on record, a control-plane address, or the issuer the
@@ -237,9 +247,10 @@ DELETE FROM public.user_emails ue
 USING address_collapse c
 WHERE c.id = ue.id AND c.rn > 1;
 
--- Two accounts trusted with one address: the one with a password or passkey
--- keeps it, then the newest proof, then the oldest account, then the lowest
--- row id, so the order is total. Every other holder is demoted and logged.
+-- Two accounts trusted with one address: the one holding it as its primary
+-- keeps it, then the one with a password or passkey, then the newest proof,
+-- then the oldest account, then the lowest row id, so the order is total.
+-- Every other holder is demoted and logged.
 CREATE TEMP TABLE address_conflicts ON COMMIT DROP AS
 SELECT ue.id,
        row_number() OVER w AS rn,
@@ -250,7 +261,8 @@ JOIN address_accounts a ON a.uuid = ue.user_uuid
 WHERE ue.standing IN ('held', 'proven')
 WINDOW w AS (
     PARTITION BY ue.email_key
-    ORDER BY a.credentialed DESC, ue.proven_at DESC NULLS LAST, a.created_at ASC, ue.id ASC
+    ORDER BY ue.is_primary DESC, a.credentialed DESC, ue.proven_at DESC NULLS LAST,
+             a.created_at ASC, ue.id ASC
 );
 DELETE FROM address_conflicts WHERE rn < 2;
 
@@ -259,7 +271,7 @@ INSERT INTO public.address_migration_review
      kept_user_uuid, kept_email_id, reason, row_data)
 SELECT 'demoted_conflict', ue.user_uuid, ue.id, ue.email, ue.email_key, ue.standing,
        'unverified', c.winner_uuid, c.winner_id,
-       'another account holds this address: one with a password or passkey wins, then the newest proof, then the oldest account',
+       'another account holds this address: its primary holder wins, then one with a password or passkey, then the newest proof, then the oldest account',
        to_jsonb(ue)
 FROM public.user_emails ue
 JOIN address_conflicts c ON c.id = ue.id;
@@ -335,18 +347,22 @@ ALTER FUNCTION public.address_lock(text[]) OWNER TO nosdesk_admin;
 --   oidc           a deployment-level OIDC login whose provider verified it;
 --   control_plane  the control plane asserts it.
 -- The last three prove the mailbox and make the row `proven`; the first two
--- make it `held`. By the address's trusted holder H:
+-- make it `held`. Only an account can hold an address (address_is_account):
+-- the event's own write (the password, the seat, the identity) comes first,
+-- and a person with no account reason gets 'not_account' and nothing is
+-- written. Then, by the address's trusted holder H:
 --   none                      the account takes it: 'claimed'
 --   the account itself        held becomes proven on a proof: 'raised',
 --                             else 'unchanged'
---   another, control plane    a held H is demoted and logged: 'outranked';
---                             a proven H is logged: 'conflict'
+--   another, control plane    a held H is demoted: 'outranked'; a proven H
+--                             is a conflict: 'conflict'
 --   another, otherwise        'in_use' (credential, staff seat) or
---                             'not_verified' (a proof), logged
--- A deleted H is demoted and logged first. 'no_row' when the account has no
--- row for the address; 'claimant_deleted' for a deleted account. It never
--- inserts or removes a row, and it reports refusals as values so the log
--- row commits with the caller.
+--                             'not_verified' (a proof)
+-- A deleted H is demoted first. 'no_row' when the account has no row for the
+-- address; 'claimant_deleted' for a deleted account. Every claim that moves
+-- standing or is refused is logged with its event (`how`), which is the
+-- account reason slice 1b records. It never inserts or removes a row, and it
+-- reports refusals as values so the log row commits with the caller.
 CREATE FUNCTION public.address_claim(p_user uuid, p_email text, p_how text) RETURNS text
     LANGUAGE plpgsql
     SECURITY DEFINER
@@ -362,11 +378,12 @@ DECLARE
     v_holder_standing text;
     v_holder_deleted boolean;
 BEGIN
-    IF p_how NOT IN ('credential', 'staff_seat', 'mailbox', 'oidc', 'control_plane') THEN
-        RAISE EXCEPTION 'address_claim: unknown event %', p_how
+    IF p_how IS NULL
+       OR p_how NOT IN ('credential', 'staff_seat', 'mailbox', 'oidc', 'control_plane') THEN
+        RAISE EXCEPTION 'address_claim: unknown event %', coalesce(p_how, 'NULL')
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    IF v_key = '' THEN
+    IF p_user IS NULL OR v_key = '' THEN
         RETURN 'no_row';
     END IF;
     v_target := CASE WHEN p_how IN ('mailbox', 'oidc', 'control_plane') THEN 'proven' ELSE 'held' END;
@@ -375,6 +392,9 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM public.users WHERE uuid = p_user AND deleted_at IS NOT NULL) THEN
         RETURN 'claimant_deleted';
+    END IF;
+    IF NOT public.address_is_account(p_user) THEN
+        RETURN 'not_account';
     END IF;
 
     SELECT id, standing INTO v_mine_id, v_mine_standing
@@ -402,12 +422,16 @@ BEGIN
 
     IF v_holder_id IS NULL THEN
         UPDATE public.user_emails SET standing = v_target WHERE id = v_mine_id;
+        INSERT INTO public.address_claim_log (email_key, claimant_uuid, holder_uuid, how, outcome, detail)
+        VALUES (v_key, p_user, p_user, p_how, 'claimed', v_target);
         RETURN 'claimed';
     END IF;
 
     IF v_holder_uuid = p_user THEN
         IF v_target = 'proven' AND v_mine_standing = 'held' THEN
             UPDATE public.user_emails SET standing = 'proven' WHERE id = v_mine_id;
+            INSERT INTO public.address_claim_log (email_key, claimant_uuid, holder_uuid, how, outcome, detail)
+            VALUES (v_key, p_user, p_user, p_how, 'raised', 'proven');
             RETURN 'raised';
         END IF;
         RETURN 'unchanged';

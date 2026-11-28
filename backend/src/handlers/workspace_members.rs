@@ -221,15 +221,7 @@ pub async fn update_member_role(
                 new_role.as_str(),
                 workspaces::SeatWriteAuthority::Product,
             )? {
-                UpdateMembershipRoleResult::Updated(m) => {
-                    // A staff seat granted is an account event: the person's
-                    // address becomes their held sign-in identifier, or the
-                    // change fails as "address in use" (D2).
-                    if !workspaces::admits_agent_surface(&existing.role) {
-                        crate::repository::addresses::claim_staff_seat(conn, target, &m.role)?;
-                    }
-                    Ok(ManageOutcome::UpdatedRole(m))
-                }
+                UpdateMembershipRoleResult::Updated(m) => Ok(ManageOutcome::UpdatedRole(m)),
                 UpdateMembershipRoleResult::NotFound => Ok(ManageOutcome::NotFound),
                 UpdateMembershipRoleResult::LastOwner => Ok(ManageOutcome::LastOwner),
                 UpdateMembershipRoleResult::ExternallyManaged => {
@@ -255,6 +247,8 @@ pub async fn update_member_role(
             // Unreachable in the update path.
             Err(ApiError::Internal("Inconsistent membership state".into()))
         }
+        // The person's address belongs to another account (D2).
+        Err(e) if crate::repository::addresses::refusal(&e).is_some() => Ok(errors::db_error(&e)),
         Err(e) if workspaces::is_seat_limit_violation(&e) => {
             warn!(workspace_id = ctx.workspace_id, %target, "promotion blocked by workspace seat limit");
             Ok(errors::forbidden_with_code(

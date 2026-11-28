@@ -116,10 +116,19 @@ pub fn nosdesk_account_managed(
 /// and self-hosted are never gated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeatWriteAuthority {
-    /// A product-initiated write (tenant admin, operator console, LDAP, bulk).
+    /// A product-initiated write someone is waiting on (a tenant admin, the
+    /// operator console, bulk set-role). A staff seat on an address another
+    /// account holds is refused as "address in use".
     Product,
+    /// A product-initiated write with nobody to answer (an import, a
+    /// directory's role mapping). Gated in hosted like `Product`; a staff
+    /// seat on an address another account holds is still granted, the
+    /// address left unverified and the refusal kept in the claim log.
+    Unattended,
     /// The control plane's own authoritative projection (internal endpoints,
-    /// first-run bootstrap, OAuth login-time provisioning, dev seed).
+    /// first-run bootstrap, OAuth login-time provisioning, dev seed). Its
+    /// staff seats claim like `Unattended`: the projection claims the
+    /// address as the control plane's right after.
     ControlPlane,
 }
 
@@ -127,12 +136,42 @@ impl SeatWriteAuthority {
     /// Whether a write assigning/granting `role` must be refused (a
     /// product-initiated staff grant in hosted).
     pub fn refuses_role(self, role: &str) -> bool {
-        self == SeatWriteAuthority::Product && staff_identity_externally_managed(role)
+        self != SeatWriteAuthority::ControlPlane && staff_identity_externally_managed(role)
     }
     /// Whether a role CHANGE from `current` to `new` must be refused (either
     /// side is a staff seat, product-initiated, in hosted).
     pub fn refuses_change(self, current: &str, new: &str) -> bool {
-        self == SeatWriteAuthority::Product && staff_change_externally_managed(current, new)
+        self != SeatWriteAuthority::ControlPlane && staff_change_externally_managed(current, new)
+    }
+
+    fn seat_claim(self) -> crate::repository::addresses::SeatClaim {
+        match self {
+            Self::Product => crate::repository::addresses::SeatClaim::Refuse,
+            Self::Unattended | Self::ControlPlane => {
+                crate::repository::addresses::SeatClaim::LogAndGrant
+            }
+        }
+    }
+}
+
+/// The staff seat `user_uuid` now holds in `workspace_id`, written by the
+/// caller: claim the person's address (`addresses::claim_staff_seat`). Every
+/// seat writer here ends with it, so no path grants owner, admin or agent
+/// without the claim a staff seat is (design 3.4).
+fn claim_seat_written(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    user_uuid: Uuid,
+    authority: SeatWriteAuthority,
+) -> QueryResult<()> {
+    match get_membership_role(conn, workspace_id, user_uuid)? {
+        Some(role) => crate::repository::addresses::claim_staff_seat(
+            conn,
+            user_uuid,
+            &role,
+            authority.seat_claim(),
+        ),
+        None => Ok(()),
     }
 }
 
@@ -591,6 +630,7 @@ pub fn add_membership(
         // emit::record fires inside the user writer's emit_user_event.
         crate::repository::users::emit_user_updated_in(conn, workspace_id, user_uuid)?;
     }
+    claim_seat_written(conn, workspace_id, user_uuid, authority)?;
     Ok(AddMembershipOutcome::Added(rows))
 }
 
@@ -661,6 +701,13 @@ pub fn ensure_membership(
     )?;
     // emit::record fires inside the user writer's emit_user_event.
     emit_if_role_changed(conn, workspace_id, user_uuid, before)?;
+    // The control plane's projection: it claims the address its own way.
+    claim_seat_written(
+        conn,
+        workspace_id,
+        user_uuid,
+        SeatWriteAuthority::ControlPlane,
+    )?;
     Ok(role)
 }
 
@@ -813,6 +860,12 @@ pub fn upsert_membership_role(
     )?;
     // emit::record fires inside the user writer's emit_user_event.
     emit_if_role_changed(conn, workspace_id, user_uuid, before)?;
+    claim_seat_written(
+        conn,
+        workspace_id,
+        user_uuid,
+        SeatWriteAuthority::ControlPlane,
+    )?;
     Ok(role)
 }
 
@@ -1632,7 +1685,77 @@ pub fn update_membership_role(
         // emit::record fires inside the user writer's emit_user_event.
         crate::repository::users::emit_user_updated_in(conn, workspace_id, user_uuid)?;
     }
+    claim_seat_written(conn, workspace_id, user_uuid, authority)?;
     Ok(UpdateMembershipRoleResult::Updated(updated))
+}
+
+// sync-audit-only: a workspace import's reset, in its own transaction, which bumps the workspace's data epoch so every client starts over
+/// Delete `people`'s membership rows in `workspace_id`, whatever their status:
+/// a workspace import's reset removing the accounts it created. Run it on the
+/// owner role.
+pub fn delete_memberships_of(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    people: &[Uuid],
+) -> QueryResult<usize> {
+    // members-any-status: the import's people leave this workspace whatever their membership's status
+    diesel::delete(
+        workspace_members::table
+            .filter(workspace_members::workspace_id.eq(workspace_id))
+            .filter(workspace_members::user_uuid.eq_any(people)),
+    )
+    .execute(conn)
+}
+
+// sync-audit-only: the caller (create_user_with_email) sends user.created carrying the role
+/// A new account's first membership in the pinned workspace (the column
+/// default), as `create_user_with_email` grants it: first-write-wins on a
+/// re-entrant create, then the staff seat's claim.
+pub fn grant_first_membership(
+    conn: &mut DbConnection,
+    user_uuid: Uuid,
+    role: &str,
+    authority: SeatWriteAuthority,
+) -> QueryResult<()> {
+    diesel::sql_query(
+        "INSERT INTO workspace_members (user_uuid, role) \
+         VALUES ($1, $2) \
+         ON CONFLICT (workspace_id, user_uuid) DO NOTHING",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(user_uuid)
+    .bind::<diesel::sql_types::Text, _>(role)
+    .execute(conn)?;
+    let workspace_id: Option<i32> = diesel::select(diesel::dsl::sql::<
+        diesel::sql_types::Nullable<diesel::sql_types::Integer>,
+    >(
+        "NULLIF(current_setting('app.workspace_id', true), '')::int",
+    ))
+    .get_result(conn)?;
+    match workspace_id {
+        Some(ws) => claim_seat_written(conn, ws, user_uuid, authority),
+        None => Ok(()),
+    }
+}
+
+// sync-audit-only: the caller (users::set_user_roles) sends user.updated with both roles
+/// Set `user_uuid`'s active role in `workspace_id`, as `set_user_roles` does
+/// beside the platform role, then the staff seat's claim.
+pub fn set_role_beside_platform_role(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    user_uuid: Uuid,
+    role: &str,
+    authority: SeatWriteAuthority,
+) -> QueryResult<()> {
+    diesel::update(
+        workspace_members::table
+            .filter(workspace_members::workspace_id.eq(workspace_id))
+            .filter(workspace_members::user_uuid.eq(user_uuid))
+            .filter(workspace_members::removed_at.is_null()),
+    )
+    .set(workspace_members::role.eq(role))
+    .execute(conn)?;
+    claim_seat_written(conn, workspace_id, user_uuid, authority)
 }
 
 #[cfg(test)]

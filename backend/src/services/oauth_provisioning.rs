@@ -450,6 +450,19 @@ pub fn find_or_create_projected_user(
         None => email,
     };
 
+    // A global identity's projection claims its address and, when the
+    // control plane sends it, every address in its verified set: take all
+    // their locks first, in one sorted pass, so two projections can't
+    // deadlock on each other's addresses. Reconcile's own pass then takes
+    // nothing new.
+    if identity_workspace_id.is_none() {
+        let mut locks: Vec<&str> = vec![email.as_str()];
+        if let Some(set) = verified_email_set.as_ref() {
+            locks.extend(set.iter().map(String::as_str));
+        }
+        addresses::lock(conn, &locks).map_err(|e| format!("address locks: {e:?}"))?;
+    }
+
     // --- 1-2. resolve an existing user (by identity, then email-link) ---
     // --- 3. none matched -> create a fresh user + identity + email ---
     let outcome = match resolve_user_by_identity_or_email(
@@ -726,15 +739,20 @@ fn reconcile_projected_emails(
     user_uuid: uuid::Uuid,
     verified_addresses: &[String],
 ) -> Result<(), DieselError> {
+    // Trimmed, not folded: every comparison below folds in SQL, as email_key
+    // is generated, never with Rust's to_lowercase.
     let normalized: Vec<String> = verified_addresses
         .iter()
-        .map(|a| a.trim().to_lowercase())
+        .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         .collect();
     let locks: Vec<&str> = normalized.iter().map(String::as_str).collect();
     addresses::lock(conn, &locks)?;
 
     for addr in &normalized {
+        // The address as it is stored: lowercase, folded in SQL.
+        let stored = user_emails::folded(conn, addr)?;
+        let addr = &stored;
         let held = user_emails::holders_of(conn, addr)?;
         match held.iter().find(|row| row.user_uuid == user_uuid) {
             // Present and ours: ensure it reads verified.
@@ -751,7 +769,7 @@ fn reconcile_projected_emails(
                 )?;
                 continue;
             }
-            // Absent: add as a verified, non-primary row.
+            // Absent: add as a verified, non-primary row, stored lowercase.
             None => {
                 user_emails::add_email(
                     conn,

@@ -331,7 +331,10 @@ pub fn add_credential(
         backup_eligible: credential.backup_eligible,
         backup_state: credential.backup_state,
     };
-    repo::create(conn, new).map_err(|e| anyhow!("Failed to insert passkey: {:?}", e))?;
+    // Keep the database error as the source: a passkey is a credential, and
+    // a refused address claim rides on it (`repository::addresses::refusal`).
+    repo::create(conn, new)
+        .map_err(|e| anyhow::Error::new(e).context("Failed to insert passkey"))?;
     Ok(())
 }
 

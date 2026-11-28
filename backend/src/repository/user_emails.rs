@@ -36,13 +36,20 @@ diesel::define_sql_function! {
     fn lower(x: diesel::sql_types::Text) -> diesel::sql_types::Text;
 }
 
+/// `email` trimmed and folded by Postgres's `lower`, the fold `email_key` is
+/// generated with, for storing an address lowercase. Rust's `to_lowercase`
+/// folds some letters differently (a final sigma), so it never makes a key.
+pub fn folded(conn: &mut DbConnection, email: &str) -> QueryResult<String> {
+    diesel::select(lower(email.trim())).get_result(conn)
+}
+
 /// Every row holding `email`, compared case-insensitively: addresses are
 /// unique by their exact text, but every lookup matches them
 /// case-insensitively, so case variants held by two accounts both answer.
 /// Served by the `lower(email)` index.
 pub fn holders_of(conn: &mut DbConnection, email: &str) -> QueryResult<Vec<UserEmail>> {
     user_emails::table
-        .filter(lower(user_emails::email).eq(email.trim().to_lowercase()))
+        .filter(lower(user_emails::email).eq(lower(email.trim())))
         .order(user_emails::id.asc())
         .load(conn)
 }
@@ -150,7 +157,8 @@ pub fn cleanup_obsolete_emails(
 
 // sync-pending-wire: needs sync aggregate wiring
 /// Remove every non-primary address of the user that `keep` doesn't list
-/// (compared case-insensitively), whatever added it. For the control plane, which owns a hosted account's
+/// (compared case-insensitively, folded in SQL as `email_key` is), whatever
+/// added it. For the control plane, which owns a hosted account's
 /// whole verified set; a directory sync cleans up only its own rows
 /// ([`cleanup_obsolete_emails`]).
 pub fn remove_unlisted_addresses(
@@ -161,7 +169,13 @@ pub fn remove_unlisted_addresses(
     diesel::delete(
         user_emails::table
             .filter(user_emails::user_uuid.eq(user_uuid))
-            .filter(user_emails::email_key.ne_all(keep.iter().map(|k| k.trim().to_lowercase())))
+            .filter(
+                diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "user_emails.email_key <> ALL (SELECT lower(btrim(k)) FROM unnest(",
+                )
+                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(keep.to_vec())
+                .sql("::text[]) AS k)"),
+            )
             .filter(user_emails::is_primary.eq(false)),
     )
     .execute(conn)
@@ -213,7 +227,9 @@ pub fn update_email(
 /// Make `email_id` the user's primary address: clear the flag on their other
 /// addresses, set it on this one, and send `user.updated` to every workspace
 /// holding the person, whose pooled row carries the primary address. One
-/// transaction, so a failure can't leave the user with none.
+/// transaction, so a failure can't leave the user with none. For an account
+/// with a credential the new primary is claimed held, and an address another
+/// account holds refuses the change (`repository::addresses`).
 pub fn set_primary(
     conn: &mut DbConnection,
     user_uuid: &Uuid,
@@ -221,10 +237,29 @@ pub fn set_primary(
     changes: &UserEmailUpdate,
 ) -> Result<UserEmail, diesel::result::Error> {
     conn.transaction(|conn| {
+        // A primary is an account's sign-in identifier: for an account with a
+        // credential, the new one is claimed held under its lock, and the
+        // change is refused when another account holds it.
+        let credentialed = crate::repository::addresses::has_credential(conn, *user_uuid)?;
+        if credentialed {
+            let address: String = user_emails::table
+                .find(email_id)
+                .select(user_emails::email)
+                .first(conn)?;
+            crate::repository::addresses::lock(conn, &[address.as_str()])?;
+        }
         clear_primary(conn, user_uuid)?;
         let updated = diesel::update(user_emails::table.find(email_id))
             .set(changes)
             .get_result::<UserEmail>(conn)?;
+        if credentialed {
+            crate::repository::addresses::require(crate::repository::addresses::claim(
+                conn,
+                *user_uuid,
+                &updated.email,
+                crate::repository::addresses::How::Credential,
+            ))?;
+        }
         // emit::record fires inside the user writer's emit_user_event.
         crate::repository::users::emit_user_updated_everywhere(conn, *user_uuid)?;
         Ok(updated)
@@ -292,7 +327,7 @@ pub fn mark_address_verified(
     diesel::update(
         user_emails::table
             .filter(user_emails::user_uuid.eq(user_uuid))
-            .filter(lower(user_emails::email).eq(address.trim().to_lowercase())),
+            .filter(lower(user_emails::email).eq(lower(address.trim()))),
     )
     .set(user_emails::is_verified.eq(true))
     .execute(conn)
@@ -310,7 +345,7 @@ pub fn mark_address_proven(
     diesel::update(
         user_emails::table
             .filter(user_emails::user_uuid.eq(user_uuid))
-            .filter(lower(user_emails::email).eq(address.trim().to_lowercase())),
+            .filter(lower(user_emails::email).eq(lower(address.trim()))),
     )
     .set((
         user_emails::is_verified.eq(true),

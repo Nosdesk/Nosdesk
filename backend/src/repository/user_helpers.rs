@@ -412,24 +412,6 @@ pub fn create_user_with_email(
             .values(&new_user)
             .get_result(conn)?;
 
-        // Add the workspace_members row that the Item U 403 gate
-        // checks. workspace_id comes from the app.workspace_id GUC
-        // via the column default - so callers must invoke this
-        // function under `with_actor_context` (request handlers do
-        // this automatically; bootstrap admin sets the GUC
-        // explicitly first). The membership role is the caller-
-        // supplied `workspace_role`; `ON CONFLICT DO NOTHING` makes
-        // the grant first-write-wins so a re-entrant create never
-        // escalates or downgrades an existing membership.
-        diesel::sql_query(
-            "INSERT INTO workspace_members (user_uuid, role) \
-             VALUES ($1, $2) \
-             ON CONFLICT (workspace_id, user_uuid) DO NOTHING",
-        )
-        .bind::<diesel::sql_types::Uuid, _>(user.uuid)
-        .bind::<diesel::sql_types::Text, _>(workspace_role.as_str())
-        .execute(conn)?;
-
         // Then create primary email
         let new_email = crate::models::NewUserEmail {
             user_uuid: user.uuid,
@@ -443,6 +425,23 @@ pub fn create_user_with_email(
         let user_email: UserEmail = diesel::insert_into(crate::schema::user_emails::table)
             .values(&new_email)
             .get_result(conn)?;
+
+        // Add the workspace_members row that the Item U 403 gate
+        // checks. workspace_id comes from the app.workspace_id GUC
+        // via the column default - so callers must invoke this
+        // function under `with_actor_context` (request handlers do
+        // this automatically; bootstrap admin sets the GUC
+        // explicitly first). The membership role is the caller-
+        // supplied `workspace_role`; the grant is first-write-wins so
+        // a re-entrant create never escalates or downgrades an
+        // existing membership. After the address, so a staff seat's
+        // claim on it (D2 under `Product` authority) can find it.
+        crate::repository::workspaces::grant_first_membership(
+            conn,
+            user.uuid,
+            workspace_role.as_str(),
+            authority,
+        )?;
 
         // Emit the sync action carrying the user projection. The
         // primary email is the one we just inserted, so we don't

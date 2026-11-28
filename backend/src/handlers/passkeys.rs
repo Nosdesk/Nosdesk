@@ -94,6 +94,28 @@ pub struct PasskeyListResponse {
 // Registration Handlers
 // =============================================================================
 
+/// The answer to a passkey that couldn't be saved. A passkey is the
+/// person's own credential, so an address another account holds gets the
+/// neutral "couldn't verify" (`repository::addresses`); anything else is a
+/// server error.
+fn passkey_save_failure(e: &anyhow::Error) -> ApiError {
+    let refused = e
+        .downcast_ref::<diesel::result::Error>()
+        .and_then(crate::repository::addresses::refusal);
+    match refused {
+        Some(_) => ApiError::BadRequest(
+            crate::repository::addresses::refusal_message(
+                crate::repository::addresses::Refusal::NotVerified,
+            )
+            .into(),
+        ),
+        None => {
+            error!("Failed to save passkey: {:?}", e);
+            ApiError::Internal("Failed to save passkey".into())
+        }
+    }
+}
+
 /// What a passkey registration answers in hosted mode.
 const PASSKEY_REGISTRATION_DISABLED: &str =
     "Passkeys are not available here. Sign in with your organisation account.";
@@ -366,8 +388,7 @@ pub async fn finish_passkey_registration(
     };
 
     if let Err(e) = webauthn::add_credential(&mut conn, &user_uuid, &stored_credential) {
-        error!("Failed to save passkey: {:?}", e);
-        return Err(ApiError::Internal("Failed to save passkey".into()));
+        return Err(passkey_save_failure(&e));
     }
 
     // W2: record passkey registration to security_events.
@@ -1349,8 +1370,7 @@ pub async fn finish_passkey_setup_login(
     };
 
     if let Err(e) = webauthn::add_credential(&mut conn, &user.uuid, &stored_credential) {
-        error!("Failed to save passkey: {:?}", e);
-        return Err(ApiError::Internal("Failed to save passkey".into()));
+        return Err(passkey_save_failure(&e));
     }
 
     // Generate backup codes for recovery (passkey users need

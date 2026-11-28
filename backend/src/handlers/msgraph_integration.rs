@@ -3165,7 +3165,7 @@ fn create_directory_user(
         Some("microsoft".to_string()),
         conn,
         None,
-        crate::repository::workspaces::SeatWriteAuthority::Product,
+        crate::repository::workspaces::SeatWriteAuthority::Unattended,
     )
     .and_then(|outcome| outcome.into_created())?;
 

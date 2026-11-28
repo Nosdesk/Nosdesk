@@ -116,19 +116,6 @@ async fn issue_password_reset(
         return Ok(());
     }
 
-    let reset_token = ResetTokenUtils::create_reset_token(user.uuid, TokenType::PasswordReset);
-    repository::reset_tokens::create_reset_token(
-        &mut conn,
-        &reset_token.token_hash,
-        user.uuid,
-        TokenType::PasswordReset.as_str(),
-        ip_address.as_deref(),
-        user_agent.as_deref(),
-        reset_token.expires_at,
-        None,
-    )
-    .map_err(|e| format!("create_reset_token: {e}"))?;
-
     let Some(user_email) =
         crate::repository::user_helpers::get_primary_email(&user.uuid, &mut conn)
     else {
@@ -138,6 +125,21 @@ async fn issue_password_reset(
         );
         return Ok(());
     };
+
+    // The token records the address it is mailed to: completing it proves
+    // that address, whatever the account's primary is by then.
+    let reset_token = ResetTokenUtils::create_reset_token(user.uuid, TokenType::PasswordReset);
+    repository::reset_tokens::create_reset_token(
+        &mut conn,
+        &reset_token.token_hash,
+        user.uuid,
+        TokenType::PasswordReset.as_str(),
+        ip_address.as_deref(),
+        user_agent.as_deref(),
+        reset_token.expires_at,
+        Some(json!({ "address": user_email })),
+    )
+    .map_err(|e| format!("create_reset_token: {e}"))?;
 
     let email_service = match EmailService::from_env() {
         Ok(s) => s,
@@ -273,15 +275,17 @@ pub async fn reset_password_with_token(
         ));
     }
 
-    // The token's account, read without spending it, so the address lock
-    // can come first: the address lock, then the token, then the rows.
+    // The token's account and address, read without spending it, so the
+    // address lock can come first: the address lock, then the token, then
+    // the rows.
     let token_hash = ResetTokenUtils::hash_token(&request_data.token);
-    let pending_user = repository::reset_tokens::find_token_by_hash(&mut conn, &token_hash)
+    let pending = repository::reset_tokens::find_token_by_hash(&mut conn, &token_hash)
         .ok()
-        .filter(|t| t.token_type == TokenType::PasswordReset.as_str())
-        .map(|t| t.user_uuid);
-    let address =
-        pending_user.and_then(|uuid| repository::user_helpers::get_primary_email(&uuid, &mut conn));
+        .filter(|t| t.token_type == TokenType::PasswordReset.as_str());
+    let pending_user = pending.as_ref().map(|t| t.user_uuid);
+    let lock_address = pending.as_ref().and_then(|t| {
+        repository::addresses::token_lock_address(&mut conn, t.user_uuid, t.metadata.as_ref())
+    });
 
     // Hash the new password
     let new_password_hash = match hash_password(&request_data.new_password) {
@@ -312,33 +316,35 @@ pub async fn reset_password_with_token(
         None => None,
     };
 
-    let mut failure: Option<ApiError> = None;
-    let fail = |failure: &mut Option<ApiError>, e: ApiError| {
-        *failure = Some(e);
-        diesel::result::Error::RollbackTransaction
+    let neutral = || {
+        ApiError::BadRequest(
+            repository::addresses::refusal_message(repository::addresses::Refusal::NotVerified)
+                .into(),
+        )
     };
+    let mut failure: Option<ApiError> = None;
     let done = diesel::Connection::transaction::<_, diesel::result::Error, _>(&mut conn, |c| {
-        if let Some(address) = address.as_deref() {
+        if let Some(address) = lock_address.as_deref() {
             repository::addresses::lock(c, &[address])?;
         }
         // Validate and consume the token
-        let user_uuid = match repository::reset_tokens::validate_and_consume_token(
-            c,
-            &request_data.token,
-            TokenType::PasswordReset.as_str(),
-        ) {
-            Ok(uuid) if Some(uuid) == pending_user => uuid,
-            Ok(_) => {
-                return Err(fail(
-                    &mut failure,
-                    ApiError::BadRequest("Invalid or expired token".into()),
-                ))
-            }
-            Err(e) => {
-                warn!("Invalid password reset token: {}", e);
-                return Err(fail(&mut failure, ApiError::BadRequest(e)));
-            }
-        };
+        let (user_uuid, metadata) =
+            match repository::reset_tokens::validate_and_consume_token_with_metadata(
+                c,
+                &request_data.token,
+                TokenType::PasswordReset.as_str(),
+            ) {
+                Ok((uuid, metadata)) if Some(uuid) == pending_user => (uuid, metadata),
+                Ok(_) => {
+                    failure = Some(ApiError::BadRequest("Invalid or expired token".into()));
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
+                Err(e) => {
+                    warn!("Invalid password reset token: {}", e);
+                    failure = Some(ApiError::BadRequest(e));
+                    return Err(diesel::result::Error::RollbackTransaction);
+                }
+            };
 
         // Get the user — active-only. A soft-deleted user with a
         // valid reset token must not be allowed to set a new password
@@ -352,88 +358,98 @@ pub async fn reset_password_with_token(
                     "User not found for password reset: user_uuid={}, error={}",
                     user_uuid, e
                 );
-                return Err(fail(
-                    &mut failure,
-                    ApiError::BadRequest("Invalid or expired token".into()),
-                ));
+                failure = Some(ApiError::BadRequest("Invalid or expired token".into()));
+                return Err(diesel::result::Error::RollbackTransaction);
             }
         };
 
-        // The link came to the address, so the reset proves its mailbox. An
-        // address another account holds is refused with a neutral answer
-        // (D4); the spent token and the claim log's entry commit, the
-        // password doesn't change.
-        if let Some(address) = address.as_deref() {
-            let claim = repository::addresses::claim(
-                c,
-                user.uuid,
-                address,
-                repository::addresses::How::Mailbox,
-            )?;
-            if let Some(refusal) = claim.refusal() {
-                failure = Some(ApiError::BadRequest(
-                    repository::addresses::refusal_message(refusal).into(),
-                ));
+        // The address the link was mailed to. One the account no longer
+        // has proves nothing: answered neutrally, the token spent.
+        let address = match repository::addresses::token_address(c, user.uuid, metadata.as_ref())? {
+            Some(repository::addresses::TokenAddress::Bound(address)) => Some(address),
+            Some(repository::addresses::TokenAddress::Gone) => {
+                failure = Some(neutral());
                 return Ok(None);
             }
-        }
-
-        // Set the password: update the local identity, or create it for a user who
-        // never had one (a requester created from an email or by an admin).
-        let updated = match crate::repository::user_auth_identities::update_local_password_hash(
-            c,
-            &user.uuid,
-            &new_password_hash,
-        ) {
-            Ok(n) => n,
-            Err(e) => {
-                error!("Failed to update password hash: {:?}", e);
-                return Err(fail(
-                    &mut failure,
-                    ApiError::Internal("Error updating password".into()),
-                ));
-            }
+            None => None,
         };
-        if updated == 0 {
-            let email = repository::user_helpers::get_primary_email(&user.uuid, c)
-                .unwrap_or_else(|| format!("user-{}", user.uuid));
-            let identity = crate::models::NewUserAuthIdentity {
-                user_uuid: user.uuid,
-                provider_type: "local".to_string(),
-                external_id: email.clone(),
-                email: Some(email),
-                metadata: None,
-                password_hash: Some(new_password_hash.clone()),
-                workspace_id: None,
-            };
-            if let Err(e) =
-                crate::repository::user_auth_identities::create_local_identity(identity, c)
-            {
-                error!("Failed to create local identity on password reset: {:?}", e);
-                return Err(fail(
-                    &mut failure,
-                    ApiError::Internal("Error updating password".into()),
-                ));
+
+        // The password and the proof together, in a savepoint: the password
+        // is the account event that makes a passwordless requester an
+        // account, and the link proved the address, so it becomes proven.
+        // An address another account holds refuses both with a neutral
+        // answer (D4); the spent token and the refusal's log entry commit.
+        let mut refused = None;
+        let kept = diesel::Connection::transaction::<_, diesel::result::Error, _>(c, |c| {
+            let updated = repository::user_auth_identities::update_local_password_hash(
+                c,
+                &user.uuid,
+                &new_password_hash,
+            )
+            .map_err(|e| e.into_diesel())?;
+            if updated == 0 {
+                let email = repository::user_helpers::get_primary_email(&user.uuid, c)
+                    .unwrap_or_else(|| format!("user-{}", user.uuid));
+                let identity = crate::models::NewUserAuthIdentity {
+                    user_uuid: user.uuid,
+                    provider_type: "local".to_string(),
+                    external_id: email.clone(),
+                    email: Some(email),
+                    metadata: None,
+                    password_hash: Some(new_password_hash.clone()),
+                    workspace_id: None,
+                };
+                repository::user_auth_identities::create_local_identity(identity, c)
+                    .map_err(|e| e.into_diesel())?;
             }
+            if let Some(address) = address.as_deref() {
+                let claim = repository::addresses::claim(
+                    c,
+                    user.uuid,
+                    address,
+                    repository::addresses::How::Mailbox,
+                )?;
+                if let Some(refusal) = claim.refusal() {
+                    return Err(repository::addresses::refused_error(refusal));
+                }
+            }
+            Ok(())
+        });
+        match kept {
+            Ok(()) => {}
+            Err(e) if repository::addresses::refusal(&e).is_some() => refused = Some(e),
+            Err(e) => {
+                error!("Failed to set the password on reset: {:?}", e);
+                failure = Some(ApiError::Internal("Error updating password".into()));
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+        }
+        if refused.is_some() {
+            if let Some(address) = address.as_deref() {
+                repository::addresses::log_refused(
+                    c,
+                    user.uuid,
+                    address,
+                    repository::addresses::How::Mailbox,
+                    repository::addresses::Refusal::NotVerified,
+                )?;
+            }
+            failure = Some(neutral());
+            return Ok(None);
         }
 
         let Some(workspace_id) = workspace_id else {
-            return Err(fail(
-                &mut failure,
-                ApiError::Internal("Error updating password".into()),
-            ));
+            failure = Some(ApiError::Internal("Error updating password".into()));
+            return Err(diesel::result::Error::RollbackTransaction);
         };
         let actor = crate::sync::actor::ActorContext::user_at_workspace(user.uuid, workspace_id);
-        crate::sync::session::with_actor_context(c, &actor, |c| {
+        if let Err(e) = crate::sync::session::with_actor_context(c, &actor, |c| {
             crate::repository::users::set_password_changed_at(c, &user.uuid, Utc::now().naive_utc())
-        })
-        .map_err(|e| {
+        }) {
             error!("Failed to update password: {:?}", e);
-            fail(
-                &mut failure,
-                ApiError::Internal("Error updating password".into()),
-            )
-        })?;
+            failure = Some(ApiError::Internal("Error updating password".into()));
+            return Err(diesel::result::Error::RollbackTransaction);
+        }
         Ok(Some(user))
     });
     let user = match done {
