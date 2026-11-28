@@ -68,6 +68,10 @@ pub enum PipelineOutcome {
     SkippedDuplicate,
     /// `LoopMarkers` flagged this as an auto-reply / out-of-office.
     SkippedLoop,
+    /// Our own mail sent back to us (see [`super::own_mail`]): recorded on
+    /// the channel as held, with nothing created. An admin can process it
+    /// anyway ([`release_held`]).
+    HeldOwnMail { reason: super::own_mail::HoldReason },
     /// Inbound message was a delivery-status notification (DSN /
     /// bounce). Short-circuited here so it doesn't open a new
     /// ticket or trigger an auto-reply; future passes will link it
@@ -95,6 +99,12 @@ pub enum PipelineOutcome {
 pub enum PipelineError {
     Db(diesel::result::Error),
     Attachment(String),
+    /// An attributed sender came to name a staff member or a verified
+    /// account between the screen and the write; nothing was created.
+    RefusedAttribution,
+    /// A held message could not be processed anyway: no such held message,
+    /// or its raw copy is missing or unreadable.
+    Release(String),
 }
 
 impl std::fmt::Display for PipelineError {
@@ -102,6 +112,13 @@ impl std::fmt::Display for PipelineError {
         match self {
             Self::Db(e) => write!(f, "db error: {e}"),
             Self::Attachment(m) => write!(f, "attachment error: {m}"),
+            Self::RefusedAttribution => {
+                write!(
+                    f,
+                    "a forwarder's header names a staff member or a verified account"
+                )
+            }
+            Self::Release(m) => write!(f, "cannot process the held message: {m}"),
         }
     }
 }
@@ -149,6 +166,76 @@ pub async fn process_event(
     event: InboundEvent,
     conn: &mut DbConnection,
     ctx: &PipelineContext,
+) -> Result<PipelineOutcome, PipelineError> {
+    process(adapter, channel, event, conn, ctx, None).await
+}
+
+/// Processing a held message anyway: the held row it releases, the archived
+/// raw message, and the person releasing it, to whom the writes are
+/// attributed.
+struct Release {
+    row: crate::models::ChannelMessage,
+    raw_source_uri: Option<String>,
+    actor: ActorContext,
+}
+
+/// Process a message held as our own mail anyway, as an admin asked: the
+/// archived raw message runs through the pipeline without the own-mail hold,
+/// its writes attributed to `actor`, and the held row is linked to the ticket
+/// and comment it produced. Sends no acknowledgement.
+pub async fn release_held(
+    channel: &Channel,
+    held_id: i64,
+    actor: ActorContext,
+    conn: &mut DbConnection,
+    ctx: &PipelineContext,
+) -> Result<PipelineOutcome, PipelineError> {
+    let row = channels_repo::find_message(conn, channel.id, held_id)?
+        .ok_or_else(|| PipelineError::Release("no such held message".into()))?;
+    let source = super::own_mail::HeldSource::from_row(&row)
+        .filter(|_| row.ticket_id.is_none())
+        .ok_or_else(|| PipelineError::Release("not a held message".into()))?;
+    let uri = source
+        .raw_source_uri
+        .clone()
+        .ok_or_else(|| PipelineError::Release("the raw message was not kept".into()))?;
+    let storage = ctx
+        .storage
+        .as_ref()
+        .ok_or_else(|| PipelineError::Release("no storage configured".into()))?;
+    let raw = WorkspaceScopedStorage::arc(storage.clone(), channel.workspace_id)
+        .get_file(&uri)
+        .await
+        .map_err(|e| PipelineError::Release(format!("reading the raw message: {e:?}")))?;
+    let mut msg = super::email_imap::parse_rfc822_into_inbound_message(&raw, source.received_at)
+        .map_err(|e| PipelineError::Release(format!("parsing the raw message: {e}")))?;
+    // The transport's verdicts, as the message first arrived with them.
+    msg.sender_auth = source.sender_auth;
+    msg.spam_suspected = source.spam_suspected;
+    let adapter = super::email_forward::EmailForwardAdapter::new(channel.id);
+    let release = Release {
+        row,
+        raw_source_uri: Some(uri),
+        actor,
+    };
+    process(
+        &adapter,
+        channel,
+        InboundEvent::MessageReceived(msg),
+        conn,
+        ctx,
+        Some(release),
+    )
+    .await
+}
+
+async fn process(
+    adapter: &dyn ChannelAdapter,
+    channel: &Channel,
+    event: InboundEvent,
+    conn: &mut DbConnection,
+    ctx: &PipelineContext,
+    release: Option<Release>,
 ) -> Result<PipelineOutcome, PipelineError> {
     let mut msg = match event {
         InboundEvent::MessageReceived(m) => m,
@@ -348,35 +435,12 @@ pub async fn process_event(
         return Ok(PipelineOutcome::SkippedLoop);
     }
 
-    // Our own mail come back through a forwarding mailbox: held like a loop,
-    // before anything is created (see `own_mail`).
-    let own =
-        super::own_mail::sending_addresses(conn, channel.workspace_id, ctx.resolver.as_deref())?;
-    match super::own_mail::screen(conn, channel, &msg, &own)? {
-        super::own_mail::Screen::Pass => {}
-        super::own_mail::Screen::Hold(hold) => {
-            info!(
-                channel_id = channel.id,
-                external_id = %msg.external_id,
-                outcome = hold,
-                "skip: our own mail came back"
-            );
-            return Ok(PipelineOutcome::SkippedLoop);
-        }
-        super::own_mail::Screen::Attribute(original) => {
-            info!(
-                channel_id = channel.id,
-                external_id = %msg.external_id,
-                "a forwarder rewrote From to our sending address; attributing to the original sender"
-            );
-            super::own_mail::attribute(&mut msg, original);
-        }
-    }
-    // Our own addresses never join a request as copied participants.
-    let copied = super::own_mail::without_own(&msg.recipients, &own);
-
-    // Dedup: if the same inbound external_id is already recorded, stop.
-    if channels_repo::find_by_external_id(conn, channel.id, &msg.external_id)?.is_some() {
+    // Dedup: if the same inbound external_id is already recorded, stop. A
+    // held message is recorded too, so its redelivery stops here; processing
+    // it anyway skips this, as its row is the one it releases.
+    if release.is_none()
+        && channels_repo::find_by_external_id(conn, channel.id, &msg.external_id)?.is_some()
+    {
         debug!(
             channel_id = channel.id,
             external_id = %msg.external_id,
@@ -384,6 +448,43 @@ pub async fn process_event(
         );
         return Ok(PipelineOutcome::SkippedDuplicate);
     }
+
+    // Our own mail come back through a forwarding mailbox: recorded as held,
+    // before anything is created (see `own_mail`). Processing a held message
+    // anyway is an admin's decision to skip this.
+    let own =
+        super::own_mail::sending_addresses(conn, channel.workspace_id, ctx.resolver.as_deref())?;
+    let screen = match release {
+        Some(_) => super::own_mail::Screen::Pass,
+        None => super::own_mail::screen(conn, channel, &msg, &own)?,
+    };
+    let attributed = match screen {
+        super::own_mail::Screen::Pass => None,
+        super::own_mail::Screen::Hold(reason) => {
+            let raw_source_uri = store_raw_eml(ctx, channel.workspace_id, &msg).await;
+            let record = super::own_mail::record_hold(conn, channel, &msg, reason, raw_source_uri)?;
+            info!(
+                workspace_id = channel.workspace_id,
+                channel_id = channel.id,
+                id = record.id,
+                external_id = %msg.external_id,
+                outcome = reason.code(),
+                "held: our own mail came back"
+            );
+            return Ok(PipelineOutcome::HeldOwnMail { reason });
+        }
+        super::own_mail::Screen::Attribute(sender) => {
+            info!(
+                channel_id = channel.id,
+                external_id = %msg.external_id,
+                "a forwarder rewrote From to our sending address; attributing to the original sender"
+            );
+            super::own_mail::attribute(&mut msg, &sender);
+            Some(sender)
+        }
+    };
+    // Our own addresses never join a request as copied participants.
+    let copied = super::own_mail::without_own(&msg.recipients, &own);
 
     // Identity: we require an email for now. Chat adapters that hide
     // emails will need a separate resolver in a later task.
@@ -445,7 +546,10 @@ pub async fn process_event(
     // re-running quote extraction on policy change and powers the
     // "Show original message" affordance, so it's worth a best
     // effort but not worth aborting the comment for.
-    let raw_source_uri = store_raw_eml(ctx, channel.workspace_id, &msg).await;
+    let raw_source_uri = match &release {
+        Some(r) => r.raw_source_uri.clone(),
+        None => store_raw_eml(ctx, channel.workspace_id, &msg).await,
+    };
 
     // Atomically: identity resolve (which may create a guest user row)
     // → get-or-create ticket → insert comment → write the
@@ -470,8 +574,13 @@ pub async fn process_event(
             // workspace on the actor, set_actor leaves the GUC unset and the
             // first insert aborts the whole ingest transaction. The channel
             // owns the workspace the inbound message belongs to.
-            let actor =
-                ActorContext::system("channels:inbound").with_workspace(channel.workspace_id);
+            // Processing a held message anyway is the releasing admin's write.
+            let actor = match &release {
+                Some(r) => r.actor.clone(),
+                None => {
+                    ActorContext::system("channels:inbound").with_workspace(channel.workspace_id)
+                }
+            };
             session::set_actor(conn, &actor)?;
 
             // Identity resolution. The sender becomes the requester (their
@@ -479,7 +588,7 @@ pub async fn process_event(
             // forwarding a customer's mail redirects attribution to that
             // customer. See `resolve_identity` for the full decision tree.
             let (sender, forwarded_by_uuid) =
-                resolve_identity(channel, &msg, &sender_email, &own, conn, ctx)?;
+                resolve_identity(channel, &msg, &sender_email, &own, attributed.as_ref(), conn, ctx)?;
             let sender_uuid = sender.uuid;
             // Accounts are shared across workspaces: one that only ever wrote
             // to another workspace gets its requester seat here, or its View
@@ -543,20 +652,45 @@ pub async fn process_event(
             }
 
             let in_reply_to = msg.references.first().cloned();
-            channels_repo::record_message(
-                conn,
-                NewChannelMessage {
-                    channel_id: channel.id,
-                    external_id: msg.external_id.clone(),
-                    direction: CHANNEL_DIRECTION_INBOUND.to_string(),
-                    ticket_id: Some(ticket.id),
-                    comment_id: Some(comment.id),
-                    in_reply_to,
-                    from_address: Some(sender_email.clone()),
-                    author_user_uuid: Some(sender_uuid),
-                    raw_metadata: Some(msg.raw_metadata.clone()),
-                },
-            )?;
+            match &release {
+                // The held row becomes this message's record.
+                Some(r) => {
+                    let metadata = super::own_mail::released_metadata(
+                        &r.row,
+                        r.actor.uuid,
+                        ticket.id,
+                        comment.id,
+                    );
+                    let linked = channels_repo::mark_released(
+                        conn,
+                        r.row.id,
+                        ticket.id,
+                        comment.id,
+                        sender_uuid,
+                        metadata,
+                    )?;
+                    if linked == 0 {
+                        // Processed anyway already, in another request.
+                        return Err(PipelineError::Release("already processed".into()));
+                    }
+                }
+                None => {
+                    channels_repo::record_message(
+                        conn,
+                        NewChannelMessage {
+                            channel_id: channel.id,
+                            external_id: msg.external_id.clone(),
+                            direction: CHANNEL_DIRECTION_INBOUND.to_string(),
+                            ticket_id: Some(ticket.id),
+                            comment_id: Some(comment.id),
+                            in_reply_to,
+                            from_address: Some(sender_email.clone()),
+                            author_user_uuid: Some(sender_uuid),
+                            raw_metadata: Some(msg.raw_metadata.clone()),
+                        },
+                    )?;
+                }
+            }
 
             Ok((ticket, comment, is_new_ticket, sender_uuid))
         })?;
@@ -626,7 +760,7 @@ pub async fn process_event(
     // connected. Gated on having both pool + email in context; tests
     // typically leave those unset. The spawn is fire-and-forget so an SMTP
     // hiccup never blocks ingestion.
-    if is_new_ticket && !before_connection {
+    if is_new_ticket && !before_connection && release.is_none() {
         if let (Some(pool), Some(resolver)) = (ctx.pool.clone(), ctx.resolver.clone()) {
             super::auto_ack::spawn_auto_ack(
                 pool,
@@ -677,6 +811,7 @@ fn resolve_identity(
     msg: &InboundMessage,
     sender_email: &str,
     own: &[String],
+    attributed: Option<&super::own_mail::AttributedSender>,
     conn: &mut DbConnection,
     ctx: &PipelineContext,
 ) -> Result<(crate::models::User, Option<uuid::Uuid>), PipelineError> {
@@ -687,6 +822,15 @@ fn resolve_identity(
         .search
         .as_ref()
         .map(|s| s as &dyn crate::repository::user_helpers::UserCreatedObserver);
+
+    // A sender only a forwarder's header names is a requester and nothing
+    // more: no account lookup, no tech forward, no forward parsing.
+    if let Some(sender) = attributed {
+        let user =
+            super::own_mail::resolve_attributed(conn, channel.workspace_id, sender, observer)?
+                .ok_or(PipelineError::RefusedAttribution)?;
+        return Ok((user, None));
+    }
 
     if let Some(sender) = find_verified_user_by_email(sender_email, conn)? {
         // Tech-forward: only staff may forward on a customer's behalf, and only

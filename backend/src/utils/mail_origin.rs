@@ -19,6 +19,10 @@
 //! deployment's marker never verifies here. The timestamp is signed for
 //! diagnosis only and does not expire a marker: our own mail is ours however
 //! late it comes back.
+//!
+//! Rotating `JWT_SECRET` changes the key, so mail sent before the rotation no
+//! longer verifies when it comes back; only the sending-address check still
+//! catches it. No list of previous keys is kept.
 
 use base64::Engine as _;
 use ring::hmac;
@@ -104,17 +108,6 @@ pub fn verify_with(key: &hmac::Key, value: &str) -> Option<Origin> {
 /// [`verify_with`] under the deployment key.
 pub fn verify(value: &str) -> Option<Origin> {
     verify_with(&key()?, value)
-}
-
-/// The workspace uuid a send stamps, read on its own pinned connection, for
-/// the direct (non-queued) send paths. `None` when the read fails; the mail is
-/// then stamped as the instance's, which the pipeline still holds.
-pub fn workspace_uuid(pool: &crate::db::Pool, workspace_id: i32) -> Option<Uuid> {
-    crate::sync::session::run_in_workspace(pool, "mail_origin_workspace", workspace_id, |conn| {
-        crate::repository::workspaces::uuid_for_id(conn, workspace_id)
-    })
-    .ok()
-    .flatten()
 }
 
 #[cfg(test)]

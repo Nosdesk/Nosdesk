@@ -561,6 +561,7 @@ fn pipeline_outcome_label(outcome: &pipeline::PipelineOutcome) -> &'static str {
         PipelineOutcome::ReplyAppended { .. } => "reply_appended",
         PipelineOutcome::SkippedDuplicate => "skipped_duplicate",
         PipelineOutcome::SkippedLoop => "skipped_loop",
+        PipelineOutcome::HeldOwnMail { .. } => "held_own_mail",
         PipelineOutcome::SkippedBounce => "skipped_bounce",
         PipelineOutcome::SkippedUnsupportedVariant => "skipped_unsupported",
         PipelineOutcome::SkippedNoIdentity => "skipped_no_identity",

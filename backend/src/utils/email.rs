@@ -1701,6 +1701,7 @@ impl EmailService {
         to: &str,
         branding: &EmailBranding,
         locale: &unic_langid::LanguageIdentifier,
+        origin_workspace: Option<uuid::Uuid>,
     ) -> Result<(), SmtpError> {
         let server = format!("{}:{}", self.config.smtp_host, self.config.smtp_port);
         let from = format!("{} <{}>", self.config.from_name, self.config.from_email);
@@ -1723,7 +1724,7 @@ impl EmailService {
             reply_to: None,
             envelope_from: None,
             list_unsubscribe: None,
-            origin_workspace: None,
+            origin_workspace,
         };
         self.send_outbound(&outbound).await.map(|_| ())
     }
