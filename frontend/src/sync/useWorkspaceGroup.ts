@@ -28,10 +28,12 @@ function subscribeShared(group: string): Promise<void> {
  *
  * Returns a `ready` ref that releases once the subscribe for the current
  * workspace settles, resolved OR errored (via `finally`), so a loading gate
- * never sticks on a bootstrap failure. `failed` says the subscribe settled
- * without the pool catching up with the server, so a view with no rows can
- * say the load failed rather than that there is nothing; `retry` starts the
- * load over. `afterSubscribe` runs per workspace, after its bootstrap, for
+ * never sticks on a bootstrap failure. `populated` says the pool reflects
+ * the server; until it does, a view with no rows is still loading, whatever
+ * `ready` says (`subscribe` returns at once for a group already subscribed
+ * or a fetch deferred until the runtime is ready). `failed` says the
+ * subscribe itself rejected, so a view with no rows can say the load failed
+ * rather than that there is nothing; `retry` starts the load over. `afterSubscribe` runs per workspace, after its bootstrap, for
  * workspace-scoped follow-up loads (e.g. saved views).
  */
 export function useWorkspaceGroupSubscription(
@@ -50,16 +52,21 @@ export function useWorkspaceGroupSubscription(
   // simply never loaded. Reactive to the runtime, since a subscribe made
   // before hydration finishes bootstraps later.
   const populated = computed(() => ready.value && caughtUp.value)
-  const failed = computed(() => ready.value && !caughtUp.value)
+  // Only a rejection is a failure: a bootstrap still streaming elsewhere
+  // (another view's, or one deferred until hydration) is a load in progress.
+  const rejected = ref(false)
+  const failed = computed(() => rejected.value && !caughtUp.value)
 
   watch(
     activeWorkspaceId,
     async (id) => {
       if (id == null) return
       ready.value = false
+      rejected.value = false
       try {
         await subscribeShared(`workspace:${id}`)
       } catch (error) {
+        rejected.value = true
         logger.warn('Subscribing to the workspace failed', { workspaceId: id, error })
       }
       // Runs whether or not the bootstrap got through: a warm pool still
