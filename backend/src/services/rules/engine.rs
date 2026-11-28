@@ -329,8 +329,10 @@ impl Event {
                 })
             }
             // Reordering a ticket within a day is no change a rule reacts
-            // to (the outbox doesn't queue it either).
-            crate::repository::tickets::RANK_CHANGED => None,
+            // to (the outbox doesn't queue it either), nor is a reply moving
+            // its last activity: the reply's own event runs the reply rules.
+            crate::repository::tickets::RANK_CHANGED
+            | crate::repository::tickets::LAST_ACTIVITY_MOVED => None,
             t if t.starts_with("ticket.") => {
                 let changed_fields: Vec<String> = data
                     .get("changed_fields")
@@ -1203,6 +1205,9 @@ mod tests {
         // A reorder runs no rule, whatever its data says.
         let reordered = json!({ "changed_fields": ["ticket.due_date"], "rank": "a1" });
         assert!(Event::read("ticket.rank_changed", Some("7"), &reordered).is_none());
+        // Nor does a reply moving the ticket's last activity.
+        let moved = json!({ "id": 7, "updated_at": "2026-11-28T09:00:00", "changed_fields": ["ticket.updated_at"] });
+        assert!(Event::read("ticket.last_activity_moved", Some("7"), &moved).is_none());
     }
 
     #[test]

@@ -282,6 +282,8 @@ mod tests {
             // Reordering a ticket within a day is no update anyone outside
             // hears of.
             ("ticket.rank_changed", None),
+            // Nor a reply moving its last activity: the reply raises its own.
+            ("ticket.last_activity_moved", None),
             ("ticket.deleted", Some(TicketDeleted)),
             ("comment.created", Some(CommentAdded)),
             ("attachment.created", Some(AttachmentAdded)),
