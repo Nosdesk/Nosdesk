@@ -37,7 +37,12 @@ import { useAuthStore } from '@/stores/auth'
 import { useSavedViewsStore } from '@/stores/savedViews'
 import { buildPredicate } from '@nosdesk/core/sync/views/filter'
 import { toCardData } from './cardData'
-import { ALL_ACTIVE_VIEW, MY_DAY_VIEW, MY_OPEN_VIEW } from '@nosdesk/core/sync/views/builtinViews'
+import {
+  ALL_ACTIVE_VIEW,
+  MY_DAY_VIEW,
+  MY_OPEN_VIEW,
+  showsHeldRequests,
+} from '@nosdesk/core/sync/views/builtinViews'
 import { fallsThroughToAllActive } from '@nosdesk/core/sync/views/fallThrough'
 import type { CardData, Priority } from '@nosdesk/core/sync/views/types'
 import {
@@ -167,10 +172,10 @@ const availableColumns = computed(() =>
 // ---------------------------------------------------------------
 const allTickets = ticketsStore.all()
 
-// A workspace that holds waiting requests back keeps them out of every view
-// but "Awaiting approval" until they're approved.
+// A workspace that holds waiting requests back keeps them out of the working
+// queues until they're approved (see `showsHeldRequests`).
 const holdWaiting = computed(
-  () => capabilities.approvalsHeld.value && activeView.value.id !== 'awaiting-approval',
+  () => capabilities.approvalsHeld.value && !showsHeldRequests(activeView.value.id),
 )
 
 const allCards = computed<CardData[]>(() => {
@@ -1184,7 +1189,7 @@ function startPaneResize(event: PointerEvent): void {
            clear queue. A pool that never loaded falls through to the
            ordinary copy rather than claiming there is nothing. -->
       <FirstTicketsState
-        v-if="populated && allCards.length === 0"
+        v-if="populated && allTickets.length === 0"
         :is-admin="authStore.isAdmin"
         :creating="pageActions.creating"
         @create="pageActions.invokeCreate()"

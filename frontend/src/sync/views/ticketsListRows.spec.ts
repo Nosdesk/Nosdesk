@@ -34,6 +34,7 @@ vi.mock('@/components/ticketComponents/MergeTicketsDialog.vue', () => import('@/
 vi.mock('./agenda/AgendaView.vue', () => import('@/test/ticketsListHarness').then((h) => h.stubModule('AgendaView')))
 
 import TicketsListView from './TicketsListView.vue'
+import { applyWorkspaceCapabilities, resetWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 
 let wrapper: VueWrapper | null = null
 let router: Router
@@ -43,6 +44,7 @@ afterEach(() => {
   wrapper = null
   document.body.innerHTML = ''
   resetTicketsList()
+  resetWorkspaceCapabilities()
   localStorage.clear()
 })
 
@@ -107,5 +109,34 @@ describe('merged tickets', () => {
     ticketsList.tickets = [ticket('active', null), merged]
     const w = await mountAt({ view: 'dashboard-created' })
     expect(shownIds(w)).toContain(merged.id)
+  })
+})
+
+describe('a workspace that holds requests for approval', () => {
+  function holding() {
+    applyWorkspaceCapabilities({ approvals_enabled: true, approvals_held: true })
+  }
+
+  it('keeps a held request out of the working queues, and in All Tickets and the Open drill-down', async () => {
+    holding()
+    const open = ticket('active', null)
+    const held = ticket('triage', null, { approval_state: 'pending' })
+    ticketsList.tickets = [open, held]
+    let w = await mountAt({ view: 'all-active' })
+    expect(shownIds(w)).toEqual([open.id])
+    wrapper?.unmount()
+    w = await mountAt({ view: 'all-tickets' })
+    expect(shownIds(w).sort()).toEqual([open.id, held.id].sort())
+    wrapper?.unmount()
+    w = await mountAt({ view: 'dashboard-open' })
+    expect(shownIds(w).sort()).toEqual([open.id, held.id].sort())
+  })
+
+  it('does not take a workspace whose only tickets are held for its first run', async () => {
+    holding()
+    ticketsList.tickets = [ticket('triage', null, { approval_state: 'pending' })]
+    const w = await mountAt({ view: 'all-active' })
+    expect(w.findComponent({ name: 'FirstTicketsState' }).exists()).toBe(false)
+    expect(w.text()).toContain('ticket-list-empty-no-active-title')
   })
 })
