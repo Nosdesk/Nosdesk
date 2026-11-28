@@ -163,6 +163,31 @@ describe('links into the ticket list', () => {
     expect(router.currentRoute.value.query).toEqual({ view: 'all-active', q: 'pr' })
   })
 
+  it('does not cancel a navigation in flight with its own URL write', async () => {
+    queue()
+    const w = await mountAt({ view: 'all-active' })
+    const held: Array<() => void> = []
+    router.beforeEach((to) => (to.name === 'ticket-view' ? new Promise<void>((r) => held.push(r)) : undefined))
+    const opening = router.push('/tickets/1')
+    await settle()
+    // A chip changes while the ticket is still opening.
+    w.findComponent({ name: 'TicketsHeader' }).vm.$emit('toggle-filter', 'sla', 'paused')
+    await settle()
+    held.forEach((release) => release())
+    await opening
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/tickets/1')
+  })
+
+  it('writes no chips into another page while it is off screen', async () => {
+    queue()
+    const w = await mountAt({ view: 'all-active' })
+    await go({ path: '/tickets/1', query: { tab: 'notes' } })
+    w.findComponent({ name: 'TicketsHeader' }).vm.$emit('toggle-filter', 'sla', 'paused')
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/tickets/1?tab=notes')
+  })
+
   it('leaves another page alone while the list is cached', async () => {
     queue()
     const w = await mountAt({ view: 'all-active', sla: 'breached' })
