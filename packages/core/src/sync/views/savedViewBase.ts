@@ -9,6 +9,15 @@
  * filter that matches a built-in's, current or past, is read as that
  * built-in. That keeps an old copy of My Open (no status predicate, just
  * `mine`) from listing closed work after My Open stopped doing so.
+ *
+ * The server rewrites those copies once (migration
+ * 2026-11-28-100000_saved_view_builtin_references), stamping `base_view`,
+ * so a migrated server never sends one. The read-time match stays for a
+ * server that hasn't run it.
+ *
+ * Rule: a change to a built-in's filter adds the old filter to
+ * LEGACY_FILTERS and a new migration of the same kind that rewrites saved
+ * copies of it. `savedViewBuiltins.spec.ts` fails until both exist.
  */
 import type { FilterGroup, FilterPredicate, FilterState, ViewShape } from './types'
 import { BUILTIN_VIEWS, findBuiltinView, type BuiltInView } from './builtinViews'
@@ -23,15 +32,24 @@ const OLD_ACTIVE: FilterGroup = {
   children: [{ field: 'workflow_state.category', op: 'not_in', value: ['done', 'cancelled'] }],
 }
 const NOTHING: FilterGroup = { combinator: 'AND', children: [] }
+/** Triage before the triage stream redefined it. */
+const OLD_TRIAGE: FilterGroup = {
+  combinator: 'AND',
+  children: [{ field: 'workflow_state.category', op: 'eq', value: 'triage' }],
+}
 
-const LEGACY_FILTERS: Array<{ view: BuiltInView['id']; predicate: FilterGroup; quick: string[] }> = [
+/** INTERIM(server migration 2026-11-28-100000_saved_view_builtin_references, until the app's MIN_SERVER_VERSION is 1.2.0) */
+export const LEGACY_FILTERS: ReadonlyArray<{ view: BuiltInView['id']; predicate: FilterGroup; quick: string[] }> = [
   { view: 'my-open', predicate: NOTHING, quick: ['mine'] },
   { view: 'my-open', predicate: OLD_ACTIVE, quick: ['mine'] },
+  { view: 'my-day', predicate: NOTHING, quick: ['mine'] },
+  { view: 'my-day', predicate: OLD_ACTIVE, quick: ['mine'] },
   { view: 'all-active', predicate: OLD_ACTIVE, quick: [] },
   { view: 'unassigned', predicate: OLD_ACTIVE, quick: ['unassigned'] },
   { view: 'overdue', predicate: OLD_ACTIVE, quick: ['overdue'] },
   { view: 'all-tickets', predicate: NOTHING, quick: [] },
   { view: 'calendar', predicate: NOTHING, quick: [] },
+  { view: 'triage', predicate: OLD_TRIAGE, quick: [] },
 ]
 
 function canonicalNode(node: FilterPredicate | FilterGroup): unknown {
