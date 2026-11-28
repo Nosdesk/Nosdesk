@@ -153,7 +153,7 @@ pub struct ImportedTicket {
     #[diesel(sql_type = diesel::sql_types::Bool)]
     pub merged: bool,
     /// Nobody has changed it here since the import last wrote it (see
-    /// [`UNTOUCHED`]). Read without a lock: [`lock_imported_ticket`] asks
+    /// [`untouched`]). Read without a lock: [`lock_imported_ticket`] asks
     /// again before anything is written.
     #[diesel(sql_type = diesel::sql_types::Bool)]
     pub untouched: bool,
@@ -166,15 +166,25 @@ pub struct ImportedTicket {
 /// `updated_at` no later than the map's `written_at`, and nothing in its
 /// activity since then but import writes. The activity log catches what
 /// leaves `updated_at` alone: a tag, watcher, file or link change, a merge
-/// into it. A reorder isn't an edit (the tickets trigger leaves `updated_at`
-/// alone for one too), so a board drag doesn't hold a ticket back.
-const UNTOUCHED: &str = "(t.updated_at <= m.written_at AND NOT EXISTS ( \
-     SELECT 1 FROM sync_actions s \
-     WHERE s.workspace_id = m.workspace_id \
-       AND s.groups @> ARRAY['ticket:' || t.id::text] \
-       AND s.occurred_at > m.written_at \
-       AND s.event_type <> 'ticket.rank_changed' \
-       AND (s.actor_ref IS NULL OR s.actor_ref NOT LIKE 'import:%')))";
+/// into it. The quiet ticket events aren't edits (a reorder leaves
+/// `updated_at` alone; a reply moving the last activity comes with the reply),
+/// so a board drag doesn't hold a ticket back.
+fn untouched() -> String {
+    let quiet = crate::repository::tickets::QUIET_TICKET_EVENTS
+        .iter()
+        .map(|e| format!("'{e}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "(t.updated_at <= m.written_at AND NOT EXISTS ( \
+         SELECT 1 FROM sync_actions s \
+         WHERE s.workspace_id = m.workspace_id \
+           AND s.groups @> ARRAY['ticket:' || t.id::text] \
+           AND s.occurred_at > m.written_at \
+           AND s.event_type NOT IN ({quiet}) \
+           AND (s.actor_ref IS NULL OR s.actor_ref NOT LIKE 'import:%')))"
+    )
+}
 
 // sync-audit-only: read-only (the tickets a source brought, as they stand here)
 /// Those of `source_ids` brought across before whose ticket is still in
@@ -188,10 +198,11 @@ pub fn imported_tickets(
     if source_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let untouched = untouched();
     let rows: Vec<ImportedTicket> = diesel::sql_query(format!(
         "SELECT m.source_id, t.id AS ticket_id, \
                 EXISTS (SELECT 1 FROM ticket_merges g WHERE g.ticket_id = t.id) AS merged, \
-                {UNTOUCHED} AS untouched, m.source_updated_at \
+                {untouched} AS untouched, m.source_updated_at \
          FROM import_source_ids m \
          JOIN tickets t ON t.id::text = m.target_id AND t.workspace_id = m.workspace_id \
          WHERE m.workspace_id = $1 AND m.source = $2 AND m.source_scope = $3 \
@@ -223,8 +234,9 @@ pub fn lock_imported_ticket(
     scope: Scope<'_>,
     source_id: &str,
 ) -> QueryResult<Option<(i32, bool)>> {
+    let untouched = untouched();
     diesel::sql_query(format!(
-        "SELECT t.id AS ticket_id, {UNTOUCHED} AS untouched \
+        "SELECT t.id AS ticket_id, {untouched} AS untouched \
          FROM tickets t \
          JOIN import_source_ids m ON t.id::text = m.target_id AND t.workspace_id = m.workspace_id \
          WHERE m.workspace_id = $1 AND m.source = $2 AND m.source_scope = $3 \

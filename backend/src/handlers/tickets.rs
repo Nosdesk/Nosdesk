@@ -412,10 +412,11 @@ pub async fn get_ticket_activity(
             .filter(sync_actions::aggregate.ne(crate::models::SyncAggregate::Attachment))
             .filter(sync_actions::event_type.ne("comment.moved"))
             .filter(sync_actions::event_type.ne("ticket.people_cleared"))
-            // Nor does dragging it into another place in a day, nor a reply
-            // moving its last activity (the reply shows on its own).
-            .filter(sync_actions::event_type.ne(crate::repository::tickets::RANK_CHANGED))
-            .filter(sync_actions::event_type.ne(crate::repository::tickets::LAST_ACTIVITY_MOVED))
+            // Nor do the quiet ticket events (a reorder, a reply moving the
+            // last activity, which shows as the reply).
+            .filter(
+                sync_actions::event_type.ne_all(crate::repository::tickets::QUIET_TICKET_EVENTS),
+            )
             .order((
                 sync_actions::occurred_at.desc(),
                 sync_actions::sync_id.desc(),
