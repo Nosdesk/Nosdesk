@@ -133,6 +133,8 @@ mod listen_tls;
 mod loans_survive_user_purge;
 mod logging_pii_guardrail;
 mod logout_ends_session;
+mod mail_loop_origin;
+mod mail_origin_send_path_lint;
 mod merged_ticket_writes;
 mod migration_api_token_role_ceiling;
 mod migration_backfill_existing_workspace;

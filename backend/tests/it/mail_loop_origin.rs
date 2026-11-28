@@ -1,0 +1,690 @@
+//! Our own mail, sent back to us by a mailbox that forwards into a channel,
+//! creates nothing. Every message here goes out through the real send path to
+//! a local SMTP server that keeps its bytes, and those bytes are what comes
+//! back in, so a producer that loses the origin marker fails here.
+//!
+//! The production loop this guards against: a workspace's channel received a
+//! forwarded mailbox that our notifications were sent to. Each notification
+//! came back as a new ticket for a "requester" at our own sending address, and
+//! every update to that ticket mailed the address again.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::Utc;
+use diesel::prelude::*;
+use serde_json::json;
+
+use backend::models::{Channel, NewChannel, NewUserEmail};
+use backend::repository::{channels as channels_repo, outbound_emails, ticket_watchers, tickets};
+use backend::services::channels::email_imap::{
+    build_email_imap_adapter, parse_rfc822_into_inbound_message,
+};
+use backend::services::channels::pipeline::{self, PipelineContext, PipelineOutcome};
+use backend::services::channels::{
+    ChannelAdapter, ExternalIdentity, InboundEvent, OutboundContent, ThreadContext,
+};
+use backend::services::email_queue::circuit::CircuitBreakerRegistry;
+use backend::services::outbound_email::OutboundEmailResolver;
+use backend::sync::session::run_in_workspace;
+use backend::utils::email::{EmailBranding, EmailConfig, EmailService, SmtpSecurity};
+use backend::utils::mail_origin;
+
+use crate::common::{self, TestDb, TestPool, WorkspaceSeed};
+
+/// The address the workspace sends from.
+const OURS: &str = "support@acme.example";
+/// The owner's own mailbox, which forwards everything into the channel.
+const OWNER: &str = "connor@acme.example";
+const CUSTOMER: &str = "ada@customer.example";
+
+/// An SMTP server on a local port that accepts every message and keeps it.
+struct Sink {
+    port: u16,
+    messages: Arc<Mutex<Vec<String>>>,
+}
+
+impl Sink {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the sink");
+        let port = listener.local_addr().expect("sink address").port();
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let kept = messages.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let kept = kept.clone();
+                std::thread::spawn(move || {
+                    let _ = serve(stream, &kept);
+                });
+            }
+        });
+        Self { port, messages }
+    }
+
+    fn messages(&self) -> Vec<String> {
+        self.messages.lock().expect("sink lock").clone()
+    }
+
+    /// Wait for the sink to hold `n` messages and return the last one.
+    async fn nth(&self, n: usize) -> String {
+        for _ in 0..100 {
+            let all = self.messages();
+            if all.len() >= n {
+                return all[n - 1].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the sink never received message {n}");
+    }
+}
+
+fn serve(stream: std::net::TcpStream, kept: &Mutex<Vec<String>>) -> std::io::Result<()> {
+    let mut out = stream.try_clone()?;
+    let mut lines = BufReader::new(stream);
+    out.write_all(b"220 sink ESMTP\r\n")?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if lines.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let command = line.trim_end().to_ascii_uppercase();
+        if command.starts_with("EHLO") || command.starts_with("HELO") {
+            out.write_all(b"250 sink\r\n")?;
+        } else if command == "DATA" {
+            out.write_all(b"354 go ahead\r\n")?;
+            let mut data = String::new();
+            loop {
+                line.clear();
+                if lines.read_line(&mut line)? == 0 || line.trim_end() == "." {
+                    break;
+                }
+                // Undo SMTP dot-stuffing.
+                let l = line.strip_prefix('.').unwrap_or(&line);
+                data.push_str(l.trim_end_matches(['\r', '\n']));
+                data.push_str("\r\n");
+            }
+            kept.lock().expect("sink lock").push(data);
+            out.write_all(b"250 queued\r\n")?;
+        } else if command == "QUIT" {
+            out.write_all(b"221 bye\r\n")?;
+            return Ok(());
+        } else {
+            out.write_all(b"250 OK\r\n")?;
+        }
+    }
+}
+
+/// A workspace whose mail goes to the sink from [`OURS`], with an email
+/// channel its owner's mailbox forwards into.
+struct Desk {
+    db: TestDb,
+    pool: TestPool,
+    ws: WorkspaceSeed,
+    other: WorkspaceSeed,
+    channel: Channel,
+    sink: Sink,
+    mail: Arc<EmailService>,
+    resolver: Arc<OutboundEmailResolver>,
+}
+
+impl Desk {
+    fn new() -> Self {
+        common::ensure_test_keyring();
+        let db = TestDb::new();
+        let seeded = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn"));
+        let pool = db.runtime_pool(4);
+        let sink = Sink::start();
+        let mail = Arc::new(EmailService::new(EmailConfig {
+            smtp_host: "127.0.0.1".into(),
+            smtp_port: sink.port,
+            smtp_username: String::new(),
+            smtp_password: String::new(),
+            from_name: "Acme Support".into(),
+            from_email: OURS.into(),
+            enabled: true,
+            security: SmtpSecurity::Plaintext,
+        }));
+        let resolver = Arc::new(OutboundEmailResolver::new(pool.clone(), Some(mail.clone())));
+        let ws = seeded.a;
+        let channel = in_ws(&pool, &ws, |c| {
+            channels_repo::create(
+                c,
+                NewChannel {
+                    provider: "email_imap".into(),
+                    name: "Support".into(),
+                    enabled: true,
+                    config: json!({
+                        "host": "imap.example.com",
+                        "username": OURS,
+                        "reply_domain": "acme.example",
+                    }),
+                },
+            )
+        });
+        Self {
+            db,
+            pool,
+            ws,
+            other: seeded.b,
+            channel,
+            sink,
+            mail,
+            resolver,
+        }
+    }
+
+    /// The pipeline's context: the resolver, but no pool, so no
+    /// acknowledgement goes out unless a test asks for one.
+    fn context(&self) -> PipelineContext {
+        PipelineContext {
+            resolver: Some(self.resolver.clone()),
+            ..PipelineContext::bare()
+        }
+    }
+
+    fn adapter(&self) -> impl ChannelAdapter {
+        build_email_imap_adapter(&self.channel, self.mail.clone(), self.pool.clone())
+            .expect("adapter")
+    }
+
+    async fn receive(&self, raw: &str) -> PipelineOutcome {
+        self.receive_with(raw, &self.context()).await
+    }
+
+    async fn receive_with(&self, raw: &str, ctx: &PipelineContext) -> PipelineOutcome {
+        let msg =
+            parse_rfc822_into_inbound_message(raw.as_bytes(), Some(Utc::now())).expect("parse");
+        let mut conn = self.pool.get().expect("conn");
+        let actor = backend::sync::actor::ActorContext::system("channels:inbound")
+            .with_workspace(self.ws.workspace_id);
+        backend::sync::session::elevate_session_role(&mut conn, &actor).expect("elevate");
+        let outcome = pipeline::process_event(
+            &self.adapter(),
+            &self.channel,
+            InboundEvent::MessageReceived(msg),
+            &mut conn,
+            ctx,
+        )
+        .await
+        .expect("ingest");
+        backend::sync::session::reset_session_role(&mut conn);
+        outcome
+    }
+
+    /// Queue a notification as the notification fan-out does and run the
+    /// queue worker once.
+    async fn notify(&self, recipient: &str, subject: &str) -> String {
+        let before = self.sink.messages().len();
+        let branding = EmailBranding::new("Acme".into(), None, "https://acme.example".into());
+        let row = backend::services::transactional_email::prepare_notification(
+            &self.mail,
+            &branding,
+            recipient,
+            subject,
+            subject,
+            "The status changed to Resolved.",
+            "Bo Agent",
+            "https://acme.example/tickets/1",
+            None,
+            None,
+            &uuid::Uuid::new_v4().to_string(),
+            &uuid::Uuid::new_v4().to_string(),
+            &"en-US".parse().expect("locale"),
+        );
+        in_ws(&self.pool, &self.ws, |c| outbound_emails::enqueue(c, row));
+        backend::services::email_queue::run_one_drain(
+            self.pool.clone(),
+            self.resolver.clone(),
+            Arc::new(CircuitBreakerRegistry::new()),
+        )
+        .await
+        .expect("drain");
+        self.sink.nth(before + 1).await
+    }
+
+    /// Everything an inbound message could have created.
+    fn footprint(&self) -> (i64, i64, i64, i64) {
+        let mut conn = self.db.conn();
+        (
+            common::count_table(&mut conn, "tickets"),
+            common::count_table(&mut conn, "users"),
+            common::count_table(&mut conn, "comments"),
+            common::count_table(&mut conn, "ticket_watchers"),
+        )
+    }
+
+    fn user_by_email(&self, email: &str) -> Option<uuid::Uuid> {
+        in_ws(&self.pool, &self.ws, |c| {
+            backend::repository::user_helpers::get_user_by_email(email, c).optional()
+        })
+        .map(|u| u.uuid)
+    }
+
+    fn requester(&self, ticket: i32) -> Option<uuid::Uuid> {
+        in_ws(&self.pool, &self.ws, |c| {
+            tickets::get_ticket_by_id(c, ticket)
+        })
+        .requester_uuid
+    }
+
+    fn watchers(&self, ticket: i32) -> Vec<uuid::Uuid> {
+        in_ws(&self.pool, &self.ws, |c| {
+            ticket_watchers::watcher_uuids(c, ticket)
+        })
+    }
+
+    /// A person with a verified address, seated in the workspace.
+    fn person(&self, email: &str, role: &str) -> uuid::Uuid {
+        let uuid = common::insert_plain_user(&mut self.db.conn(), email);
+        verified_email(&self.db, uuid, email);
+        common::seat(&mut self.db.conn(), self.ws.workspace_id, uuid, role);
+        uuid
+    }
+}
+
+fn in_ws<T>(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    f: impl FnOnce(&mut backend::db::DbConnection) -> QueryResult<T>,
+) -> T {
+    run_in_workspace(pool, "test:mail_loop", ws.workspace_id, f).expect("in the workspace")
+}
+
+fn verified_email(db: &TestDb, user: uuid::Uuid, email: &str) {
+    diesel::insert_into(backend::schema::user_emails::table)
+        .values(&NewUserEmail {
+            user_uuid: user,
+            email: email.into(),
+            email_type: "personal".into(),
+            is_primary: true,
+            is_verified: true,
+            source: None,
+        })
+        .execute(&mut db.conn())
+        .expect("email");
+}
+
+// ---------- Raw message editing ----------
+
+/// The header block as logical headers (folded lines joined back on), and the
+/// body.
+fn split(raw: &str) -> (Vec<String>, String) {
+    let (head, body) = raw.split_once("\r\n\r\n").expect("header block");
+    let mut headers: Vec<String> = Vec::new();
+    for line in head.split("\r\n") {
+        match headers.last_mut() {
+            Some(last) if line.starts_with([' ', '\t']) => {
+                last.push_str("\r\n");
+                last.push_str(line);
+            }
+            _ => headers.push(line.to_string()),
+        }
+    }
+    (headers, body.to_string())
+}
+
+fn join(headers: Vec<String>, body: String) -> String {
+    format!("{}\r\n\r\n{body}", headers.join("\r\n"))
+}
+
+fn is_header(h: &str, name: &str) -> bool {
+    h.split_once(':')
+        .is_some_and(|(n, _)| n.trim().eq_ignore_ascii_case(name))
+}
+
+/// `raw` with every `name` header removed.
+fn without(raw: &str, name: &str) -> String {
+    let (headers, body) = split(raw);
+    join(
+        headers
+            .into_iter()
+            .filter(|h| !is_header(h, name))
+            .collect(),
+        body,
+    )
+}
+
+/// `raw` with its `name` header replaced (or added).
+fn with(raw: &str, name: &str, value: &str) -> String {
+    let (headers, body) = split(without(raw, name).as_str());
+    let mut headers = headers;
+    headers.push(format!("{name}: {value}"));
+    join(headers, body)
+}
+
+/// The origin marker's value in `raw`.
+fn marker(raw: &str) -> Option<String> {
+    let parsed = mailparse::parse_mail(raw.as_bytes()).expect("parse");
+    parsed
+        .headers
+        .iter()
+        .find(|h| h.get_key_ref().eq_ignore_ascii_case(mail_origin::HEADER))
+        .map(|h| h.get_value())
+}
+
+/// What a mailbox's forwarding rule delivers: the message unchanged, with the
+/// forwarding server's trace header on top.
+fn forwarded(raw: &str) -> String {
+    format!("Received: from mx.acme.example by inbound; Mon, 1 Jan 2024 09:00:00 +0000\r\n{raw}")
+}
+
+/// Assert `raw` carries a marker that verifies and names `workspace`.
+fn assert_marked(raw: &str, workspace: Option<uuid::Uuid>) {
+    let value = marker(raw).unwrap_or_else(|| panic!("no origin marker on:\n{raw}"));
+    let origin = mail_origin::verify(&value).expect("the marker verifies");
+    assert_eq!(origin.workspace, workspace);
+}
+
+fn customer_message(from: &str, id: &str, extra: &str) -> String {
+    format!(
+        "From: {from}\r\nTo: {OURS}\r\n{extra}Subject: Printer\r\n\
+         Message-ID: <{id}@customer.example>\r\nDate: Mon, 1 Jan 2024 09:00:00 +0000\r\n\r\n\
+         Hello, can you help?\r\n"
+    )
+}
+
+fn opened(outcome: PipelineOutcome) -> i32 {
+    match outcome {
+        PipelineOutcome::TicketOpened { ticket_id, .. } => ticket_id,
+        other => panic!("expected a new ticket, got {other:?}"),
+    }
+}
+
+// ---------- The loop ----------
+
+#[actix_web::test]
+async fn a_notification_forwarded_back_from_the_owners_mailbox_creates_nothing() {
+    let desk = Desk::new();
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    assert_marked(&sent, Some(desk.ws.workspace_uuid));
+
+    let before = desk.footprint();
+    assert_eq!(
+        desk.receive(&forwarded(&sent)).await,
+        PipelineOutcome::SkippedLoop
+    );
+    assert_eq!(desk.footprint(), before, "nothing was created");
+    assert_eq!(desk.user_by_email(OURS), None, "no person for our address");
+}
+
+#[actix_web::test]
+async fn the_marker_alone_holds_our_mail_whatever_its_from_says() {
+    // A forwarder that rewrites From still passes the marker through: the
+    // origin check holds it without the sending-address check's help.
+    let desk = Desk::new();
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    let rewritten = with(
+        &forwarded(&sent),
+        "From",
+        "Someone <someone@elsewhere.example>",
+    );
+
+    let before = desk.footprint();
+    assert_eq!(desk.receive(&rewritten).await, PipelineOutcome::SkippedLoop);
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn a_status_notification_to_a_requester_at_our_own_address_creates_nothing() {
+    // The production state: a person at our sending address is already the
+    // requester of a ticket, so its status changes mail that address, which
+    // forwards back into the channel.
+    let desk = Desk::new();
+    desk.person(OURS, "member");
+    let sent = desk.notify(OURS, "Ticket #2 was resolved").await;
+    assert_marked(&sent, Some(desk.ws.workspace_uuid));
+
+    let before = desk.footprint();
+    assert_eq!(
+        desk.receive(&forwarded(&sent)).await,
+        PipelineOutcome::SkippedLoop
+    );
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn a_reply_the_customers_server_redirects_back_unchanged_creates_nothing() {
+    let desk = Desk::new();
+    let ticket = opened(
+        desk.receive(&customer_message(&format!("Ada <{CUSTOMER}>"), "first", ""))
+            .await,
+    );
+
+    // An agent's reply through the channel, sent directly by the adapter.
+    desk.adapter()
+        .send_reply(
+            &ThreadContext {
+                ticket_id: ticket,
+                ticket_number: 1,
+                channel_id: desk.channel.id,
+                external_thread_id: Some("<first@customer.example>".into()),
+                recipient: ExternalIdentity {
+                    provider: "email_imap".into(),
+                    external_id: CUSTOMER.into(),
+                    display_name: "Ada".into(),
+                    known_email: Some(CUSTOMER.into()),
+                },
+                subject: Some("Re: Printer".into()),
+                references: vec!["<first@customer.example>".into()],
+            },
+            &OutboundContent {
+                body_markdown: "Try turning it off and on.".into(),
+                body_html: None,
+                attachments: vec![],
+                external_id_hint: None,
+            },
+        )
+        .await
+        .expect("reply sent");
+    let sent = desk.sink.nth(1).await;
+    assert_marked(&sent, Some(desk.ws.workspace_uuid));
+
+    let before = desk.footprint();
+    assert_eq!(
+        desk.receive(&forwarded(&sent)).await,
+        PipelineOutcome::SkippedLoop
+    );
+    assert_eq!(desk.footprint(), before, "no comment on the ticket either");
+}
+
+// ---------- Markers that are not ours ----------
+
+#[actix_web::test]
+async fn a_tampered_or_foreign_marker_is_processed_normally() {
+    let desk = Desk::new();
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    let value = marker(&sent).expect("marker");
+
+    // The signature altered in transit: its first character changed.
+    let at = value.find("sig=").expect("signed") + 4;
+    let first = &value[at..at + 1];
+    let tampered = format!(
+        "{}{}{}",
+        &value[..at],
+        if first == "A" { "B" } else { "A" },
+        &value[at + 1..]
+    );
+    assert!(mail_origin::verify(&tampered).is_none());
+    // Another deployment's key.
+    let other_key = mail_origin::key_from_secret(b"another deployment");
+    let foreign = mail_origin::stamp_with(&other_key, Some(desk.ws.workspace_uuid), 1);
+
+    for (i, value) in [tampered, foreign].into_iter().enumerate() {
+        let raw = with(
+            &customer_message(&format!("Ada <{CUSTOMER}>"), &format!("t{i}"), ""),
+            mail_origin::HEADER,
+            &value,
+        );
+        opened(desk.receive(&raw).await);
+    }
+}
+
+#[actix_web::test]
+async fn another_workspaces_marker_is_its_mail_to_our_customer_and_is_processed() {
+    // Two workspaces on one deployment writing to each other is ordinary
+    // correspondence: only a marker naming this workspace (or none) holds.
+    let desk = Desk::new();
+    let key = mail_origin::key().expect("JWT_SECRET is set for tests");
+    let theirs = mail_origin::stamp_with(&key, Some(desk.other.workspace_uuid), 1);
+    let raw = with(
+        &customer_message("Them <help@other.example>", "tenant", ""),
+        mail_origin::HEADER,
+        &theirs,
+    );
+    opened(desk.receive(&raw).await);
+
+    // The instance's own mail names no workspace, and every workspace holds it.
+    let instance = mail_origin::stamp_with(&key, None, 1);
+    let raw = with(
+        &customer_message("Them <help@other.example>", "instance", ""),
+        mail_origin::HEADER,
+        &instance,
+    );
+    assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+}
+
+// ---------- Our sending address ----------
+
+#[actix_web::test]
+async fn mail_from_our_sending_address_without_a_marker_is_held() {
+    let desk = Desk::new();
+    // Our own notification with the marker stripped by some relay.
+    let sent = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    let stripped = without(&forwarded(&sent), mail_origin::HEADER);
+    assert_eq!(marker(&stripped), None);
+
+    let before = desk.footprint();
+    assert_eq!(desk.receive(&stripped).await, PipelineOutcome::SkippedLoop);
+    // In any case, as the address is written.
+    let shouted = customer_message("Acme <SUPPORT@Acme.Example>", "shout", "");
+    assert_eq!(desk.receive(&shouted).await, PipelineOutcome::SkippedLoop);
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn a_forwarder_that_rewrote_from_to_our_address_is_attributed_to_the_original_sender() {
+    let desk = Desk::new();
+    let raw = customer_message(
+        &format!("'Ada Lovelace' via Support <{OURS}>"),
+        "group",
+        &format!("X-Original-From: Ada Lovelace <{CUSTOMER}>\r\nReply-To: {CUSTOMER}\r\n"),
+    );
+    let ticket = opened(desk.receive(&raw).await);
+    let ada = desk.user_by_email(CUSTOMER).expect("Ada is the requester");
+    assert_eq!(desk.requester(ticket), Some(ada));
+    assert_eq!(desk.user_by_email(OURS), None);
+
+    // The same rewrite naming our own address is still our mail.
+    let ours = customer_message(
+        &format!("Support <{OURS}>"),
+        "group-ours",
+        &format!("X-Original-From: {OURS}\r\n"),
+    );
+    assert_eq!(desk.receive(&ours).await, PipelineOutcome::SkippedLoop);
+}
+
+#[actix_web::test]
+async fn a_rewritten_from_cannot_name_a_verified_account_unauthenticated() {
+    // Without a DMARC pass on the rewritten From, the forwarder's header is
+    // anyone's word, so it may not make the mail a staff member's.
+    let desk = Desk::new();
+    verified_email(&desk.db, desk.ws.admin_uuid, "admin@acme.example");
+    let raw = customer_message(
+        &format!("Support <{OURS}>"),
+        "group-staff",
+        "X-Original-From: Admin <admin@acme.example>\r\n",
+    );
+    let before = desk.footprint();
+    assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn our_sending_address_in_cc_never_becomes_a_participant() {
+    let desk = Desk::new();
+    // The person production created for our address, and a real colleague.
+    let ours = desk.person(OURS, "member");
+    let colleague = desk.person("bo@customer.example", "member");
+    let raw = customer_message(
+        &format!("Ada <{CUSTOMER}>"),
+        "cc",
+        &format!("Cc: Support <{OURS}>, Bo <bo@customer.example>\r\n"),
+    );
+    let ticket = opened(desk.receive(&raw).await);
+    let watchers = desk.watchers(ticket);
+    assert!(watchers.contains(&colleague), "the colleague joins");
+    assert!(!watchers.contains(&ours), "our own address never does");
+}
+
+#[actix_web::test]
+async fn a_staff_forward_of_our_own_notification_never_makes_our_address_a_requester() {
+    let desk = Desk::new();
+    verified_email(&desk.db, desk.ws.admin_uuid, "admin@acme.example");
+    let raw = format!(
+        "From: Admin <admin@acme.example>\r\nTo: {OURS}\r\nSubject: Fwd: Ticket #1 was resolved\r\n\
+         Message-ID: <fwd@acme.example>\r\nDate: Mon, 1 Jan 2024 09:00:00 +0000\r\n\r\n\
+         Can someone look at this?\r\n\r\n\
+         ---------- Forwarded message ---------\r\n\
+         From: Acme Support <{OURS}>\r\n\
+         Subject: Ticket #1 was resolved\r\n\r\n\
+         The status changed.\r\n"
+    );
+    let ticket = opened(desk.receive(&raw).await);
+    assert_eq!(desk.requester(ticket), Some(desk.ws.admin_uuid));
+    assert_eq!(desk.user_by_email(OURS), None);
+}
+
+// ---------- Every producer ----------
+
+#[actix_web::test]
+async fn every_kind_of_mail_we_send_carries_the_marker_and_comes_back_as_nothing() {
+    let desk = Desk::new();
+
+    // A ticket opened with the pool in context, so its acknowledgement (a
+    // direct send) goes out.
+    let ctx = PipelineContext {
+        pool: Some(desk.pool.clone()),
+        ..desk.context()
+    };
+    opened(
+        desk.receive_with(
+            &customer_message(&format!("Ada <{CUSTOMER}>"), "ack", ""),
+            &ctx,
+        )
+        .await,
+    );
+    let ack = desk.sink.nth(1).await;
+    assert!(
+        ack.contains("Auto-Submitted"),
+        "this is the acknowledgement"
+    );
+    assert_marked(&ack, Some(desk.ws.workspace_uuid));
+
+    // Queued notification mail.
+    let notification = desk.notify(OWNER, "Ticket #1 was resolved").await;
+    assert_marked(&notification, Some(desk.ws.workspace_uuid));
+
+    // A direct send from the instance identity names no workspace.
+    desk.mail
+        .send_text_email(OWNER, "Your sign-in link", "Here it is.")
+        .await
+        .expect("sent");
+    let instance = desk.sink.nth(3).await;
+    assert_marked(&instance, None);
+
+    // Stripped of every other loop signal, each still comes back as nothing.
+    let before = desk.footprint();
+    for raw in [&ack, &notification, &instance] {
+        let raw = without(
+            &without(&forwarded(raw), "Auto-Submitted"),
+            "X-Auto-Response-Suppress",
+        );
+        let raw = with(&raw, "From", "Someone <someone@elsewhere.example>");
+        assert_eq!(desk.receive(&raw).await, PipelineOutcome::SkippedLoop);
+    }
+    assert_eq!(desk.footprint(), before);
+}
