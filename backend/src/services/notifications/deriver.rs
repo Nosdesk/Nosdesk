@@ -869,6 +869,16 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_moving_the_last_activity_notifies_nobody() {
+        let r = row(
+            "ticket.last_activity_moved",
+            json!({"id": 7, "updated_at": "2026-11-28T09:00:00", "last_activity_at": "2026-11-28T09:00:00"}),
+            Some(B),
+        );
+        assert!(derive(&r).is_empty());
+    }
+
+    #[test]
     fn unchanged_assignee_is_not_an_assignment() {
         let r = row(
             "ticket.updated",

@@ -574,6 +574,43 @@ fn held_created_via(
     Ok(data.and_then(|d| d.get("created_via").cloned()))
 }
 
+/// The event [`record_activity`] records: a quiet one. The activity that
+/// moved it (a reply) has its own event, so the activity feed, notifications
+/// and webhooks leave this one out; the pool applies it like any update, and
+/// lists sorted by last activity move the ticket.
+pub const LAST_ACTIVITY_MOVED: &str = "ticket.last_activity_moved";
+
+/// Record activity on a ticket that changes none of its fields (a reply, a
+/// new revision of its description): `updated_at`, which a ticket's sync row
+/// sends as `last_activity_at` too, moves to now, and one quiet
+/// [`LAST_ACTIVITY_MOVED`] event carries both to every client. A bare
+/// `updated_at` bump would move the ticket in lists only for the next
+/// snapshot, never live. Writes nothing else and checks nothing: a reply on
+/// a merged ticket still records its activity.
+pub fn record_activity(conn: &mut DbConnection, ticket_id: i32) -> QueryResult<Ticket> {
+    let ticket: Ticket = diesel::update(tickets::table.find(ticket_id))
+        .set(tickets::updated_at.eq(diesel::dsl::now))
+        .get_result(conn)?;
+    let groups = groups::for_ticket(conn, &ticket)?;
+    emit::record(
+        conn,
+        SyncEmit {
+            aggregate: SyncAggregate::Ticket,
+            aggregate_id: ticket.id.to_string(),
+            op: SyncOp::Update,
+            event_type: LAST_ACTIVITY_MOVED,
+            data: json!({
+                "id": ticket.id,
+                "updated_at": ticket.updated_at,
+                "last_activity_at": ticket.updated_at,
+            }),
+            groups,
+            causation_id: None,
+        },
+    )?;
+    Ok(ticket)
+}
+
 /// The event an update records: the most specific one for what it changes.
 /// Each raises the `ticket.updated` webhook (`WebhookEventType::from_sync_action`).
 fn update_event_type(update: &crate::models::TicketUpdate) -> &'static str {

@@ -58,10 +58,6 @@ const WRITE_ALLOWLIST: &[(&str, &str)] = &[
         "a reply stamps `first_response_at` and bumps `updated_at`",
     ),
     (
-        "repository/article_content.rs",
-        "saving a ticket's article bumps its `updated_at`",
-    ),
-    (
         "repository/ticket_merge.rs",
         "a merge moves its sources to the merged state with a raw update, since \
          `update_ticket_partial` would send a status-change notification, then sends \
