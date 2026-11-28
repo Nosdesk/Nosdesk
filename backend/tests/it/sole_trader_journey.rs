@@ -96,6 +96,28 @@ impl Sent {
         head.lines()
             .any(|l| l.to_ascii_lowercase().starts_with("auto-submitted:"))
     }
+
+    /// The decoded `Subject` header.
+    fn subject(&self) -> String {
+        let parsed = mailparse::parse_mail(self.raw.as_bytes()).expect("parse sent mail");
+        parsed
+            .headers
+            .iter()
+            .find(|h| h.get_key_ref().eq_ignore_ascii_case("subject"))
+            .map(|h| h.get_value())
+            .unwrap_or_default()
+    }
+
+    /// The decoded `From` header.
+    fn sender(&self) -> String {
+        let parsed = mailparse::parse_mail(self.raw.as_bytes()).expect("parse sent mail");
+        parsed
+            .headers
+            .iter()
+            .find(|h| h.get_key_ref().eq_ignore_ascii_case("from"))
+            .map(|h| h.get_value())
+            .unwrap_or_default()
+    }
 }
 
 /// An SMTP server on a local port that accepts every message and keeps it.
@@ -507,6 +529,19 @@ impl Shop {
         panic!("the owner was never told about ticket {ticket}");
     }
 
+    /// Wait for a push about `ticket` to reach the phone; the tokens it was
+    /// sent to.
+    async fn wait_for_push(&self, ticket: i32) -> Vec<String> {
+        for _ in 0..150 {
+            let pushed = self.phone.pushed.lock().expect("phone lock").clone();
+            if let Some((to, _)) = pushed.into_iter().find(|(_, p)| p.ticket_id == ticket) {
+                return to;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no push about ticket {ticket} reached the phone");
+    }
+
     /// Run the outbound mail queue until notification mail to `to` beyond
     /// the `seen` already taken has been sent, and return the newest.
     async fn mail_to(&self, to: &str, seen: usize) -> Sent {
@@ -705,22 +740,13 @@ async fn an_automation_assigning_him_reaches_his_bell_his_phone_and_his_inbox() 
         .await;
     assert_eq!(held.channels, ALL_CHANNELS, "{held:?}");
     let mail = shop.mail_to(OWNER, 0).await;
-    assert!(
-        mail.raw.contains(&format!("<{OURS}>")),
-        "sent from the workspace's address:\n{}",
-        mail.raw
-    );
-    let pushed = shop.phone.pushed.lock().expect("phone lock").clone();
-    assert!(
-        pushed
-            .iter()
-            .any(|(to, p)| to == &["daves-iphone"] && p.ticket_id == ticket),
-        "{pushed:?}"
-    );
+    assert!(mail.sender().contains(OURS), "From: {}", mail.sender());
+    assert!(mail.subject().contains("Leaking tap"), "{}", mail.subject());
+    assert_eq!(shop.wait_for_push(ticket).await, ["daves-iphone"]);
 }
 
 #[actix_web::test]
-#[ignore = "waits on fix/112-triage: a new request waiting for triage notifies the workspace's staff (ticket_awaiting_triage); uncommitted on that branch"]
+#[ignore = "waits on fix/112-triage: a new request waiting for triage notifies the workspace's staff"]
 async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
     let shop = Shop::new();
     let ticket = opened(shop.arrives(&customer_mail("tap-3")).await);
@@ -733,17 +759,14 @@ async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
     assert_eq!(held.len(), 1, "one notification: {held:?}");
     assert_eq!(held[0].channels, ALL_CHANNELS, "{held:?}");
     let mail = shop.mail_to(OWNER, 0).await;
+    assert!(mail.sender().contains(OURS), "From: {}", mail.sender());
     let number = shop.ticket(ticket).number;
+    let subject = mail.subject();
     assert!(
-        mail.raw.contains(&format!("#{number}")),
-        "the mail names the request:\n{}",
-        mail.raw
+        subject.contains("Leaking tap") || subject.contains(&format!("#{number}")),
+        "the subject names the request: {subject}"
     );
-    let pushed = shop.phone.pushed.lock().expect("phone lock").clone();
-    assert!(
-        pushed.iter().any(|(_, p)| p.ticket_id == ticket),
-        "{pushed:?}"
-    );
+    assert_eq!(shop.wait_for_push(ticket).await, ["daves-iphone"]);
     // The other workspace's staff hear nothing.
     assert!(shop
         .notifications(&shop.other, shop.other.admin_uuid, ticket)
