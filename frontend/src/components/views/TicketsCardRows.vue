@@ -34,6 +34,8 @@ import {
 } from '@nosdesk/core/utils/ticketDates'
 import { formatWallTime } from '@nosdesk/core/utils/ticketPlan'
 import type { CardData } from '@nosdesk/core/sync/views/types'
+import { slaBucket } from '@nosdesk/core/sync/views/slaBucket'
+import { slaNow } from '@/composables/useSlaState'
 
 const props = defineProps<{
   cards: CardData[]
@@ -91,7 +93,7 @@ function onContextMenu(id: number, event: MouseEvent): void {
     <li
       v-for="card in cards"
       :key="card.id"
-      v-memo="[...rowMemoKey(card), today, draggable, draggedId === card.id, lastPlacedId === card.id]"
+      v-memo="[...rowMemoKey(card, slaNow()), today, draggable, draggedId === card.id, lastPlacedId === card.id]"
       :data-row="card.id"
       class="plan-row relative flex flex-col gap-1 border-b px-4 py-3 last:border-b-0 hover:bg-surface-hover active:bg-surface-alt transition-colors"
       :class="[
@@ -167,7 +169,7 @@ function onContextMenu(id: number, event: MouseEvent): void {
         >
           <span v-if="dueChip(card)!.overdue" class="sr-only">{{ $t('tickets-due-overdue') }}: </span>{{ dueChip(card)!.label }}
         </RowChip>
-        <RowChip v-if="card.sla?.breached" tone="critical">{{ $t('ticket-list-sla-breached-title') }}</RowChip>
+        <RowChip v-if="slaBucket(card, slaNow()) === 'breached'" tone="critical">{{ $t('ticket-list-sla-breached-title') }}</RowChip>
         <RowChip
           v-if="card.approval_state === 'pending'"
           tone="caution"

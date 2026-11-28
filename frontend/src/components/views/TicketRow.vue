@@ -127,10 +127,15 @@ function slaLabel(card: CardData): string {
 }
 
 function slaTitle(card: CardData): string {
-  if (!card.sla) return ''
-  if (card.sla.breached) return fluent.$t('views-ticket-row-sla-breached')
-  if (card.sla.paused) return fluent.$t('views-ticket-row-sla-paused')
+  const bucket = deriveSlaState(card)?.bucket
+  if (!bucket || bucket === 'none') return ''
+  if (bucket === 'breached') return fluent.$t('views-ticket-row-sla-breached')
+  if (bucket === 'paused') return fluent.$t('views-ticket-row-sla-paused')
   return fluent.$t('views-ticket-row-sla-on-track')
+}
+
+function slaBreached(card: CardData): boolean {
+  return deriveSlaState(card)?.bucket === 'breached'
 }
 
 /** Single-letter RRULE frequency code for the dense Recur
@@ -287,7 +292,7 @@ function recurrenceLabel(rule: string | null | undefined): string {
             :title="$t('views-ticket-row-recurring-tooltip')"
           >↻</span>
           <span
-            v-if="card.sla?.breached"
+            v-if="slaBreached(card)"
             class="text-3xs font-semibold uppercase tracking-wide text-status-error shrink-0"
             :title="$t('views-ticket-row-sla-breached-tooltip')"
           >{{ $t('views-ticket-row-sla-badge') }}</span>
