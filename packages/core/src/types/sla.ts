@@ -26,7 +26,14 @@ export interface SlaTimer {
    * timer is still ticking. */
   met_at?: string | null
   breached: boolean
+  /** The clock isn't counting. True for a finished ticket too, for
+   *  1.1.11 and older clients: read `stopped` first.
+   *  INTERIM(SLA clock enum on the wire, until app 1.2.0). */
   paused: boolean
+  /** The ticket finished (done, cancelled, merged), so the clock stopped
+   *  for good. Wins over `paused`. Absent from older servers, which send
+   *  only `paused`; the ticket's category then says it finished. */
+  stopped?: boolean
   pill_color: 'green' | 'amber' | 'red'
   seconds_remaining?: number | null
 }
