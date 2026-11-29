@@ -127,6 +127,7 @@ function countsFor(policyId: number): PolicyMatchCounts {
   return (
     matchCounts.value[String(policyId)] ?? {
       total: 0,
+      matched: 0,
       on_track: 0,
       at_risk: 0,
       breached: 0,
@@ -791,12 +792,12 @@ const clockStartOptions = computed(() => [
                     {{ p.no_sla ? '—' : calendarName(p.working_calendar_id) }}
                   </td>
                   <td class="px-3 py-2 whitespace-nowrap">
-                    <template v-if="countsFor(p.id).total === 0">
+                    <template v-if="countsFor(p.id).matched === 0">
                       <span class="text-tertiary">{{ $t('admin-sla-matches-none') }}</span>
                     </template>
                     <template v-else>
                       <span class="text-primary tabular-nums">{{
-                        $t('admin-sla-matches-total', { count: countsFor(p.id).total })
+                        $t('admin-sla-matches-total', { count: countsFor(p.id).matched })
                       }}</span>
                       <span
                         v-if="countsFor(p.id).at_risk > 0"

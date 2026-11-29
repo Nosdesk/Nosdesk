@@ -149,7 +149,11 @@ export const slaService = {
  *  Object keys are policy ids as strings (JSON map shape from
  *  Rust's HashMap<i32, _> serialisation). */
 export interface PolicyMatchCounts {
+  /** Tickets with an SLA state, the sum of the four buckets: what the
+   *  dashboard's Tracked tile counts and links to. */
   total: number
+  /** Every open ticket the policy covers, a not-started clock included. */
+  matched: number
   on_track: number
   at_risk: number
   breached: number

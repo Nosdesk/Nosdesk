@@ -185,7 +185,22 @@ async fn the_dashboard_counts_open_tickets_by_the_list_rule_and_a_closed_ticket_
     assert_eq!(summary.at_risk, count("at-risk"), "at risk");
     assert_eq!(summary.paused, count("paused"), "paused");
     assert_eq!(summary.on_track, count("on-track"), "on track");
-    // Every open ticket the policy covers, the not-started one included;
-    // no finished ticket.
-    assert_eq!(summary.total, 5, "{summary:?}");
+    // Tracked is what its link lists: the tickets in a bucket, so the four
+    // add up to it. The not-started one is matched but not tracked; no
+    // finished ticket is either.
+    assert_eq!(
+        summary.total,
+        summary.breached + summary.at_risk + summary.paused + summary.on_track,
+        "{summary:?}"
+    );
+    assert_eq!(summary.total, 4, "{summary:?}");
+    assert_eq!(
+        summary.total,
+        ["breached", "at-risk", "paused", "on-track"]
+            .iter()
+            .map(|b| count(b))
+            .sum::<i64>(),
+        "the tickets the Tracked link's SLA chips list"
+    );
+    assert_eq!(summary.matched, 5, "{summary:?}");
 }

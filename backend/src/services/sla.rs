@@ -1203,7 +1203,13 @@ pub fn pick_policy<'a>(
 /// workspace-wide dashboard widget need the same scan + bucketing.
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct PolicyMatchCounts {
+    /// Tickets with an SLA state: the sum of the four buckets, and what the
+    /// dashboard's Tracked tile links to (the SLA chips breached, at-risk,
+    /// on-track and paused).
     pub total: i64,
+    /// Every open ticket the policy covers, a not-started clock included:
+    /// the admin's per-policy "matched".
+    pub matched: i64,
     pub on_track: i64,
     pub at_risk: i64,
     pub breached: i64,
@@ -1211,20 +1217,21 @@ pub struct PolicyMatchCounts {
 }
 
 impl PolicyMatchCounts {
-    /// Increment `total` and count the ticket in its [`SlaBucket`], the
-    /// rule the list header and chips use, so the two agree. A ticket the
-    /// policy matches but that shows no pill (its clock hasn't started, or
-    /// there's no calendar) counts toward `total` only: the list shows it
-    /// with no SLA, not on track.
+    /// Count a ticket the policy matches in its [`SlaBucket`], the rule the
+    /// list header and chips use, so the two agree. A ticket that shows no
+    /// pill (its clock hasn't started, or there's no calendar) counts toward
+    /// `matched` only: the list shows it with no SLA, so it isn't tracked.
     fn add_pill(&mut self, pill: Option<&SlaPill>) {
+        self.matched += 1;
+        let bucket = match pill.map_or(SlaBucket::None, SlaPill::bucket) {
+            SlaBucket::Breached => &mut self.breached,
+            SlaBucket::AtRisk => &mut self.at_risk,
+            SlaBucket::Paused => &mut self.paused,
+            SlaBucket::OnTrack => &mut self.on_track,
+            SlaBucket::None => return,
+        };
+        *bucket += 1;
         self.total += 1;
-        match pill.map_or(SlaBucket::None, SlaPill::bucket) {
-            SlaBucket::Breached => self.breached += 1,
-            SlaBucket::AtRisk => self.at_risk += 1,
-            SlaBucket::Paused => self.paused += 1,
-            SlaBucket::OnTrack => self.on_track += 1,
-            SlaBucket::None => {}
-        }
     }
 }
 
@@ -1323,7 +1330,7 @@ pub fn scan_open_ticket_buckets(
         }
 
         // No calendar in the workspace -> no pill; the policy still
-        // matches the ticket so it counts toward `total`, in no bucket.
+        // matches the ticket so it counts toward `matched`, in no bucket.
         let pill = calendar_for_policy(policy, &ctx.calendars_by_id).and_then(|calendar| {
             let holidays = ctx
                 .holidays_by_calendar
