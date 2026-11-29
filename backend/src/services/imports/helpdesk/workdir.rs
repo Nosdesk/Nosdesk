@@ -12,7 +12,8 @@
 //! - [`sweep`], at startup and hourly, deletes every copy whose job is gone
 //!   (deleted, discarded, pruned, its workspace purged) or ended, or has sat
 //!   idle past [`IDLE_TTL`], and every partial copy left by a step that
-//!   died.
+//!   died. It touches only names it writes, so the root may be a directory
+//!   shared with other files.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -52,8 +53,10 @@ pub fn dir(workspace_id: i32, job_id: Uuid) -> PathBuf {
 
 /// The directory that holds a workspace's copies, created owner-only.
 pub fn workspace_dir(workspace_id: i32) -> std::io::Result<PathBuf> {
+    // The root may be a directory shared with other files: created when
+    // missing, never changed. What is ours under it is owner-only.
     let parent = root().join(workspace_id.to_string());
-    super::bundle::private_dir(&root())?;
+    std::fs::create_dir_all(root())?;
     super::bundle::private_dir(&parent)?;
     Ok(parent)
 }
@@ -101,10 +104,9 @@ fn remove(path: &Path) {
 pub fn discard(workspace_id: i32, job_id: Uuid) {
     remove(&dir(workspace_id, job_id));
     let parent = root().join(workspace_id.to_string());
-    let prefix = format!("{job_id}.");
     if let Ok(entries) = std::fs::read_dir(&parent) {
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            if ours(&entry.file_name().to_string_lossy()) == Some((job_id, true)) {
                 remove(&entry.path());
             }
         }
@@ -121,45 +123,65 @@ pub struct Found {
     pub age: Duration,
 }
 
-/// Every copy under `root`, and anything else there that isn't one.
-pub fn list(root: &Path) -> (Vec<Found>, Vec<PathBuf>) {
+/// What a name in a workspace's directory is, if it is one of ours: a
+/// copy (`<job>`) or a partial copy (`<job>.<32 hex>.partial`).
+fn ours(name: &str) -> Option<(Uuid, bool)> {
+    if let Ok(id) = Uuid::parse_str(name) {
+        return (name == id.to_string()).then_some((id, false));
+    }
+    let rest = name.strip_suffix(".partial")?;
+    let (id, tag) = rest.split_once('.')?;
+    let id = Uuid::parse_str(id).ok().filter(|u| id == u.to_string())?;
+    (tag.len() == 32 && tag.bytes().all(|b| b.is_ascii_hexdigit())).then_some((id, true))
+}
+
+/// Every copy under `root`. Only names this module writes count:
+/// `<root>/<workspace id>/<job>` and its partial form. Anything else there,
+/// in a directory shared with other files, is never touched.
+pub fn list(root: &Path) -> Vec<Found> {
     let mut found = Vec::new();
-    let mut strays = Vec::new();
     let Ok(workspaces) = std::fs::read_dir(root) else {
-        return (found, strays);
+        return found;
     };
     let now = SystemTime::now();
     for ws in workspaces.flatten() {
-        let Some(workspace_id) = ws.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
-            strays.push(ws.path());
+        let name = ws.file_name().to_string_lossy().into_owned();
+        let Some(workspace_id) = name
+            .parse::<i32>()
+            .ok()
+            .filter(|n| *n > 0 && n.to_string() == name)
+        else {
             continue;
         };
+        if !ws.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(ws.path()) else {
             continue;
         };
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let partial = name.ends_with(".partial");
-            let id = name.split('.').next().and_then(|i| Uuid::parse_str(i).ok());
+            let Some((job_id, partial)) = ours(&entry.file_name().to_string_lossy()) else {
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
             let age = entry
                 .metadata()
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|m| now.duration_since(m).ok())
                 .unwrap_or_default();
-            match id {
-                Some(job_id) => found.push(Found {
-                    workspace_id,
-                    job_id,
-                    partial,
-                    path: entry.path(),
-                    age,
-                }),
-                None => strays.push(entry.path()),
-            }
+            found.push(Found {
+                workspace_id,
+                job_id,
+                partial,
+                path: entry.path(),
+                age,
+            });
         }
     }
-    (found, strays)
+    found
 }
 
 /// Whether a copy of a job in `status`, last moved `idle` ago, is kept.
@@ -178,10 +200,10 @@ pub fn sweep(pool: &Pool) -> anyhow::Result<usize> {
     sweep_in(pool, &root())
 }
 
-/// Delete every copy under `root` [`keeps`] doesn't keep, and anything there
-/// that isn't a copy. Returns how many went.
+/// Delete every copy under `root` [`keeps`] doesn't keep. Returns how many
+/// went.
 pub fn sweep_in(pool: &Pool, root: &Path) -> anyhow::Result<usize> {
-    let (found, strays) = list(root);
+    let found = list(root);
     let ids: Vec<Uuid> = found.iter().map(|f| f.job_id).collect();
     let states = if ids.is_empty() {
         Default::default()
@@ -203,10 +225,6 @@ pub fn sweep_in(pool: &Pool, root: &Path) -> anyhow::Result<usize> {
             remove(&f.path);
             removed += 1;
         }
-    }
-    for s in &strays {
-        remove(s);
-        removed += 1;
     }
     Ok(removed)
 }
@@ -258,5 +276,22 @@ mod tests {
             !keeps(&partial, Some("parsed"), Duration::ZERO),
             "nobody builds it"
         );
+    }
+
+    #[test]
+    fn only_names_this_module_writes_are_its_own() {
+        let id = Uuid::now_v7();
+        assert_eq!(ours(&id.to_string()), Some((id, false)));
+        let partial = format!("{id}.{}.partial", Uuid::now_v7().simple());
+        assert_eq!(ours(&partial), Some((id, true)));
+        for not_ours in [
+            "notes.txt".to_string(),
+            format!("{id}.partial"),
+            format!("{id}.xyz.partial"),
+            id.to_string().to_uppercase(),
+            format!("{id}.backup"),
+        ] {
+            assert_eq!(ours(&not_ours), None, "{not_ours}");
+        }
     }
 }

@@ -50,11 +50,101 @@ pub fn upload_cap(hosted: bool, raw: Option<&str>) -> u64 {
         .unwrap_or(default)
 }
 
-/// The cap this process runs with.
+/// The cap this process runs with: the operator's ([`set_overrides`]),
+/// else the setting's.
 pub fn configured_upload_cap() -> u64 {
+    if let Some(cap) = overrides().upload_cap {
+        return cap;
+    }
     upload_cap(
         crate::middleware::workspace_context::is_hosted(),
         std::env::var(MAX_UPLOAD_ENV).ok().as_deref(),
+    )
+}
+
+/// People (and organisations) one import may hold in memory. Unset,
+/// [`DEFAULT_MAX_PEOPLE`].
+pub const MAX_PEOPLE_ENV: &str = "HELPDESK_IMPORT_MAX_PEOPLE";
+
+/// Room for a large school district's people with plenty to spare.
+pub const DEFAULT_MAX_PEOPLE: u64 = 250_000;
+
+/// What one person may take in memory on average, for the bytes bound that
+/// goes with the count: a highly compressed export of a few huge records is
+/// as bad as one of millions of small ones.
+pub const BYTES_PER_PERSON: u64 = 4 * 1024;
+
+/// The longest record a source export may hold, by default.
+pub const DEFAULT_MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+
+/// What an operator raises for one CLI run (`nosdesk-cli import helpdesk`):
+/// the process's own bounds, set once at its start.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Overrides {
+    pub upload_cap: Option<u64>,
+    pub max_people: Option<u64>,
+    pub max_record_bytes: Option<u64>,
+}
+
+static OVERRIDES: std::sync::OnceLock<Overrides> = std::sync::OnceLock::new();
+
+/// Raise this process's bounds. Only the operator CLI calls it.
+pub fn set_overrides(o: Overrides) {
+    let _ = OVERRIDES.set(o);
+}
+
+fn overrides() -> Overrides {
+    OVERRIDES.get().copied().unwrap_or_default()
+}
+
+/// People one import may hold.
+pub fn max_people() -> u64 {
+    overrides()
+        .max_people
+        .or_else(|| {
+            std::env::var(MAX_PEOPLE_ENV)
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .filter(|n| *n > 0)
+        })
+        .unwrap_or(DEFAULT_MAX_PEOPLE)
+}
+
+/// The longest record an export may hold.
+pub fn max_record_bytes() -> u64 {
+    overrides()
+        .max_record_bytes
+        .unwrap_or(DEFAULT_MAX_RECORD_BYTES)
+}
+
+/// The bounds one job runs under, fixed when it is uploaded so every step
+/// of it reads the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JobLimits {
+    pub upload_cap: u64,
+    pub max_people: u64,
+}
+
+impl JobLimits {
+    pub fn configured() -> Self {
+        Self {
+            upload_cap: configured_upload_cap(),
+            max_people: max_people(),
+        }
+    }
+
+    pub fn max_people_bytes(&self) -> u64 {
+        self.max_people.saturating_mul(BYTES_PER_PERSON)
+    }
+}
+
+/// The refusal for an export with more people than an import may hold.
+pub fn too_many_people(max: u64) -> Refused {
+    Refused::new(
+        "helpdesk_import_too_many_people",
+        format!(
+            "This export has more than {max} people and organisations, more than an import here takes. Contact support to move it."
+        ),
     )
 }
 
@@ -70,7 +160,14 @@ pub fn file_budget(cap: u64) -> u64 {
 
 /// How a bundle zip or an export zip is opened.
 pub fn archive_options(cap: u64) -> ArchiveOptions {
-    let total = unpack_budget(cap);
+    archive_options_within(cap, unpack_budget(cap))
+}
+
+/// [`archive_options`], reading at most `total` bytes in all: what was
+/// reserved for this unpack ([`reserve`]), so a zip whose real size is
+/// past what its headers declare stops there.
+pub fn archive_options_within(cap: u64, total: u64) -> ArchiveOptions {
+    let total = total.min(unpack_budget(cap));
     ArchiveOptions::single(ArchiveLimits {
         max_entries: MAX_ENTRIES,
         max_entry_bytes: total,
@@ -103,6 +200,44 @@ pub fn free_bytes(path: &Path) -> std::io::Result<u64> {
         let _ = path;
         Ok(u64::MAX)
     }
+}
+
+static RESERVED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// Disk this process has promised to unpacks and downloads still running,
+/// released when dropped.
+#[derive(Debug)]
+pub struct Reservation(u64);
+
+impl Reservation {
+    pub fn bytes(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Ok(mut reserved) = RESERVED.lock() {
+            *reserved = reserved.saturating_sub(self.0);
+        }
+    }
+}
+
+/// Reserve `need` bytes on `path`'s volume, beside what every other unpack
+/// and download in this process (any workspace) holds, or refuse. The one
+/// way an import claims disk.
+pub fn reserve(path: &Path, need: u64) -> Result<Reservation, Refused> {
+    let mut reserved = RESERVED.lock().map_err(|_| no_room())?;
+    let free = free_bytes(path).map_err(|e| {
+        tracing::warn!(error = %e, "couldn't read free disk space for a helpdesk import");
+        no_room()
+    })?;
+    let promised = reserved.saturating_add(need).saturating_add(DISK_HEADROOM);
+    if free < promised {
+        return Err(no_room());
+    }
+    *reserved += need;
+    Ok(Reservation(need))
 }
 
 /// Refused unless `path`'s volume has room for `need` bytes and the
@@ -151,6 +286,29 @@ mod tests {
         assert_eq!(o.limits.max_entries, MAX_ENTRIES);
         assert_eq!(o.limits.max_ratio, MAX_RATIO);
         assert_eq!(file_budget(HOSTED_UPLOAD_CAP), 8 * GIB);
+    }
+
+    #[test]
+    fn reservations_add_up_across_unpacks_and_free_when_done() {
+        let dir = tempfile::tempdir().expect("dir");
+        let free = free_bytes(dir.path()).expect("free");
+        let half = free.saturating_sub(DISK_HEADROOM) / 2 + 1;
+        let first = reserve(dir.path(), half).expect("first fits");
+        assert!(
+            reserve(dir.path(), half).is_err(),
+            "the second doesn't fit beside it"
+        );
+        drop(first);
+        let again = reserve(dir.path(), half).expect("room again once released");
+        assert_eq!(again.bytes(), half);
+    }
+
+    #[test]
+    fn extraction_stops_at_what_was_reserved() {
+        let o = archive_options_within(SELF_HOSTED_UPLOAD_CAP, 1024);
+        assert_eq!(o.limits.max_total_bytes, 1024);
+        let o = archive_options_within(1024, u64::MAX);
+        assert_eq!(o.limits.max_total_bytes, 4096, "never past the budget");
     }
 
     #[test]

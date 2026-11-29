@@ -740,7 +740,16 @@ pub async fn prune_import_history(pool: Pool) -> Result<()> {
 /// Delete the unpacked helpdesk import copies no job needs
 /// (`services::imports::helpdesk::workdir::sweep`).
 pub async fn sweep_helpdesk_import_copies(pool: Pool) -> Result<()> {
+    // Stalled steps first: a step whose process died is put back, so its
+    // workspace is free and its copy is judged by what the job is now.
     let removed = tokio::task::spawn_blocking(move || {
+        let settled = crate::services::imports::helpdesk::job::settle_all_stale(&pool)?;
+        if settled > 0 {
+            info!(
+                count = settled,
+                "scheduler: stalled helpdesk import steps put back"
+            );
+        }
         crate::services::imports::helpdesk::workdir::sweep(&pool)
     })
     .await

@@ -57,6 +57,10 @@ pub struct ImportJob {
     /// For a job made by Restore previous values, the import whose values
     /// it puts back.
     pub restore_of: Option<Uuid>,
+    /// The run of the background step the job's status belongs to
+    /// (`services::imports::helpdesk::job::begin_step`); `None` while none
+    /// runs.
+    pub step_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Insertable)]
@@ -95,6 +99,7 @@ pub struct ImportJobUpdate {
     pub removed_at: Option<Option<chrono::DateTime<chrono::Utc>>>,
     pub removed_by: Option<Option<Uuid>>,
     pub remove_result: Option<Option<serde_json::Value>>,
+    pub step_id: Option<Option<Uuid>>,
 }
 
 /// A saved match: the answer an admin gave for one source value, which the

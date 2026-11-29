@@ -70,6 +70,13 @@ pub struct TenantConn {
 }
 
 impl TenantConn {
+    /// A tenant connection for `actor` outside a request: background work
+    /// a request didn't start, and tests of it. The actor must carry its
+    /// workspace.
+    pub fn new(pool: web::Data<Pool>, actor: ActorContext) -> Self {
+        Self { pool, actor }
+    }
+
     /// Run a closure inside a transaction with the actor GUCs set,
     /// including `app.workspace_id`. RLS policies on tenant tables
     /// see the workspace and filter accordingly. INSERT/UPDATE

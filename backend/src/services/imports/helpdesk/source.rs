@@ -35,6 +35,10 @@ pub enum SourceError {
     Io(#[from] std::io::Error),
     #[error("cancelled")]
     Cancelled,
+    /// The export holds more people and organisations than an import may
+    /// hold in memory (the bound).
+    #[error("more than {0} people and organisations")]
+    TooMany(u64),
 }
 
 pub trait HelpdeskSource {

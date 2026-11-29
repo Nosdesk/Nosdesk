@@ -150,6 +150,19 @@ struct HelpdeskImportArgs {
     #[arg(value_enum)]
     source: HelpdeskSourceArg,
 
+    /// Read export zips up to this many bytes each, unpacking to four times
+    /// as much (default: the server's helpdesk import cap).
+    #[arg(long)]
+    max_archive_bytes: Option<u64>,
+
+    /// Hold up to this many people and organisations (default 250,000).
+    #[arg(long)]
+    max_people: Option<u64>,
+
+    /// Read export records up to this many bytes (default 16 MiB).
+    #[arg(long)]
+    max_record_bytes: Option<u64>,
+
     /// The workspace to import into: its id or slug.
     #[arg(long)]
     workspace: String,
@@ -1331,6 +1344,14 @@ async fn helpdesk_import(args: HelpdeskImportArgs) -> Result<()> {
     use tokio_util::sync::CancellationToken;
 
     let HelpdeskSourceArg::Zendesk = args.source;
+    // The operator's raised bounds, for this run only.
+    backend::services::imports::helpdesk::limits::set_overrides(
+        backend::services::imports::helpdesk::limits::Overrides {
+            upload_cap: args.max_archive_bytes,
+            max_people: args.max_people,
+            max_record_bytes: args.max_record_bytes,
+        },
+    );
     if !args.dry_run && !args.yes && !std::io::stdin().is_terminal() {
         bail!("no terminal to confirm on: pass --yes, or --dry-run to preview");
     }

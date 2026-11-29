@@ -64,7 +64,7 @@ pub fn stops_the_fill(e: &SourceError) -> bool {
         SourceError::Network(m) => {
             m.starts_with(client::EGRESS_REFUSED) || m.contains(client::RATE_LIMITED)
         }
-        SourceError::Io(_) | SourceError::Cancelled => true,
+        SourceError::Io(_) | SourceError::Cancelled | SourceError::TooMany(_) => true,
         SourceError::Protocol(_) => false,
     }
 }

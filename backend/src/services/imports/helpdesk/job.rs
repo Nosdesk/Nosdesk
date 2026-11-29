@@ -100,6 +100,17 @@ pub struct JobSource {
     /// survey shows it. None until the survey finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survey: Option<serde_json::Value>,
+    /// The bounds the job was uploaded under, which every step of it keeps.
+    /// None for a job uploaded before they were recorded: the configured
+    /// ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<limits::JobLimits>,
+}
+
+impl JobSource {
+    pub fn limits(&self) -> limits::JobLimits {
+        self.limits.unwrap_or_else(limits::JobLimits::configured)
+    }
 }
 
 impl JobSource {
@@ -299,12 +310,14 @@ pub async fn materialize(
                 fetched.path().to_path_buf()
             }
         };
-        let cap = limits::configured_upload_cap();
-        let (z, room) = (zip.clone(), partial.clone());
-        tokio::task::spawn_blocking(move || check_room(&z, &room, cap))
-            .await
-            .map_err(unreadable)??;
-        fill(source, &zip, &built, cap, cancel).await?;
+        let bounds = source.limits();
+        let (z, room, input) = (zip.clone(), partial.clone(), source.input);
+        let reservation =
+            tokio::task::spawn_blocking(move || reserve_unpack(&z, &room, bounds.upload_cap, input))
+                .await
+                .map_err(unreadable)??;
+        fill(source, &zip, &built, bounds, reservation.bytes(), cancel).await?;
+        drop(reservation);
         built.read_manifest().map_err(unreadable)?;
         workdir::secure(&partial).map_err(unreadable)?;
         Ok::<_, Refused>(())
@@ -328,32 +341,48 @@ pub async fn materialize(
     Ok(Bundle::open(&dir))
 }
 
-/// Refused unless the zip is one the limits take and its contents fit on
-/// the disk where it unpacks.
-fn check_room(zip: &Path, into: &Path, cap: u64) -> Result<(), Refused> {
+/// Reserve the disk unpacking the zip needs, or refuse: what its headers
+/// declare, never less than the zip itself and never more than the budget.
+/// The unpack then reads no more than was reserved, whatever the headers
+/// said. An export is read into a bundle through one temporary copy of an
+/// entry at a time, so it reserves twice as much.
+fn reserve_unpack(
+    zip: &Path,
+    into: &Path,
+    cap: u64,
+    input: Input,
+) -> Result<limits::Reservation, Refused> {
     let file = std::fs::File::open(zip).map_err(unreadable)?;
+    let size = file.metadata().map_err(unreadable)?.len();
     let archive = SafeArchive::open(file, &limits::archive_options(cap))?;
     let declared: u64 = archive.entries().iter().map(|e| e.declared_size).sum();
-    limits::ensure_room(into, declared.min(limits::unpack_budget(cap)))
+    let unpacked = declared.max(size).min(limits::unpack_budget(cap));
+    let need = match input {
+        Input::Bundle => unpacked,
+        Input::Zendesk => unpacked.saturating_mul(2),
+    };
+    limits::reserve(into, need)
 }
 
 async fn fill(
     source: &JobSource,
     zip: &Path,
     into: &Bundle,
-    cap: u64,
+    bounds: limits::JobLimits,
+    reserved: u64,
     cancel: &CancellationToken,
 ) -> Result<(), Refused> {
     match source.input {
         Input::Bundle => {
             let file = std::fs::File::open(zip).map_err(unreadable)?;
             let (root, token) = (into.clone(), cancel.clone());
-            tokio::task::spawn_blocking(move || unpack(file, &root, cap, &token))
+            let options = limits::archive_options_within(bounds.upload_cap, reserved);
+            tokio::task::spawn_blocking(move || unpack(file, &root, &options, &token))
                 .await
                 .map_err(unreadable)?
         }
         Input::Zendesk => {
-            let zd = zendesk_source(source)?;
+            let zd = zendesk_source(source)?.with_limits(bounds, reserved / 2);
             super::zendesk::read_export(
                 &zd,
                 &[zip.to_path_buf()],
@@ -365,6 +394,7 @@ async fn fill(
             .map(|_| ())
             .map_err(|e| match e {
                 super::source::SourceError::Cancelled => cancelled(),
+                super::source::SourceError::TooMany(max) => limits::too_many_people(max),
                 super::source::SourceError::Protocol(why) => {
                     tracing::warn!(error = %why, "a Zendesk export couldn't be read");
                     Refused::new(
@@ -392,6 +422,52 @@ pub fn zendesk_source(source: &JobSource) -> Result<super::zendesk::ZendeskSourc
         })?
         .without_api_fill()
         .deferring_files())
+}
+
+/// The bytes the attachments a run would still fetch come to: each one's
+/// size where the source said it, the per-file cap where it didn't.
+pub fn pending_file_bytes(bundle: &Bundle) -> u64 {
+    let per_file = super::zendesk::MAX_ATTACHMENT_BYTES;
+    let Ok(tickets) = bundle.tickets() else {
+        return 0;
+    };
+    tickets
+        .filter_map(Result::ok)
+        .flat_map(|t| t.comments.into_iter().flat_map(|c| c.attachments))
+        .filter(bundle::Attachment::retryable)
+        .map(|a| a.size.unwrap_or(per_file).min(per_file))
+        .fold(0u64, u64::saturating_add)
+}
+
+/// How long a run waits for another holder of the bundle's lock (a fetch
+/// on another instance) before it gives up.
+pub const BUNDLE_LOCK_WAIT: Duration = Duration::from_secs(60);
+
+/// Fetch what the export left for the run, waiting out another holder of
+/// the bundle's lock rather than going on without the files.
+pub async fn fetch_files(
+    source: &super::zendesk::ZendeskSource,
+    bundle: &Bundle,
+    cancel: &CancellationToken,
+) -> Result<(), super::source::SourceError> {
+    use super::zendesk::Retried;
+    let deadline = tokio::time::Instant::now() + BUNDLE_LOCK_WAIT;
+    loop {
+        match source.retry_missing_files(bundle, cancel.clone()).await? {
+            Retried::Busy if tokio::time::Instant::now() < deadline => {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    _ = cancel.cancelled() => return Err(super::source::SourceError::Cancelled),
+                }
+            }
+            Retried::Busy => {
+                return Err(super::source::SourceError::Protocol(
+                    "the export's files are being fetched by another run".to_string(),
+                ))
+            }
+            _ => return Ok(()),
+        }
+    }
 }
 
 fn cancelled() -> Refused {
@@ -426,10 +502,10 @@ fn is_file_name(name: &str) -> bool {
 pub fn unpack(
     file: std::fs::File,
     into: &Bundle,
-    cap: u64,
+    options: &crate::services::uploaded_archive::ArchiveOptions,
     cancel: &CancellationToken,
 ) -> Result<(), Refused> {
-    let mut archive = SafeArchive::open(file, &limits::archive_options(cap))?;
+    let mut archive = SafeArchive::open(file, options)?;
     let keys: Vec<String> = archive.entries().iter().map(|e| e.key.clone()).collect();
     let manifest = keys
         .iter()
@@ -520,15 +596,46 @@ pub const RUN_STOPPED: &str =
 pub const REMOVE_STOPPED: &str =
     "The removal stopped before it finished. Remove again to carry on with the rest.";
 
-/// Where a step that stops (stalled or cancelled) leaves its job, and why.
-fn stopped(job: &ImportJob, why: &'static str) -> (&'static str, &'static str) {
+/// What a step that stops (stalled or cancelled) leaves on its job: where
+/// the job goes and why, with the step's id cleared. A run that wrote
+/// tickets counts as having run, so Remove is open for it; a removal goes
+/// back to the status it started from, no longer running.
+fn stopped(job: &ImportJob, why: &'static str) -> ImportJobUpdate {
     let surveyed = JobSource::of(job).is_some_and(|s| s.survey.is_some());
-    match job.status.as_str() {
-        "checking" if surveyed => ("parsed", why),
-        "checking" => ("failed", why),
-        "removing" => ("done", why),
-        _ => ("failed", why),
-    }
+    let mut update = ImportJobUpdate {
+        error_message: Some(Some(why.to_string())),
+        step_id: Some(None),
+        ..Default::default()
+    };
+    let status = match job.status.as_str() {
+        "checking" if surveyed => "parsed",
+        "checking" => "failed",
+        "removing" => {
+            let mut result = job
+                .remove_result
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let back: &'static str =
+                if result.get("back").and_then(|b| b.as_str()) == Some("failed") {
+                    "failed"
+                } else {
+                    "done"
+                };
+            if let Some(o) = result.as_object_mut() {
+                o.insert("running".into(), false.into());
+            }
+            update.remove_result = Some(Some(result));
+            back
+        }
+        _ => {
+            if job.records_committed.is_some_and(|n| n > 0) && job.completed_at.is_none() {
+                update.completed_at = Some(Some(chrono::Utc::now()));
+            }
+            "failed"
+        }
+    };
+    update.status = Some(status.to_string());
+    update
 }
 
 /// Put a stalled job back, under its row lock, in the caller's transaction.
@@ -542,18 +649,47 @@ pub fn settle(conn: &mut DbConnection, id: Uuid) -> diesel::QueryResult<()> {
         "removing" => REMOVE_STOPPED,
         _ => RUN_STOPPED,
     };
-    let (status, message) = stopped(&job, why);
-    repo::update(
-        conn,
-        id,
-        ImportJobUpdate {
-            status: Some(status.to_string()),
-            error_message: Some(Some(message.to_string())),
-            ..Default::default()
-        },
-    )?;
-    tracing::warn!(id = %id, status, "stalled helpdesk import put back");
+    repo::update(conn, id, stopped(&job, why))?;
+    tracing::warn!(id = %id, status = %job.status, "stalled helpdesk import put back");
     Ok(())
+}
+
+/// Put back every stalled helpdesk step in `workspace_id`, in the caller's
+/// transaction: a step whose process died must not hold the workspace.
+pub fn settle_stale_in(conn: &mut DbConnection, workspace_id: i32) -> diesel::QueryResult<()> {
+    let cutoff = chrono::Utc::now()
+        - chrono::Duration::from_std(STALLED_AFTER).unwrap_or(chrono::Duration::minutes(5));
+    for id in repo::stale_helpdesk_jobs(conn, Some(workspace_id), cutoff)? {
+        settle(conn, id)?;
+    }
+    Ok(())
+}
+
+/// [`settle_stale_in`] for every workspace, from the scheduler.
+pub fn settle_all_stale(pool: &crate::db::Pool) -> anyhow::Result<usize> {
+    let cutoff = chrono::Utc::now()
+        - chrono::Duration::from_std(STALLED_AFTER).unwrap_or(chrono::Duration::minutes(5));
+    let stale =
+        // cross-tenant: finds stalled steps across every workspace; each is settled pinned to its own workspace below.
+        crate::sync::session::background_run(pool, "scheduler:helpdesk_import_settle_scan", |conn| {
+            repo::stale_helpdesk_jobs_everywhere(conn, cutoff)
+        })
+        .map_err(|e| anyhow::anyhow!("scan stalled helpdesk imports: {e}"))?;
+    let mut settled = 0;
+    for (workspace_id, id) in stale {
+        match crate::sync::session::run_in_workspace(
+            pool,
+            "scheduler:helpdesk_import_settle",
+            workspace_id,
+            |conn| settle(conn, id),
+        ) {
+            Ok(()) => settled += 1,
+            Err(e) => {
+                tracing::warn!(id = %id, error = %e, "couldn't put back a stalled helpdesk import")
+            }
+        }
+    }
+    Ok(settled)
 }
 
 /// Why a step can't start.
@@ -561,7 +697,7 @@ pub fn settle(conn: &mut DbConnection, id: Uuid) -> diesel::QueryResult<()> {
 pub enum NotStarted {
     /// The job is in this status, not one the step starts from.
     Status(String),
-    /// Another helpdesk import in the workspace has a step running.
+    /// This other helpdesk import in the workspace has a step running.
     Busy(Uuid),
 }
 
@@ -572,16 +708,31 @@ impl NotStarted {
                 "The import is {s}; this step needs it to be {}.",
                 from.join(" or ")
             ),
-            NotStarted::Busy(_) => "Another helpdesk import in this workspace is running a step. Wait for it to finish, or cancel it.".to_string(),
+            NotStarted::Busy(other) => format!(
+                "Another helpdesk import in this workspace ({other}) is running a step. Wait for it to finish, or cancel it."
+            ),
         }
     }
 }
 
-/// Start a step: move job `id` from one of `from` to `to`, unless another
-/// helpdesk import in its workspace has a step running. The one way a
-/// helpdesk step starts, so a workspace runs one at a time and a removal
-/// never runs beside an import of the same tickets. In the caller's
+/// The helpdesk import in `workspace_id`, other than `except`, whose step is
+/// running, once any stalled step there has been put back. In the caller's
 /// transaction.
+pub fn running_in(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    except: Uuid,
+) -> diesel::QueryResult<Option<Uuid>> {
+    settle_stale_in(conn, workspace_id)?;
+    repo::running_helpdesk_job(conn, workspace_id, except)
+}
+
+/// Start a step: move job `id` from one of `from` to `to` with a new step
+/// id, unless another helpdesk import in its workspace has a step running
+/// (a stalled one is put back first). The one way a helpdesk step starts,
+/// so a workspace runs one at a time and a removal never runs beside an
+/// import of the same tickets. In the caller's transaction; the returned
+/// job carries the step's id.
 pub fn begin_step(
     conn: &mut DbConnection,
     id: Uuid,
@@ -591,11 +742,15 @@ pub fn begin_step(
 ) -> diesel::QueryResult<Result<ImportJob, NotStarted>> {
     let job = repo::get_for_update(conn, id)?;
     repo::lock_helpdesk_steps(conn, job.workspace_id)?;
+    if let Some(other) = running_in(conn, job.workspace_id, id)? {
+        return Ok(Err(NotStarted::Busy(other)));
+    }
+    if stalled(&job, chrono::Utc::now()) {
+        settle(conn, id)?;
+    }
+    let job = repo::get(conn, id)?;
     if !from.contains(&job.status.as_str()) {
         return Ok(Err(NotStarted::Status(job.status)));
-    }
-    if let Some(other) = repo::running_helpdesk_job(conn, job.workspace_id, id)? {
-        return Ok(Err(NotStarted::Busy(other)));
     }
     let job = repo::update(
         conn,
@@ -603,6 +758,7 @@ pub fn begin_step(
         ImportJobUpdate {
             status: Some(to.to_string()),
             error_message: Some(None),
+            step_id: Some(Some(Uuid::now_v7())),
             ..also
         },
     )?;
@@ -610,61 +766,55 @@ pub fn begin_step(
 }
 
 /// Cancel job `id`'s running step, in the caller's transaction: the job
-/// moves on as a stopped step leaves it, so the step's beat cancels it on
-/// whichever instance runs it. `None` when no step was running.
-pub fn cancel(conn: &mut DbConnection, id: Uuid) -> diesel::QueryResult<Option<ImportJob>> {
+/// moves on as a stopped step leaves it and its step id is cleared, so the
+/// step's next beat cancels it on whichever instance runs it. The cancelled
+/// step's id, for [`cancel_running`], or `None` when no step was running.
+pub fn cancel(conn: &mut DbConnection, id: Uuid) -> diesel::QueryResult<Option<(ImportJob, Uuid)>> {
     let job = repo::get_for_update(conn, id)?;
     if !repo::HELPDESK_RUNNING.contains(&job.status.as_str()) {
         return Ok(None);
     }
-    let (status, message) = stopped(&job, CANCELLED);
-    let job = repo::update(
-        conn,
-        id,
-        ImportJobUpdate {
-            status: Some(status.to_string()),
-            error_message: Some(Some(message.to_string())),
-            ..Default::default()
-        },
-    )?;
-    Ok(Some(job))
+    let step = job.step_id.unwrap_or_else(Uuid::nil);
+    let job = repo::update(conn, id, stopped(&job, CANCELLED))?;
+    Ok(Some((job, step)))
 }
 
 static RUNNING_STEPS: Lazy<Mutex<HashMap<Uuid, CancellationToken>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
-/// Cancel job `id`'s step at once if this instance runs it.
-pub fn cancel_running(id: Uuid) {
+/// Cancel step `step_id` at once if this instance runs it.
+pub fn cancel_running(step_id: Uuid) {
     if let Ok(steps) = RUNNING_STEPS.lock() {
-        if let Some(token) = steps.get(&id) {
+        if let Some(token) = steps.get(&step_id) {
             token.cancel();
         }
     }
 }
 
-/// A running step: its token, registered for [`cancel_running`], and its
-/// beat, which marks the job alive and cancels the token once the job has
-/// moved on. Ends with the step.
+/// A running step: its token, registered by step id for
+/// [`cancel_running`], and its beat, which marks the job alive while the
+/// job still names this step and cancels the token once it doesn't. Ends
+/// with the step.
 pub struct StepBeat {
-    id: Uuid,
+    step_id: Uuid,
     token: CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl StepBeat {
-    pub fn start(tc: crate::extractors::TenantConn, id: Uuid, status: &'static str) -> Self {
-        Self::every(tc, id, status, BEAT)
+    pub fn start(tc: crate::extractors::TenantConn, job_id: Uuid, step_id: Uuid) -> Self {
+        Self::every(tc, job_id, step_id, BEAT)
     }
 
     pub fn every(
         tc: crate::extractors::TenantConn,
-        id: Uuid,
-        status: &'static str,
+        job_id: Uuid,
+        step_id: Uuid,
         every: Duration,
     ) -> Self {
         let token = CancellationToken::new();
         if let Ok(mut steps) = RUNNING_STEPS.lock() {
-            steps.insert(id, token.clone());
+            steps.insert(step_id, token.clone());
         }
         let beat_token = token.clone();
         let task = tokio::spawn(async move {
@@ -677,7 +827,7 @@ impl StepBeat {
                 }
                 let mut tc = tc.clone();
                 let beat = tokio::task::spawn_blocking(move || {
-                    tc.run(|conn| repo::heartbeat(conn, id, status, None))
+                    tc.run(|conn| repo::heartbeat_step(conn, job_id, step_id))
                 })
                 .await;
                 if let Ok(Ok(0)) = beat {
@@ -686,7 +836,11 @@ impl StepBeat {
                 }
             }
         });
-        Self { id, token, task }
+        Self {
+            step_id,
+            token,
+            task,
+        }
     }
 
     pub fn token(&self) -> CancellationToken {
@@ -698,7 +852,7 @@ impl Drop for StepBeat {
     fn drop(&mut self) {
         self.task.abort();
         if let Ok(mut steps) = RUNNING_STEPS.lock() {
-            steps.remove(&self.id);
+            steps.remove(&self.step_id);
         }
     }
 }
@@ -774,7 +928,13 @@ mod tests {
             ("export/notes.txt", b"no"),
             ("elsewhere/tickets.jsonl", b"no"),
         ]);
-        unpack(file, &into, 1 << 20, &CancellationToken::new()).expect("unpack");
+        unpack(
+            file,
+            &into,
+            &limits::archive_options(1 << 20),
+            &CancellationToken::new(),
+        )
+        .expect("unpack");
         let root = into.root();
         assert_eq!(std::fs::read(root.join("manifest.json")).unwrap(), b"{}");
         assert_eq!(std::fs::read(root.join("tickets.jsonl")).unwrap(), b"{}\n");
@@ -789,7 +949,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let into = Bundle::create(dir.path().join("b")).expect("bundle");
         let file = zip_of(&[("manifest.json", b"{}"), ("files/../../escape", b"no")]);
-        assert!(unpack(file, &into, 1 << 20, &CancellationToken::new()).is_err());
+        assert!(unpack(
+            file,
+            &into,
+            &limits::archive_options(1 << 20),
+            &CancellationToken::new()
+        )
+        .is_err());
         assert!(!dir.path().join("escape").exists());
         assert!(
             !into.root().join("manifest.json").exists(),
@@ -804,7 +970,7 @@ mod tests {
         let refused = unpack(
             zip_of(&[("tickets.jsonl", b"")]),
             &into,
-            1 << 20,
+            &limits::archive_options(1 << 20),
             &CancellationToken::new(),
         )
         .unwrap_err();
@@ -817,8 +983,13 @@ mod tests {
         let into = Bundle::create(dir.path().join("b")).expect("bundle");
         let token = CancellationToken::new();
         token.cancel();
-        let refused =
-            unpack(zip_of(&[("manifest.json", b"{}")]), &into, 1 << 20, &token).unwrap_err();
+        let refused = unpack(
+            zip_of(&[("manifest.json", b"{}")]),
+            &into,
+            &limits::archive_options(1 << 20),
+            &token,
+        )
+        .unwrap_err();
         assert_eq!(refused.code, "helpdesk_import_cancelled");
         assert!(!into.root().join("manifest.json").exists());
     }

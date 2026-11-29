@@ -687,13 +687,30 @@ fn mentioned_people(
     bundle: &Bundle,
     mentioned: &HashSet<String>,
 ) -> Result<(Vec<bundle::Person>, u64), LoadError> {
+    // Held in memory, so bounded: by how many the tickets name, and by the
+    // bytes those people come to as read.
+    let bounds = super::limits::JobLimits::configured();
+    let too_many = || LoadError::Refused(super::limits::too_many_people(bounds.max_people).message);
+    if mentioned.len() as u64 > bounds.max_people {
+        return Err(too_many());
+    }
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut unreadable = 0;
+    let mut bytes = 0u64;
     for p in bundle.people()? {
         match p {
             Ok(mut p) => {
                 if mentioned.contains(&p.source_id) && seen.insert(p.source_id.clone()) {
+                    bytes += (p.source_id.len()
+                        + p.name.len()
+                        + p.email.as_ref().map_or(0, String::len)
+                        + p.organization.as_ref().map_or(0, String::len)
+                        + p.phone.as_ref().map_or(0, String::len))
+                        as u64;
+                    if bytes > bounds.max_people_bytes() {
+                        return Err(too_many());
+                    }
                     // A bundle from another tool may carry NULs, which
                     // Postgres text can't hold.
                     p.name = p.name.replace('\0', "");
@@ -1305,18 +1322,8 @@ async fn open_job(
     db(pool, opts.actor_context(), move |conn| {
         use crate::models::{ImportJobUpdate, NewImportJob};
         // The wizard's job is the run's record already and its step owns
-        // the status: the run only says it has begun writing, and only while
-        // the step is still running (a cancel moves the job on).
+        // the status; the run adds what each batch wrote (`job_progress`).
         if adopt {
-            crate::repository::imports::update_if_status(
-                conn,
-                job,
-                "committing",
-                ImportJobUpdate {
-                    records_committed: Some(Some(0)),
-                    ..Default::default()
-                },
-            )?;
             return Ok(());
         }
         crate::repository::imports::create(
@@ -1346,9 +1353,24 @@ async fn open_job(
     .await
 }
 
-/// How many tickets the run has written, on its job row.
-async fn job_progress(pool: &Pool, opts: &LoadOptions, written: u64) -> Result<(), LoadError> {
+/// How many tickets the run has written, on its job row: the run's total,
+/// or for the wizard's job (which a resumed run shares) the batch's tickets
+/// added to what earlier runs wrote.
+async fn job_progress(
+    pool: &Pool,
+    opts: &LoadOptions,
+    written: u64,
+    batch: u64,
+) -> Result<(), LoadError> {
     let job = opts.job_id;
+    if opts.adopt_job {
+        let n = i32::try_from(batch).unwrap_or(i32::MAX);
+        return db(pool, opts.actor_context(), move |conn| {
+            crate::repository::imports::add_records_committed(conn, job, n)?;
+            Ok(())
+        })
+        .await;
+    }
     db(pool, opts.actor_context(), move |conn| {
         crate::repository::imports::update(
             conn,
@@ -1746,7 +1768,7 @@ async fn write_all(
         .await?;
         report.attachments_written += files.written;
         report.attachment_problems.extend(files.problems);
-        job_progress(pool, opts, report.tickets_written).await?;
+        job_progress(pool, opts, report.tickets_written, written.tickets).await?;
 
         prog.tickets_done += n;
         prog.comments_written = report.comments_written;

@@ -78,6 +78,11 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 #[derive(Debug, Clone, Copy)]
 pub struct UploadCap(pub u64);
 
+/// The people bound, when an app sets one other than the configured one
+/// (the tests, to send an export past it).
+#[derive(Debug, Clone, Copy)]
+pub struct MaxPeople(pub u64);
+
 fn not_found(id: Uuid) -> HttpResponse {
     errors::not_found_msg(format!("import job {id} not found"))
 }
@@ -115,6 +120,8 @@ struct Step {
     workspace_id: i32,
     actor: Uuid,
     job_id: Uuid,
+    /// The step's id, from `job::begin_step`.
+    step_id: Uuid,
 }
 
 impl Step {
@@ -141,17 +148,37 @@ impl Step {
                 workspace_id,
                 actor: auth.user_uuid,
                 job_id,
+                step_id: Uuid::nil(),
             }),
             _ => Err(errors::internal("the import can't run here")),
         }
     }
 
-    /// Record how the step that left the job in `status` ended, unless
-    /// something (a cancel, a stall recovery) moved the job on since.
-    async fn finish(&self, status: &'static str, update: ImportJobUpdate) {
-        let id = self.job_id;
+    /// This step of the job just started.
+    fn started(mut self, job: &ImportJob) -> Self {
+        self.step_id = job.step_id.unwrap_or_else(Uuid::nil);
+        self
+    }
+
+    fn beat(&self) -> job::StepBeat {
+        job::StepBeat::start(self.tc.clone(), self.job_id, self.step_id)
+    }
+
+    /// Record how the step ended and that none runs now, unless a cancel,
+    /// a stall recovery or a later step has taken the job since.
+    async fn finish(&self, update: ImportJobUpdate) {
+        self.record(ImportJobUpdate {
+            step_id: Some(None),
+            ..update
+        })
+        .await;
+    }
+
+    /// Record the step's progress, while the job still names it.
+    async fn record(&self, update: ImportJobUpdate) {
+        let (id, step) = (self.job_id, self.step_id);
         let done = crate::services::imports::documentation::background::db(&self.tc, move |conn| {
-            repo::update_if_status(conn, id, status, update).map(|_| ())
+            repo::update_if_step(conn, id, step, update).map(|_| ())
         })
         .await;
         if let Err(e) = done {
@@ -232,8 +259,8 @@ struct UploadQuery {
     again: Option<Uuid>,
 }
 
-fn busy() -> HttpResponse {
-    conflict(job::NotStarted::Busy(Uuid::nil()).message(&[]))
+fn busy(other: Uuid) -> HttpResponse {
+    conflict(job::NotStarted::Busy(other).message(&[]))
 }
 
 /// `POST /admin/import?type=helpdesk`, from `handlers::imports::upload` once
@@ -280,9 +307,9 @@ pub async fn upload(
     // Refused before the file is read when another step is running; asked
     // again, under the lock, when the job starts.
     let ws = step.workspace_id;
-    match tc.run(|conn| repo::running_helpdesk_job(conn, ws, job_id)) {
+    match tc.run(|conn| job::running_in(conn, ws, job_id)) {
         Ok(None) => {}
-        Ok(Some(_)) => return busy(),
+        Ok(Some(other)) => return busy(other),
         Err(e) => {
             error!(error = ?e, "failed to read running helpdesk imports");
             return errors::internal("failed to start import");
@@ -351,6 +378,12 @@ pub async fn upload(
         size: spooled.size,
         again_of: query.again,
         survey: None,
+        limits: Some(limits::JobLimits {
+            upload_cap: cap,
+            max_people: req
+                .app_data::<web::Data<MaxPeople>>()
+                .map_or_else(limits::max_people, |m| m.0),
+        }),
     };
     let user = auth.user_uuid;
     let options = match query.again {
@@ -361,6 +394,7 @@ pub async fn upload(
             .unwrap_or_default(),
         None => WizardOptions::default(),
     };
+    let mut blocked_by = None;
     let created = tc.run(|conn| {
         repo::create(
             conn,
@@ -386,16 +420,21 @@ pub async fn upload(
             },
         )?;
         match started {
-            Ok(job) => Ok(Some(job)),
+            Ok(job) => Ok(job),
             // Another step started meanwhile: no job is left behind.
-            Err(_) => Err(diesel::result::Error::RollbackTransaction),
+            Err(why) => {
+                if let job::NotStarted::Busy(other) = why {
+                    blocked_by = Some(other);
+                }
+                Err(diesel::result::Error::RollbackTransaction)
+            }
         }
     });
     let job = match created {
-        Ok(Some(job)) => job,
-        Ok(None) | Err(diesel::result::Error::RollbackTransaction) => {
+        Ok(job) => job,
+        Err(diesel::result::Error::RollbackTransaction) => {
             discard_upload(&storage, job_id).await;
-            return busy();
+            return busy(blocked_by.unwrap_or_else(Uuid::nil));
         }
         Err(e) => {
             error!(error = ?e, "failed to start a helpdesk import");
@@ -404,6 +443,7 @@ pub async fn upload(
         }
     };
     info!(id = %job_id, byte_count = source.size, kind = ?source.input, "helpdesk import uploaded");
+    let step = step.started(&job);
     spawn_survey(step, source, spooled);
     respond_started(&mut tc, job)
 }
@@ -420,7 +460,7 @@ async fn discard_upload(storage: &ScopedStorage, job_id: Uuid) {
 /// shows. Runs in the background, from the upload as it was spooled.
 fn spawn_survey(step: Step, source: JobSource, spooled: spool::Spooled) {
     tokio::spawn(async move {
-        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "checking");
+        let beat = step.beat();
         let result = survey_bundle(&step, &source, spooled.path(), beat.token()).await;
         drop(beat);
         drop(spooled);
@@ -444,7 +484,7 @@ fn spawn_survey(step: Step, source: JobSource, spooled: spool::Spooled) {
                 }
             }
         };
-        step.finish("checking", update).await;
+        step.finish(update).await;
     });
 }
 
@@ -747,9 +787,10 @@ pub async fn check(
         Ok(job) => job,
         Err(resp) => return resp,
     };
+    let step = step.started(&job);
     let options = WizardOptions::of(&job);
     tokio::spawn(async move {
-        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "checking");
+        let beat = step.beat();
         let result = check_bundle(&step, &source, &options, beat.token()).await;
         drop(beat);
         let update = match result {
@@ -768,7 +809,7 @@ pub async fn check(
                 }
             }
         };
-        step.finish("checking", update).await;
+        step.finish(update).await;
     });
     respond_started(&mut tc, job)
 }
@@ -883,9 +924,10 @@ pub async fn run(
         Ok(job) => job,
         Err(resp) => return resp,
     };
+    let step = step.started(&job);
     let options = WizardOptions::of(&job);
     tokio::spawn(async move {
-        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "committing");
+        let beat = step.beat();
         let report = run_bundle(&step, &source, &options, beat.token()).await;
         drop(beat);
         finish_run(&step, plan, report).await;
@@ -924,12 +966,17 @@ async fn run_bundle(
     // An export's files are fetched now that the admin has confirmed the
     // import, within the import's budget.
     if source.input == Input::Zendesk {
-        let cap = limits::configured_upload_cap();
-        let zd = job::zendesk_source(source).map_err(|r| (Box::default(), r.message))?;
-        let zd = zd
+        let budget = limits::file_budget(source.limits().upload_cap);
+        // The disk the files may take, reserved beside every other unpack
+        // and download in this process.
+        let need = job::pending_file_bytes(&bundle).min(budget);
+        let _room =
+            limits::reserve(bundle.root(), need).map_err(|r| (Box::default(), r.message))?;
+        let zd = job::zendesk_source(source)
+            .map_err(|r| (Box::default(), r.message))?
             .fetching_files()
-            .with_file_budget(limits::file_budget(cap));
-        if let Err(e) = zd.retry_missing_files(&bundle, cancel.clone()).await {
+            .with_file_budget(need);
+        if let Err(e) = job::fetch_files(&zd, &bundle, &cancel).await {
             let e = match e {
                 crate::services::imports::helpdesk::source::SourceError::Cancelled => {
                     loader::LoadError::Cancelled
@@ -972,19 +1019,13 @@ async fn finish_run(step: &Step, plan: serde_json::Value, result: RunResult) {
         "attachments_written": report.attachments_written,
         "people": report.people,
     });
-    step.finish(
-        "committing",
-        ImportJobUpdate {
-            status: Some(if error.is_some() { "failed" } else { "done" }.to_string()),
-            summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
-            error_message: Some(error.map(str::to_string)),
-            completed_at: Some(Some(chrono::Utc::now())),
-            records_committed: Some(Some(
-                i32::try_from(report.tickets_written).unwrap_or(i32::MAX),
-            )),
-            ..Default::default()
-        },
-    )
+    step.finish(ImportJobUpdate {
+        status: Some(if error.is_some() { "failed" } else { "done" }.to_string()),
+        summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
+        error_message: Some(error.map(str::to_string)),
+        completed_at: Some(Some(chrono::Utc::now())),
+        ..Default::default()
+    })
     .await;
     step.discard_copy();
     if result.is_ok() {
@@ -1106,17 +1147,20 @@ pub async fn remove_import(
         &["done", "failed"],
         "removing",
         ImportJobUpdate {
-            remove_result: Some(Some(serde_json::json!({ "deleted": 0, "running": true }))),
+            remove_result: Some(Some(
+                serde_json::json!({ "deleted": 0, "running": true, "back": back }),
+            )),
             ..Default::default()
         },
     ) {
         Ok(job) => job,
         Err(resp) => return resp,
     };
+    let step = step.started(&job);
     let search = search.get_ref().clone();
     let user = auth.user_uuid;
     tokio::spawn(async move {
-        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "removing");
+        let beat = step.beat();
         let token = beat.token();
         let mut total = remove::Removed::default();
         let mut after = 0;
@@ -1160,30 +1204,27 @@ pub async fn remove_import(
                 break;
             };
             after = next;
-            step.finish(
-                "removing",
-                ImportJobUpdate {
-                    status: Some("removing".to_string()),
-                    remove_result: Some(Some(serde_json::json!({
-                        "deleted": total.deleted, "running": true,
-                    }))),
-                    ..Default::default()
-                },
-            )
+            step.record(ImportJobUpdate {
+                remove_result: Some(Some(serde_json::json!({
+                    "deleted": total.deleted, "running": true, "back": back,
+                }))),
+                ..Default::default()
+            })
             .await;
         }
         drop(beat);
         let value = serde_json::to_value(&total).unwrap_or_default();
-        let (id, error) = (step.job_id, failed);
+        let (id, step_id, error) = (step.job_id, step.step_id, failed);
         let finished =
             crate::services::imports::documentation::background::db(&step.tc, move |c| {
-                let Some(_) = repo::update_if_status(
+                let Some(_) = repo::update_if_step(
                     c,
                     id,
-                    "removing",
+                    step_id,
                     ImportJobUpdate {
                         status: Some(back.to_string()),
                         error_message: Some(error.clone()),
+                        step_id: Some(None),
                         ..Default::default()
                     },
                 )?
@@ -1227,8 +1268,8 @@ pub async fn cancel(mut tc: TenantConn, auth: AuthContext, path: web::Path<Uuid>
         Err(resp) => return resp,
     };
     match tc.run(|conn| job::cancel(conn, id)) {
-        Ok(Some(cancelled)) => {
-            job::cancel_running(id);
+        Ok(Some((cancelled, step))) => {
+            job::cancel_running(step);
             if cancelled.status != "done" {
                 workdir::discard(job.workspace_id, id);
             }

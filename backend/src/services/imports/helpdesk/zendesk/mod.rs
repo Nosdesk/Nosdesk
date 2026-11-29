@@ -117,6 +117,9 @@ pub struct ZendeskSource {
     /// Bytes the attachment downloads may still take; unbounded when
     /// `None` ([`Self::with_file_budget`]).
     file_budget: Option<std::sync::atomic::AtomicU64>,
+    /// The bounds an export is read under, and the most its archive may
+    /// unpack to; this process's when `None` ([`Self::with_limits`]).
+    limits: Option<(crate::services::imports::helpdesk::limits::JobLimits, u64)>,
 }
 
 impl ZendeskSource {
@@ -224,6 +227,7 @@ impl ZendeskSource {
             fill_network_failures: std::sync::atomic::AtomicU32::new(0),
             defer_files: false,
             file_budget: None,
+            limits: None,
         }
     }
 
@@ -240,6 +244,17 @@ impl ZendeskSource {
     /// of an upload never reaches out.
     pub fn deferring_files(mut self) -> Self {
         self.defer_files = true;
+        self
+    }
+
+    /// Read exports under a job's bounds, unpacking at most
+    /// `archive_total` bytes (what the job reserved).
+    pub fn with_limits(
+        mut self,
+        bounds: crate::services::imports::helpdesk::limits::JobLimits,
+        archive_total: u64,
+    ) -> Self {
+        self.limits = Some((bounds, archive_total));
         self
     }
 

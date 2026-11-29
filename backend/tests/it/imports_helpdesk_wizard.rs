@@ -29,6 +29,17 @@ async fn call(
     req: TestRequest,
     cap: Option<u64>,
 ) -> (StatusCode, serde_json::Value, Vec<u8>) {
+    call_limited(pool, ws, user, req, cap, None).await
+}
+
+async fn call_limited(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    user: Uuid,
+    req: TestRequest,
+    cap: Option<u64>,
+    max_people: Option<u64>,
+) -> (StatusCode, serde_json::Value, Vec<u8>) {
     use actix_web::dev::Service;
     use actix_web::test as http_test;
     use actix_web::{web, App, HttpMessage};
@@ -76,6 +87,11 @@ async fn call(
             backend::handlers::imports_helpdesk::UploadCap(cap.unwrap_or_else(
                 backend::services::imports::helpdesk::limits::configured_upload_cap,
             )),
+        ))
+        .app_data(web::Data::new(
+            backend::handlers::imports_helpdesk::MaxPeople(
+                max_people.unwrap_or_else(backend::services::imports::helpdesk::limits::max_people),
+            ),
         ));
     let app = http_test::init_service(
         app.wrap_fn(move |req, srv| {
@@ -1108,17 +1124,404 @@ async fn the_unpacked_copy_goes_whenever_its_job_ends() {
     );
     let idle = ws_dir.join(&idle_job);
     std::fs::create_dir_all(&idle).expect("idle");
-    let stale = ws_dir.join(format!("{kept_job}.0193.partial"));
+    let stale = ws_dir.join(format!("{kept_job}.{}.partial", Uuid::now_v7().simple()));
     std::fs::create_dir_all(&stale).expect("stale");
     std::fs::File::open(&stale)
         .expect("open")
         .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 3600))
         .expect("age it");
+    // Files of others in a shared root are never touched.
     let stray = root.path().join("not-a-workspace");
     std::fs::write(&stray, b"x").expect("stray");
+    let neighbour = ws_dir.join("notes.txt");
+    std::fs::write(&neighbour, b"x").expect("neighbour");
+    let lookalike = ws_dir.join(format!("{}.backup", Uuid::now_v7()));
+    std::fs::create_dir_all(&lookalike).expect("lookalike");
 
     let removed = workdir::sweep_in(&pool, root.path()).expect("sweep");
-    assert_eq!(removed, 4, "gone, idle, stale partial and stray");
-    assert!(!gone.exists() && !idle.exists() && !stale.exists() && !stray.exists());
+    assert_eq!(removed, 3, "gone, idle and the stale partial");
+    assert!(!gone.exists() && !idle.exists() && !stale.exists());
+    assert!(
+        stray.exists() && neighbour.exists() && lookalike.exists(),
+        "others' files stay"
+    );
     assert!(kept.exists(), "a job waiting on its admin keeps its copy");
+}
+
+fn zendesk_export(lines: &[serde_json::Value]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file(
+        "export_2026_11_29_abc_1",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .expect("entry");
+    for line in lines {
+        writeln!(w, "{line}").expect("line");
+    }
+    w.finish().expect("zip").into_inner()
+}
+
+/// The survey of `zip` failed, saying why.
+async fn survey_fails(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    query: &str,
+    zip: &[u8],
+    cap: Option<u64>,
+    max_people: Option<u64>,
+) -> String {
+    let (status, job, _) = call_limited(
+        pool,
+        ws,
+        ws.admin_uuid,
+        upload_request(query, zip),
+        cap,
+        max_people,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let id = job["id"].as_str().expect("id").to_string();
+    let job = wait_out_of(pool, ws, &id, "checking").await;
+    assert_eq!(job["status"], "failed", "{job}");
+    job["error_message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// An export of many small people is refused at the survey by count, not
+/// read into memory whole; so is a bundle zip or export past the ratio,
+/// the entry count or the total it may unpack to.
+#[actix_web::test]
+async fn exports_and_bundles_past_their_bounds_are_refused_at_the_survey() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+
+    // Many people, a small file.
+    let mut lines: Vec<serde_json::Value> = (0..50)
+        .map(|i| serde_json::json!({"user": {"id": i, "name": "P", "role": "end-user"}}))
+        .collect();
+    lines.push(
+        serde_json::json!({"ticket": {"id": 1, "subject": "x", "status": "open",
+        "created_at": "2023-05-01T09:00:00Z", "comments": []}}),
+    );
+    let message = survey_fails(
+        &pool,
+        ws,
+        "source=zendesk&subdomain=acme",
+        &zendesk_export(&lines),
+        None,
+        Some(20),
+    )
+    .await;
+    assert!(message.contains("more than 20 people"), "{message}");
+
+    // A bomb: past the ratio, through either path.
+    let bomb = crate::imports_docs_flow::zip_of(&[
+        ("manifest.json", b"{}"),
+        ("tickets.jsonl", &vec![b'\n'; 4 * 1024 * 1024]),
+    ]);
+    for query in ["source=bundle", "source=zendesk&subdomain=acme"] {
+        let message = survey_fails(&pool, ws, query, &bomb, None, None).await;
+        assert!(!message.is_empty(), "{query}: refused with a reason");
+    }
+
+    // More than it may unpack to: a 256 KiB cap unpacks to 1 MiB at most.
+    let mut seed = 7u64;
+    let noisy: Vec<u8> = (0..1_200_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            if seed >> 63 == 0 {
+                b'a'
+            } else {
+                b'b'
+            }
+        })
+        .collect();
+    let big =
+        crate::imports_docs_flow::zip_of(&[("manifest.json", b"{}"), ("tickets.jsonl", &noisy)]);
+    assert!(big.len() < 256 * 1024, "{}", big.len());
+    let message = survey_fails(&pool, ws, "source=bundle", &big, Some(256 * 1024), None).await;
+    assert!(!message.is_empty(), "refused with a reason");
+
+    // Too many entries.
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+        .expect("entry");
+    for i in 0..=backend::services::imports::helpdesk::limits::MAX_ENTRIES {
+        w.start_file(
+            format!("files/f{i}"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .expect("entry");
+    }
+    let many = w.finish().expect("zip").into_inner();
+    let message = survey_fails(&pool, ws, "source=bundle", &many, None, None).await;
+    assert!(!message.is_empty(), "refused with a reason");
+}
+
+/// A step whose process died doesn't hold the workspace: the next step to
+/// start puts it back, and so does the scheduled sweep.
+#[actix_web::test]
+async fn a_stalled_step_is_put_back_by_the_next_step_and_by_the_sweep() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let dead = uploaded(&pool, ws, "source=bundle").await;
+    let next = uploaded(&pool, ws, "source=bundle").await;
+    let stall = |id: &str| {
+        exec(
+            &pool,
+            &format!(
+                "UPDATE import_jobs SET status = 'committing', step_id = gen_random_uuid(), \
+                 updated_at = now() - interval '10 minutes' WHERE id = '{id}'"
+            ),
+        )
+    };
+    let status_of = |id: &str| -> String {
+        #[derive(QueryableByName)]
+        struct S {
+            #[diesel(sql_type = Text)]
+            status: String,
+        }
+        diesel::sql_query(format!("SELECT status FROM import_jobs WHERE id = '{id}'"))
+            .get_result::<S>(&mut pool.get().expect("conn"))
+            .expect("status")
+            .status
+    };
+
+    stall(&dead);
+    let (status, body) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{next}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "the stalled step is put back: {body}"
+    );
+    assert_eq!(status_of(&dead), "failed");
+    wait_out_of(&pool, ws, &next, "checking").await;
+
+    stall(&dead);
+    let settled =
+        backend::services::imports::helpdesk::job::settle_all_stale(&pool).expect("settle");
+    assert!(settled >= 1);
+    assert_eq!(status_of(&dead), "failed");
+}
+
+/// A live step's beat stops it when the job is cancelled, on this instance
+/// at once and from another instance at its next beat; a step's beat never
+/// marks or cancels the step after it.
+#[actix_web::test]
+async fn a_step_beat_cancels_its_own_step_only() {
+    use backend::services::imports::helpdesk::job;
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let id = uploaded(&pool, ws, "source=bundle").await;
+    let job_id: Uuid = id.parse().expect("id");
+    let begin = || -> Uuid {
+        run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+            job::begin_step(c, job_id, &["parsed"], "checking", Default::default())
+        })
+        .expect("begin")
+        .expect("started")
+        .step_id
+        .expect("a step id")
+    };
+    let cancel_in_db = || {
+        run_in_workspace(&pool, REF, ws.workspace_id, |c| job::cancel(c, job_id))
+            .expect("cancel")
+            .expect("was running")
+    };
+    let tc = backend::extractors::TenantConn::new(
+        actix_web::web::Data::new(pool.clone()),
+        ActorContext::system(REF).with_workspace(ws.workspace_id),
+    );
+    let tick = std::time::Duration::from_millis(100);
+
+    // This instance: the cancel reaches the token at once.
+    let first = begin();
+    let beat = job::StepBeat::every(tc.clone(), job_id, first, tick);
+    let (_, cancelled) = cancel_in_db();
+    assert_eq!(cancelled, first);
+    job::cancel_running(cancelled);
+    assert!(beat.token().is_cancelled());
+    drop(beat);
+
+    // Another instance: only the database says so; the beat notices.
+    let second = begin();
+    assert_ne!(second, first);
+    let beat = job::StepBeat::every(tc.clone(), job_id, second, tick);
+    let stale = job::StepBeat::every(tc.clone(), job_id, first, tick);
+    let token = beat.token();
+    cancel_in_db();
+    for _ in 0..50 {
+        if token.is_cancelled() {
+            break;
+        }
+        actix_web::rt::time::sleep(tick).await;
+    }
+    assert!(token.is_cancelled(), "the beat saw the job move on");
+    assert!(
+        stale.token().is_cancelled(),
+        "an old step's beat stops on its own"
+    );
+
+    // The old step can't touch a newer one.
+    let third = begin();
+    let touched = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        backend::repository::imports::update_if_step(
+            c,
+            job_id,
+            first,
+            backend::models::ImportJobUpdate {
+                status: Some("failed".into()),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("update");
+    assert!(touched.is_none());
+    job::cancel_running(first);
+    let live = job::StepBeat::every(tc, job_id, third, tick);
+    assert!(
+        !live.token().is_cancelled(),
+        "the old step's cancel isn't the new step's"
+    );
+}
+
+/// A run cancelled after it wrote tickets can be removed; a cancelled
+/// removal goes back to where it started, not running.
+#[actix_web::test]
+async fn remove_works_after_a_cancelled_run_and_a_cancelled_removal_steps_back() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let id = imported_bundle(&pool, ws, &tickets()).await;
+    let (_, job) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(job["records_committed"], 2, "{job}");
+
+    // As if the run were still going when it was cancelled.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE import_jobs SET status = 'committing', step_id = gen_random_uuid(), \
+             completed_at = NULL WHERE id = '{id}'"
+        ),
+    );
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["status"], "failed");
+    assert!(
+        job["completed_at"].is_string(),
+        "a run that wrote counts as run: {job}"
+    );
+
+    // A removal cancelled part way steps back to failed, no longer running.
+    exec(
+        &pool,
+        &format!(
+            "UPDATE import_jobs SET status = 'removing', step_id = gen_random_uuid(), \
+             remove_result = '{{\"deleted\": 0, \"running\": true, \"back\": \"failed\"}}' \
+             WHERE id = '{id}'"
+        ),
+    );
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["status"], "failed", "{job}");
+    assert_eq!(job["remove_result"]["running"], false, "{job}");
+
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/remove")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = wait_out_of(&pool, ws, &id, "removing").await;
+    assert_eq!(job["status"], "failed", "back where it started: {job}");
+    assert_eq!(job["remove_result"]["deleted"], 2, "{job}");
+    assert!(tickets_in(&pool, ws).is_empty());
+}
+
+/// A run that fails before it writes anything leaves the job as it was
+/// checked: nothing written, choices still open.
+#[actix_web::test]
+async fn a_run_that_fails_before_writing_leaves_the_choices_open() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let id = uploaded(&pool, ws, "source=bundle").await;
+    let (_, _) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(
+        wait_out_of(&pool, ws, &id, "checking").await["status"],
+        "dry_run_done"
+    );
+    // The copy and the stored upload are both gone.
+    let job_id: Uuid = id.parse().expect("id");
+    backend::services::imports::helpdesk::workdir::discard(ws.workspace_id, job_id);
+    {
+        use backend::utils::storage::Storage;
+        let scoped = backend::utils::storage::WorkspaceScopedStorage::new(
+            STORAGE.with(|s| s.clone()),
+            ws.workspace_id,
+        );
+        scoped
+            .delete_file(&backend::services::imports::helpdesk::job::upload_key(
+                job_id,
+            ))
+            .await
+            .expect("delete upload");
+    }
+    let (status, _) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/run")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job = wait_out_of(&pool, ws, &id, "committing").await;
+    assert_eq!(job["status"], "failed", "{job}");
+    assert!(job["records_committed"].is_null(), "nothing written: {job}");
+    assert!(
+        job["error_message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Upload it again")),
+        "{job}"
+    );
+    assert!(tickets_in(&pool, ws).is_empty());
+    let (status, body) = admin(
+        &pool,
+        ws,
+        TestRequest::put()
+            .uri(&format!("/api/admin/import/{id}/helpdesk/mapping"))
+            .set_json(serde_json::json!({ "numbers": "after" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the choices are still open: {body}");
 }

@@ -1850,6 +1850,7 @@ pub async fn delete_job(
     // then goes or stays as the record of what it wrote, and its unpacked
     // copy goes either way.
     let mut helpdesk_workspace = None;
+    let mut cancelled_step = None;
     let result = tc.run(|conn| {
         if !repo::try_lock_job(conn, id)? {
             return Ok(DeleteOutcome::Conflict(COMMIT_RUNNING.to_string()));
@@ -1860,7 +1861,8 @@ pub async fn delete_job(
             Err(e) => return Err(e),
         };
         if job.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
-            crate::services::imports::helpdesk::job::cancel(conn, id)?;
+            cancelled_step = crate::services::imports::helpdesk::job::cancel(conn, id)?
+                .map(|(_, step)| step);
             helpdesk_workspace = Some(job.workspace_id);
         }
         if job.status == "done" || job.records_committed.is_some() || job.record_ids.is_some() {
@@ -1874,7 +1876,9 @@ pub async fn delete_job(
     });
 
     if let (Ok(_), Some(ws)) = (&result, helpdesk_workspace) {
-        crate::services::imports::helpdesk::job::cancel_running(id);
+        if let Some(step) = cancelled_step {
+            crate::services::imports::helpdesk::job::cancel_running(step);
+        }
         crate::services::imports::helpdesk::workdir::discard(ws, id);
     }
     match result {

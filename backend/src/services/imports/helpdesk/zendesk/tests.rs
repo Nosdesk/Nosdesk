@@ -2195,3 +2195,103 @@ async fn network_failures_in_a_row_stop_the_fill() {
     // Every ticket still lands, its description standing in.
     assert_eq!(tickets_of(&bundle).len(), 7);
 }
+
+/// An export's attachment on the account's own host: reading the export
+/// defers it, fetching nothing; the run that fetches it keeps to its budget.
+#[tokio::test]
+async fn deferred_files_are_fetched_only_by_the_run_and_within_its_budget() {
+    use std::io::Write;
+    let s = setup().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let zip_path = dir.path().join("export.zip");
+    {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).expect("zip"));
+        zip.start_file("export_1", zip::write::SimpleFileOptions::default())
+            .expect("entry");
+        for line in [
+            json!({"user": {"id": 3, "name": "Cara", "email": "cara@example.com", "role": "end-user"}}),
+            json!({"ticket": {
+                "id": 201, "subject": "Printer", "status": "open", "requester_id": 3,
+                "created_at": "2023-05-01T09:00:00Z", "updated_at": "2023-05-02T09:00:00Z",
+                "comments": [{"id": 2001, "author_id": 3, "public": true,
+                    "created_at": "2023-05-01T09:00:00Z", "html_body": "<p>It jams</p>",
+                    "attachments": [{"id": 5001, "file_name": "jam.txt", "size": 5,
+                        "content_url": format!("{}/attachments/5001", s.api.base())}]}]
+            }}),
+        ] {
+            writeln!(zip, "{line}").expect("line");
+        }
+        zip.finish().expect("finish");
+    }
+    let read = |name: &str| {
+        let bundle = Bundle::create(dir.path().join(name)).expect("bundle");
+        (
+            bundle,
+            source(&s.api.base(), ZendeskAuth::Bearer("t".into())),
+        )
+    };
+    let attachment = |bundle: &Bundle| {
+        bundle
+            .tickets()
+            .expect("tickets")
+            .next()
+            .expect("ticket")
+            .expect("ticket")
+            .comments[0]
+            .attachments[0]
+            .clone()
+    };
+
+    // Over budget: listed missing, never downloaded.
+    let (tight, src) = read("tight");
+    read_export(
+        &src.without_api_fill().deferring_files(),
+        std::slice::from_ref(&zip_path),
+        &tight,
+        &no_progress,
+        CancellationToken::new(),
+    )
+    .await
+    .expect("export");
+    let deferred = attachment(&tight);
+    assert!(!deferred.stored, "the read fetches nothing");
+    assert_eq!(
+        deferred.missing_reason.as_deref(),
+        Some("fetched when the import runs")
+    );
+    assert!(!tight.file_path("5001").exists());
+    source(&s.api.base(), ZendeskAuth::Bearer("t".into()))
+        .with_file_budget(3)
+        .retry_missing_files(&tight, CancellationToken::new())
+        .await
+        .expect("fetch");
+    let over = attachment(&tight);
+    assert!(!over.stored);
+    assert_eq!(
+        over.missing_reason.as_deref(),
+        Some("over the import's budget for files")
+    );
+    assert!(!tight.file_path("5001").exists());
+
+    // Within budget: fetched by the run.
+    let (roomy, src) = read("roomy");
+    read_export(
+        &src.without_api_fill().deferring_files(),
+        std::slice::from_ref(&zip_path),
+        &roomy,
+        &no_progress,
+        CancellationToken::new(),
+    )
+    .await
+    .expect("export");
+    source(&s.api.base(), ZendeskAuth::Bearer("t".into()))
+        .with_file_budget(100)
+        .retry_missing_files(&roomy, CancellationToken::new())
+        .await
+        .expect("fetch");
+    assert!(attachment(&roomy).stored);
+    assert_eq!(
+        std::fs::read(roomy.file_path("5001")).expect("file"),
+        b"hello"
+    );
+}
