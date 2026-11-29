@@ -802,11 +802,20 @@ async function resyncFromScratch(newWorkspaceEpoch?: string): Promise<void> {
     // Read with no await before the bootstrap takes them: a view may have let
     // a group go, or taken one, meanwhile.
     const groups = Array.from(pool.getSubscribedGroups())
-    if (groups.length > 0) await runBootstrap(groups, { resetCursor: true })
+    // Owed if it doesn't complete, so a group the wipe emptied reads
+    // `failed` rather than loading for good. The owed retry waits behind the
+    // expired cursor (`afterResync`); the resync's own poll retries it.
+    if (groups.length > 0) await runBootstrap(groups, { resetCursor: true, owe: true })
   } catch (e) {
     // Leave `resyncing` cleared so a later poll can retry; the cursor stays
     // expired, so that poll retries this rather than asking for a delta.
     logger.error('sync: resync failed; will retry on a later poll', { error: e })
+    // A wipe that threw before the snapshot owes every group it emptied.
+    const triedAt = performance.now()
+    for (const g of pool.getSubscribedGroups()) {
+      if (!state.loadedGroups.has(g)) state.snapshotsOwed.set(g, triedAt)
+    }
+    noteLoadChange()
   } finally {
     state.resyncing = false
     // Failed or not, what waited on it decides for itself now.
@@ -1064,11 +1073,19 @@ export async function runBootstrap(groups: string[], options: BootstrapOptions =
   // While it streams, live events apply their rows but leave the cursor
   // where it is (see holdCursorWhile): the delta after it then replays them
   // over the snapshot's rows, which may be older.
-  const done = await whileBootstrapping(groups, () =>
-    keepCursor || resetCursor
-      ? holdCursorWhile(() => streamBootstrap(groups, keepCursor, since, resetCursor))
-      : streamBootstrap(groups, keepCursor, since, resetCursor),
-  )
+  // A throw while it reads (a cache write rejected, a reconcile or watermark
+  // that threw) is a snapshot that didn't complete, as a `false` is: the
+  // groups are owed and retried, and read `failed` until one lands.
+  let done = false
+  try {
+    done = await whileBootstrapping(groups, () =>
+      keepCursor || resetCursor
+        ? holdCursorWhile(() => streamBootstrap(groups, keepCursor, since, resetCursor))
+        : streamBootstrap(groups, keepCursor, since, resetCursor),
+    )
+  } catch (error) {
+    logger.error('sync: the snapshot threw; it is owed and will be retried', { groups, error })
+  }
   // Torn down or superseded meanwhile: the owed set is the next run's.
   if (pool.currentEpoch() === epoch && state.streamGeneration === generation) {
     for (const g of groups) {
