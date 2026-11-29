@@ -511,6 +511,7 @@ ticket-list-view-load-failed-title = Saved views couldn't be loaded
 ticket-list-load-failed-title = Tickets couldn't be loaded
 ticket-list-load-failed-description = Check your connection, then try again.
 ticket-list-retry = Try again
+ticket-list-load-partial = Couldn't finish loading.
 ticket-list-empty-no-assigned-message = No open tickets assigned to you.
 ticket-list-empty-showing-all-active = Showing all active tickets instead.
 ticket-list-empty-no-match-title = No tickets match.

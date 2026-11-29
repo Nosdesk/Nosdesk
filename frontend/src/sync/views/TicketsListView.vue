@@ -91,6 +91,7 @@ import { useToastStore } from '@nosdesk/core/stores/toast'
 import { usePageActionsStore } from '@nosdesk/core/stores/pageActions'
 import FirstTicketsState from '@/components/views/FirstTicketsState.vue'
 import TicketsListNotice from '@/components/views/TicketsListNotice.vue'
+import Button from '@/components/common/Button.vue'
 import { onScopeDispose } from 'vue'
 import { useTicketSelection } from '@/composables/useTicketSelection'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
@@ -495,8 +496,10 @@ const listNotice = computed<{
   actionLabel?: string
   action?: () => void
 } | null>(() => {
-  // A pool that never loaded says so, not "All caught up".
-  if (loadFailed.value && allCards.value.length === 0) {
+  // A pool that never loaded says so, not "All caught up". Nor does one
+  // whose snapshot stopped partway with nothing of it in this view: an empty
+  // view of partial rows isn't an empty queue.
+  if (loadFailed.value && (allCards.value.length === 0 || sortedCards.value.length === 0)) {
     return {
       title: t('ticket-list-load-failed-title'),
       description: t('ticket-list-load-failed-description'),
@@ -1147,6 +1150,19 @@ function startPaneResize(event: PointerEvent): void {
     >
       <span class="font-medium text-primary">{{ $t('ticket-list-empty-no-assigned-message') }}</span>
       <span>{{ $t('ticket-list-empty-showing-all-active') }}</span>
+    </div>
+
+    <!-- The snapshot stopped partway: the rows shown are some of them. -->
+    <div
+      v-if="loadFailed && !listNotice"
+      class="px-4 py-2 text-xs text-secondary bg-surface-alt border-b border-default flex items-center gap-2"
+      role="status"
+      data-load-partial
+    >
+      <span class="font-medium text-primary">{{ $t('ticket-list-load-partial') }}</span>
+      <Button variant="secondary" size="xs" class="ml-auto" @click="retryLoad">
+        {{ $t('ticket-list-retry') }}
+      </Button>
     </div>
 
     <TicketsListNotice
