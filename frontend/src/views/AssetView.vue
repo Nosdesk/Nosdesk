@@ -1042,6 +1042,7 @@ useSyncActions(
               :can-edit="canChangeLifecycle"
               :me="auth.user?.uuid ?? null"
               :is-admin="auth.isAdmin"
+              :reads-field-changes="auth.user?.workspace_role === 'owner' || auth.user?.workspace_role === 'admin'"
               @asset-changed="invalidateAsset"
             />
 

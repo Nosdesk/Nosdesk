@@ -116,6 +116,16 @@ asset-disposal-method-destroy = Destroy
 asset-disposal-data-bearing = Data-bearing
 asset-lifecycle-timeline-imported = Imported as { $to }
 asset-status-in-stock = In stock
+asset-timeline-field-change = { $label }: { $before } → { $after }
+asset-timeline-field-changed = { $fields } changed
+asset-timeline-field-changed-more = { $fields } and { $count } more changed
+asset-timeline-field-location = Location
+asset-timeline-field-primary_user_uuid = Primary user
+asset-timeline-field-purchase_cost = Purchase cost
+asset-timeline-field-notes = Notes
+asset-timeline-field-name = Name
+asset-timeline-field-none = none
+asset-timeline-field-removed = Removed
 `
 
 function render(props: Record<string, unknown>) {
@@ -331,5 +341,80 @@ describe('AssetTimelineEntry', () => {
       importedTo: 'in_stock',
     })
     expect(marker.text()).toContain('Imported as In stock')
+  })
+
+  function fieldEntry(changes: Record<string, unknown>[], names: Record<string, unknown> = {}): AssetTimelineEntry {
+    return {
+      key: 'field:812',
+      source: 'field',
+      asset_id: 14,
+      day: '2026-03-02',
+      at: '2026-03-02T04:00:00Z',
+      recorded_at: '2026-03-02T04:00:00Z',
+      recorded_by: 'dev',
+      actor_uuid: 'dev',
+      data: {
+        changes,
+        names: { users: {}, assets: {}, groups: {}, kinds: {}, ...names },
+      },
+    } as AssetTimelineEntry
+  }
+
+  it('reads a field change as the fields it changed, each before and after', () => {
+    const w = render({
+      entry: fieldEntry(
+        [
+          { field: 'location', attribute: false, label: null, format: 'text', before: 'Studio A', after: 'Studio B' },
+          {
+            field: 'primary_user_uuid',
+            attribute: false,
+            label: null,
+            format: 'user',
+            before: null,
+            after: 'u-sam',
+          },
+          {
+            field: 'purchase_cost',
+            attribute: false,
+            label: null,
+            format: 'money',
+            before: null,
+            after: { amount: '1250.50', currency: 'AUD' },
+          },
+        ],
+        { users: { 'u-sam': 'Sam Okafor' } },
+      ),
+      canEdit: true,
+    })
+    expect(w.text()).toContain('Location, Primary user, and Purchase cost changed')
+    expect(w.text()).toContain('Location: Studio A → Studio B')
+    expect(w.text()).toContain('Primary user: none → Sam Okafor')
+    // Money keeps its code.
+    expect(w.text()).toContain('Purchase cost: none → AUD')
+    expect(w.text()).toContain('1,250.50')
+    // Who made the change, and no gutter mark: it moved no status.
+    expect(w.text()).toContain('Dev Malhotra')
+    expect(w.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it("names an attribute by its kind's title, else its key, and a gone reference as removed", () => {
+    const w = render({
+      entry: fieldEntry(
+        [
+          { field: 'warranty_end', attribute: true, label: 'Warranty end', format: 'date', before: '2025-01-31', after: '2027-01-31' },
+          { field: 'dock', attribute: true, label: null, format: 'asset', before: '41', after: '42' },
+        ],
+        { assets: { '42': { name: 'Dock 42', asset_tag: 'DK-42' } } },
+      ),
+    })
+    expect(w.text()).toContain('Warranty end and dock changed')
+    expect(w.text()).toContain('Warranty end: Jan 31, 2025 → Jan 31, 2027')
+    expect(w.text()).toContain('dock: Removed → DK-42')
+  })
+
+  it('counts past three fields in its title', () => {
+    const change = (field: string) => ({ field, attribute: false, label: null, format: 'text', before: 'a', after: 'b' })
+    const w = render({ entry: fieldEntry(['name', 'location', 'notes', 'model'].map(change)) })
+    expect(w.text()).toContain('Name, Location and 2 more changed')
   })
 })

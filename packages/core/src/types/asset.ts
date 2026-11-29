@@ -59,6 +59,10 @@ export interface Asset {
   created_at: string;
   updated_at: string;
   purchase_date?: string | null;
+  /** What was paid for the asset; on a stock-tracked asset (`quantity`
+   *  set) the cost of one unit. Staff only: absent for anyone else. Written
+   *  as `{ amount, currency? }`, the workspace currency filling the code. */
+  purchase_cost?: AssetRecordCost | null;
   asset_tag?: string | null;
   /** BigDecimal-as-string. NUMERIC(12,3) on the backend. */
   quantity?: string | null;
@@ -483,14 +487,54 @@ export interface AssetRecordFacets {
 }
 
 /** Where an asset timeline entry comes from. `record` and `replacement`
- *  are staff only. */
+ *  are staff only; `field` is workspace admins' only. */
 export type AssetTimelineSource =
   | 'status'
   | 'record'
   | 'replacement'
   | 'loan'
   | 'ticket'
-  | 'marker';
+  | 'marker'
+  | 'field';
+
+/** How a changed field's values read. A list reads by its items. */
+export type AssetFieldFormat =
+  | 'text'
+  | 'number'
+  | 'boolean'
+  | 'date'
+  | 'date_time'
+  | 'money'
+  | 'user'
+  | 'asset'
+  | 'group'
+  | 'kind'
+  | 'json';
+
+/** One field a write changed. */
+export interface AssetFieldChange {
+  /** The column (`location`, `purchase_cost`), or the attribute's key. */
+  field: string;
+  /** Whether `field` is an attribute key. */
+  attribute: boolean;
+  /** The attribute's title in its kind, when it has one. */
+  label: string | null;
+  format: AssetFieldFormat;
+  before: unknown;
+  after: unknown;
+}
+
+/** One write to an asset's fields, from the audit log. A reference that
+ *  `names` doesn't name was removed. */
+export interface AssetTimelineField {
+  changes: AssetFieldChange[];
+  names: {
+    users: Record<string, string>;
+    assets: Record<string, { name: string; asset_tag: string | null }>;
+    groups: Record<string, string>;
+    kinds: Record<string, string>;
+  };
+}
 
 /** A ticket linked to the asset, as the timeline shows it. `created_at`,
  *  `closed_at` and `linked_at` are staff only; an API token that can't read
@@ -554,6 +598,7 @@ export type AssetTimelineEntry = AssetTimelineEntryBase &
     | { source: 'loan'; kind: 'lent' | 'returned'; data: AssetLoan }
     | { source: 'ticket'; data: AssetTimelineTicket }
     | { source: 'marker'; kind: 'purchased' | 'added'; data: Record<string, never> }
+    | { source: 'field'; data: AssetTimelineField }
   );
 
 /** A page of an asset's timeline, newest first. */
@@ -561,4 +606,8 @@ export interface AssetTimelinePage {
   entries: AssetTimelineEntry[];
   /** Pass as `before` for the next page; null on the last. */
   next_cursor: string | null;
+  /** With field changes: the audit log's retention horizon, the furthest
+   *  back they can go. A workspace moved by archive has none from before
+   *  the move, which the archive doesn't carry. */
+  field_history_from?: string;
 }

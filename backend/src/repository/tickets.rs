@@ -1456,8 +1456,9 @@ pub(crate) fn extract_storage_path_from_url(url: &str) -> Option<String> {
 pub fn get_complete_ticket(
     conn: &mut DbConnection,
     ticket_id: i32,
-    audience: crate::repository::ticket_visibility::CommentAudience,
+    reader: crate::repository::ticket_visibility::TicketReader,
 ) -> Result<CompleteTicket, Error> {
+    let audience = reader.audience();
     // Get the main ticket first
     let ticket = get_ticket_by_id(conn, ticket_id)?;
     debug!(id = ticket.id, title = %ticket.title, "Found ticket");
@@ -1475,8 +1476,12 @@ pub fn get_complete_ticket(
         .and_then(|uuid| crate::repository::get_user_by_uuid(uuid, conn).ok())
         .map(UserInfoWithAvatar::from);
 
-    // Get devices associated with this ticket through the junction table
-    let devices = get_devices_for_ticket(conn, ticket_id).unwrap_or_default();
+    // Devices associated with this ticket through the junction table, as
+    // the reader gets them: a requester never gets a raw asset row.
+    let mut devices = get_devices_for_ticket(conn, ticket_id).unwrap_or_default();
+    if reader == crate::repository::ticket_visibility::TicketReader::Requester {
+        crate::services::assets::projection::requester_rows(conn, &mut devices);
+    }
 
     // Delegate to the enriched assembler so the comments embedded in
     // a `CompleteTicket` carry the same `from_address`, attachments
@@ -1686,6 +1691,8 @@ pub fn import_ticket_from_json(
             external_sync_source: None,
             low_stock_threshold: None,
             created_by: None,
+            purchase_cost_minor: None,
+            purchase_cost_currency: None,
         };
 
         crate::repository::assets::create_device(conn, new_device)?;

@@ -130,6 +130,8 @@ fn asset_in(f: &Fixture, ws: &WorkspaceSeed, name: &str, kind: &str, attributes:
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
         .map(|a| a.id)

@@ -71,6 +71,7 @@ use crate::repository::manufacturers as manufacturer_repo;
 use crate::repository::workspaces as workspace_repo;
 use crate::services::assets::kinds::{validate_attributes, AttributeError};
 use crate::services::assets::model_stamp::stamp_default_attributes;
+use crate::services::assets::purchase_cost::{self, PurchaseCost};
 use crate::services::assets::status_rules::{self, MoveFacts, MoveRefused, Named};
 use crate::services::assets::SYNC_OWNED_ATTRIBUTE_KEYS;
 use crate::services::custom_fields::order::{normalise_order, stored_order};
@@ -109,7 +110,52 @@ pub const IMPORT_HEADERS: &[&str] = &[
 /// export is a no-op upsert on the shared columns. `status_label` names the
 /// asset's named status (blank for the plain category), which the importer
 /// reads beside `status`.
+///
+/// The purchase cost (one unit's, on a stock-tracked asset) follows, blank
+/// for anyone but staff, under the headers [`cost_headers`] gives; the
+/// importer reads them back.
 pub const EXPORT_EXTRA_HEADERS: &[&str] = &["status", "attributes", "status_label"];
+
+/// The field ids of the asset's purchase cost and its currency, in a
+/// namespace no attribute key takes (keys are `^[a-z][a-z0-9_]*$`). The
+/// cost arrived after kinds could already hold an attribute keyed
+/// `purchase_cost`; that attribute keeps its bare id, so a saved column
+/// choice, a template or a restore file that named it still means it, and
+/// the core column never takes its place.
+pub const PURCHASE_COST: &str = "asset:purchase_cost";
+pub const PURCHASE_CURRENCY: &str = "asset:purchase_currency";
+
+/// The plain headers a template or export writes for [`PURCHASE_COST`] and
+/// [`PURCHASE_CURRENCY`], which name them when no attribute of the
+/// workspace has that key (`types::field_for_header`).
+pub const PURCHASE_COST_HEADER: &str = "purchase_cost";
+pub const PURCHASE_CURRENCY_HEADER: &str = "purchase_currency";
+
+/// The headers a template or export writes for the purchase cost and its
+/// currency, given the workspace's kinds: the plain names, except where an
+/// attribute has that key (the plain header names the attribute), where
+/// the field's id, which can't be misread.
+pub fn cost_headers(kinds: &[AssetKind]) -> [String; 2] {
+    let defs = attribute_defs(kinds);
+    let header = |plain: &str, id: &str| {
+        if defs.iter().any(|d| d.id == plain) {
+            id.to_string()
+        } else {
+            plain.to_string()
+        }
+    };
+    [
+        header(PURCHASE_COST_HEADER, PURCHASE_COST),
+        header(PURCHASE_CURRENCY_HEADER, PURCHASE_CURRENCY),
+    ]
+}
+
+/// [`cost_headers`] for the pinned workspace.
+pub fn workspace_cost_headers(
+    conn: &mut DbConnection,
+) -> Result<[String; 2], diesel::result::Error> {
+    Ok(cost_headers(&kind_repo::list_kinds(conn)?))
+}
 
 /// Every status in picker order, with its label.
 const STATUSES: &[(AssetStatus, &str)] = &[
@@ -229,6 +275,8 @@ pub const TEMPLATE_CORE_HEADERS: &[&str] = &[
     "location",
     "primary_user",
     "purchase_date",
+    PURCHASE_COST,
+    PURCHASE_CURRENCY,
     "groups",
     "notes",
     "quantity",
@@ -448,14 +496,19 @@ pub fn template_headers(
     conn: &mut DbConnection,
     kind: Option<&str>,
 ) -> Result<Option<Vec<String>>, diesel::result::Error> {
+    let kinds = kind_repo::list_kinds(conn)?;
+    let [cost, currency] = cost_headers(&kinds);
     let mut headers: Vec<String> = TEMPLATE_CORE_HEADERS
         .iter()
-        .map(ToString::to_string)
+        .map(|id| match *id {
+            PURCHASE_COST => cost.clone(),
+            PURCHASE_CURRENCY => currency.clone(),
+            other => other.to_string(),
+        })
         .collect();
     let Some(kind) = kind else {
         return Ok(Some(headers));
     };
-    let kinds = kind_repo::list_kinds(conn)?;
     let Some(this) = kinds.iter().find(|k| k.slug == kind) else {
         return Ok(None);
     };
@@ -492,7 +545,7 @@ impl Importer for AssetImporter {
 
     fn fields(&self, conn: &mut DbConnection) -> Result<Vec<FieldSpec>, diesel::result::Error> {
         use FieldGroup::{Core, Links};
-        use ValueType::{Date, Enum, Number, Text, User};
+        use ValueType::{Date, Enum, Money, Number, Text, User};
         let t = ImportType::Assets;
         let registry = kind_repo::list_kinds(conn)?;
         let kinds = registry.iter().map(|k| k.slug.clone()).collect();
@@ -527,6 +580,17 @@ impl Importer for AssetImporter {
             ),
             FieldSpec::fixed(t, "purchase_date", "Purchase date", Core, Date, false)
                 .with_format("YYYY-MM-DD"),
+            // What was paid; one unit's cost on a stock-tracked asset. The
+            // cell may carry its code (AUD 1250.50); else the currency
+            // column's, the asset's, then the workspace's.
+            FieldSpec::fixed(t, PURCHASE_COST, "Purchase cost", Core, Money, false)
+                .with_label_key("import-field-assets-purchase-cost")
+                .with_header(PURCHASE_COST_HEADER),
+            // Text, not an option list: a code it can't read is a row error,
+            // never a cost left in the workspace currency.
+            FieldSpec::fixed(t, PURCHASE_CURRENCY, "Purchase currency", Core, Text, false)
+                .with_label_key("import-field-assets-purchase-currency")
+                .with_header(PURCHASE_CURRENCY_HEADER),
             FieldSpec::fixed(t, "primary_user", "Primary user", Core, User, false),
             FieldSpec::fixed(t, "manufacturer", "Manufacturer", Links, Text, false),
             FieldSpec::fixed(t, "model", "Model", Links, Text, false),
@@ -567,6 +631,8 @@ impl Importer for AssetImporter {
             ("purchased", "purchase_date"),
             ("dateofpurchase", "purchase_date"),
             ("datepurchased", "purchase_date"),
+            ("purchaseprice", PURCHASE_COST),
+            ("unitcost", PURCHASE_COST),
             ("assignedto", "primary_user"),
             ("assigneduser", "primary_user"),
             ("user", "primary_user"),
@@ -971,6 +1037,14 @@ impl Importer for AssetImporter {
                         AssetUpdate {
                             attributes: planned.attributes.clone(),
                             updated_at: Some(chrono::Utc::now().naive_utc()),
+                            purchase_cost_minor: planned
+                                .purchase_cost
+                                .as_ref()
+                                .map(|c| Some(c.minor)),
+                            purchase_cost_currency: planned
+                                .purchase_cost
+                                .as_ref()
+                                .map(|c| Some(c.currency.clone())),
                             ..Default::default()
                         },
                     ),
@@ -1192,6 +1266,11 @@ fn field_values(asset: &Asset, lookups: &Lookups) -> BTreeMap<String, Option<Str
                 .purchase_date
                 .map(|d| d.format("%Y-%m-%d").to_string()),
         ),
+        // Code first, as a cell writes it, so it reads back the same.
+        (
+            PURCHASE_COST,
+            purchase_cost::of_asset(asset).and_then(|c| c.to_cell()),
+        ),
         (
             "primary_user",
             asset.primary_user_uuid.map(|u| {
@@ -1274,6 +1353,7 @@ struct RowWrites<'a> {
     texts: &'a PlannedText,
     model_changes: bool,
     purchase_date: Option<NaiveDate>,
+    purchase_cost: Option<&'a PurchaseCost>,
     primary_user: Option<Uuid>,
     /// The asset's attributes with the row's merged in, when it writes any.
     attributes: Option<&'a Value>,
@@ -1324,6 +1404,11 @@ fn update_changes(
     if let Some(date) = writes.purchase_date {
         if Some(date) != asset.purchase_date {
             change("purchase_date", Some(date.format("%Y-%m-%d").to_string()));
+        }
+    }
+    if let Some(cost) = writes.purchase_cost {
+        if Some(cost) != purchase_cost::of_asset(asset).as_ref() {
+            change(PURCHASE_COST, cost.to_cell());
         }
     }
     if let Some(user) = writes.primary_user {
@@ -1519,6 +1604,8 @@ struct PlannedRow {
     /// writes any.
     attributes: Option<Value>,
     purchase_date: Option<NaiveDate>,
+    /// The purchase cost the row writes; a blank cell leaves it.
+    purchase_cost: Option<PurchaseCost>,
     primary_user: Option<Uuid>,
     /// Values the row's kind has no attribute for, and groups left off.
     dropped: Vec<DroppedCell>,
@@ -2046,6 +2133,32 @@ fn plan_row(
     for message in group_errors {
         error("groups", message);
     }
+
+    // The purchase cost, in the currency column's code, the cell's, the
+    // asset's, else the workspace's.
+    let mut cost_drops = Vec::new();
+    let purchase_cost = match read_purchase_cost(row, existing, lookups, mark) {
+        Ok(PurchaseCostCell::Cost(cost)) => Some(cost),
+        Ok(PurchaseCostCell::None) => None,
+        Ok(PurchaseCostCell::CurrencyAlone(code)) => {
+            // A currency alone says nothing to record.
+            cost_drops.push(DroppedCell {
+                column: PURCHASE_CURRENCY.to_string(),
+                source_column: None,
+                kind: kind.clone().unwrap_or_default(),
+                value: Some(code),
+                kept: false,
+            });
+            None
+        }
+        Err((column, message)) => {
+            error(column, message);
+            None
+        }
+    };
+    let cost_changes = purchase_cost.as_ref().is_some_and(|cost| {
+        existing.is_none_or(|a| Some(cost) != purchase_cost::of_asset(a).as_ref())
+    });
     let current_groups: &[i32] = existing
         .and_then(|a| lookups.asset_groups.get(&a.id))
         .map(Vec::as_slice)
@@ -2159,6 +2272,7 @@ fn plan_row(
     }
 
     dropped.extend(group_drops);
+    dropped.extend(cost_drops);
     if let Some(value) = unassigned {
         dropped.push(DroppedCell {
             column: "primary_user".to_string(),
@@ -2169,7 +2283,9 @@ fn plan_row(
         });
     }
 
-    let synced_writes = attributes_changed || groups_change;
+    // The purchase cost is Nosdesk's own, never the sync's: a synced asset
+    // takes it as PUT does.
+    let synced_writes = attributes_changed || groups_change || cost_changes;
     match kind {
         Some(kind) if errors.is_empty() => {
             // What an update would change, field by field: a matched row
@@ -2187,6 +2303,7 @@ fn plan_row(
                         },
                         model_changes,
                         purchase_date,
+                        purchase_cost: purchase_cost.as_ref(),
                         primary_user,
                         attributes: attributes.as_ref(),
                         status_to,
@@ -2212,6 +2329,7 @@ fn plan_row(
                 kind,
                 attributes,
                 purchase_date,
+                purchase_cost,
                 primary_user,
                 dropped,
                 maker,
@@ -3495,6 +3613,69 @@ fn sync_source_name(source: &str) -> &'static str {
     }
 }
 
+/// What a row's purchase cost cells say.
+enum PurchaseCostCell {
+    /// Nothing: a blank cost leaves the asset's as it is.
+    None,
+    Cost(PurchaseCost),
+    /// A currency with no amount, which writes nothing.
+    CurrencyAlone(String),
+}
+
+/// The row's purchase cost: the [`PURCHASE_COST`] cell read as money
+/// (`1250.50`, `1 250,50` under a `,` mark, or `AUD 1250.50`) in the
+/// [`PURCHASE_CURRENCY`] column's code, else the code the cell carries, else
+/// the asset's currency, else the workspace's. A code in the cell that
+/// disagrees with the column is refused, as is a negative amount. The error
+/// names its column.
+fn read_purchase_cost(
+    row: &HashMap<String, String>,
+    existing: Option<&Asset>,
+    lookups: &Lookups,
+    mark: DecimalMark,
+) -> Result<PurchaseCostCell, (&'static str, String)> {
+    let column = opt_string(row, PURCHASE_CURRENCY).map(|c| c.to_ascii_uppercase());
+    if let Some(code) = &column {
+        if crate::utils::money::currency(code).is_none() {
+            return Err((
+                PURCHASE_CURRENCY,
+                format!("'{code}' is not an ISO 4217 currency code"),
+            ));
+        }
+    }
+    let Some(raw) = opt_string(row, PURCHASE_COST) else {
+        return Ok(column.map_or(PurchaseCostCell::None, PurchaseCostCell::CurrencyAlone));
+    };
+    let written = crate::utils::money::read_number(&raw, mark)
+        .ok()
+        .and_then(|n| n.code.map(str::to_string));
+    if let (Some(written), Some(code)) = (&written, &column) {
+        if written != code {
+            return Err((
+                PURCHASE_COST,
+                format!("'{raw}' is in {written}; the purchase currency column says {code}"),
+            ));
+        }
+    }
+    let mut prop = serde_json::json!({ "type": "object", "format": "money" });
+    if let Some(code) = &column {
+        prop["currency"] = Value::String(code.clone());
+    }
+    let fallback = existing
+        .and_then(|a| a.purchase_cost_currency.clone())
+        .or_else(|| lookups.currency.clone());
+    let value = money_cell(&raw, &prop, fallback.as_deref(), mark)
+        .map_err(|message| (PURCHASE_COST, message))?;
+    let cost = purchase_cost::read(&value, None).map_err(|message| {
+        let message = message
+            .strip_prefix("purchase_cost ")
+            .unwrap_or(&message)
+            .to_string();
+        (PURCHASE_COST, format!("'{raw}': {message}"))
+    })?;
+    Ok(PurchaseCostCell::Cost(cost))
+}
+
 /// The first column, in file order, where the row would change a synced
 /// asset. PUT takes none of these on a synced asset; attributes it does
 /// take. Values compare as the update would write them, so a blank cell
@@ -3679,6 +3860,8 @@ fn build_new_asset(
         external_sync_source: None,
         low_stock_threshold: opt_decimal(row, "low_stock_threshold", mark),
         created_by,
+        purchase_cost_minor: planned.purchase_cost.as_ref().map(|c| c.minor),
+        purchase_cost_currency: planned.purchase_cost.as_ref().map(|c| c.currency.clone()),
     }
 }
 
@@ -3710,6 +3893,11 @@ fn build_asset_update(
         // Linked when the row links another model; otherwise the existing
         // link stays.
         model_id: texts.link.map(Some),
+        purchase_cost_minor: planned.purchase_cost.as_ref().map(|c| Some(c.minor)),
+        purchase_cost_currency: planned
+            .purchase_cost
+            .as_ref()
+            .map(|c| Some(c.currency.clone())),
     }
 }
 
@@ -3742,17 +3930,22 @@ fn asset_export_row(asset: &Asset, status_labels: &HashMap<i32, String>) -> Vec<
             .status_id
             .and_then(|id| status_labels.get(&id).cloned())
             .unwrap_or_default(),
+        purchase_cost::of_asset(asset)
+            .and_then(|c| crate::utils::money::format_minor(c.minor, &c.currency).ok())
+            .unwrap_or_default(),
+        opt_string_field(&asset.purchase_cost_currency),
     ]
     .into_iter()
     .map(csv_formula_safe)
     .collect()
 }
 
-fn export_header_row() -> Vec<&'static str> {
+fn export_header_row(cost_headers: &[String; 2]) -> Vec<String> {
     IMPORT_HEADERS
         .iter()
         .chain(EXPORT_EXTRA_HEADERS.iter())
-        .copied()
+        .map(ToString::to_string)
+        .chain(cost_headers.iter().cloned())
         .collect()
 }
 
@@ -3762,14 +3955,16 @@ fn export_header_row() -> Vec<&'static str> {
 /// v1 buffers the full export in memory (`Vec<u8>`), same tradeoff
 /// as the import pipeline. Streaming can replace this if workspace
 /// asset counts outgrow RAM.
+/// `cost_headers` are the purchase cost columns' ([`cost_headers`]).
 pub fn write_assets_csv(
     assets: &[Asset],
     status_labels: &HashMap<i32, String>,
+    cost_headers: &[String; 2],
 ) -> Result<Vec<u8>, csv::Error> {
     let mut buf = Vec::new();
     {
         let mut wtr = csv::Writer::from_writer(&mut buf);
-        wtr.write_record(export_header_row())?;
+        wtr.write_record(export_header_row(cost_headers))?;
         for asset in assets {
             wtr.write_record(asset_export_row(asset, status_labels))?;
         }
@@ -4177,6 +4372,8 @@ mod export_tests {
             model_id: None,
             managed_by_user_uuid: None,
             status_id: None,
+            purchase_cost_minor: Some(125_050),
+            purchase_cost_currency: Some("AUD".to_string()),
         }
     }
 
@@ -4194,13 +4391,65 @@ mod export_tests {
 
     #[test]
     fn export_csv_headers_match_importer_plus_extras() {
-        let csv = write_assets_csv(&[sample_asset()], &HashMap::new()).unwrap();
+        let csv = write_assets_csv(&[sample_asset()], &HashMap::new(), &cost_headers(&[])).unwrap();
         let text = String::from_utf8(csv).unwrap();
         let header = text.lines().next().unwrap();
         assert_eq!(
             header,
-            "name,kind,asset_tag,serial_number,manufacturer,model,location,notes,quantity,unit,low_stock_threshold,status,attributes,status_label"
+            "name,kind,asset_tag,serial_number,manufacturer,model,location,notes,quantity,unit,low_stock_threshold,status,attributes,status_label,purchase_cost,purchase_currency"
         );
+    }
+
+    fn kind_with(properties: serde_json::Value) -> AssetKind {
+        AssetKind {
+            id: 1,
+            slug: "dock".to_string(),
+            label: "Dock".to_string(),
+            description: None,
+            icon: None,
+            attribute_schema: json!({ "type": "object", "properties": properties }),
+            sort_order: 0,
+            is_builtin: false,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            created_by: None,
+            category: "physical".to_string(),
+            workspace_id: 1,
+            field_order: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_cost_headers_are_plain_unless_an_attribute_has_the_name() {
+        assert_eq!(
+            cost_headers(&[kind_with(json!({ "colour": { "type": "string" } }))]),
+            ["purchase_cost".to_string(), "purchase_currency".to_string()]
+        );
+        // The plain header names the attribute, so the file names the
+        // asset's own cost by its id.
+        assert_eq!(
+            cost_headers(&[kind_with(json!({ "purchase_cost": { "type": "string" } }))]),
+            [PURCHASE_COST.to_string(), "purchase_currency".to_string()]
+        );
+    }
+
+    #[test]
+    fn export_writes_the_purchase_cost_as_amount_and_code() {
+        let mut none = sample_asset();
+        none.purchase_cost_minor = None;
+        none.purchase_cost_currency = None;
+        let csv =
+            write_assets_csv(&[sample_asset(), none], &HashMap::new(), &cost_headers(&[])).unwrap();
+        let rows: Vec<csv::StringRecord> = csv::Reader::from_reader(csv.as_slice())
+            .records()
+            .map(Result::unwrap)
+            .collect();
+        let cost = |r: &csv::StringRecord| (r[14].to_string(), r[15].to_string());
+        assert_eq!(cost(&rows[0]), ("1250.50".to_string(), "AUD".to_string()));
+        assert_eq!(cost(&rows[1]), (String::new(), String::new()));
+        // As a previous value, code first, which reads back as a cell.
+        let cell = purchase_cost::of_asset(&sample_asset()).and_then(|c| c.to_cell());
+        assert_eq!(cell.as_deref(), Some("AUD 1250.50"));
     }
 
     fn named(id: i32, category: &str, slug: &str, label: &str) -> AssetNamedStatus {
@@ -4257,7 +4506,7 @@ mod export_tests {
         named.status = "in_repair".to_string();
         named.status_id = Some(7);
         let labels = HashMap::from([(7, "At vendor".to_string())]);
-        let csv = write_assets_csv(&[sample_asset(), named], &labels).unwrap();
+        let csv = write_assets_csv(&[sample_asset(), named], &labels, &cost_headers(&[])).unwrap();
         let rows: Vec<csv::StringRecord> = csv::Reader::from_reader(csv.as_slice())
             .records()
             .map(Result::unwrap)
@@ -4338,7 +4587,7 @@ mod export_tests {
         let mut asset = sample_asset();
         asset.name = "=SUM(A1)".to_string();
         asset.notes = Some("+cmd".to_string());
-        let csv = write_assets_csv(&[asset], &HashMap::new()).unwrap();
+        let csv = write_assets_csv(&[asset], &HashMap::new(), &cost_headers(&[])).unwrap();
         let text = String::from_utf8(csv).unwrap();
         let row = text.lines().nth(1).unwrap();
         assert!(row.starts_with("'=SUM(A1)"));

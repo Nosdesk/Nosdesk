@@ -5,7 +5,7 @@
 //! loans, linked tickets and markers. Query parameters:
 //!
 //! - `sources`: a comma-separated subset of `status`, `record`,
-//!   `replacement`, `loan`, `ticket`, `marker`; all when absent.
+//!   `replacement`, `loan`, `ticket`, `marker`, `field`; all when absent.
 //! - `record_type`: records (and replacements) of this type only, by slug or
 //!   id.
 //! - `from`, `to`: entries on or after, on or before these days.
@@ -20,6 +20,14 @@
 //! anyone but staff gets status changes, loans and disposals without their
 //! staff fields. The record card and the timeline export read entries
 //! through [`project`] too.
+//!
+//! Field changes (`field`) come from the audit log and reach workspace
+//! admins whose credential may read it (`GET /api/admin/audit-log`), as far
+//! back as the log keeps rows: the page says from when
+//! (`field_history_from`, the retention horizon). A workspace moved by
+//! archive has none from before the move, which the archive doesn't carry. They are read as that endpoint reads the log, a
+//! plain tenant read, with no audit-read event per page. The export and the
+//! record card leave them out unless `sources` names them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,6 +50,8 @@ use crate::repository::asset_timeline::{
 };
 use crate::repository::ticket_visibility::VisibilityContext;
 use crate::repository::{asset_record_types as types_repo, assets as assets_repo};
+use crate::services::assets::field_history;
+use crate::services::assets::projection::VisibleAttributes;
 use crate::services::imports::assets::TimelineExportRow;
 
 const PAGE_DEFAULT: i64 = 100;
@@ -59,12 +69,29 @@ pub struct TimelineQuery {
     pub include_predecessors: bool,
 }
 
-/// The viewer a request reads the timeline as.
-pub(crate) fn viewer(auth: &AuthContext) -> Viewer {
+/// The viewer a request reads the timeline as; `reads_audit` from
+/// [`reads_audit`].
+pub(crate) fn viewer(auth: &AuthContext, reads_audit: bool) -> Viewer {
     Viewer {
         staff: auth.can_handle_tickets(),
+        fields: reads_audit,
         tickets: VisibilityContext::from_auth(auth),
     }
+}
+
+/// Whether the request may read the asset's field changes: whoever
+/// `GET /api/admin/audit-log` lets in (an admin seat in this workspace, by
+/// the same membership check), on a credential that may call it. An
+/// admin's API token narrowed to `assets:read` may not, nor may a platform
+/// admin without an admin seat here.
+pub(crate) fn reads_audit(req: &HttpRequest) -> bool {
+    let may_call = req
+        .extensions()
+        .get::<Claims>()
+        .is_some_and(|c| claims_may_call(c, &Method::GET, "/api/admin/audit-log"));
+    may_call
+        && crate::utils::rbac::require_workspace_role(req, crate::models::WorkspaceRole::Admin)
+            .is_ok()
 }
 
 /// The sources a comma-separated list names; all when absent or blank.
@@ -232,6 +259,14 @@ pub(crate) fn project(
     ticket_details: bool,
 ) -> diesel::QueryResult<Vec<Projected>> {
     let staff = auth.can_handle_tickets();
+    let visible = if entries
+        .iter()
+        .any(|e| matches!(e.data, EntryData::Field(_)))
+    {
+        VisibleAttributes::for_viewer(conn, staff)
+    } else {
+        VisibleAttributes::everything()
+    };
     let records: Vec<crate::models::AssetRecord> = entries
         .iter()
         .filter_map(|e| match &e.data {
@@ -403,6 +438,24 @@ pub(crate) fn project(
                 recorded_by: None,
                 data: json!({}),
             },
+            EntryData::Field(mut field) => {
+                // Only admins read the source; what they read still goes
+                // through the asset projection, so a staff-only value never
+                // reaches anyone the asset routes keep it from.
+                field_history::for_viewer(&mut field.changes, &field.kind, &visible);
+                if field.changes.is_empty() {
+                    continue;
+                }
+                Projected {
+                    key,
+                    source,
+                    kind: None,
+                    timed: true,
+                    actor_uuid: field.actor_uuid,
+                    recorded_by: field.actor_uuid,
+                    data: field.to_json(),
+                }
+            }
         };
         out.push(projected);
     }
@@ -486,6 +539,16 @@ pub(crate) fn export_rows(
                     row.ticket_id = d["id"].as_i64().map(|t| t as i32);
                 }
                 Source::Marker => {}
+                Source::Field => {
+                    // The fields it changed, by title or key.
+                    let names: Vec<String> = d["changes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| text(&c["label"]).or_else(|| text(&c["field"])))
+                        .collect();
+                    row.summary = (!names.is_empty()).then(|| names.join(", "));
+                }
             }
             row
         })
@@ -529,6 +592,7 @@ pub async fn list_for_asset(
     let asset_id = path.into_inner();
     let query = query.into_inner();
     let ticket_details = reads_tickets(&req);
+    let reads_audit = reads_audit(&req);
     let result = tc.run_result(|conn| {
         let sources = parse_sources(query.sources.as_deref()).map_err(Refusal::BadRequest)?;
         let after = match query.before.as_deref().filter(|c| !c.is_empty()) {
@@ -541,7 +605,7 @@ pub async fn list_for_asset(
         let limit = query.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
         crate::handlers::assets::require_assets_visible(conn, &auth)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
-        let viewer = viewer(&auth);
+        let viewer = viewer(&auth, reads_audit);
         // Only staff see records, so only theirs read the type.
         let types = if viewer.staff {
             type_filter(conn, query.record_type.as_deref())?
@@ -554,15 +618,24 @@ pub async fn list_for_asset(
         if query.include_predecessors && viewer.staff {
             asset_ids.extend(repo::predecessors(conn, asset_id)?);
         }
+        let reads_fields = viewer.fields && filter.sources.contains(&Source::Field);
         let page = repo::page(conn, &asset_ids, &viewer, &filter, after, Some(limit))?;
         let entries: Vec<Value> = project(conn, &auth, page.entries, ticket_details)?
             .iter()
             .map(Projected::to_json)
             .collect();
-        Ok(json!({
+        let mut body = json!({
             "entries": entries,
             "next_cursor": page.next.as_ref().map(EntryKey::encode),
-        }))
+        });
+        // How far back field changes can go: the audit log keeps rows for
+        // its retention window. (A workspace moved by archive has none from
+        // before the move, as the archive doesn't carry the audit log; this
+        // moment doesn't say so.)
+        if reads_fields {
+            body["field_history_from"] = json!(crate::repository::audit_log::horizon());
+        }
+        Ok(body)
     });
     match result {
         Ok(body) => HttpResponse::Ok().json(body),
@@ -586,6 +659,16 @@ mod tests {
         let some = parse_sources(Some("record, status,")).unwrap();
         assert_eq!(some, HashSet::from([Source::Record, Source::Status]));
         assert!(parse_sources(Some("record,history")).is_err());
+    }
+
+    #[test]
+    fn the_field_source_parses_and_is_in_all() {
+        assert!(parse_sources(None).unwrap().contains(&Source::Field));
+        assert_eq!(
+            parse_sources(Some("field")).unwrap(),
+            HashSet::from([Source::Field])
+        );
+        assert!(Source::Field.audit_only() && !Source::Field.staff_only());
     }
 
     #[test]

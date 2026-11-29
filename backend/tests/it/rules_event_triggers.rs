@@ -1065,6 +1065,8 @@ async fn an_event_rule_runs_asset_steps() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
             None,
             backend::models::AssetStatus::InStock,

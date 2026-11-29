@@ -32,6 +32,8 @@ fn seed_stock_asset(
         external_sync_source: None,
         low_stock_threshold: threshold.map(|t| BigDecimal::from_str(t).unwrap()),
         created_by: None,
+        purchase_cost_minor: None,
+        purchase_cost_currency: None,
     };
     asset_repo::create_device(conn, new)
         .expect("insert asset")

@@ -48,6 +48,8 @@ pub fn asset_sync_payload(device: &Asset) -> serde_json::Value {
         "unit": device.unit,
         "external_sync_source": device.external_sync_source,
         "low_stock_threshold": device.low_stock_threshold,
+        // Staff only: `services::assets::projection` drops it for anyone else.
+        "purchase_cost": crate::services::assets::purchase_cost::json_of(device),
     })
 }
 
@@ -1266,6 +1268,8 @@ mod tests {
             external_sync_source: None,
             low_stock_threshold: None,
             created_by: None,
+            purchase_cost_minor: None,
+            purchase_cost_currency: None,
         }
     }
 

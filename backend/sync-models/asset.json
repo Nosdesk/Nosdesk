@@ -19,7 +19,8 @@
     "quantity": { "rust": "Option<BigDecimal>", "ts": "string | null" },
     "unit": { "rust": "Option<String>", "ts": "string | null" },
     "low_stock_threshold": { "rust": "Option<BigDecimal>", "ts": "string | null" },
-    "external_sync_source": { "rust": "Option<String>", "ts": "string | null" }
+    "external_sync_source": { "rust": "Option<String>", "ts": "string | null" },
+    "purchase_cost": { "rust": "Option<serde_json::Value>", "ts": "{ amount: string; currency: string; amount_minor: number } | null" }
   },
   "events": [
     { "type": "asset.created", "op": "I" },

@@ -55,13 +55,15 @@ export function useAssetTimelinePages(
   const hasMore = computed(() => query.hasNextPage.value)
   const loaded = computed(() => query.data.value !== undefined)
   const loadingMore = computed(() => query.asyncStatus.value === 'loading' && loaded.value)
+  /** With field changes, the moment they go back to. */
+  const fieldHistoryFrom = computed(() => pages.value[0]?.field_history_from ?? null)
   /** Load the next page, after any fetch already under way. */
   async function loadMore() {
     if (query.asyncStatus.value === 'loading') await query.refresh()
     if (!hasMore.value) return
     await query.loadNextPage()
   }
-  return { query, entries, hasMore, loaded, loadingMore, loadMore }
+  return { query, entries, hasMore, loaded, loadingMore, loadMore, fieldHistoryFrom }
 }
 
 /** One source of the timeline, up to `limit` entries: the tickets linked to
@@ -129,10 +131,12 @@ export function useAssetRecordTypes(enabled: MaybeRefOrGetter<boolean>) {
 /** Refetch the asset's timeline when a record, status change, loan, ticket
  *  link or file of it changes, coalesced over 250 ms. So does a change on
  *  one of `related` (predecessors in view), or a record that names this
- *  asset as its replacement. */
+ *  asset as its replacement. With `fields` (an admin, who reads field
+ *  changes), so does an edit of the asset itself. */
 export function useAssetTimelineSync(
   assetId: MaybeRefOrGetter<number>,
   related: MaybeRefOrGetter<number[]> = [],
+  fields: MaybeRefOrGetter<boolean> = false,
 ) {
   const invalidate = useAssetTimelineInvalidate()
   useSyncActions(
@@ -140,8 +144,9 @@ export function useAssetTimelineSync(
       const id = toValue(assetId)
       const others = toValue(related)
       const touches = actions.some((a) => {
-        const data = a.data as { asset_id?: number; replacement_asset_id?: number | null } | null
+        const data = a.data as { id?: number; asset_id?: number; replacement_asset_id?: number | null } | null
         if (!data) return false
+        if (a.aggregate === 'asset') return toValue(fields) && data.id === id
         return (
           data.asset_id === id ||
           data.replacement_asset_id === id ||
@@ -151,7 +156,7 @@ export function useAssetTimelineSync(
       if (touches) void invalidate(id)
     },
     {
-      aggregates: ['asset_record', 'asset_lifecycle_event', 'asset_loan', 'ticket_asset', 'asset_media'],
+      aggregates: ['asset_record', 'asset_lifecycle_event', 'asset_loan', 'ticket_asset', 'asset_media', 'asset'],
       debounceMs: 250,
     },
   )

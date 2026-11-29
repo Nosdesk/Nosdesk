@@ -254,6 +254,8 @@ fn seed(db: &common::TestDb) -> Fixture {
                     external_sync_source: None,
                     low_stock_threshold: None,
                     created_by: None,
+                    purchase_cost_minor: None,
+                    purchase_cost_currency: None,
                 })
                 .returning(backend::schema::assets::id)
                 .get_result(c)?;
@@ -332,6 +334,8 @@ fn seed(db: &common::TestDb) -> Fixture {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             })
             .returning(backend::schema::assets::id)
             .get_result(c)?;

@@ -1011,8 +1011,15 @@ async fn a_filled_xlsx_template_imports_with_exact_matches() {
     for s in suggested {
         let index = s["index"].as_u64().expect("index") as usize;
         assert_eq!(s["reason"], "exact", "{s}");
-        assert_eq!(s["field"], headers[index].as_str(), "{s}");
-        mapping.insert(headers[index].clone(), index.into());
+        // Each header is its field's id, but the purchase cost pair's plain
+        // headers, which name the asset's own cost.
+        let field = match headers[index].as_str() {
+            "purchase_cost" => "asset:purchase_cost",
+            "purchase_currency" => "asset:purchase_currency",
+            other => other,
+        };
+        assert_eq!(s["field"], field, "{s}");
+        mapping.insert(field.to_string(), index.into());
     }
     let id = job["id"].as_str().expect("id").to_string();
     let (status, body) = call_import_route(
@@ -1198,8 +1205,15 @@ async fn a_filled_service_history_template_imports_with_exact_matches() {
     for s in suggested {
         let index = s["index"].as_u64().expect("index") as usize;
         assert_eq!(s["reason"], "exact", "{s}");
-        assert_eq!(s["field"], headers[index].as_str(), "{s}");
-        mapping.insert(headers[index].clone(), index.into());
+        // Each header is its field's id, but the purchase cost pair's plain
+        // headers, which name the asset's own cost.
+        let field = match headers[index].as_str() {
+            "purchase_cost" => "asset:purchase_cost",
+            "purchase_currency" => "asset:purchase_currency",
+            other => other,
+        };
+        assert_eq!(s["field"], field, "{s}");
+        mapping.insert(field.to_string(), index.into());
     }
     let id = job["id"].as_str().expect("id").to_string();
     let (status, body) = call_import_route(

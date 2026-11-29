@@ -4,6 +4,9 @@
 //! viewer who isn't staff passes it through [`for_viewer`]: the REST routes,
 //! the sync snapshot, delta and live stream, and the export.
 //!
+//! The purchase cost is staff only too, and leaves with the staff-only
+//! attributes.
+//!
 //! The rule is an allowlist: a viewer who isn't staff gets only the keys
 //! their asset's kind declares and doesn't mark staff only. A value the kind
 //! no longer declares (a field removed with its values left in place), an
@@ -124,6 +127,12 @@ impl VisibleAttributes {
         }
     }
 
+    /// Whether the viewer gets the staff-only columns (the purchase cost):
+    /// staff only.
+    pub fn shows_staff_fields(&self) -> bool {
+        matches!(self, Self::Everything)
+    }
+
     /// `attributes` of an asset of `kind` with only what the viewer gets.
     pub fn strip(&self, kind: &str, attributes: &mut Value) {
         let Some(map) = attributes.as_object_mut() else {
@@ -160,8 +169,14 @@ pub fn staff_only_properties(schema: &Value) -> HashSet<String> {
 }
 
 /// An asset as JSON (a REST response or a sync row, which carry `kind` and
-/// `attributes`) with only the attributes `visible` gives.
+/// `attributes`) with only the attributes `visible` gives, and no purchase
+/// cost unless it gives the staff-only fields.
 pub fn for_viewer(asset: &mut Value, visible: &VisibleAttributes) {
+    if !visible.shows_staff_fields() {
+        if let Some(fields) = asset.as_object_mut() {
+            fields.remove(crate::services::assets::purchase_cost::FIELD);
+        }
+    }
     let kind = asset
         .get("kind")
         .and_then(Value::as_str)
@@ -172,8 +187,31 @@ pub fn for_viewer(asset: &mut Value, visible: &VisibleAttributes) {
     }
 }
 
-/// An asset row with only the attributes `visible` gives.
+/// Asset rows embedded in a response for someone who isn't staff (a
+/// ticket's devices): none when the workspace shows requesters no assets,
+/// else each without its notes, its purchase cost and the attributes its
+/// kind keeps for staff, as the asset routes give them.
+pub fn requester_rows(conn: &mut DbConnection, rows: &mut Vec<Asset>) {
+    let shown = crate::repository::assets::requester_asset_visibility(conn)
+        .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
+    if !shown {
+        rows.clear();
+        return;
+    }
+    let visible = VisibleAttributes::for_viewer(conn, false);
+    for row in rows.iter_mut() {
+        row.notes = None;
+        row_for_viewer(row, &visible);
+    }
+}
+
+/// An asset row with only the attributes `visible` gives, and no purchase
+/// cost unless it gives the staff-only fields.
 pub fn row_for_viewer(asset: &mut Asset, visible: &VisibleAttributes) {
+    if !visible.shows_staff_fields() {
+        asset.purchase_cost_minor = None;
+        asset.purchase_cost_currency = None;
+    }
     visible.strip(&asset.kind, &mut asset.attributes);
 }
 
@@ -228,6 +266,19 @@ mod tests {
         );
         assert!(visible().shows("laptop", "colour"));
         assert!(!visible().shows("laptop", "cost"));
+    }
+
+    #[test]
+    fn the_purchase_cost_reaches_staff_only() {
+        let cost = json!({ "amount": "10.00", "currency": "AUD", "amount_minor": 1000 });
+        let mut asset = json!({ "kind": "van", "attributes": {}, "purchase_cost": cost });
+        for_viewer(&mut asset, &VisibleAttributes::everything());
+        assert_eq!(asset["purchase_cost"], cost);
+        for_viewer(&mut asset, &visible());
+        assert!(asset.get("purchase_cost").is_none());
+        let mut again = json!({ "kind": "van", "attributes": {}, "purchase_cost": cost });
+        for_viewer(&mut again, &VisibleAttributes::nothing());
+        assert!(again.get("purchase_cost").is_none());
     }
 
     #[test]

@@ -579,6 +579,8 @@ async fn the_fields_endpoint_lists_the_targets() {
             "unit",
             "low_stock_threshold",
             "purchase_date",
+            "asset:purchase_cost",
+            "asset:purchase_currency",
             "primary_user",
             "manufacturer",
             "model",
@@ -610,9 +612,17 @@ async fn the_fields_endpoint_lists_the_targets() {
     assert_eq!(fields[5]["value_type"], "text");
     assert_eq!(fields[8]["value_type"], "number");
     assert_eq!(fields[11]["value_type"], "date");
-    assert_eq!(fields[12]["value_type"], "user");
-    assert_eq!(fields[13]["group"], "links");
-    assert_eq!(fields[15]["value_type"], "array");
+    // The purchase cost as money, beside the currency it may be in.
+    assert_eq!(fields[12]["value_type"], "money");
+    assert_eq!(fields[12]["label_key"], "import-field-assets-purchase-cost");
+    assert_eq!(fields[13]["value_type"], "text");
+    assert_eq!(
+        fields[13]["label_key"],
+        "import-field-assets-purchase-currency"
+    );
+    assert_eq!(fields[14]["value_type"], "user");
+    assert_eq!(fields[15]["group"], "links");
+    assert_eq!(fields[17]["value_type"], "array");
     // The built-in IT kinds' warranty attributes, less the synced keys.
     let warranty = fields
         .iter()
@@ -853,5 +863,149 @@ async fn a_file_without_data_rows_is_refused() {
             .unwrap_or("")
             .contains("header row and no data"),
         "{body}"
+    );
+}
+
+/// A kind that already holds an attribute keyed `purchase_cost` keeps it
+/// under that id: a `purchase_cost` header, a saved choice and an import
+/// naming it all write the attribute. The asset's own purchase cost, field
+/// `asset:purchase_cost`, takes the plain header only where no attribute
+/// has it (`purchase_currency` here).
+#[actix_web::test]
+async fn an_attribute_keyed_purchase_cost_keeps_its_id() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = import_workspace(&pool);
+    diesel::sql_query(
+        "UPDATE asset_kinds SET attribute_schema = \
+           '{\"type\":\"object\",\"properties\":{\"purchase_cost\":{\"type\":\"string\",\"title\":\"PO cost\"}}}' \
+         WHERE workspace_id = $1 AND slug = 'generic'",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+    .execute(&mut pool.get().expect("conn"))
+    .expect("give generic the attribute");
+
+    let job = upload(
+        &pool,
+        &ws,
+        "assets",
+        "Name,purchase_cost,purchase_currency\nCam 1,PO-77,\n",
+    )
+    .await;
+    assert_eq!(
+        suggestions(&job),
+        BTreeMap::from([
+            (0, pick(Some("name"), "label")),
+            (1, pick(Some("purchase_cost"), "exact")),
+            (2, pick(Some("asset:purchase_currency"), "exact")),
+        ])
+    );
+    // Checked with the attribute mapped, as a saved choice from before the
+    // asset had a cost would map it.
+    let id = job["id"].as_str().expect("id");
+    let body = serde_json::json!({
+        "mapping": { "name": 0, "purchase_cost": 1 },
+        "options": { "default_kind": "generic" },
+    });
+    let (status, body) =
+        call_import_route(&pool, &ws, ws.admin_uuid, mapping_request(id, body)).await;
+    assert_eq!(status, StatusCode::OK, "{}", json(&body));
+    let (status, body) = call_import_route(
+        &pool,
+        &ws,
+        ws.admin_uuid,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/commit")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", json(&body));
+
+    #[derive(QueryableByName)]
+    struct Row {
+        #[diesel(sql_type = diesel::sql_types::Jsonb)]
+        attributes: serde_json::Value,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+        purchase_cost_minor: Option<i64>,
+    }
+    let row: Row = diesel::sql_query(
+        "SELECT attributes, purchase_cost_minor FROM assets WHERE name = 'Cam 1' AND workspace_id = $1",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+    .get_result(&mut pool.get().expect("conn"))
+    .expect("the asset");
+    assert_eq!(
+        row.attributes,
+        serde_json::json!({ "purchase_cost": "PO-77" })
+    );
+    assert_eq!(
+        row.purchase_cost_minor, None,
+        "the core column is untouched"
+    );
+
+    // The next upload remembers the choice: the attribute, not the cost.
+    let next = upload(&pool, &ws, "assets", "Name,Purchase_Cost\nCam 2,PO-78\n").await;
+    assert_eq!(
+        suggestions(&next)[&1],
+        pick(Some("purchase_cost"), "previous")
+    );
+}
+
+/// In a workspace with no attribute of that name, an export's plain
+/// `purchase_cost` and `purchase_currency` headers name the asset's own
+/// purchase cost, and the cost imports into it.
+#[actix_web::test]
+async fn an_exports_cost_headers_import_into_the_assets_own_cost() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = import_workspace(&pool);
+    let job = upload(
+        &pool,
+        &ws,
+        "assets",
+        "name,kind,asset_tag,purchase_cost,purchase_currency\nCam 1,generic,C-1,80.00,NZD\n",
+    )
+    .await;
+    let suggested = suggestions(&job);
+    assert_eq!(suggested[&3], pick(Some("asset:purchase_cost"), "exact"));
+    assert_eq!(
+        suggested[&4],
+        pick(Some("asset:purchase_currency"), "exact")
+    );
+    let id = job["id"].as_str().expect("id");
+    let mapping: serde_json::Map<String, serde_json::Value> = job["suggested_mapping"]
+        .as_array()
+        .expect("suggested_mapping")
+        .iter()
+        .filter_map(|s| Some((s["field"].as_str()?.to_string(), s["index"].clone())))
+        .collect();
+    let body = serde_json::json!({ "mapping": mapping });
+    let (status, body) =
+        call_import_route(&pool, &ws, ws.admin_uuid, mapping_request(id, body)).await;
+    assert_eq!(status, StatusCode::OK, "{}", json(&body));
+    let (status, body) = call_import_route(
+        &pool,
+        &ws,
+        ws.admin_uuid,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/commit")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", json(&body));
+
+    #[derive(QueryableByName)]
+    struct Row {
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+        minor: Option<i64>,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        currency: Option<String>,
+    }
+    let row: Row = diesel::sql_query(
+        "SELECT purchase_cost_minor AS minor, purchase_cost_currency::text AS currency \
+         FROM assets WHERE asset_tag = 'C-1' AND workspace_id = $1",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+    .get_result(&mut pool.get().expect("conn"))
+    .expect("the asset");
+    assert_eq!(
+        (row.minor, row.currency.as_deref()),
+        (Some(8000), Some("NZD"))
     );
 }

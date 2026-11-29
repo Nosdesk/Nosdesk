@@ -332,6 +332,8 @@ fn asset_payload_fields_match_the_manifest() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
     })
@@ -386,6 +388,8 @@ fn lifecycle_event_payload_fields_match_the_manifest() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
             None,
             backend::models::AssetStatus::InStock,

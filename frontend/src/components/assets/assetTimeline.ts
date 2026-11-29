@@ -3,15 +3,18 @@
 import { parseDateTime, toZoned } from '@internationalized/date'
 import { formatDate, formatTime, getDateConfig, type DatePreset } from '@nosdesk/core/utils/dateUtils'
 import type {
+  AssetFieldChange,
   AssetRecord,
   AssetRecordOutcomeCategory,
   AssetRecordType,
   AssetTimelineEntry,
+  AssetTimelineField,
 } from '@nosdesk/core/types/asset'
 import type { IconName } from '@/components/common/icons'
 import { recordTypeName } from '@/components/admin/assetRecordTypes/recordTypeForm'
 import { assetStatusTextClass, metaForAssetStatus } from '@/utils/assetStatusMeta'
 import { isMoneyProp, moneyText, moneyValueOf } from '@/utils/moneyAttribute'
+import { formatMoneyWithCode } from '@nosdesk/core/utils/money'
 
 export type Translate = (key: string, args?: Record<string, string | number>) => string
 
@@ -193,4 +196,120 @@ export interface StatusMark {
 export function statusMark(status: string): StatusMark {
   const meta = metaForAssetStatus(status)
   return { icon: meta.icon, colorClass: assetStatusTextClass(status), labelKey: meta.labelKey }
+}
+
+// --- Field changes (the `field` source) ---------------------------------
+
+/** The asset's own columns a field change names, by catalogue key. */
+const FIELD_COLUMNS = new Set([
+  'name',
+  'kind',
+  'asset_tag',
+  'serial_number',
+  'manufacturer',
+  'model',
+  'location',
+  'primary_user_uuid',
+  'managed_by_user_uuid',
+  'purchase_date',
+  'purchase_cost',
+  'unit',
+  'low_stock_threshold',
+  'external_sync_source',
+  'notes',
+])
+
+/** A changed field's name: a column's from the catalogue, an attribute's
+ *  title in its kind, else its key. */
+export function fieldChangeLabel(t: Translate, change: AssetFieldChange): string {
+  if (change.attribute) return change.label ?? change.field
+  return FIELD_COLUMNS.has(change.field) ? t(`asset-timeline-field-${change.field}`) : change.field
+}
+
+/** The longest a value runs on the facts line before it is cut short. */
+const VALUE_MAX = 60
+
+function clipped(text: string): string {
+  return text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1).trimEnd()}\u2026` : text
+}
+
+/** One value of a changed field as the timeline shows it: references by
+ *  the names the entry carries (`person` names someone the entry doesn't),
+ *  a reference to something gone as removed, money with its code. Empty
+ *  for no value. */
+export function fieldValueOf(
+  t: Translate,
+  change: Pick<AssetFieldChange, 'format'>,
+  value: unknown,
+  names: AssetTimelineField['names'],
+  person: (uuid: string) => string | null = () => null,
+): string {
+  if (value === null || value === undefined || value === '') return ''
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => fieldValueOf(t, change, item, names, person))
+      .filter((text) => text !== '')
+      .join(', ')
+  }
+  const removed = t('asset-timeline-field-removed')
+  switch (change.format) {
+    case 'user': {
+      const uuid = String(value)
+      return names.users[uuid] ?? person(uuid) ?? removed
+    }
+    case 'asset': {
+      const asset = names.assets[String(value)]
+      return asset ? (asset.asset_tag ?? asset.name) : removed
+    }
+    case 'group':
+      return names.groups[String(value)] ?? removed
+    case 'kind':
+      return names.kinds[String(value)] ?? String(value)
+    case 'money': {
+      const money = moneyValueOf(value)
+      if (money?.currency) return formatMoneyWithCode(money.amount, money.currency)
+      return typeof value === 'object' ? JSON.stringify(value) : String(value)
+    }
+    case 'boolean':
+      return value ? t('asset-record-value-yes') : t('asset-record-value-no')
+    case 'number':
+      return typeof value === 'number' ? formatNumber(value) : String(value)
+    case 'date':
+      return typeof value === 'string' ? formatDay(value.slice(0, 10)) : String(value)
+    case 'date_time':
+      return typeof value === 'string' ? `${formatDay(dayOf(value))}, ${formatClock(value)}` : String(value)
+    case 'json':
+      return clipped(typeof value === 'object' ? JSON.stringify(value) : String(value))
+    default:
+      return clipped(String(value))
+  }
+}
+
+/** A field change as one fact: "Location: Studio A → Studio B". A side
+ *  with no value reads as none. */
+export function fieldChangeText(
+  t: Translate,
+  change: AssetFieldChange,
+  names: AssetTimelineField['names'],
+  person?: (uuid: string) => string | null,
+): string {
+  const none = t('asset-timeline-field-none')
+  return t('asset-timeline-field-change', {
+    label: fieldChangeLabel(t, change),
+    before: fieldValueOf(t, change, change.before, names, person) || none,
+    after: fieldValueOf(t, change, change.after, names, person) || none,
+  })
+}
+
+/** The fields a write changed, as its title: "Location and Primary user
+ *  changed", the first two and a count past three. */
+export function fieldChangesTitle(t: Translate, changes: AssetFieldChange[]): string {
+  const labels = changes.map((c) => fieldChangeLabel(t, c))
+  const list = (items: string[]) =>
+    new Intl.ListFormat(getDateConfig().defaultLocale, { style: 'long', type: 'conjunction' }).format(items)
+  if (labels.length <= 3) return t('asset-timeline-field-changed', { fields: list(labels) })
+  return t('asset-timeline-field-changed-more', {
+    fields: labels.slice(0, 2).join(', '),
+    count: labels.length - 2,
+  })
 }

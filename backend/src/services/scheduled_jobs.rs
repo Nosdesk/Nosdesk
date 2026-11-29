@@ -1028,7 +1028,7 @@ pub async fn sweep_import_files_in(
 /// single audited table doesn't fill disk indefinitely. Override via
 /// `AUDIT_LOG_RETENTION_DAYS`.
 pub async fn prune_audit_log_partitions(pool: Pool) -> Result<()> {
-    let days = retention_days("AUDIT_LOG_RETENTION_DAYS", 540);
+    let days = crate::repository::audit_log::retention_days();
     drop_old_event_partitions(
         pool,
         "audit_log",

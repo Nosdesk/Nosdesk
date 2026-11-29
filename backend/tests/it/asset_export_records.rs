@@ -92,6 +92,8 @@ fn seed(db: &common::TestDb) -> Fixture {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
     })
@@ -377,6 +379,8 @@ async fn the_timeline_export_lists_each_asset_in_turn() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
     })

@@ -41,8 +41,8 @@ fn claims_for(user: Uuid) -> Claims {
     }
 }
 
-/// Presses "New ticket" as `user`: the status and the ticket's id.
-macro_rules! press_new_ticket {
+/// Presses "New ticket" as `user`: the status and the response body.
+macro_rules! press_new_ticket_json {
     ($pool:expr, $search:expr, $ws:expr, $user:expr) => {{
         let ws: &common::WorkspaceSeed = $ws;
         let workspace = WorkspaceContext {
@@ -79,6 +79,14 @@ macro_rules! press_new_ticket {
         .await;
         let status = resp.status();
         let body: Value = http_test::read_body_json(resp).await;
+        (status, body)
+    }};
+}
+
+/// Presses "New ticket" as `user`: the status and the ticket's id.
+macro_rules! press_new_ticket {
+    ($pool:expr, $search:expr, $ws:expr, $user:expr) => {{
+        let (status, body) = press_new_ticket_json!($pool, $search, $ws, $user);
         (status, body["id"].as_i64().expect("ticket id") as i32)
     }};
 }
@@ -121,7 +129,7 @@ async fn new_ticket_opens_the_blank_ticket_until_it_is_touched() {
         backend::repository::get_complete_ticket(
             c,
             first,
-            backend::repository::ticket_visibility::CommentAudience::system(),
+            backend::repository::ticket_visibility::TicketReader::Staff,
         )
         .map(|t| serde_json::to_value(t).expect("json"))
     });
@@ -340,4 +348,86 @@ async fn a_ticket_edited_while_a_rule_runs_is_not_blank_again() {
     let (status, next) = press_new_ticket!(pool, search, &a, a.member_uuid);
     assert_eq!(status, StatusCode::CREATED, "the edited ticket isn't blank");
     assert_ne!(next, first);
+}
+
+/// A requester's blank ticket that an agent linked an asset to comes back
+/// on their next press with the asset as the asset routes give it to them:
+/// no notes, no purchase cost, no attribute the kind keeps for staff.
+#[actix_web::test]
+async fn a_reused_blank_ticket_gives_a_requester_its_assets_as_they_may_see_them() {
+    common::ensure_test_keyring();
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(4);
+    let seeded = common::seed_two_workspaces(&mut pool.get().expect("conn"));
+    let a = &seeded.a;
+    let search_dir = tempfile::tempdir().expect("search dir");
+    let search = Arc::new(SearchService::new(search_dir.path(), &pool).expect("init search"));
+    diesel::sql_query(
+        "INSERT INTO asset_kinds (slug, label, attribute_schema, sort_order, is_builtin, category, workspace_id)
+         VALUES ('laptop', 'Laptop', $1::jsonb, 500, false, 'it', $2)
+         ON CONFLICT (workspace_id, slug) DO UPDATE SET attribute_schema = EXCLUDED.attribute_schema",
+    )
+    .bind::<diesel::sql_types::Text, _>(
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "colour": { "type": "string" },
+                "code": { "type": "string", "staffOnly": true }
+            }
+        })
+        .to_string(),
+    )
+    .bind::<diesel::sql_types::Integer, _>(a.workspace_id)
+    .execute(&mut pool.get().expect("conn"))
+    .expect("seed the kind");
+
+    let (status, first) = press_new_ticket!(pool, search, a, a.member_uuid);
+    assert_eq!(status, StatusCode::CREATED);
+    // Staff link a laptop to it, which leaves the ticket blank.
+    as_user(&pool, a, a.admin_uuid, |c| {
+        let laptop = backend::repository::assets::create_device(
+            c,
+            backend::models::NewAsset {
+                name: "Laptop".to_string(),
+                serial_number: None,
+                manufacturer: None,
+                model: None,
+                location: None,
+                notes: Some("BIOS password ZQX".to_string()),
+                primary_user_uuid: None,
+                purchase_date: None,
+                asset_tag: Some("LAP-1".to_string()),
+                kind: "laptop".to_string(),
+                attributes: serde_json::json!({ "colour": "Grey", "code": "SECRET" }),
+                quantity: None,
+                unit: None,
+                external_sync_source: None,
+                low_stock_threshold: None,
+                created_by: None,
+                purchase_cost_minor: Some(199_995),
+                purchase_cost_currency: Some("AUD".to_string()),
+            },
+        )?;
+        backend::repository::tickets::add_device_to_ticket(c, first, laptop.id)
+    });
+
+    let (status, body) = press_new_ticket_json!(pool, search, a, a.member_uuid);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["id"],
+        serde_json::json!(first),
+        "the blank ticket comes back"
+    );
+    let device = &body["devices"][0];
+    assert_eq!(device["asset_tag"], "LAP-1", "{body}");
+    assert_eq!(device["notes"], Value::Null, "{device}");
+    assert_eq!(device["purchase_cost"], Value::Null, "{device}");
+    assert!(device.get("purchase_cost_minor").is_none(), "{device}");
+    assert_eq!(
+        device["attributes"],
+        serde_json::json!({ "colour": "Grey" })
+    );
+    for secret in ["ZQX", "SECRET", "199995"] {
+        assert!(!body.to_string().contains(secret), "{secret}: {body}");
+    }
 }

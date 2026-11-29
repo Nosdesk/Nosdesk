@@ -272,7 +272,7 @@ pub fn suggest(
             // Not chosen last time, or a field that's gone: guess afresh.
             _ => {}
         }
-        if let Some(field) = fields.iter().find(|f| f.id == raw) {
+        if let Some(field) = super::types::field_for_header(fields, raw) {
             candidates.push((
                 SuggestionReason::Exact,
                 header.index,

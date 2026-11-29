@@ -283,7 +283,7 @@ const SUMMARY: AssetRecordSummary = {
 let wrapper: VueWrapper | null = null
 let router: Router
 
-async function mountCard(path = '/assets/14'): Promise<VueWrapper> {
+async function mountCard(path = '/assets/14', isAdmin = false): Promise<VueWrapper> {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/assets/:id', component: { render: () => null } }, { path: '/:p(.*)*', component: { render: () => null } }],
@@ -291,7 +291,7 @@ async function mountCard(path = '/assets/14'): Promise<VueWrapper> {
   await router.push(path)
   await router.isReady()
   wrapper = mount(AssetTimelineCard, {
-    props: { asset: ASSET, canEdit: true, me: 'dev', isAdmin: false },
+    props: { asset: ASSET, canEdit: true, me: 'dev', isAdmin, readsFieldChanges: isAdmin },
     global: {
       plugins: [
         createFluentVue({ bundles: [new FluentBundle('en-US', { useIsolating: false })] }),
@@ -419,5 +419,57 @@ describe('AssetTimelineCard', () => {
     const w = await mountCard()
     expect(row(w, 'record:30').exists()).toBe(true)
     expect(row(w, 'record:30').findAll('button').map((b) => b.text())).not.toContain('asset-timeline-complete')
+  })
+
+  it("gives an admin the asset's field changes, and says how far back they go", async () => {
+    const change: AssetTimelineEntry = {
+      key: 'field:900',
+      source: 'field',
+      asset_id: 14,
+      day: '2026-10-02',
+      at: '2026-10-02T04:00:00Z',
+      recorded_at: '2026-10-02T04:00:00Z',
+      recorded_by: 'dev',
+      actor_uuid: 'dev',
+      data: {
+        changes: [
+          { field: 'location', attribute: false, label: null, format: 'text', before: 'Studio A', after: 'Studio B' },
+        ],
+        names: { users: {}, assets: {}, groups: {}, kinds: {} },
+      },
+    }
+    timeline.page.mockImplementation(async (_id: number, filter: AssetTimelineFilter) => {
+      const all = [change, ...ENTRIES]
+      const wanted = filter.sources
+      return {
+        entries: wanted ? all.filter((e) => wanted.includes(e.source)) : all,
+        next_cursor: null,
+        field_history_from: '2025-05-19T00:00:00Z',
+      }
+    })
+    const w = await mountCard('/assets/14', true)
+    // In the list, in the row style every entry has.
+    expect(row(w, 'field:900').text()).toContain('asset-timeline-field-changed')
+    expect(row(w, 'field:900').text()).toContain('asset-timeline-field-change')
+    expect(markOf(w, 'field:900').exists()).toBe(false)
+    expect(w.text()).toContain('asset-timeline-field-horizon')
+
+    // Its own item in the filter, last.
+    await w.get('[aria-label="asset-timeline-filter-aria"]').trigger('click')
+    const items = w.findAll('[data-menu="asset-timeline-filter-label"] [data-item]').map((i) => i.attributes('data-item'))
+    expect(items.at(-1)).toBe('field')
+    await w.get('[data-item="field"]').trigger('click')
+    await flushPromises()
+    expect(timeline.page).toHaveBeenCalledWith(14, expect.objectContaining({ sources: ['field'] }))
+    expect(row(w, 'field:900').exists()).toBe(true)
+    expect(row(w, 'record:11').exists()).toBe(false)
+  })
+
+  it('offers no field changes to anyone but an admin', async () => {
+    const w = await mountCard()
+    await w.get('[aria-label="asset-timeline-filter-aria"]').trigger('click')
+    const items = w.findAll('[data-menu="asset-timeline-filter-label"] [data-item]').map((i) => i.attributes('data-item'))
+    expect(items).not.toContain('field')
+    expect(w.text()).not.toContain('asset-timeline-field-horizon')
   })
 })

@@ -11,7 +11,8 @@
  * repositioned by a breakpoint.
  *
  * The header holds the title, one filter, Add record and a menu for the
- * rest. Reads `GET /assets/{id}/timeline` a page at a time, keeps open
+ * rest. A workspace admin also reads the asset's field changes, from the
+ * audit log, and may show only those. Reads `GET /assets/{id}/timeline` a page at a time, keeps open
  * records at the top, and owns the record form and the record view. A
  * `?record=<id>` in the address opens that record.
  */
@@ -55,7 +56,7 @@ import type {
 import AssetRecordDetail from './AssetRecordDetail.vue'
 import AssetRecordFormModal from './AssetRecordFormModal.vue'
 import AssetTimelineEntryRow from './AssetTimelineEntry.vue'
-import { formatDay, typeName } from './assetTimeline'
+import { dayOf, formatDay, typeName } from './assetTimeline'
 
 const props = defineProps<{
   asset: Asset
@@ -65,6 +66,9 @@ const props = defineProps<{
   me: string | null
   /** A workspace admin may delete any record. */
   isAdmin?: boolean
+  /** Holds an admin seat in this workspace, which the audit log asks for:
+   *  reads the asset's field changes. A platform admin without one doesn't. */
+  readsFieldChanges?: boolean
 }>()
 
 /** The asset itself changed from here (its serial, or its status by a
@@ -83,7 +87,7 @@ const assetId = () => props.asset.id
 
 // --- Filter -----------------------------------------------------------
 
-type Scope = 'all' | 'record' | 'status' | 'loan' | 'ticket'
+type Scope = 'all' | 'record' | 'status' | 'loan' | 'ticket' | 'field'
 const scope = ref<Scope>('all')
 const recordType = ref('')
 const withPredecessors = ref(false)
@@ -107,6 +111,7 @@ const SCOPE_LABEL: Record<Scope, string> = {
   status: 'asset-timeline-filter-status',
   loan: 'asset-timeline-filter-loans',
   ticket: 'asset-timeline-filter-tickets',
+  field: 'asset-timeline-filter-changes',
 }
 
 /** What the filter button says: the one thing being shown. */
@@ -124,8 +129,11 @@ const loadingMore = timeline.loadingMore
 const loadMore = timeline.loadMore
 // Records on the assets this one replaced, shown with "include history",
 // and records naming this asset as their replacement, refresh it too.
-const refreshAll = useAssetTimelineSync(assetId, () =>
-  withPredecessors.value ? predecessors.value.map((p) => p.id) : [],
+const refreshAll = useAssetTimelineSync(
+  assetId,
+  () => (withPredecessors.value ? predecessors.value.map((p) => p.id) : []),
+  // An edit of the asset is a field change, which only admins see.
+  () => !!props.readsFieldChanges,
 )
 
 const openRecords = useAssetOpenRecords(assetId, () => props.canEdit)
@@ -166,6 +174,7 @@ const filterItems = computed<MenuItem[]>(() => {
     divider,
   })
   if (!props.canEdit) return [pick('all'), pick('status', true), pick('loan'), pick('ticket')]
+  const changes = props.readsFieldChanges ? [pick('field')] : []
   return [
     pick('all'),
     pick('record', true),
@@ -179,6 +188,7 @@ const filterItems = computed<MenuItem[]>(() => {
     pick('status', true),
     pick('loan'),
     pick('ticket'),
+    ...changes,
   ]
 })
 
@@ -613,6 +623,15 @@ const viewingTitle = computed(() => {
   })
 })
 
+/** Field changes go back as far as the audit log keeps them: said under
+ *  the oldest entry once every page is loaded. */
+const fieldHorizon = computed(() => {
+  const from = timeline.fieldHistoryFrom.value
+  if (!from || hasMore.value || !loaded.value) return null
+  if (scope.value !== 'all' && scope.value !== 'field') return null
+  return t('asset-timeline-field-horizon', { date: formatDay(dayOf(from)) })
+})
+
 const oldestLoaded = computed(() => {
   const last = entries.value[entries.value.length - 1]
   return last ? formatDay(last.day, 'monthYear') : ''
@@ -759,6 +778,10 @@ defineExpose({ openAdd, openRecord, reload })
           class="timeline-grid py-2.5 text-xs leading-5 text-tertiary"
         >
           <span class="tl-full">{{ t('asset-timeline-nothing-matches') }}</span>
+        </p>
+
+        <p v-if="fieldHorizon" class="timeline-grid py-1.5 text-xs leading-5 text-tertiary">
+          <span class="tl-text">{{ fieldHorizon }}</span>
         </p>
 
         <!-- Older pages: on the text line, like an entry. -->

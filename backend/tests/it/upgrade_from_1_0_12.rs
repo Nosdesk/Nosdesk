@@ -15,7 +15,6 @@ use diesel_migrations::MigrationHarness;
 use uuid::Uuid;
 
 use backend::db::MIGRATIONS;
-use backend::repository::ticket_visibility::CommentAudience;
 
 use crate::common::upgrade_1_0_12::{self as fixture, Seeded, UpgradeDb, KEPT_TABLES};
 
@@ -351,7 +350,7 @@ fn the_runtime_role_reads_an_upgraded_ticket_through_the_repository() {
     let ticket = backend::repository::tickets::get_complete_ticket(
         &mut conn,
         seeded.tickets.open,
-        CommentAudience::All,
+        backend::repository::ticket_visibility::TicketReader::Staff,
     )
     .expect("read the upgraded ticket");
     assert_eq!(ticket.ticket.title, "Printer on level 3 is jammed");

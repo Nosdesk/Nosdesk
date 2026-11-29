@@ -14,6 +14,10 @@
  * moved it to In repair), and nowhere else. Read down the gutter and you
  * have the asset's status history; the rows between are the work.
  *
+ * A field change (the `field` source, admins only) reads as the fields it
+ * changed, "Location and Primary user changed", with each change a fact:
+ * "Location: Studio A → Studio B".
+ *
  * Words carry the kind ("Lent to Sam Okafor", "Moved to In service"), and
  * weight carries the hierarchy: a record's main line is medium and
  * primary, everything else regular and secondary.
@@ -34,6 +38,8 @@ import { ticketLabel } from '@/utils/ticketNumbers'
 import type { Asset, AssetRecordType, AssetTimelineEntry, AssetTimelineTicket } from '@nosdesk/core/types/asset'
 import {
   dayOf,
+  fieldChangeText,
+  fieldChangesTitle,
   formatClock,
   formatDay,
   outcomeCategory,
@@ -122,6 +128,8 @@ const title = computed(() => {
         ? t('asset-timeline-replaces', { name })
         : t('asset-timeline-replaced-by', { name })
     }
+    case 'field':
+      return fieldChangesTitle(t, e.data.changes)
     default:
       if (e.kind === 'purchased') return t('asset-timeline-marker-purchased')
       return props.importedTo
@@ -244,6 +252,13 @@ const facts = computed<Fact[]>(() => {
     }
   } else if (e.source === 'replacement') {
     if (e.data.other_asset?.asset_tag) out.push({ key: 'name', text: e.data.other_asset.name })
+  } else if (e.source === 'field') {
+    const names = e.data.names
+    for (const change of e.data.changes) {
+      out.push({ key: `field-${change.attribute ? 'attr' : 'col'}-${change.field}`, text: fieldChangeText(t, change, names, person) })
+    }
+    const actor = names.users[e.actor_uuid ?? ''] ?? person(e.actor_uuid)
+    if (actor) out.push({ key: 'actor', text: actor, tone: 'quiet' })
   }
   return out
 })

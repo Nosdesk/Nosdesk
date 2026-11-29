@@ -480,6 +480,9 @@ diesel::table! {
         model_id -> Nullable<Int4>,
         managed_by_user_uuid -> Nullable<Uuid>,
         status_id -> Nullable<Int4>,
+        purchase_cost_minor -> Nullable<Int8>,
+        #[max_length = 3]
+        purchase_cost_currency -> Nullable<Bpchar>,
     }
 }
 

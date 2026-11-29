@@ -115,6 +115,8 @@ fn asset(pool: &TestPool, ws: &WorkspaceSeed, name: &str, status: &str, user: Op
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
             None,
             status,

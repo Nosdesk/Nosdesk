@@ -629,6 +629,8 @@ pub fn insert_stock_asset(conn: &mut PgConnection, name: &str) -> i32 {
         external_sync_source: None,
         low_stock_threshold: Some(BigDecimal::from_str("10.000").unwrap()),
         created_by: None,
+        purchase_cost_minor: None,
+        purchase_cost_currency: None,
     };
     diesel::insert_into(assets::table)
         .values(&new)
