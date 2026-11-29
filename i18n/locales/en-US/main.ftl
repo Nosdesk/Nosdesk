@@ -4534,10 +4534,6 @@ import-review-confirm-columns = { $count ->
     [one] 1 column from the file won't be imported.
    *[other] { $count } columns from the file won't be imported.
    }
-import-review-confirm-webhooks = { $count ->
-    [one] Webhooks will receive events for 1 asset.
-   *[other] Webhooks will receive events for { $count } assets.
-   }
 import-review-plan-changed-more = { $count ->
     [one] Something changed since you checked: 1 more row would be skipped. Review the new plan.
    *[other] Something changed since you checked: { $count } more rows would be skipped. Review the new plan.
@@ -4690,10 +4686,6 @@ import-remove-gone = { $count ->
    *[other] { $count } were already deleted.
    }
 import-remove-catalog = { $list } created by this import will be removed if nothing else uses them.
-import-remove-webhooks = { $count ->
-    [one] Webhooks will receive 1 asset.deleted event.
-   *[other] Webhooks will receive { $count } asset.deleted events.
-   }
 import-remove-which-kept = { $count ->
     [one] Which one is kept
    *[other] Which { $count } are kept
@@ -11410,14 +11402,6 @@ admin-rules-starters-when-automatic = Runs on its own once you turn it on.
 admin-webhooks-event-asset-record-created = Asset Record Created
 admin-webhooks-event-asset-record-updated = Asset Record Updated
 admin-webhooks-event-asset-record-deleted = Asset Record Deleted
-import-review-confirm-webhooks-records = { $count ->
-    [one] Webhooks will receive events for 1 record.
-   *[other] Webhooks will receive events for { $count } records.
-   }
-import-remove-webhooks-records = { $count ->
-    [one] Webhooks will receive 1 asset.record_deleted event.
-   *[other] Webhooks will receive { $count } asset.record_deleted events.
-   }
 admin-rule-editor-action-open-asset-record = Open a record on the linked assets
 admin-rule-editor-action-complete-asset-records = Complete the ticket's asset records
 admin-rule-editor-records-type-label = Record type

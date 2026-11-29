@@ -72,13 +72,13 @@ export function keptGroups(t: Translate, kept: KeptAsset[]): string {
 }
 
 /** The dialog's body: what the import created, what goes and what stays,
- *  the catalog entries that go with them, and the webhook line when a
- *  webhook hears about what it deletes (assets, or records). An import
- *  that created nothing says only that. */
+ *  and the catalog entries that go with them. An import is quiet, so its
+ *  removal tells no webhook either. An import that created nothing says
+ *  only that. */
 export function dialogMessage(
   t: Translate,
   plan: RemovalPlan,
-  opts: { webhooks: boolean; list: (items: string[]) => string; records?: boolean },
+  opts: { list: (items: string[]) => string; records?: boolean },
 ): string {
   const key = (k: string) => (opts.records ? `${k}-records` : k)
   if (plan.created === 0) return t(key('import-remove-nothing-none-created'))
@@ -97,9 +97,6 @@ export function dialogMessage(
   ].filter(Boolean)
   if (plan.deletable > 0 && made.length > 0) {
     parts.push(t('import-remove-catalog', { list: opts.list(made) }))
-  }
-  if (opts.webhooks && plan.deletable > 0) {
-    parts.push(t(key('import-remove-webhooks'), { count: plan.deletable }))
   }
   return parts.join(' ')
 }

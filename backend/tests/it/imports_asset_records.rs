@@ -292,9 +292,39 @@ async fn rows_find_their_asset_by_tag_by_serial_or_by_tag_then_serial() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    commit(&pool, &ws, &id_of(&fallback)).await;
+    let job = id_of(&fallback);
+    commit(&pool, &ws, &job).await;
     let written: Vec<i32> = records(&pool, &ws).iter().map(|r| r.asset_id).collect();
     assert_eq!(written, vec![cam1, untagged, cam2, cam2]);
+
+    // Quiet, like every import: the records reach the feed under the job's
+    // import reference and no outbox.
+    #[derive(diesel::QueryableByName)]
+    struct N {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    let n = |sql: String| -> i64 {
+        diesel::sql_query(&sql)
+            .get_result::<N>(&mut pool.get().expect("conn"))
+            .expect("count")
+            .n
+    };
+    assert!(
+        n(format!(
+            "SELECT count(*) AS n FROM sync_actions WHERE actor_ref = 'import:{job}'"
+        )) > 0
+    );
+    for outbox in ["notification_outbox", "rule_event_outbox", "webhook_outbox"] {
+        assert_eq!(
+            n(format!(
+                "SELECT count(*) AS n FROM {outbox} o JOIN sync_actions s ON s.sync_id = o.sync_id \
+                 WHERE s.actor_ref = 'import:{job}'"
+            )),
+            0,
+            "{outbox}"
+        );
+    }
 }
 
 #[actix_web::test]

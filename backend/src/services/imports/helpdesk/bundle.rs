@@ -362,9 +362,17 @@ pub enum PriorityLevel {
 #[serde(rename_all = "snake_case")]
 pub enum BodyFormat {
     Plain,
-    /// HTML as the source rendered it. The loader sanitises it.
+    /// HTML as the source rendered a message, mail included: sanitised the
+    /// way an inbound email is and kept in its render tier, with the
+    /// original beside it. Tables, colours and layout survive.
     Html,
+    /// Markdown: read into the document tree and written as the comment
+    /// editor's HTML (`docs_markdown::comment_html`).
     Markdown,
+    /// HTML a helpdesk's own editor wrote, not mail: read through the
+    /// document tree like Markdown, so it lands as a reply written here
+    /// would.
+    EditorHtml,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -494,14 +502,83 @@ pub struct FetchState {
 }
 
 /// A bundle directory.
+///
+/// Every read of its files goes through one bounded reader: a JSONL record
+/// longer than [`Bundle::record_bytes`] stops the read before it is held
+/// ([`BoundedLines`]), a JSON document (the manifest, the fetch state) is
+/// capped the same, and organisations are capped by count and bytes like
+/// people. Nothing in a bundle, uploaded or fetched, is read unbounded.
 #[derive(Debug, Clone)]
 pub struct Bundle {
     root: PathBuf,
+    record_bytes: u64,
+}
+
+/// A bound a bundle read reached, carried as the `io::Error` the read
+/// returns ([`bound_of`] finds it). Its text is for the admin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleBound {
+    /// A line of a JSONL file longer than the record bound.
+    Record { file: String, line: usize, max: u64 },
+    /// A JSON document longer than the record bound.
+    Document { file: String, max: u64 },
+    /// More organisations, or more bytes of them, than an import holds.
+    Organizations { max: u64 },
+}
+
+impl std::fmt::Display for BundleBound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BundleBound::Record { file, line, max } => write!(
+                f,
+                "Line {line} of the bundle's {file} is longer than {max} bytes, more than an import here reads."
+            ),
+            BundleBound::Document { file, max } => write!(
+                f,
+                "The bundle's {file} is longer than {max} bytes, more than an import here reads."
+            ),
+            BundleBound::Organizations { max } => write!(
+                f,
+                "This export has more than {max} people and organisations, more than an import here takes. Contact support to move it."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BundleBound {}
+
+fn bound(b: BundleBound) -> io::Error {
+    // Not `InvalidData`: readers skip a line of that kind and go on, and a
+    // bound must stop the read.
+    io::Error::new(io::ErrorKind::QuotaExceeded, b)
+}
+
+/// The bound `e` reports, when a bundle read stopped at one.
+pub fn bound_of(e: &io::Error) -> Option<&BundleBound> {
+    e.get_ref()?.downcast_ref()
 }
 
 impl Bundle {
+    /// The bundle at `root`, read under the process's record bound
+    /// ([`super::limits::max_record_bytes`], shared with the export reader).
     pub fn open(root: impl Into<PathBuf>) -> Self {
-        Bundle { root: root.into() }
+        Bundle {
+            root: root.into(),
+            record_bytes: super::limits::max_record_bytes(),
+        }
+    }
+
+    /// The same bundle read under `record_bytes` instead.
+    pub fn with_record_bytes(self, record_bytes: u64) -> Self {
+        Bundle {
+            record_bytes,
+            ..self
+        }
+    }
+
+    /// The longest record (a JSONL line, or a JSON document) a read takes.
+    pub fn record_bytes(&self) -> u64 {
+        self.record_bytes
     }
 
     /// Creates the bundle directory, or opens an existing one. A bundle is a
@@ -511,7 +588,7 @@ impl Bundle {
         let root = root.into();
         private_dir(&root)?;
         private_dir(&root.join(FILES))?;
-        Ok(Bundle { root })
+        Ok(Bundle::open(root))
     }
 
     pub fn root(&self) -> &Path {
@@ -576,7 +653,7 @@ impl Bundle {
     }
 
     pub fn read_manifest(&self) -> io::Result<Manifest> {
-        let m: Manifest = read_json(&self.root.join(MANIFEST))?;
+        let m: Manifest = read_json(&self.root.join(MANIFEST), self.record_bytes)?;
         if m.format_version != FORMAT_VERSION {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -598,7 +675,7 @@ impl Bundle {
         if !path.exists() {
             return Ok(FetchState::default());
         }
-        read_json(&path)
+        read_json(&path, self.record_bytes)
     }
 
     pub fn write_state(&self, state: &FetchState) -> io::Result<()> {
@@ -617,7 +694,7 @@ impl Bundle {
     }
 
     pub fn people(&self) -> io::Result<JsonlReader<Person>> {
-        JsonlReader::open(&self.root.join(PEOPLE))
+        JsonlReader::open(&self.root.join(PEOPLE), self.record_bytes)
     }
 
     /// Starts organizations.jsonl over.
@@ -626,25 +703,50 @@ impl Bundle {
     }
 
     /// The bundle's organizations; none for a bundle written before they
-    /// were kept. A line that can't be read is skipped.
-    pub fn organizations(&self) -> io::Result<Vec<Organization>> {
+    /// were kept. A line that can't be read is skipped. Held in memory, so
+    /// bounded as people are: past `bounds`' count, or its bytes, the read
+    /// stops ([`BundleBound::Organizations`]).
+    pub fn organizations(
+        &self,
+        bounds: &super::limits::JobLimits,
+    ) -> io::Result<Vec<Organization>> {
         let path = self.root.join(ORGANIZATIONS);
         if !path.exists() {
             return Ok(Vec::new());
         }
-        Ok(JsonlReader::<Organization>::open(&path)?
-            .filter_map(Result::ok)
-            .collect())
+        let too_many = || {
+            bound(BundleBound::Organizations {
+                max: bounds.max_people,
+            })
+        };
+        let mut out = Vec::new();
+        let mut bytes = 0u64;
+        for o in JsonlReader::<Organization>::open(&path, self.record_bytes)? {
+            let o = match o {
+                Ok(o) => o,
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
+                Err(e) => return Err(e),
+            };
+            bytes += (o.source_id.len()
+                + o.name.len()
+                + o.domain_names.iter().map(String::len).sum::<usize>())
+                as u64;
+            out.push(o);
+            if out.len() as u64 > bounds.max_people || bytes > bounds.max_people_bytes() {
+                return Err(too_many());
+            }
+        }
+        Ok(out)
     }
 
     pub fn tickets(&self) -> io::Result<JsonlReader<Ticket>> {
-        JsonlReader::open(&self.root.join(TICKETS))
+        JsonlReader::open(&self.root.join(TICKETS), self.record_bytes)
     }
 
     /// tickets.jsonl as raw lines, for a rewrite that passes through what it
-    /// doesn't change (or can't read) untouched.
-    pub fn ticket_lines(&self) -> io::Result<io::Lines<BufReader<File>>> {
-        Ok(BufReader::new(File::open(self.root.join(TICKETS))?).lines())
+    /// doesn't change (or can't read) untouched. Bounded as every read is.
+    pub fn ticket_lines(&self) -> io::Result<BoundedLines> {
+        BoundedLines::open(&self.root.join(TICKETS), self.record_bytes)
     }
 
     /// Whether any attachment is missing for a reason that may have passed,
@@ -729,7 +831,7 @@ impl TicketsRewrite {
 
 /// Creates `path` (and any missing parents) as owner-only directories, or
 /// makes an existing one owner-only. Refuses a link.
-fn private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -775,10 +877,32 @@ fn safe_file_name(id: &str) -> String {
     }
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
+/// A JSON document of the bundle, refused past `max` bytes before it is
+/// parsed (and never read past `max` should it grow meanwhile).
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path, max: u64) -> io::Result<T> {
+    use std::io::Read;
     let f = File::open(path)?;
-    serde_json::from_reader(BufReader::new(f))
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    let too_long = || {
+        bound(BundleBound::Document {
+            file: file_label(path),
+            max,
+        })
+    };
+    if f.metadata()?.len() > max {
+        return Err(too_long());
+    }
+    let mut bytes = Vec::new();
+    f.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(too_long());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
@@ -835,18 +959,95 @@ impl JsonlWriter {
     }
 }
 
-/// Reads a JSONL file one record at a time, so a bundle of any size streams.
-pub struct JsonlReader<T> {
-    lines: io::Lines<BufReader<File>>,
+/// A file's lines, each held only up to `max` bytes: a longer line is read
+/// through without being kept and reported as [`BundleBound::Record`], so
+/// no line, however long, is allocated past the bound. Lines end at `\n`
+/// (a `\r` before it is dropped), as `BufRead::lines` reads them.
+pub struct BoundedLines {
+    reader: BufReader<File>,
+    file: String,
+    max: u64,
     line_no: usize,
+}
+
+impl BoundedLines {
+    fn open(path: &Path, max: u64) -> io::Result<Self> {
+        Ok(BoundedLines {
+            reader: BufReader::new(File::open(path)?),
+            file: file_label(path),
+            max,
+            line_no: 0,
+        })
+    }
+
+    /// The number of the line read last, from 1.
+    pub fn line_no(&self) -> usize {
+        self.line_no
+    }
+}
+
+impl Iterator for BoundedLines {
+    type Item = io::Result<String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut line = Vec::new();
+        let (mut read_any, mut over) = (false, false);
+        loop {
+            let chunk = match self.reader.fill_buf() {
+                Ok(c) => c,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Some(Err(e)),
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            read_any = true;
+            let (part, used, ended) = match chunk.iter().position(|&b| b == b'\n') {
+                Some(i) => (&chunk[..i], i + 1, true),
+                None => (chunk, chunk.len(), false),
+            };
+            if !over {
+                if (line.len() + part.len()) as u64 > self.max {
+                    over = true;
+                    line = Vec::new();
+                } else {
+                    line.extend_from_slice(part);
+                }
+            }
+            self.reader.consume(used);
+            if ended {
+                break;
+            }
+        }
+        if !read_any {
+            return None;
+        }
+        self.line_no += 1;
+        if over {
+            return Some(Err(bound(BundleBound::Record {
+                file: self.file.clone(),
+                line: self.line_no,
+                max: self.max,
+            })));
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        Some(String::from_utf8(line).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)))
+    }
+}
+
+/// Reads a JSONL file one record at a time, so a bundle of any size
+/// streams, each record within the bound ([`BoundedLines`]).
+pub struct JsonlReader<T> {
+    lines: BoundedLines,
     _t: std::marker::PhantomData<T>,
 }
 
 impl<T> JsonlReader<T> {
-    fn open(path: &Path) -> io::Result<Self> {
+    fn open(path: &Path, max: u64) -> io::Result<Self> {
         Ok(JsonlReader {
-            lines: BufReader::new(File::open(path)?).lines(),
-            line_no: 0,
+            lines: BoundedLines::open(path, max)?,
             _t: std::marker::PhantomData,
         })
     }
@@ -861,14 +1062,13 @@ impl<T: for<'de> Deserialize<'de>> Iterator for JsonlReader<T> {
                 Ok(l) => l,
                 Err(e) => return Some(Err(e)),
             };
-            self.line_no += 1;
             if line.trim().is_empty() {
                 continue;
             }
             return Some(serde_json::from_str(&line).map_err(|e| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("line {}: {e}", self.line_no),
+                    format!("line {}: {e}", self.lines.line_no()),
                 )
             }));
         }
@@ -1010,6 +1210,134 @@ mod tests {
         std::os::unix::fs::symlink(other.path(), b.root().join(FILES)).expect("link dir");
         assert!(b.open_file("125").is_err());
         assert!(b.file_path_to_write("125").is_err());
+    }
+
+    /// A line past the bound is read through, never held, and reported as
+    /// a bound (which no reader skips); the lines after it read as before.
+    #[test]
+    fn a_line_past_the_record_bound_is_reported_and_not_held() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join(TICKETS);
+        let mut bytes = b"short\r\n".to_vec();
+        bytes.extend(std::iter::repeat_n(b'x', 1 << 20));
+        bytes.extend_from_slice(b"\nafter");
+        std::fs::write(&path, &bytes).expect("write");
+        let mut lines = BoundedLines::open(&path, 1000).expect("open");
+        assert_eq!(lines.next().expect("one").expect("short"), "short");
+        let err = lines.next().expect("two").unwrap_err();
+        assert_ne!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            bound_of(&err),
+            Some(&BundleBound::Record {
+                file: TICKETS.into(),
+                line: 2,
+                max: 1000
+            })
+        );
+        assert_eq!(lines.next().expect("three").expect("after"), "after");
+        assert!(lines.next().is_none());
+
+        // Exactly the bound reads.
+        std::fs::write(&path, "y".repeat(1000)).expect("write");
+        let mut lines = BoundedLines::open(&path, 1000).expect("open");
+        assert_eq!(lines.next().expect("one").expect("line").len(), 1000);
+
+        // Through a bundle's readers, at its bound.
+        let b = Bundle::create(dir.path().join("b"))
+            .expect("bundle")
+            .with_record_bytes(100);
+        let mut w = b.tickets_writer(0).expect("w");
+        w.write(&ticket("1")).expect("t");
+        w.checkpoint().expect("flush");
+        let err = b.tickets().expect("r").next().expect("one").unwrap_err();
+        assert!(matches!(bound_of(&err), Some(BundleBound::Record { .. })));
+        assert!(b.ticket_lines().expect("r").next().expect("one").is_err());
+    }
+
+    #[test]
+    fn a_manifest_past_the_record_bound_is_refused_unread() {
+        let dir = tempfile::tempdir().expect("dir");
+        let b = Bundle::create(dir.path()).expect("bundle");
+        let mut m = Manifest {
+            format_version: FORMAT_VERSION,
+            source: "zendesk".into(),
+            source_scope: "acme".into(),
+            extracted_at: Utc::now(),
+            counts: BTreeMap::new(),
+            notes: vec!["n".repeat(10_000)],
+            people_source: None,
+            person_detail: PERSON_DETAIL,
+            inputs: None,
+            fill: None,
+        };
+        b.write_manifest(&m).expect("manifest");
+        let err = b
+            .clone()
+            .with_record_bytes(4096)
+            .read_manifest()
+            .unwrap_err();
+        assert_eq!(
+            bound_of(&err),
+            Some(&BundleBound::Document {
+                file: MANIFEST.into(),
+                max: 4096
+            })
+        );
+        m.notes.clear();
+        b.write_manifest(&m).expect("manifest");
+        b.with_record_bytes(4096)
+            .read_manifest()
+            .expect("within the bound");
+    }
+
+    #[test]
+    fn organisations_are_bounded_by_count_and_bytes() {
+        use crate::services::imports::helpdesk::limits::JobLimits;
+        let dir = tempfile::tempdir().expect("dir");
+        let b = Bundle::create(dir.path()).expect("bundle");
+        let mut w = b.organizations_writer().expect("w");
+        for i in 0..30 {
+            w.write(&Organization {
+                source_id: i.to_string(),
+                name: "n".repeat(100),
+                domain_names: vec![],
+                shared_tickets: false,
+                deleted: false,
+            })
+            .expect("org");
+        }
+        w.checkpoint().expect("flush");
+        let bounds = |max_people| JobLimits {
+            upload_cap: 1 << 30,
+            max_people,
+            max_tickets: 1000,
+            max_record_bytes: 1 << 20,
+        };
+        let err = b.organizations(&bounds(10)).unwrap_err();
+        assert_eq!(
+            bound_of(&err),
+            Some(&BundleBound::Organizations { max: 10 })
+        );
+        assert_eq!(b.organizations(&bounds(30)).expect("all").len(), 30);
+
+        // By bytes: two organisations within the count, past what two
+        // people may take in memory.
+        let dir = tempfile::tempdir().expect("dir");
+        let b = Bundle::create(dir.path()).expect("bundle");
+        let mut w = b.organizations_writer().expect("w");
+        for i in 0..2 {
+            w.write(&Organization {
+                source_id: i.to_string(),
+                name: "n".repeat(5000),
+                domain_names: vec![],
+                shared_tickets: false,
+                deleted: false,
+            })
+            .expect("org");
+        }
+        w.checkpoint().expect("flush");
+        let err = b.organizations(&bounds(2)).unwrap_err();
+        assert_eq!(bound_of(&err), Some(&BundleBound::Organizations { max: 2 }));
     }
 
     #[test]

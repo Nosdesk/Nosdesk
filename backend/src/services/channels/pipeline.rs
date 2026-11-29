@@ -573,9 +573,10 @@ async fn process(
     // answer to it. Its ticket is imported (no approval round, no
     // `ticket_created` rules) and its comment reopens nothing, notifies
     // nobody and runs no reply rules.
-    let before_connection = adapter
-        .connected_at()
-        .is_some_and(|at| super::predates_connection(at, msg.received_at));
+    let before_connection = msg.received_at_from_server
+        && adapter
+            .connected_at()
+            .is_some_and(|at| super::predates_connection(at, msg.received_at));
 
     // Raw RFC-822 archive. Done before the transaction because
     // storage uploads are async and shouldn't hold a DB connection;
@@ -613,11 +614,21 @@ async fn process(
             // first insert aborts the whole ingest transaction. The channel
             // owns the workspace the inbound message belongs to.
             // Processing a held message anyway is the releasing admin's write.
+            //
+            // Mail the mailbox held before the channel connected is written
+            // as an import of that mailbox, whoever processes it: the
+            // outboxes skip it, so it notifies nobody, runs no rule and calls
+            // no webhook, while the pool, feed and search still see it.
             let actor = match &release {
                 Some(r) => r.actor.clone(),
                 None => {
                     ActorContext::system("channels:inbound").with_workspace(channel.workspace_id)
                 }
+            };
+            let actor = if before_connection {
+                actor.importing(format_args!("mailbox:{}", channel.id))
+            } else {
+                actor
             };
             session::set_actor(conn, &actor)?;
 
@@ -1572,6 +1583,7 @@ mod tests {
             attachments: vec![],
             references,
             received_at: Utc::now(),
+            received_at_from_server: false,
             loop_markers: LoopMarkers::default(),
             raw_metadata: json!({"k": "v"}),
             recipients: vec!["support@yourco.com".into()],

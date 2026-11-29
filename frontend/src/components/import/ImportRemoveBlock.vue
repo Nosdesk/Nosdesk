@@ -35,8 +35,6 @@ import { dialogMessage, reasonLine, removalState, removeKey, resultLine } from '
 
 const props = defineProps<{
   job: ImportJob
-  /** An enabled webhook hears about assets: the dialog says so. */
-  webhooks?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -180,7 +178,7 @@ const title = computed(() =>
 )
 const message = computed(() =>
   plan.value
-    ? dialogMessage(t, plan.value, { webhooks: !!props.webhooks, list, records: records.value })
+    ? dialogMessage(t, plan.value, { list, records: records.value })
     : '',
 )
 const planKept = computed(() => plan.value?.kept ?? [])

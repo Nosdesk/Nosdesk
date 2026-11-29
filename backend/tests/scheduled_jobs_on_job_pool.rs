@@ -60,6 +60,7 @@ const SEEDED: &[&str] = &[
     "attachments.sweep_unattached",
     "import_history.prune",
     "workspace_imports.prune",
+    "helpdesk_import_copies.sweep",
     "rules.budget_sweep",
     "rules.elapsed_fire",
     "rules.elapsed_reconcile",
@@ -530,6 +531,18 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
     drop(conn);
     // Production runs partition DDL over the schema-owning migration role.
     std::env::set_var("MIGRATION_DATABASE_URL", db.url());
+    // A helpdesk import copy whose job no longer exists, in a root of the
+    // test's own.
+    let copies = tempfile::tempdir().expect("copies root");
+    std::env::set_var(
+        backend::services::imports::helpdesk::workdir::WORK_DIR_ENV,
+        copies.path(),
+    );
+    let orphan = copies
+        .path()
+        .join("1")
+        .join(uuid::Uuid::now_v7().to_string());
+    std::fs::create_dir_all(&orphan).expect("orphan copy");
 
     let job_pool = db.job_pool();
     let tmp = tempfile::tempdir().expect("temp search dir");
@@ -590,6 +603,7 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
     );
 
     // And they did the work they were given.
+    assert!(!orphan.exists(), "an orphaned helpdesk import copy swept");
     let mut conn = pool.get().expect("conn");
     let gone = |conn: &mut Conn, what: &str, sql: String| {
         assert_eq!(count(conn, &sql), 0, "{what}");

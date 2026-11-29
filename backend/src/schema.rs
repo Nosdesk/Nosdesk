@@ -1020,6 +1020,7 @@ diesel::table! {
         remove_result -> Nullable<Jsonb>,
         upload_of -> Nullable<Uuid>,
         restore_of -> Nullable<Uuid>,
+        step_id -> Nullable<Uuid>,
     }
 }
 

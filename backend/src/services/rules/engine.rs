@@ -14,8 +14,9 @@
 //! `trigger_config.changed_fields_include` names a changed field, or is
 //! empty), and a public `comment.created` to `ticket_replied` (by
 //! `trigger_config.reply_kind`: customer, agent or any). The message a
-//! ticket was opened with is not a reply. An imported ticket's creation runs
-//! nothing.
+//! ticket was opened with is not a reply. Imported history never reaches the
+//! outbox (its rows carry an import reference the trigger skips,
+//! `sync::actor::IMPORT_REF_PREFIX`), so it runs nothing.
 //!
 //! A plugin's event (aggregate `plugin`, emitted by the plugin through a
 //! member's session) maps to `plugin_event` when its payload names a ticket
@@ -308,11 +309,6 @@ impl Event {
             }),
             "comment.created" => {
                 if data.get("is_internal").and_then(Value::as_bool) != Some(false) {
-                    return None;
-                }
-                // Old mail a newly connected mailbox brought in is history,
-                // not a reply anyone is waiting on.
-                if data["created_via"]["imported"].as_bool() == Some(true) {
                     return None;
                 }
                 let author = data
@@ -979,11 +975,6 @@ fn prepare(
         reply_author_role =
             crate::repository::workspaces::get_membership_role(conn, ticket.workspace_id, author)?;
     }
-    // An imported ticket is history, not a request: its creation runs no
-    // rules.
-    if event.kind == RuleTriggerKind::TicketCreated && ticket.is_imported() {
-        return Ok(None);
-    }
     let rules: Vec<Rule> = repo::event_candidates(conn, event.kind)?
         .into_iter()
         .filter(|rule| match &event.plugin {
@@ -1170,12 +1161,6 @@ mod tests {
 
         let note = json!({ "id": 32, "ticket_id": 7, "user_uuid": author, "is_internal": true });
         assert!(Event::read("comment.created", Some("32"), &note).is_none());
-        // Old mail a newly connected mailbox brought in is no reply.
-        let history = json!({
-            "id": 33, "ticket_id": 7, "user_uuid": author, "is_internal": false,
-            "created_via": { "source": "channel:email_imap", "imported": true },
-        });
-        assert!(Event::read("comment.created", Some("33"), &history).is_none());
 
         let update = Event::read(
             "ticket.priority_changed",

@@ -164,11 +164,15 @@ pub struct ImportedTicket {
 
 /// Whether ticket `t` is as the import (map row `m`) last left it: its
 /// `updated_at` no later than the map's `written_at`, and nothing in its
-/// activity since then but import writes. The activity log catches what
+/// activity since then but writes of imports from this same source
+/// instance (a job with a map row in `m`'s source and scope). Any other
+/// write counts as a change here, another import's included (old mail a
+/// mailbox brought in, a different helpdesk's import). The activity log catches what
 /// leaves `updated_at` alone: a tag, watcher, file or link change, a merge
 /// into it. The quiet ticket events aren't edits (a reorder leaves
 /// `updated_at` alone; a reply moving the last activity comes with the reply),
-/// so a board drag doesn't hold a ticket back.
+/// so a board drag doesn't hold a ticket back. Import writes are told apart
+/// by `sync::actor::IMPORT_REF_PREFIX`.
 fn untouched() -> String {
     let quiet = crate::repository::tickets::QUIET_TICKET_EVENTS
         .iter()
@@ -182,7 +186,12 @@ fn untouched() -> String {
            AND s.groups @> ARRAY['ticket:' || t.id::text] \
            AND s.occurred_at > m.written_at \
            AND s.event_type NOT IN ({quiet}) \
-           AND (s.actor_ref IS NULL OR s.actor_ref NOT LIKE 'import:%')))"
+           AND NOT (COALESCE(s.actor_ref, '') ~ '^import:[0-9a-f-]{{36}}$' AND EXISTS ( \
+               SELECT 1 FROM import_source_ids j \
+               WHERE j.workspace_id = m.workspace_id \
+                 AND j.job_id = (CASE WHEN COALESCE(s.actor_ref, '') ~ '^import:[0-9a-f-]{{36}}$' \
+                                      THEN substr(s.actor_ref, 8)::uuid END) \
+                 AND j.source = m.source AND j.source_scope = m.source_scope))))"
     )
 }
 
@@ -445,4 +454,114 @@ pub fn record(
         })
         .execute(conn)
         .map(|_| ())
+}
+
+/// A ticket an import job brought across, as it stands here.
+#[derive(Debug, Clone, QueryableByName)]
+pub struct JobTicket {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source_scope: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source_id: String,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub ticket_id: i32,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub number: i32,
+    /// Nobody has changed it here since the import last wrote it
+    /// ([`untouched`]).
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub untouched: bool,
+    /// Merged into another ticket, or another merged into it.
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub merged: bool,
+    /// Put in a project or a cycle, linked to an asset or to another ticket
+    /// here.
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub linked: bool,
+}
+
+// sync-audit-only: read-only (what "Remove this import" would remove)
+/// The tickets job `job_id` brought into `workspace_id` that are still here,
+/// numbered after `after`, at most `limit`, by number. A rerun's new replies
+/// on them are on the map under the rerun's job; the tickets stay this
+/// job's.
+pub fn tickets_of_job(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    job_id: Uuid,
+    after: i32,
+    limit: i64,
+) -> QueryResult<Vec<JobTicket>> {
+    let untouched = untouched();
+    diesel::sql_query(format!(
+        "SELECT m.source::text AS source, m.source_scope, m.source_id, t.id AS ticket_id, \
+                t.number, {untouched} AS untouched, \
+                EXISTS (SELECT 1 FROM ticket_merges g \
+                        WHERE g.ticket_id = t.id OR g.merged_into_ticket_id = t.id) AS merged, \
+                (EXISTS (SELECT 1 FROM project_tickets p WHERE p.ticket_id = t.id) \
+                 OR EXISTS (SELECT 1 FROM ticket_assets a WHERE a.ticket_id = t.id) \
+                 OR EXISTS (SELECT 1 FROM cycle_tickets c WHERE c.ticket_id = t.id) \
+                 OR EXISTS (SELECT 1 FROM linked_tickets l \
+                            WHERE l.ticket_id = t.id OR l.linked_ticket_id = t.id)) AS linked \
+         FROM import_source_ids m \
+         JOIN tickets t ON t.id::text = m.target_id AND t.workspace_id = m.workspace_id \
+         WHERE m.workspace_id = $1 AND m.job_id = $2 AND m.entity = 'ticket' \
+           AND t.number > $3 \
+         ORDER BY t.number LIMIT $4"
+    ))
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Uuid, _>(job_id)
+    .bind::<diesel::sql_types::Integer, _>(after)
+    .bind::<diesel::sql_types::BigInt, _>(limit)
+    .load(conn)
+}
+
+// sync-audit-only: import bookkeeping no client reads; the ticket's own delete is synced and audited
+/// Forget ticket `ticket_id`'s mappings, its replies' and its files', before
+/// "Remove this import" deletes it: importing the source again brings it
+/// back, where a ticket someone deleted by hand stays deleted.
+pub fn forget_ticket(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    ticket_id: i32,
+) -> QueryResult<usize> {
+    diesel::sql_query(
+        "DELETE FROM import_source_ids m WHERE m.workspace_id = $1 AND ( \
+           (m.entity = 'ticket' AND m.target_id = $2::text) \
+           OR (m.entity = 'comment' AND m.target_id IN \
+                (SELECT c.id::text FROM comments c WHERE c.ticket_id = $2)) \
+           OR (m.entity = 'attachment' AND m.target_id IN \
+                (SELECT a.id::text FROM attachments a JOIN comments c ON c.id = a.comment_id \
+                 WHERE c.ticket_id = $2)))",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Integer, _>(ticket_id)
+    .execute(conn)
+}
+
+// sync-audit-only: read-only
+/// The accounts job `job_id` brought its source's people across as, in
+/// `workspace_id`: those it created, seated or matched. The placeholder
+/// author is no one's account.
+pub fn people_of_job(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    job_id: Uuid,
+) -> QueryResult<Vec<Uuid>> {
+    let targets: Vec<String> = import_source_ids::table
+        .filter(import_source_ids::workspace_id.eq(workspace_id))
+        .filter(import_source_ids::job_id.eq(job_id))
+        .filter(import_source_ids::entity.eq(Entity::Person.as_str()))
+        .filter(import_source_ids::source_id.ne(PLACEHOLDER_PERSON))
+        .select(import_source_ids::target_id)
+        .load(conn)?;
+    let mut out: Vec<Uuid> = targets
+        .iter()
+        .filter_map(|t| Uuid::parse_str(t).ok())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
 }

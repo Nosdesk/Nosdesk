@@ -167,6 +167,44 @@ where
     Ok(out)
 }
 
+/// Run `f` as an import run's writes: the connection's actor stays (the admin
+/// who committed it keeps the audit attribution), and `app.actor_ref` becomes
+/// the run's import reference ([`crate::sync::actor::import_reference`]), so
+/// every sync row `f` writes is quiet to the notification, rule and webhook
+/// outboxes. The previous reference is put back afterwards. Must run inside
+/// the transaction that writes.
+pub fn as_import<T, E>(
+    conn: &mut DbConnection,
+    run: impl std::fmt::Display,
+    f: impl FnOnce(&mut DbConnection) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<diesel::result::Error>,
+{
+    let previous: CurrentSettingRow = diesel::sql_query(
+        "SELECT COALESCE(current_setting('app.actor_ref', true), '') AS current_setting",
+    )
+    .get_result(conn)?;
+    set_config(
+        conn,
+        "app.actor_ref",
+        &crate::sync::actor::import_reference(run),
+    )?;
+    let out = f(conn);
+    // Put back on either outcome, so a caller that handles the error and
+    // writes on in the same transaction isn't marked as the import. After
+    // a database error the transaction may be aborted and refuse even
+    // this; the error the caller sees is then `f`'s.
+    let restored = set_config(
+        conn,
+        "app.actor_ref",
+        previous.current_setting.as_deref().unwrap_or(""),
+    );
+    let out = out?;
+    restored?;
+    Ok(out)
+}
+
 /// Run a closure inside a transaction with the actor GUCs primed, so
 /// any `audit_log` triggers fired by the contained writes attribute
 /// the change to `actor`. The GUCs are scoped to the transaction
@@ -420,6 +458,7 @@ where
 /// | `guest:<action>`    | Public unauth guest-token paths                     | `guest:ticket_create`              |
 /// | `platform:fallback:<route>` | PlatformConn auto-stamped fallback (means a handler forgot `with_actor`) | `platform:fallback:/api/csp-report` |
 /// | `test:<name>`       | Test fixtures and substrate probes                  | `test:background_run_smoke`        |
+/// | `import:<run>`      | An import's writes, quiet to the outboxes ([`crate::sync::actor::IMPORT_REF_PREFIX`]) | `import:mailbox:7` |
 ///
 /// Use a stable static string. Don't compose it from runtime data
 /// (workspace id, user uuid, ticket id) — that's what the actor's

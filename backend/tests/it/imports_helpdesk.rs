@@ -96,7 +96,7 @@ fn people() -> Vec<Person> {
     ]
 }
 
-fn tickets() -> Vec<Ticket> {
+pub(crate) fn tickets() -> Vec<Ticket> {
     let mut solved = Ticket {
         source_id: "101".into(),
         number: Some(101),
@@ -197,7 +197,7 @@ fn tickets() -> Vec<Ticket> {
     vec![solved, open]
 }
 
-fn write_bundle(dir: &std::path::Path, tickets: &[Ticket]) -> Bundle {
+pub(crate) fn write_bundle(dir: &std::path::Path, tickets: &[Ticket]) -> Bundle {
     write_bundle_of(dir, &people(), tickets)
 }
 
@@ -261,6 +261,9 @@ fn options(ws: &WorkspaceSeed, job: Uuid) -> LoadOptions {
         batch_size: 1,
         people_batch_size: 500,
         cancel: Default::default(),
+        adopt_job: false,
+        mapping: Default::default(),
+        limits: backend::services::imports::helpdesk::limits::JobLimits::configured(),
     }
 }
 

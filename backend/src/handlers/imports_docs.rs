@@ -1062,7 +1062,9 @@ pub async fn remove_pages(
         if plan.deletable == 0 {
             return Ok(RemovalRun::Nothing(plan));
         }
-        let (outcome, trashed) = remove::remove(conn, plan)?;
+        // As quiet as the import that wrote them.
+        let (outcome, trashed) =
+            crate::sync::session::as_import(conn, id, |conn| remove::remove(conn, plan))?;
         let value = serde_json::to_value(&outcome)
             .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?;
         let updated = repo::record_removal(conn, id, auth.user_uuid, value)?;

@@ -93,11 +93,43 @@ pub struct LoadOptions {
     /// Stops the run between tickets and between files (the CLI cancels it
     /// on Ctrl-C), so nothing is left half written.
     pub cancel: CancellationToken,
+    /// The run's `import_jobs` row exists already (the wizard's): the run
+    /// takes it over instead of creating one.
+    pub adopt_job: bool,
+    /// Where source statuses and types land, where the admin chose.
+    pub mapping: Mapping,
+    /// What the import may hold in memory: the job's, kept from its upload.
+    pub limits: super::limits::JobLimits,
+}
+
+/// The admin's say over where tickets land, beside the defaults (a status
+/// by its kind's category, a type by a request type of the same name).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Mapping {
+    /// A kind of source status to a workflow state here.
+    pub states: BTreeMap<StatusKind, i32>,
+    /// A source type (as the source spells it) to a request type here, or
+    /// `null` to keep it as a tag.
+    pub types: BTreeMap<String, Option<i32>>,
+}
+
+impl LoadError {
+    /// What the admin is told when the run stopped at one of the import's
+    /// bounds, whether the loader refused or a bundle read stopped
+    /// ([`bundle::BundleBound`]); `None` for any other failure.
+    pub fn refusal(&self) -> Option<String> {
+        match self {
+            LoadError::Refused(why) => Some(why.clone()),
+            LoadError::Bundle(e) => bundle::bound_of(e).map(ToString::to_string),
+            _ => None,
+        }
+    }
 }
 
 impl LoadOptions {
     fn actor_context(&self) -> ActorContext {
-        ActorContext::system(format!("import:{}", self.job_id)).with_workspace(self.workspace_id)
+        ActorContext::import(self.job_id).with_workspace(self.workspace_id)
     }
 }
 
@@ -124,7 +156,7 @@ pub struct LoadFailure {
 }
 
 /// What a run would do, from the bundle and the workspace as they are.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Plan {
     pub source: String,
     pub scope: String,
@@ -137,6 +169,8 @@ pub struct Plan {
     pub numbers_reason: String,
     /// Source status → (Nosdesk state name, tickets).
     pub states: BTreeMap<String, (String, u64)>,
+    /// Source status → its kind, which Mapping's `states` is keyed by.
+    pub status_kinds: BTreeMap<String, StatusKind>,
     /// Source type → (Nosdesk request type it matches, or None if it
     /// becomes a tag, tickets).
     pub types: BTreeMap<String, (Option<String>, u64)>,
@@ -165,7 +199,7 @@ pub struct Plan {
 }
 
 /// What the plan says about the people beyond each one's outcome.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct PeopleDetail {
     /// People the tickets mention.
     pub mentioned: u64,
@@ -196,7 +230,7 @@ pub struct PeopleDetail {
 /// What portal sharing by domain would show colleagues that the source
 /// didn't: imported tickets from organizations that didn't share them (or
 /// none), raised by requesters at a domain that isn't free mail.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SharingNote {
     /// Whether the workspace shares by domain now.
     pub on: bool,
@@ -204,7 +238,7 @@ pub struct SharingNote {
     pub tickets: u64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct LoadReport {
     pub tickets_written: u64,
     pub tickets_skipped: u64,
@@ -250,7 +284,8 @@ pub struct LoadReport {
 }
 
 /// Why a bundle lacks someone its tickets name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Absence {
     /// The bundle was read from an export that didn't carry them (a
     /// tickets-only export carries nobody).
@@ -299,7 +334,7 @@ impl Absence {
 
 /// People the tickets name that the bundle doesn't hold, and how much of
 /// the history is theirs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MissingPeople {
     pub people: u64,
     /// Tickets naming at least one of them in any role, each counted once.
@@ -402,6 +437,19 @@ struct StateMap {
 }
 
 impl StateMap {
+    /// The defaults, with the admin's choices over them. A chosen state that
+    /// is gone or archived leaves the default.
+    fn mapped(conn: &mut DbConnection, mapping: &Mapping) -> QueryResult<Self> {
+        let mut map = Self::load(conn)?;
+        for (kind, id) in &mapping.states {
+            let found = crate::repository::workflow_states::find_by_id(conn, *id)?;
+            if let Some(state) = found.filter(|s| s.archived_at.is_none()) {
+                map.by_kind.insert(*kind, (state.id, state.name));
+            }
+        }
+        Ok(map)
+    }
+
     fn load(conn: &mut DbConnection) -> QueryResult<Self> {
         use crate::repository::workflow_states as ws;
         let default = ws::default_state(conn)?;
@@ -442,12 +490,32 @@ fn priority(p: Option<PriorityLevel>) -> TicketPriority {
     }
 }
 
-/// Request types by lower-cased name.
-fn categories(conn: &mut DbConnection) -> QueryResult<HashMap<String, (i32, String)>> {
-    Ok(crate::repository::categories::get_all_categories(conn)?
+/// Request types by lower-cased name: the one of the same name, or the one
+/// the admin chose; a type chosen to stay a tag has none.
+fn categories(
+    conn: &mut DbConnection,
+    mapping: &Mapping,
+) -> QueryResult<HashMap<String, (i32, String)>> {
+    let all = crate::repository::categories::get_all_categories(conn)?;
+    let by_id: HashMap<i32, String> = all.iter().map(|c| (c.id, c.name.clone())).collect();
+    let mut out: HashMap<String, (i32, String)> = all
         .into_iter()
         .map(|c| (c.name.to_lowercase(), (c.id, c.name)))
-        .collect())
+        .collect();
+    for (ty, target) in &mapping.types {
+        let key = ty.to_lowercase();
+        match target.and_then(|id| by_id.get(&id).map(|name| (id, name.clone()))) {
+            Some(chosen) => {
+                out.insert(key, chosen);
+            }
+            None if target.is_none() => {
+                out.remove(&key);
+            }
+            // A chosen type that is gone leaves the default.
+            None => {}
+        }
+    }
+    Ok(out)
 }
 
 fn naive(t: DateTime<Utc>) -> NaiveDateTime {
@@ -465,8 +533,11 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// A source body as a stored reply: sanitised the way an inbound email is,
-/// classified into a render tier, with the original kept beside it.
+/// A source body as a stored reply, with the original kept beside it. HTML
+/// as a source rendered a message is sanitised the way an inbound email is
+/// and classified into a render tier; Markdown and an editor's HTML go
+/// through the document tree to the comment editor's HTML
+/// (`docs_markdown::comment_html`); plain text stays text.
 fn comment_body(
     body: &Body,
 ) -> (
@@ -491,7 +562,7 @@ fn comment_body(
                 None,
             )
         }
-        BodyFormat::Plain | BodyFormat::Markdown => (
+        BodyFormat::Plain => (
             body.value.clone(),
             ContentFormat::Plaintext,
             Some("text".to_string()),
@@ -499,6 +570,32 @@ fn comment_body(
             None,
             Some(body.value.clone()),
         ),
+        // Through the document tree, as a reply written here: the original
+        // is kept beside it.
+        BodyFormat::Markdown | BodyFormat::EditorHtml => {
+            use crate::services::docs_markdown::comment_html;
+            let (html, original_html, original_text) = if body.format == BodyFormat::Markdown {
+                (
+                    comment_html::from_markdown(&body.value),
+                    None,
+                    Some(body.value.clone()),
+                )
+            } else {
+                (
+                    comment_html::from_html(&body.value),
+                    Some(body.value.clone()),
+                    None,
+                )
+            };
+            (
+                html.clone(),
+                ContentFormat::Html,
+                Some("simple".to_string()),
+                Some(html),
+                original_html,
+                original_text,
+            )
+        }
     }
 }
 
@@ -548,15 +645,16 @@ struct Scan {
 }
 
 /// Reads tickets.jsonl through `each`, skipping (and counting) lines that
-/// don't read as a ticket. Any other read error stops it.
+/// don't read as a ticket. Any other read error, or an error from `each`,
+/// stops it.
 fn each_ticket(
     bundle: &Bundle,
     unreadable: &mut u64,
-    mut each: impl FnMut(bundle::Ticket),
+    mut each: impl FnMut(bundle::Ticket) -> Result<(), LoadError>,
 ) -> Result<(), LoadError> {
     for t in bundle.tickets()? {
         match t {
-            Ok(t) => each(t),
+            Ok(t) => each(t)?,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => *unreadable += 1,
             Err(e) => return Err(e.into()),
         }
@@ -564,7 +662,17 @@ fn each_ticket(
     Ok(())
 }
 
-fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, LoadError> {
+/// Reads the bundle's tickets once, holding each one's id and the ids of
+/// the people it names, and refuses as soon as either passes the import's
+/// bounds: an upload of millions of tiny tickets stops at the bound, not
+/// once memory runs out. Every other read of the tickets holds no more than
+/// this one did, so this is the one check.
+fn scan(
+    bundle: &Bundle,
+    bounds: &super::limits::JobLimits,
+    mut also: impl FnMut(&bundle::Ticket),
+) -> Result<Scan, LoadError> {
+    use super::limits;
     let mut out = Scan {
         numbers_ok: true,
         ..Default::default()
@@ -572,9 +680,20 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
     let mut seen = HashSet::new();
     let mut numbers: HashMap<i64, String> = HashMap::new();
     let mut unreadable = 0;
+    let refused = |r: crate::services::imports::refusal::Refused| LoadError::Refused(r.message);
     each_ticket(bundle, &mut unreadable, |t| {
-        also(&t);
+        let long = |id: &String| id.len() > limits::MAX_SOURCE_ID_BYTES;
+        if long(&t.source_id) || people::named(&t).any(long) {
+            return Err(refused(limits::id_too_long()));
+        }
         people::mentioned(&t, &mut out.mentioned);
+        if out.mentioned.len() as u64 > bounds.max_people {
+            return Err(refused(limits::too_many_people(bounds.max_people)));
+        }
+        if !seen.contains(&t.source_id) && seen.len() as u64 >= bounds.max_tickets {
+            return Err(refused(limits::too_many_tickets(bounds.max_tickets)));
+        }
+        also(&t);
         // Unique per ticket: the same ticket listed twice may repeat it.
         match t.number {
             Some(n)
@@ -591,6 +710,7 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
         } else {
             out.repeated += 1;
         }
+        Ok(())
     })?;
     out.unreadable = unreadable;
     if !out.numbers_ok {
@@ -604,14 +724,32 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
 fn mentioned_people(
     bundle: &Bundle,
     mentioned: &HashSet<String>,
+    bounds: &super::limits::JobLimits,
 ) -> Result<(Vec<bundle::Person>, u64), LoadError> {
+    // Held in memory, so bounded: by how many the tickets name (checked as
+    // the scan read them, again here), and by the bytes those people come
+    // to as read.
+    let too_many = || LoadError::Refused(super::limits::too_many_people(bounds.max_people).message);
+    if mentioned.len() as u64 > bounds.max_people {
+        return Err(too_many());
+    }
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut unreadable = 0;
+    let mut bytes = 0u64;
     for p in bundle.people()? {
         match p {
             Ok(mut p) => {
                 if mentioned.contains(&p.source_id) && seen.insert(p.source_id.clone()) {
+                    bytes += (p.source_id.len()
+                        + p.name.len()
+                        + p.email.as_ref().map_or(0, String::len)
+                        + p.organization.as_ref().map_or(0, String::len)
+                        + p.phone.as_ref().map_or(0, String::len))
+                        as u64;
+                    if bytes > bounds.max_people_bytes() {
+                        return Err(too_many());
+                    }
                     // A bundle from another tool may carry NULs, which
                     // Postgres text can't hold.
                     p.name = p.name.replace('\0', "");
@@ -636,6 +774,7 @@ fn address_sharers(
     bundle: &Bundle,
     mentioned: &HashSet<String>,
     persons: &[bundle::Person],
+    bounds: &super::limits::JobLimits,
 ) -> Result<Vec<bundle::Person>, LoadError> {
     let addresses: HashSet<String> = persons
         .iter()
@@ -654,6 +793,13 @@ fn address_sharers(
                     p.name = p.name.replace('\0', "");
                     p.email = p.email.map(|e| e.replace('\0', ""));
                     out.push(p);
+                    // Held beside the people the tickets name, so bounded
+                    // with them.
+                    if (out.len() + persons.len()) as u64 > bounds.max_people {
+                        return Err(LoadError::Refused(
+                            super::limits::too_many_people(bounds.max_people).message,
+                        ));
+                    }
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {}
@@ -703,7 +849,7 @@ fn missing_people(
     let mut unreadable = 0;
     each_ticket(bundle, &mut unreadable, |t| {
         if !seen.insert(t.source_id.clone()) {
-            return;
+            return Ok(());
         }
         let mut named = HashSet::new();
         people::mentioned(&t, &mut named);
@@ -719,6 +865,7 @@ fn missing_people(
                 .filter(|c| c.author.as_deref().is_some_and(|a| set.contains(a)))
                 .count() as u64;
         }
+        Ok(())
     })?;
     let absence = Absence::of(manifest.people_source, people_unreadable > 0);
     let group = |n: usize, (tickets, replies): (u64, u64), absence: Absence| {
@@ -819,8 +966,8 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
             source: &m.source,
             instance: &m.source_scope,
         };
-        let states = StateMap::load(conn)?;
-        let cats = categories(conn)?;
+        let states = StateMap::mapped(conn, &o.mapping)?;
+        let cats = categories(conn, &o.mapping)?;
 
         let mut plan = Plan {
             source: m.source.clone(),
@@ -833,7 +980,7 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         // Each ticket's requester and organization, for what portal sharing
         // by domain would show.
         let mut raised: Vec<(String, Option<String>)> = Vec::new();
-        let found = scan(&b, |t| {
+        let found = scan(&b, &o.limits, |t| {
             if !counted.insert(t.source_id.clone()) {
                 return;
             }
@@ -854,6 +1001,9 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
                 .entry(t.status_label.clone())
                 .or_insert_with(|| (state.to_string(), 0))
                 .1 += 1;
+            plan.status_kinds
+                .entry(t.status_label.clone())
+                .or_insert(t.status);
             if let Some(ty) = &t.ticket_type {
                 let matched = cats.get(&ty.to_lowercase()).map(|(_, n)| n.clone());
                 plan.types.entry(ty.clone()).or_insert((matched, 0)).1 += 1;
@@ -873,7 +1023,7 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         plan.keep_numbers = keep;
         plan.numbers_reason = reason;
 
-        let (persons, bad_people) = mentioned_people(&b, &found.mentioned)?;
+        let (persons, bad_people) = mentioned_people(&b, &found.mentioned, &o.limits)?;
         let unreadable = found.unreadable + bad_people;
         if unreadable > 0 {
             plan.notes.push(format!(
@@ -885,11 +1035,11 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         plan.gone_people = gone;
         plan.inputs = m.inputs.clone();
         plan.fill = m.fill.clone();
-        let organizations = b.organizations()?;
+        let organizations = b.organizations(&o.limits)?;
         plan.people_detail = people_detail(&persons, &organizations, found.mentioned.len());
         plan.people_detail.sharing = sharing_note(conn, &raised, &persons, &organizations)?;
 
-        let sharers = address_sharers(&b, &found.mentioned, &persons)?;
+        let sharers = address_sharers(&b, &found.mentioned, &persons, &o.limits)?;
         let persons_for_refusal: Vec<bundle::Person> = persons
             .iter()
             .filter(|p| p.role.is_staff())
@@ -1099,7 +1249,7 @@ pub async fn load(
     let mut report = LoadReport::default();
     // Read and checked before anything is written, the job row included: a
     // refused run leaves no trace in the workspace.
-    let opened = match prepare(bundle) {
+    let opened = match prepare(bundle, &opts.limits) {
         Ok(prepared) => {
             report.missing_people = prepared.missing.clone();
             report.gone_people = prepared.gone.clone();
@@ -1159,10 +1309,10 @@ struct Prepared {
     gone: Option<MissingPeople>,
 }
 
-fn prepare(bundle: &Bundle) -> Result<Prepared, LoadError> {
+fn prepare(bundle: &Bundle, bounds: &super::limits::JobLimits) -> Result<Prepared, LoadError> {
     let manifest = bundle.read_manifest()?;
-    let found = scan(bundle, |_| {})?;
-    let (persons, bad_people) = mentioned_people(bundle, &found.mentioned)?;
+    let found = scan(bundle, bounds, |_| {})?;
+    let (persons, bad_people) = mentioned_people(bundle, &found.mentioned, bounds)?;
     let (missing, gone) =
         missing_people(bundle, &manifest, &found.mentioned, &persons, bad_people)?;
     let people_total = persons.len() as u64;
@@ -1172,7 +1322,7 @@ fn prepare(bundle: &Bundle) -> Result<Prepared, LoadError> {
         .filter(|p| p.role.is_staff())
         .cloned()
         .collect();
-    let sharers = address_sharers(bundle, &found.mentioned, &persons)?;
+    let sharers = address_sharers(bundle, &found.mentioned, &persons, bounds)?;
     Ok(Prepared {
         manifest,
         found,
@@ -1216,8 +1366,14 @@ async fn open_job(
             "api_fill": i.api_fill,
         })),
     });
+    let adopt = opts.adopt_job;
     db(pool, opts.actor_context(), move |conn| {
         use crate::models::{ImportJobUpdate, NewImportJob};
+        // The wizard's job is the run's record already and its step owns
+        // the status; the run adds what each batch wrote (`job_progress`).
+        if adopt {
+            return Ok(());
+        }
         crate::repository::imports::create(
             conn,
             NewImportJob {
@@ -1245,9 +1401,24 @@ async fn open_job(
     .await
 }
 
-/// How many tickets the run has written, on its job row.
-async fn job_progress(pool: &Pool, opts: &LoadOptions, written: u64) -> Result<(), LoadError> {
+/// How many tickets the run has written, on its job row: the run's total,
+/// or for the wizard's job (which a resumed run shares) the batch's tickets
+/// added to what earlier runs wrote.
+async fn job_progress(
+    pool: &Pool,
+    opts: &LoadOptions,
+    written: u64,
+    batch: u64,
+) -> Result<(), LoadError> {
     let job = opts.job_id;
+    if opts.adopt_job {
+        let n = i32::try_from(batch).unwrap_or(i32::MAX);
+        return db(pool, opts.actor_context(), move |conn| {
+            crate::repository::imports::add_records_committed(conn, job, n)?;
+            Ok(())
+        })
+        .await;
+    }
     db(pool, opts.actor_context(), move |conn| {
         crate::repository::imports::update(
             conn,
@@ -1270,6 +1441,10 @@ async fn close_job(
     report: &LoadReport,
     error: Option<&LoadError>,
 ) -> Result<(), LoadError> {
+    // The wizard's step records how its run ended.
+    if opts.adopt_job {
+        return Ok(());
+    }
     let job = opts.job_id;
     let summary = serde_json::json!({
         "tickets_written": report.tickets_written,
@@ -1316,6 +1491,175 @@ async fn close_job(
     .await
 }
 
+/// How an absent person is named in a ticket's import note.
+fn absent_of(
+    manifest: &bundle::Manifest,
+    missing: Option<MissingPeople>,
+    bad_people: u64,
+) -> Absent {
+    let source = &manifest.source;
+    Absent {
+        label: missing.map_or_else(
+            || Absence::of(manifest.people_source, bad_people > 0).label(source),
+            |m| m.label,
+        ),
+        gone: manifest
+            .fill
+            .iter()
+            .flat_map(|f| f.gone.iter().cloned())
+            .collect(),
+        gone_label: Absence::GoneAtSource.label(source),
+    }
+}
+
+/// How a written ticket is numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Numbering {
+    /// The workspace's next number.
+    Next,
+    /// The source's, where it is free.
+    Keep,
+    /// A sample [`sample`] renders and rolls back: a number no sequence
+    /// hands out (below one), so the rollback leaves no gap in the
+    /// workspace's numbers and moves nothing past the source's.
+    Preview(i32),
+}
+
+/// Up to `n` of the bundle's tickets not brought across yet, written through
+/// the run's own write path (people, state and type mapping, the import
+/// note, every reply) and read back as `GET /api/tickets/{id}` returns them,
+/// then rolled back: nothing stays, no number is used, and the outboxes
+/// never see a row (the writes are the import's, and they never commit).
+/// Each ticket's `number` is the one the run would give it, or null for the
+/// workspace's next. Files are listed on their replies' rows only after a
+/// run stores them, so a sample shows none.
+pub async fn sample(
+    pool: &Pool,
+    bundle: &Bundle,
+    opts: &LoadOptions,
+    n: usize,
+) -> Result<Vec<serde_json::Value>, LoadError> {
+    let prepared = prepare(bundle, &opts.limits)?;
+    // The first tickets in the bundle, enough to find `n` not imported yet.
+    let mut candidates = Vec::new();
+    for t in bundle.tickets()?.filter_map(Result::ok) {
+        candidates.push(t);
+        if candidates.len() >= n.saturating_mul(20).max(50) {
+            break;
+        }
+    }
+    let o = opts.clone();
+    db(pool, opts.actor_context(), move |conn| {
+        let Prepared {
+            manifest,
+            found,
+            groups,
+            bad_people,
+            missing,
+            ..
+        } = prepared;
+        let scope = Scope {
+            workspace_id: o.workspace_id,
+            source: &manifest.source,
+            instance: &manifest.source_scope,
+        };
+        let ids: Vec<String> = candidates.iter().map(|t| t.source_id.clone()).collect();
+        let mapped = idmap::targets_of(conn, scope, Entity::Ticket, &ids)?;
+        let mut seen = HashSet::new();
+        let picked: Vec<bundle::Ticket> = candidates
+            .into_iter()
+            .filter(|t| !mapped.contains_key(&t.source_id) && seen.insert(t.source_id.clone()))
+            .take(n)
+            .collect();
+        if picked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keep = number_decision(conn, scope, o.numbers, found.numbers_ok)?.0;
+        let absent = absent_of(&manifest, missing, bad_people);
+        let mut rendered: Option<Vec<serde_json::Value>> = None;
+        let rolled_back = conn.transaction::<(), LoadError, _>(|conn| {
+            let popts = PeopleOptions {
+                scope,
+                job_id: o.job_id,
+                agent_map: &o.agent_map,
+                create_agents: o.create_agents,
+            };
+            let placeholder = people::placeholder(conn, &popts)?;
+            let mut named = HashSet::new();
+            for t in &picked {
+                people::mentioned(t, &mut named);
+            }
+            let theirs: Vec<people::AddressGroup> = groups
+                .into_iter()
+                .filter(|g| g.members.iter().any(|p| named.contains(&p.source_id)))
+                .collect();
+            let people_map = people::apply(conn, &theirs, &popts, placeholder)?.resolved;
+            let states = StateMap::mapped(conn, &o.mapping)?;
+            let cats = categories(conn, &o.mapping)?;
+            let mut tags = TagCache::load(conn)?;
+            let ctx = TicketCtx {
+                scope,
+                opts: &o,
+                people: &people_map,
+                placeholder,
+                states: &states,
+                absent: &absent,
+            };
+            let mut out = Vec::with_capacity(picked.len());
+            for (i, t) in picked.iter().enumerate() {
+                let preview = -1 - i32::try_from(i).unwrap_or(i32::MAX - 1);
+                let Outcome::Written { id, .. } =
+                    write_ticket(conn, &ctx, Numbering::Preview(preview), &cats, &mut tags, t)?
+                else {
+                    continue;
+                };
+                let ticket = crate::repository::tickets::get_complete_ticket(
+                    conn,
+                    id,
+                    crate::repository::ticket_visibility::CommentAudience::All,
+                )
+                .map_err(|e| LoadError::Refused(e.to_string()))?;
+                let mut value =
+                    serde_json::to_value(&ticket).map_err(|e| LoadError::Refused(e.to_string()))?;
+                let would_keep = t
+                    .number
+                    .filter(|_| keep)
+                    .and_then(|n| i32::try_from(n).ok())
+                    .filter(|n| {
+                        !crate::repository::tickets::number_taken(conn, o.workspace_id, *n)
+                            .unwrap_or(true)
+                    });
+                set_number(&mut value, would_keep);
+                out.push(value);
+            }
+            rendered = Some(out);
+            Err(LoadError::Db(diesel::result::Error::RollbackTransaction))
+        });
+        match (rolled_back, rendered) {
+            (Err(LoadError::Db(diesel::result::Error::RollbackTransaction)), Some(out)) => Ok(out),
+            (Err(e), _) => Err(e),
+            (Ok(()), _) => Ok(Vec::new()),
+        }
+    })
+    .await
+}
+
+/// A sample's number, as the run would give it, wherever the rendered
+/// ticket carries one.
+fn set_number(value: &mut serde_json::Value, number: Option<i32>) {
+    let number = serde_json::json!(number);
+    if let Some(o) = value.as_object_mut() {
+        if o.contains_key("number") {
+            o.insert("number".into(), number.clone());
+        }
+        if let Some(t) = o.get_mut("ticket").and_then(|t| t.as_object_mut()) {
+            if t.contains_key("number") {
+                t.insert("number".into(), number);
+            }
+        }
+    }
+}
+
 /// Everything [`load`] writes, into `report` as it goes, so a run that
 /// fails part way still says what it did.
 async fn write_all(
@@ -1341,19 +1685,7 @@ async fn write_all(
     let source = manifest.source.clone();
     let instance = manifest.source_scope.clone();
     let scope_parts = (opts.workspace_id, source.clone(), instance.clone());
-    // How an absent person is named in a ticket's import note.
-    let absent = Absent {
-        label: missing.map_or_else(
-            || Absence::of(manifest.people_source, bad_people > 0).label(&source),
-            |m| m.label,
-        ),
-        gone: manifest
-            .fill
-            .iter()
-            .flat_map(|f| f.gone.iter().cloned())
-            .collect(),
-        gone_label: Absence::GoneAtSource.label(&source),
-    };
+    let absent = absent_of(&manifest, missing, bad_people);
 
     // Settle numbering once, before the first batch, and reserve the
     // numbers being kept, so a ticket opened here meanwhile takes one after
@@ -1484,7 +1816,7 @@ async fn write_all(
         .await?;
         report.attachments_written += files.written;
         report.attachment_problems.extend(files.problems);
-        job_progress(pool, opts, report.tickets_written).await?;
+        job_progress(pool, opts, report.tickets_written, written.tickets).await?;
 
         prog.tickets_done += n;
         prog.comments_written = report.comments_written;
@@ -1591,8 +1923,8 @@ async fn write_batch(
         // One batch at a time per source and workspace, and the map read
         // under the lock, so an overlapping run skips what this one wrote.
         idmap::lock_source(conn, scope)?;
-        let states = StateMap::load(conn)?;
-        let cats = categories(conn)?;
+        let states = StateMap::mapped(conn, &o.mapping)?;
+        let cats = categories(conn, &o.mapping)?;
         let mut tags = TagCache::load(conn)?;
         let ids: Vec<String> = batch.iter().map(|t| t.source_id.clone()).collect();
         let mapped = idmap::targets_of(conn, scope, Entity::Ticket, &ids)?;
@@ -1700,7 +2032,14 @@ async fn write_batch(
                     (None, true) => Ok(Outcome::Note(format!(
                         "{label}: deleted here since it was imported, so not brought back"
                     ))),
-                    (None, false) => write_ticket(conn, &ctx, keep_numbers, &cats, &mut tags, t),
+                    (None, false) => {
+                        let numbering = if keep_numbers {
+                            Numbering::Keep
+                        } else {
+                            Numbering::Next
+                        };
+                        write_ticket(conn, &ctx, numbering, &cats, &mut tags, t)
+                    }
                 }
             });
             match r {
@@ -1884,7 +2223,7 @@ impl TagCache {
 fn write_ticket(
     conn: &mut DbConnection,
     ctx: &TicketCtx<'_>,
-    keep_numbers: bool,
+    numbering: Numbering,
     cats: &HashMap<String, (i32, String)>,
     tags: &mut TagCache,
     t: &bundle::Ticket,
@@ -1933,10 +2272,11 @@ fn write_ticket(
     // ticket holds it) falls back to the next one, and the report says so.
     let wanted = t
         .number
-        .filter(|_| keep_numbers)
+        .filter(|_| numbering == Numbering::Keep)
         .and_then(|n| i32::try_from(n).ok());
-    let number = match wanted {
-        Some(n) if !crate::repository::tickets::number_taken(conn, opts.workspace_id, n)? => {
+    let number = match (numbering, wanted) {
+        (Numbering::Preview(n), _) => Some(n),
+        (_, Some(n)) if !crate::repository::tickets::number_taken(conn, opts.workspace_id, n)? => {
             Some(n)
         }
         _ => None,
@@ -1967,7 +2307,7 @@ fn write_ticket(
             closed_at,
             closed_by: closed_at.and(assignee_uuid),
             first_response_at: first_response,
-            sla_override: "none".to_string(),
+            sla_override: crate::models::initial_sla_override(Some(HELPDESK_IMPORT)).to_string(),
         },
         scope.source,
     )?;
@@ -2635,5 +2975,110 @@ mod tests {
         };
         let note = import_note("zendesk", &nobody, None, None, &absent);
         assert!(!note.contains("user"), "{note}");
+    }
+
+    /// A bundle of `n` tickets, each naming a requester of its own.
+    fn bundle_of(dir: &std::path::Path, n: usize, id: impl Fn(usize) -> String) -> Bundle {
+        let b = Bundle::create(dir).expect("bundle");
+        let mut w = b.tickets_writer(0).expect("tickets");
+        for i in 0..n {
+            w.write(&bundle::Ticket {
+                source_id: id(i),
+                number: Some(i as i64 + 1),
+                subject: "s".into(),
+                status: StatusKind::Open,
+                status_label: "open".into(),
+                priority: None,
+                ticket_type: None,
+                tags: vec![],
+                requester: Some(format!("p{i}")),
+                assignee: None,
+                watchers: vec![],
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+                solved_at: None,
+                organization_id: None,
+                fields: BTreeMap::new(),
+                comments: vec![],
+            })
+            .expect("ticket");
+        }
+        w.checkpoint().expect("flush");
+        b
+    }
+
+    /// The scan stops at the ticket or people bound as it reads, holding no
+    /// more than the bound: the tickets after it are never read.
+    #[test]
+    fn the_scan_stops_at_the_bound_as_it_reads() {
+        let dir = tempfile::tempdir().expect("dir");
+        let b = bundle_of(dir.path(), 50, |i| i.to_string());
+        let bounds = |max_tickets, max_people| super::super::limits::JobLimits {
+            upload_cap: 1 << 30,
+            max_people,
+            max_tickets,
+            max_record_bytes: 1 << 20,
+        };
+        let mut read = 0;
+        let refused = scan(&b, &bounds(10, 1000), |_| read += 1).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("more than 10 tickets")),
+            "{refused}"
+        );
+        assert_eq!(read, 10, "nothing past the bound is held");
+
+        let mut read = 0;
+        let refused = scan(&b, &bounds(1000, 5), |_| read += 1).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("more than 5 people")),
+            "{refused}"
+        );
+        assert_eq!(read, 5);
+
+        let found = scan(&b, &bounds(50, 50), |_| {}).expect("within the bounds");
+        assert_eq!(found.ids.len(), 50);
+
+        let dir = tempfile::tempdir().expect("dir");
+        let long = bundle_of(dir.path(), 2, |i| "x".repeat(200 + i * 100));
+        let refused = scan(&long, &bounds(50, 50), |_| {}).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("longer than 255 bytes")),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn every_body_format_but_mail_html_lands_through_the_tree() {
+        let md = comment_body(&Body {
+            format: BodyFormat::Markdown,
+            value: "Restart **the router**, then:\n\n- check\n".into(),
+        });
+        assert_eq!(md.1, ContentFormat::Html);
+        assert_eq!(md.2.as_deref(), Some("simple"));
+        assert!(md.0.contains("<strong>the router</strong>"), "{}", md.0);
+        assert!(md.0.contains("<ul><li><p>check</p></li></ul>"), "{}", md.0);
+        assert_eq!(
+            md.5.as_deref(),
+            Some("Restart **the router**, then:\n\n- check\n")
+        );
+
+        let editor = comment_body(&Body {
+            format: BodyFormat::EditorHtml,
+            value: "<p onclick=\"x()\">Done <b>now</b></p>".into(),
+        });
+        assert_eq!(editor.0, "<p>Done <strong>now</strong></p>");
+        assert_eq!(
+            editor.4.as_deref(),
+            Some("<p onclick=\"x()\">Done <b>now</b></p>")
+        );
+
+        let plain = comment_body(&Body {
+            format: BodyFormat::Plain,
+            value: "**as typed**".into(),
+        });
+        assert_eq!(
+            (plain.0.as_str(), plain.1),
+            ("**as typed**", ContentFormat::Plaintext)
+        );
     }
 }

@@ -449,6 +449,19 @@ pub fn is_imported_via(submitted_via: Option<&str>) -> bool {
     )
 }
 
+/// The `sla_override` a ticket that came in `submitted_via` this way starts
+/// with: `none` for imported history (an old ticket measured from its original
+/// creation would breach the moment it landed, and the breach sweep notifies
+/// outside the outboxes), `auto` for everything else. Agents switch SLA on per
+/// ticket. Every ticket insert reads it here.
+pub fn initial_sla_override(submitted_via: Option<&str>) -> &'static str {
+    if is_imported_via(submitted_via) {
+        "none"
+    } else {
+        "auto"
+    }
+}
+
 /// Insert payload for a ticket a helpdesk import writes: history, so it
 /// carries the dates, number and closing the source recorded, which
 /// [`NewTicket`] leaves to the database. Only
@@ -473,8 +486,7 @@ pub struct NewImportedTicket {
     pub closed_at: Option<NaiveDateTime>,
     pub closed_by: Option<Uuid>,
     pub first_response_at: Option<NaiveDateTime>,
-    /// `none`: an old ticket measured from its original creation would
-    /// breach the moment it landed. Agents switch SLA on per ticket.
+    /// [`initial_sla_override`]: `none`.
     pub sla_override: String,
 }
 

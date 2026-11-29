@@ -768,3 +768,43 @@ async fn only_admins_of_the_workspace_reach_remove_and_publish() {
         assert_eq!(page(&pool, ws, title).status, "draft", "{title}");
     }
 }
+
+/// Moving imported pages to Trash is as quiet as importing them.
+#[actix_web::test]
+async fn removing_imported_pages_is_as_quiet_as_importing_them() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let seeded = import_workspaces(&pool);
+    let ws = &seeded.a;
+    let id = imported(&pool, ws, "IT-Handbook.zip", &handbook()).await;
+    let raw = |sql: &str| -> i64 {
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        diesel::sql_query(sql)
+            .get_result::<Count>(&mut pool.get().expect("conn"))
+            .expect(sql)
+            .n
+    };
+    let before = raw(&format!(
+        "SELECT count(*) AS n FROM sync_actions WHERE actor_ref = 'import:{id}'"
+    ));
+    let (status, body) = call(&pool, ws, ws.admin_uuid, remove(&id)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = raw(&format!(
+        "SELECT count(*) AS n FROM sync_actions WHERE actor_ref = 'import:{id}'"
+    ));
+    assert!(
+        after > before,
+        "the removal's writes are on the feed as the import's"
+    );
+    for outbox in ["notification_outbox", "rule_event_outbox", "webhook_outbox"] {
+        let n = raw(&format!(
+            "SELECT count(*) AS n FROM {outbox} o JOIN sync_actions s ON s.sync_id = o.sync_id \
+             WHERE s.actor_ref = 'import:{id}'"
+        ));
+        assert_eq!(n, 0, "{outbox} took the removal's rows");
+    }
+}

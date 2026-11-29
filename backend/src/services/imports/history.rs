@@ -55,7 +55,8 @@ pub fn state_of(
     now: DateTime<Utc>,
 ) -> Option<JobState> {
     match status {
-        "done" => Some(JobState::Imported),
+        // A removal is running on what the import wrote.
+        "done" | "removing" => Some(JobState::Imported),
         "parsed" | "checking" | "dry_run_done" | "committing" => {
             if pruned_at.is_some() || now - updated_at > details_window() {
                 Some(JobState::Expired)

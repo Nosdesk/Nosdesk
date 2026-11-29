@@ -697,6 +697,7 @@ mod tests {
             attachments: vec![],
             references: vec![],
             received_at: Utc::now(),
+            received_at_from_server: false,
             loop_markers: LoopMarkers::default(),
             raw_metadata: serde_json::json!({}),
             recipients: vec!["support@yourco.com".into()],

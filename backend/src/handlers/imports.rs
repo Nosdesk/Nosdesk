@@ -189,6 +189,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::post().to(crate::handlers::imports::send_invites),
     )
     .configure(crate::handlers::imports_docs::config)
+    .configure(crate::handlers::imports_helpdesk::config)
     .service(
         web::resource("/admin/import/{id}")
             .route(web::get().to(crate::handlers::imports::get_job))
@@ -249,6 +250,10 @@ pub async fn upload(
     // here reads a spreadsheet.
     if query.job_type == crate::services::imports::documentation::JOB_TYPE {
         return crate::handlers::imports_docs::upload(tc, auth, storage, req, payload).await;
+    }
+    // A helpdesk import streams another helpdesk's export or a bundle.
+    if query.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
+        return crate::handlers::imports_helpdesk::upload(tc, auth, storage, req, payload).await;
     }
 
     let job_type = match parse_type(query.job_type.as_str()) {
@@ -1785,6 +1790,9 @@ pub async fn get_job(
         if documentation::reconcile::stalled(&job, chrono::Utc::now()) {
             return documentation::reconcile::settle(conn, id);
         }
+        if crate::services::imports::helpdesk::job::stalled(&job, chrono::Utc::now()) {
+            crate::services::imports::helpdesk::job::settle(conn, id)?;
+        }
         Ok(Vec::new())
     });
     match settled {
@@ -1838,6 +1846,10 @@ pub async fn delete_job(
         return errors::forbidden("Import requires workspace admin");
     }
     let id = path.into_inner();
+    // A helpdesk import's running step is cancelled first, whether the job
+    // then goes or stays as the record of what it wrote, and its unpacked
+    // copy goes either way.
+    let mut cancelled_step = None;
     let result = tc.run(|conn| {
         if !repo::try_lock_job(conn, id)? {
             return Ok(DeleteOutcome::Conflict(COMMIT_RUNNING.to_string()));
@@ -1847,6 +1859,13 @@ pub async fn delete_job(
             Err(diesel::result::Error::NotFound) => return Ok(DeleteOutcome::NotFound),
             Err(e) => return Err(e),
         };
+        if job.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
+            cancelled_step = crate::services::imports::helpdesk::job::cancel(conn, id)?
+                .map(|(_, step)| step);
+            // Under the job's row lock, before a later step can start and
+            // unpack its own copy.
+            crate::services::imports::helpdesk::workdir::discard(job.workspace_id, id);
+        }
         if job.status == "done" || job.records_committed.is_some() || job.record_ids.is_some() {
             return Ok(DeleteOutcome::Conflict(
                 "this import has been committed; only an import nothing was imported from can be deleted"
@@ -1857,6 +1876,9 @@ pub async fn delete_job(
         Ok(DeleteOutcome::Deleted)
     });
 
+    if let (Ok(_), Some(step)) = (&result, cancelled_step) {
+        crate::services::imports::helpdesk::job::cancel_running(step);
+    }
     match result {
         Ok(DeleteOutcome::Deleted) => {
             // The row is gone, so nothing reads the files again; one left
@@ -2882,9 +2904,9 @@ pub async fn send_invites(
             Err(diesel::result::Error::NotFound) => return Ok(InviteCheck::NotFound),
             Err(e) => return Err(e),
         };
-        if job.job_type != ImportType::Users.as_str() {
+        if !sign_in::invites_people(&job) {
             return Ok(InviteCheck::Refused(errors::bad_request_with_code(
-                "Only a users import sends invites.",
+                "Only a users or helpdesk import sends invites.",
                 "import_invites_users_only",
             )));
         }
@@ -2906,8 +2928,9 @@ pub async fn send_invites(
                 "import_invites_email_off",
             )));
         }
+        let invitees = sign_in::invitees(conn, &job)?;
         let people: Vec<sign_in::Waiting> =
-            sign_in::waiting(conn, &sign_in::created_people(&job))?
+            sign_in::waiting(conn, &invitees)?
                 .into_iter()
                 .filter(|w| !w.invited)
                 .collect();
@@ -3267,11 +3290,15 @@ pub async fn remove_created(
                 records,
             ));
         }
-        let outcome = if records {
-            remove::remove_records(conn, plan, &mut touched)?
-        } else {
-            remove::remove(conn, &rows, plan, &deleted)?
-        };
+        // Undoing an import is as quiet as the import was: nobody was told
+        // the rows arrived, so nobody is told they went.
+        let outcome = crate::sync::session::as_import(conn, id, |conn| {
+            if records {
+                remove::remove_records(conn, plan, &mut touched)
+            } else {
+                remove::remove(conn, &rows, plan, &deleted)
+            }
+        })?;
         let value = serde_json::to_value(&outcome)
             .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?;
         let updated = repo::record_removal(conn, id, auth.user_uuid, value)?;

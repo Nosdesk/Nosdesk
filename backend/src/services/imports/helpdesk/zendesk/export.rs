@@ -48,6 +48,7 @@ use crate::services::imports::helpdesk::bundle::{
 };
 use crate::services::imports::helpdesk::people;
 use crate::services::imports::helpdesk::source::{FetchProgress, SourceError};
+use crate::services::uploaded_archive::SafeArchive;
 
 /// How much the reader takes at once.
 #[derive(Debug, Clone, Copy)]
@@ -58,12 +59,68 @@ struct Limits {
     /// The most read of an entry that is one JSON document rather than
     /// NDJSON.
     document: u64,
+    /// The upload cap the export's archive is opened under.
+    archive_cap: u64,
+    /// The most the archive may unpack to in all.
+    archive_total: u64,
 }
 
-const LIMITS: Limits = Limits {
-    line: 64 * 1024 * 1024,
-    document: 256 * 1024 * 1024,
-};
+impl Limits {
+    /// This process's bounds (`helpdesk::limits`).
+    fn standard() -> Self {
+        let record = crate::services::imports::helpdesk::limits::max_record_bytes();
+        let cap = crate::services::imports::helpdesk::limits::configured_upload_cap();
+        Limits {
+            line: record,
+            document: record.saturating_mul(2),
+            archive_cap: cap,
+            archive_total: crate::services::imports::helpdesk::limits::unpack_budget(cap),
+        }
+    }
+}
+
+impl ZendeskSource {
+    /// The bounds this source reads an export under.
+    fn export_limits(
+        &self,
+    ) -> (
+        Limits,
+        crate::services::imports::helpdesk::limits::JobLimits,
+    ) {
+        let mut lim = Limits::standard();
+        let bounds = match self.limits {
+            Some((bounds, total)) => {
+                lim.archive_cap = bounds.upload_cap;
+                lim.archive_total = total;
+                lim.line = bounds.max_record_bytes;
+                lim.document = bounds.max_record_bytes.saturating_mul(2);
+                bounds
+            }
+            None => crate::services::imports::helpdesk::limits::JobLimits::configured(),
+        };
+        (lim, bounds)
+    }
+}
+
+/// People and organisations read so far, against what an import may hold
+/// in memory: a count and the bytes they came to as read.
+struct PeopleBudget {
+    max: u64,
+    max_bytes: u64,
+    count: u64,
+    bytes: u64,
+}
+
+impl PeopleBudget {
+    fn take(&mut self, v: &Value) -> Result<(), SourceError> {
+        self.count += 1;
+        self.bytes += v.to_string().len() as u64;
+        if self.count > self.max || self.bytes > self.max_bytes {
+            return Err(SourceError::TooMany(self.max));
+        }
+        Ok(())
+    }
+}
 /// Tickets written between checkpoints of tickets.jsonl.
 const CHECKPOINT_EVERY: u64 = 100;
 
@@ -117,15 +174,23 @@ pub async fn read_export(
     let filling = source.fills_from_api();
     let mut fill = Fill::default();
 
-    // Pass one: organisations and people, which fit in memory. Across zips
-    // the later `updated_at` wins.
+    // Pass one: organisations and people, held in memory within the
+    // import's bound on how many and how much (`PeopleBudget`), refused past
+    // it. Across zips the later `updated_at` wins.
     let paths = zips.to_vec();
+    let (lim, max_people) = source.export_limits();
+    let mut budget = PeopleBudget {
+        max: max_people.max_people,
+        max_bytes: max_people.max_people_bytes(),
+        count: 0,
+        bytes: 0,
+    };
     let (orgs, users, people_tally) = tokio::task::spawn_blocking(move || {
         let mut orgs: BTreeMap<i64, api::Organization> = BTreeMap::new();
         let mut users: BTreeMap<i64, api::User> = BTreeMap::new();
         let mut tally = Tally::default();
         for path in &paths {
-            let (o, u, t) = read_people(path)?;
+            let (o, u, t) = read_people(path, lim, &mut budget)?;
             for o in o {
                 keep_later(&mut orgs, o.id, o, |o| o.updated_at);
             }
@@ -174,8 +239,9 @@ pub async fn read_export(
     // can name them. The tickets themselves still stream.
     let scanned = if zips.len() > 1 || filling {
         let paths = zips.to_vec();
+        let bounds = max_people;
         Some(
-            tokio::task::spawn_blocking(move || ticket_scan(&paths))
+            tokio::task::spawn_blocking(move || ticket_scan(&paths, lim, &bounds))
                 .await
                 .map_err(|e| SourceError::Protocol(format!("export reader stopped: {e}")))??,
         )
@@ -218,7 +284,7 @@ pub async fn read_export(
     let reader = tokio::task::spawn_blocking(move || {
         let mut tally = Tally::default();
         for (i, path) in paths.iter().enumerate() {
-            match read_tickets(path, i, &tx)? {
+            match read_tickets(path, i, &tx, lim)? {
                 Some(t) => tally.add(&t),
                 // The receiver went: the run stopped.
                 None => break,
@@ -246,12 +312,18 @@ pub async fn read_export(
         let other_copy_wins = winners
             .as_ref()
             .is_some_and(|w| w.get(&t.id).is_some_and(|&kept| kept != zip));
-        if other_copy_wins || !seen.insert(t.id) {
+        if other_copy_wins || seen.contains(&t.id) {
             *run.counts
                 .entry("duplicate_tickets_skipped".into())
                 .or_default() += 1;
             continue;
         }
+        // Each ticket's id is held, so their number is bounded as they are
+        // read, not once memory runs out.
+        if seen.len() as u64 >= max_people.max_tickets {
+            return Err(SourceError::TooManyTickets(max_people.max_tickets));
+        }
+        seen.insert(t.id);
         let Some(created_at) = map::ticket_created_at(&t) else {
             *run.counts
                 .entry("tickets_without_dates".into())
@@ -334,6 +406,9 @@ pub async fn read_export(
             }
         }
         people::mentioned(&ticket, &mut mentioned);
+        if mentioned.len() as u64 > max_people.max_people {
+            return Err(SourceError::TooMany(max_people.max_people));
+        }
         writer.write(&ticket)?;
         stats.tickets = 1;
         run.add(&stats);
@@ -490,7 +565,11 @@ fn keep_later<T>(
 /// `updated_at`, or the first zip on a tie), and every organization a
 /// ticket names.
 #[allow(clippy::type_complexity)]
-fn ticket_scan(paths: &[PathBuf]) -> Result<(HashMap<i64, usize>, HashSet<i64>), SourceError> {
+fn ticket_scan(
+    paths: &[PathBuf],
+    lim: Limits,
+    bounds: &crate::services::imports::helpdesk::limits::JobLimits,
+) -> Result<(HashMap<i64, usize>, HashSet<i64>), SourceError> {
     #[derive(serde::Deserialize)]
     struct Stamp {
         id: i64,
@@ -501,12 +580,21 @@ fn ticket_scan(paths: &[PathBuf]) -> Result<(HashMap<i64, usize>, HashSet<i64>),
     }
     let mut best: HashMap<i64, (usize, Option<chrono::DateTime<chrono::Utc>>)> = HashMap::new();
     let mut orgs = HashSet::new();
+    let mut too_many = None;
     for (i, path) in paths.iter().enumerate() {
-        each_record(path, &[Kind::Ticket], LIMITS, |_, v| {
+        each_record(path, &[Kind::Ticket], lim, |_, v| {
             if let Ok(s) = serde_json::from_value::<Stamp>(v) {
                 orgs.extend(s.organization_id);
+                if orgs.len() as u64 > bounds.max_people {
+                    too_many = Some(SourceError::TooMany(bounds.max_people));
+                    return false;
+                }
                 match best.get(&s.id) {
                     Some((_, at)) if *at >= s.updated_at => {}
+                    _ if !best.contains_key(&s.id) && best.len() as u64 >= bounds.max_tickets => {
+                        too_many = Some(SourceError::TooManyTickets(bounds.max_tickets));
+                        return false;
+                    }
                     _ => {
                         best.insert(s.id, (i, s.updated_at));
                     }
@@ -514,6 +602,9 @@ fn ticket_scan(paths: &[PathBuf]) -> Result<(HashMap<i64, usize>, HashSet<i64>),
             }
             true
         })?;
+        if let Some(e) = too_many.take() {
+            return Err(e);
+        }
     }
     Ok((
         best.into_iter().map(|(id, (zip, _))| (id, zip)).collect(),
@@ -539,10 +630,6 @@ fn description_comment(
         created_at,
         attachments: vec![],
     })
-}
-
-fn zip_error(e: zip::result::ZipError) -> SourceError {
-    SourceError::Protocol(format!("export zip: {e}"))
 }
 
 /// What a pass over the zip met besides the records it handed on.
@@ -577,25 +664,35 @@ fn each_record(
     limits: Limits,
     mut visit: impl FnMut(Kind, Value) -> bool,
 ) -> Result<Tally, SourceError> {
+    use std::io::{Seek, SeekFrom};
+    // Opened under the helpdesk import's limits (entries, sizes, ratio, safe
+    // names), and read one entry at a time through a private temporary
+    // copy, so memory stays at one record whatever the export holds.
     let file = std::fs::File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file).map_err(zip_error)?;
+    let mut archive = SafeArchive::open(
+        file,
+        &crate::services::imports::helpdesk::limits::archive_options_within(
+            limits.archive_cap,
+            limits.archive_total,
+        ),
+    )
+    .map_err(archive_error)?;
+    let names: Vec<String> = archive.entries().iter().map(|e| e.key.clone()).collect();
     let mut tally = Tally::default();
-    for i in 0..archive.len() {
-        let (is_dir, name, hint) = {
-            let entry = archive.by_index(i).map_err(zip_error)?;
-            let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
-            (entry.is_dir(), name.clone(), kind_from_name(&name))
-        };
-        if is_dir {
-            continue;
-        }
+    for name in names {
+        let hint = kind_from_name(&name);
+        let mut copy = tempfile::tempfile()?;
+        archive
+            .copy_to(&name, u64::MAX, &mut copy)
+            .map_err(archive_error)?;
+        copy.seek(SeekFrom::Start(0))?;
         // A line that parses as JSON isn't a record: a pretty-printed
         // document read line by line yields scalars (`2`, `"vip"`). Only a
         // record of a known kind counts as something read.
         let readable = |t: &Tally| t.recognised;
         let at_start = readable(&tally);
         let mut overlong = false;
-        let mut reader = BufReader::new(archive.by_index(i).map_err(zip_error)?);
+        let mut reader = BufReader::new(&copy);
         match read_lines(
             &mut reader,
             true,
@@ -633,10 +730,12 @@ fn each_record(
                         continue;
                     }
                 }
+                drop(doc);
                 // Not one document either: line by line after all, the bad
                 // first line counted as such.
                 drop(reader);
-                let mut lines = BufReader::new(archive.by_index(i).map_err(zip_error)?);
+                copy.seek(SeekFrom::Start(0))?;
+                let mut lines = BufReader::new(&copy);
                 if let Lines::Stopped = read_lines(
                     &mut lines,
                     false,
@@ -658,6 +757,10 @@ fn each_record(
         }
     }
     Ok(tally)
+}
+
+fn archive_error(e: crate::services::uploaded_archive::ArchiveError) -> SourceError {
+    SourceError::Protocol(format!("the export can't be opened: {}", e.code()))
 }
 
 fn too_big(entry: &str, limit: u64) -> SourceError {
@@ -763,11 +866,18 @@ fn hand_on(
 
 fn read_people(
     path: &Path,
+    lim: Limits,
+    budget: &mut PeopleBudget,
 ) -> Result<(Vec<api::Organization>, Vec<api::User>, Tally), SourceError> {
     let mut orgs = Vec::new();
     let mut users = Vec::new();
     let mut bad = 0u64;
-    let mut tally = each_record(path, &[Kind::User, Kind::Organization], LIMITS, |k, v| {
+    let mut over = None;
+    let mut tally = each_record(path, &[Kind::User, Kind::Organization], lim, |k, v| {
+        if let Err(e) = budget.take(&v) {
+            over = Some(e);
+            return false;
+        }
         match k {
             Kind::User => match serde_json::from_value(v) {
                 Ok(u) => users.push(u),
@@ -781,6 +891,9 @@ fn read_people(
         }
         true
     })?;
+    if let Some(e) = over {
+        return Err(e);
+    }
     tally.unreadable += bad;
     Ok((orgs, users, tally))
 }
@@ -791,13 +904,14 @@ fn read_tickets(
     path: &Path,
     zip: usize,
     tx: &mpsc::Sender<(usize, api::Ticket)>,
+    lim: Limits,
 ) -> Result<Option<Tally>, SourceError> {
     let mut bad = 0u64;
     let mut gone = false;
     let mut tally = each_record(
         path,
         &[Kind::Ticket],
-        LIMITS,
+        lim,
         |_, v| match serde_json::from_value::<api::Ticket>(v) {
             Ok(t) => {
                 gone = tx.blocking_send((zip, t)).is_err();
@@ -983,6 +1097,7 @@ mod tests {
         let small = Limits {
             line: 64,
             document: 128,
+            ..Limits::standard()
         };
         let dir = tempfile::tempdir().expect("dir");
         // One document over many lines, larger than the document limit.
@@ -1027,6 +1142,7 @@ mod tests {
         let roomy = Limits {
             line: 64,
             document: 4096,
+            ..Limits::standard()
         };
         let dir = tempfile::tempdir().expect("dir");
         let mut n = 0;

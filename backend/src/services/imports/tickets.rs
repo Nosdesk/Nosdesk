@@ -230,8 +230,10 @@ impl Importer for TicketImporter {
                 acknowledge: None,
             };
             // create_ticket emits the ticket.created sync event in the
-            // transaction, so imported tickets reach the activity feed,
-            // webhooks, and plugins exactly like API-created ones.
+            // transaction, so imported tickets reach the sync pool, the
+            // activity feed, search and plugins. The commit runs as an
+            // import (`imports::apply`), so the outboxes skip it: no
+            // notification, rule or webhook.
             let ticket = ticket_repo::create_ticket(conn, new)?;
             rows.push(
                 RowResult::planned(record.source_row, RowOutcome::Create)

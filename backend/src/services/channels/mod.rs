@@ -172,6 +172,11 @@ pub struct InboundMessage {
     /// thread resolver in priority order.
     pub references: Vec<String>,
     pub received_at: DateTime<Utc>,
+    /// `received_at` is the mail server's own record of when the mailbox
+    /// received the message (IMAP INTERNALDATE), not the sender's `Date`
+    /// header. Only such a time can say a message predates the channel: a
+    /// forged `Date` must never make live mail quiet history.
+    pub received_at_from_server: bool,
     pub loop_markers: LoopMarkers,
     /// Channel-specific payload preserved verbatim for audit and for
     /// future features that care about provider-native detail.

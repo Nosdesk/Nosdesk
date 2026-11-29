@@ -5131,11 +5131,6 @@ import-review-confirm-columns = { $count ->
    *[other] { $count } colonnes du fichier ne seront pas importées.
    }
 # MT: pending native review (fr-FR)
-import-review-confirm-webhooks = { $count ->
-    [one] Les webhooks recevront des événements pour 1 actif.
-   *[other] Les webhooks recevront des événements pour { $count } actifs.
-   }
-# MT: pending native review (fr-FR)
 import-review-plan-changed-more = { $count ->
     [one] Quelque chose a changé depuis la vérification : 1 ligne de plus serait ignorée. Vérifiez le nouveau plan.
    *[other] Quelque chose a changé depuis la vérification : { $count } lignes de plus seraient ignorées. Vérifiez le nouveau plan.
@@ -5362,11 +5357,6 @@ import-remove-gone = { $count ->
    }
 # MT: pending native review (fr-FR)
 import-remove-catalog = { $list } créés par cet import seront supprimés si rien d'autre ne les utilise.
-# MT: pending native review (fr-FR)
-import-remove-webhooks = { $count ->
-    [one] Les webhooks recevront 1 événement asset.deleted.
-   *[other] Les webhooks recevront { $count } événements asset.deleted.
-   }
 # MT: pending native review (fr-FR)
 import-remove-which-kept = { $count ->
     [one] Lequel est conservé
@@ -13070,16 +13060,6 @@ admin-webhooks-event-asset-record-created = Intervention créée
 admin-webhooks-event-asset-record-updated = Intervention mise à jour
 # MT: pending native review (fr-FR)
 admin-webhooks-event-asset-record-deleted = Intervention supprimée
-# MT: pending native review (fr-FR)
-import-review-confirm-webhooks-records = { $count ->
-    [one] Les webhooks recevront des événements pour 1 intervention.
-   *[other] Les webhooks recevront des événements pour { $count } interventions.
-   }
-# MT: pending native review (fr-FR)
-import-remove-webhooks-records = { $count ->
-    [one] Les webhooks recevront 1 événement asset.record_deleted.
-   *[other] Les webhooks recevront { $count } événements asset.record_deleted.
-   }
 # MT: pending native review (fr-FR)
 admin-rule-editor-action-open-asset-record = Ouvrir une intervention sur les ressources liées
 # MT: pending native review (fr-FR)

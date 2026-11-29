@@ -7,7 +7,8 @@
 //!    against the type's schema and the projected effect (would-
 //!    create / would-update / errors) is reported without writing.
 //! 3. Commit applies the validated rows in one transaction,
-//!    upserting by the type's natural key.
+//!    upserting by the type's natural key, as quiet import writes
+//!    (`sync::actor::IMPORT_REF_PREFIX`).
 //!
 //! Per-type behaviour lives in a [`Importer`] implementation;
 //! the top-level handlers dispatch on `ImportType`.
@@ -104,9 +105,20 @@ pub fn apply(
     parsed: &csv_parser::ParsedCsv,
     ctx: &ImportContext,
 ) -> Result<Committed, CommitError> {
-    let mut committed = importer_for(t).commit(conn, parsed, ctx)?;
+    let mut committed = quietly(conn, ctx, |conn| importer_for(t).commit(conn, parsed, ctx))?;
     stamp_written(&mut committed.rows);
     Ok(committed)
+}
+
+/// An import's rows are history, not news: written under the job's import
+/// reference, so they notify nobody, fire no rule and call no webhook
+/// (`sync::actor::IMPORT_REF_PREFIX`). The committing admin stays the actor.
+fn quietly<T>(
+    conn: &mut DbConnection,
+    ctx: &ImportContext,
+    f: impl FnOnce(&mut DbConnection) -> Result<T, CommitError>,
+) -> Result<T, CommitError> {
+    crate::sync::session::as_import(conn, ctx.job_id, f)
 }
 
 /// Mark every row the commit wrote with one commit time.
@@ -142,7 +154,9 @@ pub fn apply_mapped(
     mapped: &mapping::MappedGrid,
     ctx: &ImportContext,
 ) -> Result<Committed, CommitError> {
-    let mut committed = importer_for(t).commit(conn, &mapped.grid, ctx)?;
+    let mut committed = quietly(conn, ctx, |conn| {
+        importer_for(t).commit(conn, &mapped.grid, ctx)
+    })?;
     stamp_written(&mut committed.rows);
     merge_blocked(&mut committed.rows, &mapped.blocked);
     Ok(committed)

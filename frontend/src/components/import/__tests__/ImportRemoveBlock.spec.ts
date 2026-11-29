@@ -74,12 +74,12 @@ const PLAN: RemovalPlan = {
 
 let wrapper: VueWrapper | null = null
 
-function mount(found: ImportJob, webhooks = false) {
+function mount(found: ImportJob) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:any(.*)*', component: { template: '<div />' } }],
   })
-  wrapper = mountWithProviders(ImportRemoveBlock, { job: found, webhooks }, {}, [router])
+  wrapper = mountWithProviders(ImportRemoveBlock, { job: found }, {}, [router])
   return wrapper
 }
 
@@ -120,9 +120,9 @@ describe('ImportRemoveBlock', () => {
     expect(wrapper!.find('[data-test="confirm-ok"]').attributes('disabled')).toBeDefined()
   })
 
-  it('reads the plan when pressed and asks with its counts, kept list and webhook line', async () => {
+  it('reads the plan when pressed and asks with its counts and kept list', async () => {
     api.removalPlan.mockResolvedValue(PLAN)
-    mount(job(), true)
+    mount(job())
     expect(wrapper!.find('[data-test="confirm"]').exists()).toBe(false)
     await wrapper!.find('[data-test="import-remove-button"]').trigger('click')
     await flushPromises()
@@ -131,15 +131,15 @@ describe('ImportRemoveBlock', () => {
     expect(dialog.attributes('data-variant')).toBe('danger')
     expect(wrapper!.find('[data-test="confirm-title"]').text()).toBe('import-remove-title')
     expect(wrapper!.find('[data-test="confirm-message"]').text()).toBe(
-      'import-remove-created import-remove-deletable import-remove-kept import-remove-catalog import-remove-webhooks',
+      'import-remove-created import-remove-deletable import-remove-kept import-remove-catalog',
     )
     expect(wrapper!.find('[data-test="import-remove-dialog-kept"]').text()).toContain('TVS-0007')
     expect(wrapper!.find('[data-test="confirm-ok"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('leaves the webhook line out when no webhook hears about assets', async () => {
+  it('never promises webhook events: an import and its removal are quiet', async () => {
     api.removalPlan.mockResolvedValue(PLAN)
-    mount(job(), false)
+    mount(job())
     await wrapper!.find('[data-test="import-remove-button"]').trigger('click')
     await flushPromises()
     expect(wrapper!.find('[data-test="confirm-message"]').text()).not.toContain('import-remove-webhooks')
