@@ -103,6 +103,8 @@ export interface DeltaResponse {
     approvals_enabled?: boolean
     approvals_held?: boolean
     assets_visible?: boolean
+    /** The workspace's shape: each switchable feature's state. */
+    features?: Record<string, string>
   }
   /** How old, in seconds, a group's snapshot may grow before the client
    * takes a fresh one instead of catching up by delta; 0 means never.
@@ -137,6 +139,9 @@ export interface BootstrapMeta {
   /** The viewer sees the workspace's assets: staff always, a requester
    * unless the workspace shows requesters none. */
   assets_visible?: boolean
+  /** The workspace's shape: each switchable feature's state (`shown`,
+   * `tucked` or `off`). Absent from an older backend. */
+  features?: Record<string, string>
   /** How old, in seconds, a group's snapshot may grow before the client
    * takes a fresh one instead of catching up by delta; 0 means never.
    * Absent from an older backend. */

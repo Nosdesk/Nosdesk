@@ -55,6 +55,19 @@ async fn workspace_data_export_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn workspace_features_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::workspace_features::config,
+        &[
+            ("GET", "/workspace/features"),
+            ("GET", "/admin/workspace/features"),
+            ("PATCH", "/admin/workspace/features"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn workspace_import_config_routes_registered() {
     let job = "019a0000-0000-7000-8000-000000000000";
     assert_config_registers(

@@ -388,9 +388,17 @@ const POLICY_MATCH_SCAN_LIMIT: i64 = 10_000;
 /// id to counts. Delegates to `services::sla::scan_open_ticket_buckets`
 /// so the per-policy admin view and the workspace dashboard widget
 /// share the same scan and bucketing rules.
+///
+/// Every configured policy counts, SLA on or off, so an admin can set
+/// policies up before turning SLA on.
 pub async fn policy_match_counts(mut tc: TenantConn, _auth: AuthContext) -> impl Responder {
-    let result = tc
-        .run(|conn| crate::services::sla::scan_open_ticket_buckets(conn, POLICY_MATCH_SCAN_LIMIT));
+    let result = tc.run(|conn| {
+        crate::services::sla::scan_open_ticket_buckets_of(
+            conn,
+            POLICY_MATCH_SCAN_LIMIT,
+            crate::repository::sla::PolicySet::Configured,
+        )
+    });
     match result {
         Ok(scan) => HttpResponse::Ok().json(scan.by_policy),
         Err(e) => {
@@ -432,6 +440,10 @@ pub struct SlaExplain {
     /// workspace default (no pill renders client-side either).
     pub policy: Option<SlaExplainPolicy>,
     pub state: SlaExplainState,
+    /// The ticket isn't timed (`services::sla::timing`): its SLA was removed
+    /// or it was imported, or it predates SLA being turned back on. No policy
+    /// applies to it until someone turns its SLA on.
+    pub untimed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -482,93 +494,102 @@ pub enum SlaExplainFilter {
 /// cross-workspace visibility off.
 pub async fn explain_for_ticket(mut tc: TenantConn, access: TicketAccess) -> impl Responder {
     let ticket_id = access.ticket_id;
-    let result: Result<Option<SlaExplain>, diesel::result::Error> = tc.run(|conn| {
-        use crate::schema::{groups, sla_policies, ticket_categories, tickets, workflow_states};
+    let result: Result<Option<SlaExplain>, diesel::result::Error> =
+        tc.run(|conn| {
+            use crate::schema::{groups, ticket_categories, tickets, workflow_states};
 
-        let ticket: Ticket = match tickets::table.find(ticket_id).first::<Ticket>(conn) {
-            Ok(t) => t,
-            Err(diesel::result::Error::NotFound) => return Ok(None),
-            Err(e) => return Err(e),
-        };
+            let ticket: Ticket = match tickets::table.find(ticket_id).first::<Ticket>(conn) {
+                Ok(t) => t,
+                Err(diesel::result::Error::NotFound) => return Ok(None),
+                Err(e) => return Err(e),
+            };
 
-        let state: WorkflowState = workflow_states::table
-            .find(ticket.workflow_state_id)
-            .first(conn)?;
+            let state: WorkflowState = workflow_states::table
+                .find(ticket.workflow_state_id)
+                .first(conn)?;
 
-        let policies: Vec<SlaPolicy> = sla_policies::table.load(conn)?;
-        let group_ids = ticket
-            .assignee_uuid
-            .and_then(|u| crate::repository::groups::get_group_ids_for_user(conn, &u).ok())
-            .unwrap_or_default();
+            // The engine's policies: none with SLA off, so nothing matches.
+            let on_since =
+                crate::repository::workspace_features::sla_on_since(conn, ticket.workspace_id)?;
+            let untimed = crate::services::sla::is_untimed(&ticket, on_since);
+            // An untimed ticket has no policy; with SLA off there are none.
+            let policies: Vec<SlaPolicy> = if untimed {
+                Vec::new()
+            } else {
+                crate::repository::sla::policies_in_force(conn, ticket.workspace_id)?
+            };
+            let group_ids = ticket
+                .assignee_uuid
+                .and_then(|u| crate::repository::groups::get_group_ids_for_user(conn, &u).ok())
+                .unwrap_or_default();
 
-        let explain_policy =
-            crate::services::sla::pick_policy(&policies, &ticket, &group_ids).map(|policy| {
-                // The calendar the engine measures on, which is the
-                // workspace default when the policy names none.
-                let calendar =
-                    crate::services::sla::load_calendar_for_policy(conn, policy).map(|(c, _)| {
-                        SlaExplainCalendar {
+            let explain_policy = crate::services::sla::pick_policy(&policies, &ticket, &group_ids)
+                .map(|policy| {
+                    // The calendar the engine measures on, which is the
+                    // workspace default when the policy names none.
+                    let calendar = crate::services::sla::load_calendar_for_policy(conn, policy)
+                        .map(|(c, _)| SlaExplainCalendar {
                             id: c.id,
                             name: c.name,
                             timezone: c.timezone,
-                        }
-                    });
+                        });
 
-                // Translate the filters the matcher accepted into typed
-                // entries so the frontend can render them with local
-                // copy + links rather than parsing strings.
-                let mut matched_filters: Vec<SlaExplainFilter> = Vec::new();
-                if let Some(ref p) = policy.priority_filter {
-                    matched_filters.push(SlaExplainFilter::Priority {
-                        value: explain_priority(p),
-                    });
-                }
-                if let Some(cid) = policy.category_id_filter {
-                    let name = ticket_categories::table
-                        .find(cid)
-                        .select(ticket_categories::name)
-                        .first::<String>(conn)
-                        .unwrap_or_else(|_| format!("#{cid}"));
-                    matched_filters.push(SlaExplainFilter::Category { id: cid, name });
-                }
-                if let Some(gid) = policy.assignee_group_id_filter {
-                    let name = groups::table
-                        .find(gid)
-                        .select(groups::name)
-                        .first::<String>(conn)
-                        .unwrap_or_else(|_| format!("#{gid}"));
-                    matched_filters.push(SlaExplainFilter::AssigneeGroup { id: gid, name });
-                }
+                    // Translate the filters the matcher accepted into typed
+                    // entries so the frontend can render them with local
+                    // copy + links rather than parsing strings.
+                    let mut matched_filters: Vec<SlaExplainFilter> = Vec::new();
+                    if let Some(ref p) = policy.priority_filter {
+                        matched_filters.push(SlaExplainFilter::Priority {
+                            value: explain_priority(p),
+                        });
+                    }
+                    if let Some(cid) = policy.category_id_filter {
+                        let name = ticket_categories::table
+                            .find(cid)
+                            .select(ticket_categories::name)
+                            .first::<String>(conn)
+                            .unwrap_or_else(|_| format!("#{cid}"));
+                        matched_filters.push(SlaExplainFilter::Category { id: cid, name });
+                    }
+                    if let Some(gid) = policy.assignee_group_id_filter {
+                        let name = groups::table
+                            .find(gid)
+                            .select(groups::name)
+                            .first::<String>(conn)
+                            .unwrap_or_else(|_| format!("#{gid}"));
+                        matched_filters.push(SlaExplainFilter::AssigneeGroup { id: gid, name });
+                    }
 
-                SlaExplainPolicy {
-                    id: policy.id,
-                    name: policy.name.clone(),
-                    is_default: policy.is_default,
-                    no_sla: policy.no_sla,
-                    clock_start: policy.clock_start.clone(),
-                    target_response_minutes: policy.target_response_minutes,
-                    target_resolution_minutes: policy.target_resolution_minutes,
-                    calendar,
-                    matched_filters,
-                }
-            });
+                    SlaExplainPolicy {
+                        id: policy.id,
+                        name: policy.name.clone(),
+                        is_default: policy.is_default,
+                        no_sla: policy.no_sla,
+                        clock_start: policy.clock_start.clone(),
+                        target_response_minutes: policy.target_response_minutes,
+                        target_resolution_minutes: policy.target_resolution_minutes,
+                        calendar,
+                        matched_filters,
+                    }
+                });
 
-        // The state's own effect: its pause flag, or stopped for a
-        // finished ticket. A created-clock policy ignores the pause flag,
-        // so in a pausing state this says paused while that policy's pill
-        // keeps counting.
-        let clock = crate::services::sla::StateClock::of(&state);
-        Ok(Some(SlaExplain {
-            policy: explain_policy,
-            state: SlaExplainState {
-                // INTERIM(SLA clock enum on the wire, until app 1.2.0): a
-                // finished ticket says paused too, for 1.1.11 and older apps.
-                paused: clock != crate::services::sla::StateClock::Running,
-                stopped: clock == crate::services::sla::StateClock::Stopped,
-                state_name: state.name,
-            },
-        }))
-    });
+            // The state's own effect: its pause flag, or stopped for a
+            // finished ticket. A created-clock policy ignores the pause flag,
+            // so in a pausing state this says paused while that policy's pill
+            // keeps counting.
+            let clock = crate::services::sla::StateClock::of(&state);
+            Ok(Some(SlaExplain {
+                policy: explain_policy,
+                untimed,
+                state: SlaExplainState {
+                    // INTERIM(SLA clock enum on the wire, until app 1.2.0): a
+                    // finished ticket says paused too, for 1.1.11 and older apps.
+                    paused: clock != crate::services::sla::StateClock::Running,
+                    stopped: clock == crate::services::sla::StateClock::Stopped,
+                    state_name: state.name,
+                },
+            }))
+        });
 
     match result {
         Ok(Some(explain)) => HttpResponse::Ok().json(explain),

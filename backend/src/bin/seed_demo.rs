@@ -282,6 +282,14 @@ fn seed(
     // Idempotent belt-and-braces: guarantees workflow states / categories
     // exist even on an unusual instance where onboarding ran a partial path.
     backend::services::seed::seed_workspace_defaults(conn, Some(admin_uuid))?;
+    // The demo shows SLA at work. SLA goes back to its default, on, as though
+    // no one had turned it off, so the backdated tickets below are timed:
+    // switching it on would leave every ticket older than the switch untimed.
+    backend::repository::workspace_features::reset_to_default(
+        conn,
+        BOOTSTRAP_WORKSPACE_ID,
+        backend::models::Feature::Sla,
+    )?;
     // The welcome page normally arrives with hosted provisioning; a
     // bootstrapped install has the collection but no page in it.
     backend::services::seed::seed_getting_started(conn, admin_uuid)?;

@@ -2097,6 +2097,7 @@ diesel::table! {
         start_time -> Nullable<Time>,
         rank -> Nullable<Text>,
         estimate_minutes -> Nullable<Int4>,
+        sla_timed_from -> Nullable<Timestamptz>,
     }
 }
 
@@ -2462,6 +2463,17 @@ diesel::table! {
         created_at -> Timestamptz,
         completed_at -> Nullable<Timestamptz>,
         expires_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    workspace_features (workspace_id, feature) {
+        workspace_id -> Int4,
+        feature -> Text,
+        state -> Text,
+        updated_at -> Timestamptz,
+        updated_by -> Nullable<Uuid>,
+        on_since -> Nullable<Timestamptz>,
     }
 }
 
@@ -2844,6 +2856,8 @@ diesel::joinable!(working_calendars -> users (created_by));
 diesel::joinable!(working_calendars -> workspaces (workspace_id));
 diesel::joinable!(workspace_email_settings -> workspaces (workspace_id));
 diesel::joinable!(workspace_export_jobs -> workspaces (workspace_id));
+diesel::joinable!(workspace_features -> users (updated_by));
+diesel::joinable!(workspace_features -> workspaces (workspace_id));
 diesel::joinable!(workspace_identity_providers -> workspaces (workspace_id));
 diesel::joinable!(workspace_import_jobs -> workspaces (workspace_id));
 diesel::joinable!(workspace_ldap_settings -> workspaces (workspace_id));
@@ -2989,6 +3003,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     working_calendars,
     workspace_email_settings,
     workspace_export_jobs,
+    workspace_features,
     workspace_file_purges,
     workspace_identity_providers,
     workspace_import_jobs,

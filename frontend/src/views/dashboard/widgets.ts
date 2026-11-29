@@ -229,6 +229,13 @@ export interface WidgetDef {
    */
   chromeDependencies?: readonly ChromeDependency[]
   /**
+   * A workspace feature the widget reports on. While the workspace doesn't
+   * have it (SLA turned off, or no policy), the widget isn't rendered and
+   * isn't offered in Add widget, but stays in a saved layout, so it comes
+   * back as it was when the feature does.
+   */
+  requires?: WidgetRequirement
+  /**
    * When `true`, `WidgetFrame` wraps this widget in a
    * `DashboardWidgetShell` using `titleKey` for the title. Used
    * by simple chart widgets (KpiTile, LineChart, HorizontalBar)
@@ -435,8 +442,28 @@ export const WIDGET_REGISTRY: WidgetDef[] = [
     span: 1,
     roles: ['technician', 'admin'],
     naturalHeight: true,
+    requires: 'sla',
   },
 ]
+
+/** A workspace feature a widget needs before it renders. */
+export type WidgetRequirement = 'sla'
+
+/** What the workspace has, as the capability flags say. */
+export interface WidgetCapabilities {
+  slaEnabled: boolean
+}
+
+/** Whether a widget renders and is offered in this workspace. A widget the
+ *  workspace can't show stays in the stored layout. */
+export function widgetInPlay(def: Pick<WidgetDef, 'requires'>, caps: WidgetCapabilities): boolean {
+  switch (def.requires) {
+    case undefined:
+      return true
+    case 'sla':
+      return caps.slaEnabled
+  }
+}
 
 /** Return widget definitions available to the given role. */
 export function widgetsForRole(role: UserRole): WidgetDef[] {

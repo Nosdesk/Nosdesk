@@ -82,6 +82,7 @@ pub mod user_recovery_codes;
 pub mod users;
 pub mod widget_visitors;
 pub mod workflow_states;
+pub mod workspace_features;
 pub mod workspace_file_purges;
 pub mod workspace_identity_providers;
 pub mod workspace_notices;

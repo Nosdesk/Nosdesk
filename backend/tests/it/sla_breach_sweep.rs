@@ -51,7 +51,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Capture {
     }
 }
 
-/// An open ticket in `workspace` whose response target passed an hour ago.
+/// An open ticket in `workspace`, a month old and being worked on, whose
+/// response target passed an hour ago: late by the policy, as the sweep
+/// checks before it stamps, and by the target stored on the row.
 fn overdue_ticket(
     conn: &mut backend::db::DbConnection,
     workspace: i32,
@@ -61,8 +63,17 @@ fn overdue_ticket(
     use backend::schema::tickets;
     let actor = ActorContext::system("test:sla_breach_sweep").with_workspace(workspace);
     with_actor_context::<_, diesel::result::Error>(conn, &actor, |c| {
-        let state = backend::repository::workflow_states::default_state(c)?;
+        let state = backend::repository::workflow_states::first_in_category(
+            c,
+            backend::models::WorkflowStateCategory::Active,
+        )?;
         let past = chrono::Utc::now().naive_utc() - chrono::Duration::hours(1);
+        let month = chrono::Utc::now().naive_utc() - chrono::Duration::days(30);
+        // Only the response timer is late: the resolution target is far off,
+        // so each ticket breaches once.
+        diesel::update(backend::schema::sla_policies::table)
+            .set(backend::schema::sla_policies::target_resolution_minutes.eq(Some(100_000)))
+            .execute(c)?;
         diesel::insert_into(tickets::table)
             .values(&NewTicket {
                 title: title.to_string(),
@@ -74,7 +85,10 @@ fn overdue_ticket(
             .get_result::<i32>(c)
             .and_then(|id| {
                 diesel::update(tickets::table.find(id))
-                    .set(tickets::sla_response_target_at.eq(Some(past)))
+                    .set((
+                        tickets::created_at.eq(month),
+                        tickets::sla_response_target_at.eq(Some(past)),
+                    ))
                     .execute(c)
                     .map(|_| id)
             })
@@ -89,6 +103,7 @@ async fn the_breach_sweep_counts_who_it_told_and_breaches_with_no_one_to_tell() 
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn);
+    crate::common::sla_on(&mut conn, ws.a.workspace_id);
     let a = ws.a.workspace_id;
     overdue_ticket(&mut conn, a, "Printer on fire", Some(ws.a.admin_uuid));
     // Created in the app with no assignee, and no one has commented yet.
@@ -165,6 +180,7 @@ async fn a_breach_with_no_one_to_tell_notifies_the_workspaces_admins_once() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn);
+    crate::common::sla_on(&mut conn, ws.a.workspace_id);
     let a = ws.a.workspace_id;
     let admin = ws.a.admin_uuid;
     let owner = member_with_role(&mut conn, a, admin, "A Owner", "owner");
@@ -239,6 +255,7 @@ async fn a_ticket_waiting_for_its_guest_to_confirm_doesnt_breach() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn);
+    crate::common::sla_on(&mut conn, ws.a.workspace_id);
     let a = ws.a.workspace_id;
     let ticket = overdue_ticket(&mut conn, a, "Guest asks for help", None);
     let actor = ActorContext::system("test:sla_breach_sweep").with_workspace(a);

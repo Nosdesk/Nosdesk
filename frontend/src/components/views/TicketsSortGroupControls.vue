@@ -13,7 +13,8 @@ import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { SORT_OPTIONS, type SortDir } from '@/composables/useTicketsSort'
 import { MANUAL_SORT } from '@nosdesk/core/sync/views/planOrder'
-import type { GroupBy } from '@/composables/useTicketsGrouping'
+import { isTicketGroupAvailable, type GroupBy } from '@/composables/useTicketsGrouping'
+import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 
 const props = defineProps<{
   sortField: string
@@ -39,15 +40,21 @@ const dirOptions = computed<ReadonlyArray<{ value: SortDir; label: string }>>(()
 
 const manual = computed(() => props.sortField === MANUAL_SORT)
 
-const groupOptions = computed<ReadonlyArray<{ value: GroupBy; label: string }>>(() => [
-  { value: 'none', label: fluent.$t('views-display-menu-group-none') },
-  { value: 'status', label: fluent.$t('views-display-menu-group-status') },
-  { value: 'due', label: fluent.$t('views-display-menu-group-due') },
-  { value: 'priority', label: fluent.$t('views-display-menu-group-priority') },
-  { value: 'assignee', label: fluent.$t('views-display-menu-group-assignee') },
-  { value: 'sla', label: fluent.$t('views-display-menu-group-sla') },
-  { value: 'cycle', label: fluent.$t('views-display-menu-group-cycle') },
-])
+const { slaEnabled } = useWorkspaceCapabilities()
+
+const groupOptions = computed<ReadonlyArray<{ value: GroupBy; label: string }>>(() =>
+  (
+    [
+      { value: 'none', label: fluent.$t('views-display-menu-group-none') },
+      { value: 'status', label: fluent.$t('views-display-menu-group-status') },
+      { value: 'due', label: fluent.$t('views-display-menu-group-due') },
+      { value: 'priority', label: fluent.$t('views-display-menu-group-priority') },
+      { value: 'assignee', label: fluent.$t('views-display-menu-group-assignee') },
+      { value: 'sla', label: fluent.$t('views-display-menu-group-sla') },
+      { value: 'cycle', label: fluent.$t('views-display-menu-group-cycle') },
+    ] as const
+  ).filter((o) => isTicketGroupAvailable(o.value, slaEnabled.value)),
+)
 
 /** Picking a field starts it in its natural direction (soonest due,
  * most urgent, newest); picking the active field again keeps it. */

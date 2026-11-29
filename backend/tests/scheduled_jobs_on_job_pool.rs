@@ -169,6 +169,8 @@ struct Seeded {
 fn seed(conn: &mut Conn) -> Seeded {
     let ws = common::seed_two_workspaces(conn);
     let (a, b) = (ws.a.workspace_id, ws.b.workspace_id);
+    // The SLA sweep has a breach to stamp only where SLA runs.
+    common::sla_on(conn, a);
 
     // Sessions, refresh tokens, idempotency keys and security events past
     // their windows.
@@ -314,9 +316,14 @@ fn seed(conn: &mut Conn) -> Seeded {
         .execute(c)?;
         Ok(d.id)
     });
+    // Being worked on and a month old: late by the policy, which the sweep
+    // checks before it stamps, as well as by its stored target.
     let overdue_ticket = pinned(conn, a, |c| {
         use backend::schema::tickets;
-        let state = backend::repository::workflow_states::default_state(c)?;
+        let state = backend::repository::workflow_states::first_in_category(
+            c,
+            backend::models::WorkflowStateCategory::Active,
+        )?;
         let id: i32 = diesel::insert_into(tickets::table)
             .values(&NewTicket {
                 title: "Printer on fire".into(),
@@ -327,9 +334,12 @@ fn seed(conn: &mut Conn) -> Seeded {
             .returning(tickets::id)
             .get_result(c)?;
         diesel::update(tickets::table.find(id))
-            .set(tickets::sla_response_target_at.eq(Some(
-                chrono::Utc::now().naive_utc() - chrono::Duration::hours(1),
-            )))
+            .set((
+                tickets::created_at.eq(chrono::Utc::now().naive_utc() - chrono::Duration::days(30)),
+                tickets::sla_response_target_at.eq(Some(
+                    chrono::Utc::now().naive_utc() - chrono::Duration::hours(1),
+                )),
+            ))
             .execute(c)?;
         Ok(id)
     });

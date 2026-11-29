@@ -87,6 +87,12 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
     }
 
     let action = action_for(method, rest);
+    // The workspace's feature map is what a ticket integration reads to know
+    // whether SLA runs; its writes live under /admin/ and need `admin`.
+    // Other `workspace/*` routes (export, import) stay full.
+    if action == Action::Read && rest.split('?').next() == Some("workspace/features") {
+        return ScopeRequirement::Capability(Domain::Tickets, Action::Read);
+    }
     let segment = rest.split(['/', '?']).next().unwrap_or("");
 
     // Identity / self routes: reading your own context needs only
@@ -310,6 +316,34 @@ mod tests {
         let reader = claims_scoped("tickets:read");
         assert!(claims_may_call(&reader, &Method::GET, "/api/tickets/5"));
         assert!(!claims_may_call(&reader, &Method::POST, "/api/tickets"));
+    }
+
+    /// A ticket reader reads the feature map; changing it is an admin write,
+    /// and the rest of `workspace/*` stays behind a full credential.
+    #[test]
+    fn the_feature_map_is_a_ticket_read_and_its_writes_are_admin() {
+        let reader = claims_scoped("tickets:read");
+        assert!(claims_may_call(
+            &reader,
+            &Method::GET,
+            "/api/workspace/features"
+        ));
+        assert!(!claims_may_call(
+            &reader,
+            &Method::GET,
+            "/api/workspace/export"
+        ));
+        assert!(!claims_may_call(
+            &reader,
+            &Method::PATCH,
+            "/api/admin/workspace/features"
+        ));
+        let admin = claims_scoped("admin:write");
+        assert!(claims_may_call(
+            &admin,
+            &Method::PATCH,
+            "/api/admin/workspace/features"
+        ));
     }
 
     #[test]

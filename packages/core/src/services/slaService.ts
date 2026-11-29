@@ -166,6 +166,9 @@ export interface PolicyMatchCounts {
 export interface SlaExplain {
   policy: SlaExplainPolicy | null
   state: SlaExplainState
+  /** The ticket isn't timed: SLA removed, imported, or older than SLA being
+   *  turned back on. Absent from an older backend. */
+  untimed?: boolean
 }
 
 export interface SlaExplainPolicy {

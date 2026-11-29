@@ -36,7 +36,7 @@ pub fn run_seeds(conn: &mut DbConnection) {
 
 /// Seed the functional defaults a freshly-provisioned workspace needs to be
 /// usable: workflow states (the ticket-creation blocker), a working
-/// calendar + SLA policy, and ticket categories. Idempotent per workspace;
+/// calendar + SLA policy with SLA off, and ticket categories. Idempotent per workspace;
 /// each sub-seed no-ops when its rows already exist. On hosted, the portal and
 /// emails are also named after the workspace (self-hosted keeps "Nosdesk" until
 /// an admin names them).
@@ -55,7 +55,17 @@ pub fn seed_workspace_defaults(
     created_by: Option<Uuid>,
 ) -> QueryResult<()> {
     repository::workflow_states::seed_defaults_if_empty(conn, created_by)?;
-    repository::sla_admin::seed_defaults_if_empty(conn, created_by)?;
+    // A new workspace starts with SLA off, the Default policy kept ready for
+    // when an admin turns it on (decision 16). Only when the SLA defaults
+    // were seeded just now: this also runs over existing workspaces (the demo
+    // seed, an import's reset) and must not switch a live workspace off.
+    if repository::sla_admin::seed_defaults_if_empty(conn, created_by)? {
+        repository::workspace_features::seed_state(
+            conn,
+            crate::models::Feature::Sla,
+            crate::models::FeatureState::Off,
+        )?;
+    }
     repository::categories::seed_defaults_if_empty(conn, created_by)?;
     repository::asset_kinds::seed_defaults_if_empty(conn, created_by)?;
     if crate::middleware::workspace_context::is_hosted() {

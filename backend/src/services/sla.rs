@@ -433,6 +433,48 @@ struct TimerEvents {
     breached_at: Option<DateTime<Utc>>,
 }
 
+/// Whether a ticket's SLA is timed at all, before any policy is matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlaTiming {
+    /// No SLA: no pill, no targets, no clock, nothing for the breach sweep.
+    Untimed,
+    /// Timed, counting from no earlier than `from` when someone turned its
+    /// SLA on (`tickets.sla_timed_from`).
+    Timed { from: Option<NaiveDateTime> },
+}
+
+/// The one rule for whether a ticket is timed (decision 16). Untimed when:
+/// - its SLA was removed by hand or it was imported (`sla_override` none), or
+/// - it was created before SLA was last turned back on in its workspace
+///   (`sla_on_since`), and nobody has turned its SLA on since.
+///
+/// Turning a ticket's SLA on (`repository::tickets::update_ticket_partial`)
+/// stamps `sla_timed_from`, and it is timed from then. So switching SLA on for
+/// a workspace writes nothing to its tickets: imported tickets and tickets
+/// created while SLA was off follow this rule alike. Both `compute_pill` and
+/// the clock read it.
+pub fn timing(ticket: &Ticket, sla_on_since: Option<NaiveDateTime>) -> SlaTiming {
+    if ticket.sla_override == "none" {
+        return SlaTiming::Untimed;
+    }
+    match sla_on_since {
+        Some(since)
+            if ticket.created_at < since
+                && ticket.sla_timed_from.is_none_or(|from| from < since) =>
+        {
+            SlaTiming::Untimed
+        }
+        _ => SlaTiming::Timed {
+            from: ticket.sla_timed_from,
+        },
+    }
+}
+
+/// [`timing`] is [`SlaTiming::Untimed`]: the ticket can offer "turn SLA on".
+pub fn is_untimed(ticket: &Ticket, sla_on_since: Option<NaiveDateTime>) -> bool {
+    timing(ticket, sla_on_since) == SlaTiming::Untimed
+}
+
 /// When a policy's SLA clock starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClockStart {
@@ -511,13 +553,14 @@ pub fn compute_pill(
     calendar: &WorkingCalendar,
     holidays: &HashSet<NaiveDate>,
     now: DateTime<Utc>,
+    sla_on_since: Option<NaiveDateTime>,
 ) -> Option<SlaPill> {
-    // A per-ticket override to `none` wins over any policy: no SLA. Checked here
-    // (the single point every read path routes through) so it also clears the
-    // materialised targets.
-    if ticket.sla_override == "none" {
+    // An untimed ticket has no SLA whatever matches it (`timing`). Checked
+    // here, the single point every read path routes through, so it also
+    // clears the materialised targets.
+    let SlaTiming::Timed { from } = timing(ticket, sla_on_since) else {
         return None;
-    }
+    };
 
     // A No-SLA policy that wins matching means this ticket has no SLA: no pill.
     // Both the bootstrap read and the recompute path route through here, so this
@@ -528,16 +571,15 @@ pub fn compute_pill(
     }
 
     let utc = |t: NaiveDateTime| DateTime::<Utc>::from_naive_utc_and_offset(t, Utc);
-    // Imported history's clock starts when someone switched its SLA on
-    // (`repository::tickets::update_ticket_partial`), not at its original
-    // creation, whatever the policy counts from; a breach marked before
-    // then isn't this spell's.
-    let timed_from = timed_from(ticket);
-    let created_utc = utc(timed_from.unwrap_or(ticket.created_at));
-    let current = |mark: Option<NaiveDateTime>| {
-        mark.filter(|m| timed_from.is_none_or(|from| *m >= from))
-            .map(utc)
-    };
+    // A ticket whose SLA someone turned on counts from then at the earliest,
+    // whatever the policy counts from.
+    let floor = |t: DateTime<Utc>| from.map_or(t, |from| t.max(utc(from)));
+    // Breach marks are history and are never cleared; one from before the
+    // ticket's SLA was turned on belongs to an earlier clock, and the pill
+    // reads the current one. Reports keep counting the marks.
+    let current_mark =
+        |mark: Option<NaiveDateTime>| mark.filter(|m| from.is_none_or(|from| *m >= from)).map(utc);
+    let created_utc = floor(utc(ticket.created_at));
 
     // Resolve the effective anchor (where the clock counts from) and what the
     // clock is doing now, per the policy's clock-start mode. This is the P2 fix
@@ -558,10 +600,7 @@ pub fn compute_pill(
             // Started: the anchor already absorbed prior paused time (pushed
             // forward on each resume). Honour the current workflow pause — it
             // freezes the timer now and is subtracted on the next resume.
-            Some(started) => (
-                DateTime::<Utc>::from_naive_utc_and_offset(started, Utc),
-                clock,
-            ),
+            Some(started) => (floor(utc(started)), clock),
             // No anchor yet. A currently-active ticket predates the stamp (a
             // pre-migration row) — fall back to created_at so it keeps showing an
             // SLA and self-heals on its next transition. Currently paused
@@ -580,7 +619,7 @@ pub fn compute_pill(
                 anchor,
                 TimerEvents {
                     met_at: ticket.first_response_at.map(utc),
-                    breached_at: current(ticket.sla_response_breached_at),
+                    breached_at: current_mark(ticket.sla_response_breached_at),
                 },
                 effective_clock,
                 calendar,
@@ -598,7 +637,7 @@ pub fn compute_pill(
                 anchor,
                 TimerEvents {
                     met_at: None,
-                    breached_at: current(ticket.sla_resolution_breached_at),
+                    breached_at: current_mark(ticket.sla_resolution_breached_at),
                 },
                 effective_clock,
                 calendar,
@@ -690,12 +729,32 @@ pub fn recompute_and_stamp_sla_after_state_change(
 }
 
 /// [`recompute_and_stamp_sla_for_ticket`] for a guest ticket just released
-/// by its confirmation: it joins the workspace now, so its clock starts now.
+/// by its confirmation: it joins the workspace now, so its clock starts now,
+/// and it is timed from now (`sla_timed_from`), so one submitted before SLA
+/// was turned back on and confirmed after is timed like any new ticket.
 pub fn recompute_and_stamp_sla_on_release(
     conn: &mut crate::db::DbConnection,
     ticket: &Ticket,
 ) -> serde_json::Value {
-    recompute_and_stamp(conn, ticket, FirstStart::Now)
+    use crate::schema::tickets;
+    use diesel::prelude::*;
+
+    let mut ticket = ticket.clone();
+    if crate::repository::workspace_features::sla_running(conn, ticket.workspace_id)
+        .unwrap_or(false)
+    {
+        let now = Utc::now().naive_utc();
+        match diesel::update(tickets::table.find(ticket.id))
+            .set(tickets::sla_timed_from.eq(Some(now)))
+            .execute(conn)
+        {
+            Ok(_) => ticket.sla_timed_from = Some(now),
+            Err(e) => {
+                tracing::warn!(ticket_id = ticket.id, error = %e, "timing a released ticket failed")
+            }
+        }
+    }
+    recompute_and_stamp(conn, &ticket, FirstStart::Now)
 }
 
 /// When a running ticket's clock started, if it has no stored start.
@@ -712,6 +771,14 @@ fn recompute_and_stamp(
     ticket: &Ticket,
     first_start: FirstStart,
 ) -> serde_json::Value {
+    // With SLA off the engine computes nothing and writes nothing: no clock
+    // moves, no target is stamped, and the ticket shows no pill. A failed
+    // read errs the same way, toward no SLA.
+    if !crate::repository::workspace_features::sla_running(conn, ticket.workspace_id)
+        .unwrap_or(false)
+    {
+        return serde_json::Value::Null;
+    }
     // Advance the activation-clock state machine first (stamp the anchor on first
     // activation, record a pause start, or push the anchor past a finished pause)
     // so the pill below reflects the fresh anchor. Runs under the caller's actor
@@ -733,7 +800,7 @@ fn recompute_and_stamp(
     if let Err(e) = write_sla_stamp(
         conn,
         ticket.id,
-        &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping(&ticket),
+        &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping_history_of(&ticket),
     ) {
         tracing::warn!(ticket_id = ticket.id, error = %e, "stamping SLA targets failed");
     }
@@ -763,14 +830,19 @@ fn advance_sla_clock(
     ticket: &mut Ticket,
     first_start: FirstStart,
 ) {
-    use crate::schema::{sla_policies, tickets};
+    use crate::schema::tickets;
     use diesel::prelude::*;
 
-    // An overridden-off ticket has no SLA — nothing to anchor.
-    if ticket.sla_override == "none" {
+    // An untimed ticket has no SLA: nothing to anchor (`timing`).
+    let Ok(on_since) =
+        crate::repository::workspace_features::sla_on_since(conn, ticket.workspace_id)
+    else {
+        return;
+    };
+    if is_untimed(ticket, on_since) {
         return;
     }
-    let Ok(policies) = sla_policies::table.load::<SlaPolicy>(conn) else {
+    let Ok(policies) = crate::repository::sla::policies_in_force(conn, ticket.workspace_id) else {
         return;
     };
     let group_ids = ticket
@@ -916,6 +988,11 @@ pub fn restamp_open_tickets(
     use crate::schema::{tickets, workflow_states};
     use diesel::prelude::*;
 
+    // With SLA off a policy edit times nothing; turning SLA on decides what
+    // open tickets do.
+    if !crate::repository::workspace_features::sla_running(conn, workspace_id)? {
+        return Ok(0);
+    }
     let mut ctx = crate::repository::sla::load_for_pill_computation(conn)?;
     ctx.policies.retain(|p| p.workspace_id == workspace_id);
     let clocks: HashMap<i32, StateClock> = workflow_states::table
@@ -989,12 +1066,20 @@ pub fn restamp_open_tickets(
                 .holidays_by_calendar
                 .get(&calendar.id)
                 .unwrap_or(&no_holidays);
-            compute_pill(&ticket, clock, policy, calendar, holidays, now)
+            compute_pill(
+                &ticket,
+                clock,
+                policy,
+                calendar,
+                holidays,
+                now,
+                ctx.on_since,
+            )
         });
         changed |= write_sla_stamp(
             conn,
             ticket.id,
-            &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping(&ticket),
+            &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping_history_of(&ticket),
         )?;
         if changed {
             moved += 1;
@@ -1030,27 +1115,14 @@ fn emit_sla_updated(
     Ok(())
 }
 
-/// When an imported ticket's SLA was switched on: its timers count from
-/// then, and a breach marked before then belongs to an earlier spell of
-/// SLA. That mark stays on the ticket for reports, but no reading of the
-/// timers sees it and no recompute clears it. `None` for any other ticket.
-pub fn timed_from(ticket: &Ticket) -> Option<NaiveDateTime> {
-    ticket
-        .is_imported()
-        .then_some(ticket.sla_clock_started_at)
-        .flatten()
-}
-
 /// Load every input the engine needs for one ticket and run
 /// `compute_pill`. Returns `None` when any link in the chain is
 /// missing (no matching policy, no calendar in the workspace, no
 /// configured targets) — callers either return null JSON or clear the
 /// materialised columns accordingly.
 fn load_pill_for_ticket(conn: &mut crate::db::DbConnection, ticket: &Ticket) -> Option<SlaPill> {
-    use crate::schema::sla_policies;
-    use diesel::prelude::*;
-
-    let policies: Vec<SlaPolicy> = sla_policies::table.load(conn).ok()?;
+    let policies: Vec<SlaPolicy> =
+        crate::repository::sla::policies_in_force(conn, ticket.workspace_id).ok()?;
     let group_ids = ticket
         .assignee_uuid
         .and_then(|u| crate::repository::groups::get_group_ids_for_user(conn, &u).ok())
@@ -1058,7 +1130,39 @@ fn load_pill_for_ticket(conn: &mut crate::db::DbConnection, ticket: &Ticket) -> 
     let policy = pick_policy(&policies, ticket, &group_ids)?;
     let (calendar, holidays) = load_calendar_for_policy(conn, policy)?;
     let clock = StateClock::of_state_id(conn, ticket.workflow_state_id);
-    compute_pill(ticket, clock, policy, &calendar, &holidays, Utc::now())
+    let on_since =
+        crate::repository::workspace_features::sla_on_since(conn, ticket.workspace_id).ok()?;
+    compute_pill(
+        ticket,
+        clock,
+        policy,
+        &calendar,
+        &holidays,
+        Utc::now(),
+        on_since,
+    )
+}
+
+/// Whether one of a ticket's timers is past its target right now, by the
+/// pill computed from what the ticket and its workspace say today, not by the
+/// target stored on the row: `response` names which timer. The breach sweep
+/// stamps only such a breach, so a stale target (SLA turned off and on, a
+/// ticket left untimed, a policy changed) drains without a breach.
+pub fn timer_overdue(
+    conn: &mut crate::db::DbConnection,
+    ticket: &Ticket,
+    response: bool,
+    now: DateTime<Utc>,
+) -> bool {
+    let Some(pill) = load_pill_for_ticket(conn, ticket) else {
+        return false;
+    };
+    let timer = if response {
+        pill.response.as_ref()
+    } else {
+        pill.resolution.as_ref()
+    };
+    timer.is_some_and(|t| t.is_scannable() && t.target_at <= now)
 }
 
 /// Derive the (response, resolution) target timestamps to materialise
@@ -1092,19 +1196,13 @@ struct SlaStamp {
     /// keeps the breaches it earned.
     response_breach_before: Option<NaiveDateTime>,
     resolution_breach_before: Option<NaiveDateTime>,
-    /// A stored breach earlier than this is an earlier spell's
-    /// ([`timed_from`]) and stays whatever the targets do.
-    kept_before: Option<NaiveDateTime>,
+    /// A breach stamped before this is from an earlier clock (the ticket's
+    /// SLA was turned on since, `tickets.sla_timed_from`): history, never
+    /// cleared.
+    keep_breaches_before: Option<NaiveDateTime>,
 }
 
 impl SlaStamp {
-    fn keeping(self, ticket: &Ticket) -> Self {
-        Self {
-            kept_before: timed_from(ticket),
-            ..self
-        }
-    }
-
     fn from_pill(pill: Option<&SlaPill>, clock: StateClock, now: DateTime<Utc>) -> Self {
         let (response_target, resolution_target) =
             pill.map(targets_from_pill).unwrap_or((None, None));
@@ -1119,8 +1217,14 @@ impl SlaStamp {
             resolution_target,
             response_breach_before: breach_before(pill.and_then(|p| p.response.as_ref())),
             resolution_breach_before: breach_before(pill.and_then(|p| p.resolution.as_ref())),
-            kept_before: None,
+            keep_breaches_before: None,
         }
+    }
+
+    /// Leave the ticket's breaches from before its SLA was last turned on.
+    fn keeping_history_of(mut self, ticket: &Ticket) -> Self {
+        self.keep_breaches_before = ticket.sla_timed_from;
+        self
     }
 }
 
@@ -1147,15 +1251,13 @@ fn write_sla_stamp(
         ))
         .execute(conn)?
         > 0;
-    // An earlier spell's breach is never cleared; no breach predates the
-    // epoch, so it is the floor for every other ticket.
-    let kept = stamp
-        .kept_before
+    let floor = stamp
+        .keep_breaches_before
         .unwrap_or(DateTime::<Utc>::UNIX_EPOCH.naive_utc());
     if let Some(target) = stamp.response_breach_before {
         changed |= diesel::update(tickets::table.find(ticket_id))
             .filter(tickets::sla_response_breached_at.lt(target))
-            .filter(tickets::sla_response_breached_at.ge(kept))
+            .filter(tickets::sla_response_breached_at.ge(floor))
             .set(tickets::sla_response_breached_at.eq(None::<NaiveDateTime>))
             .execute(conn)?
             > 0;
@@ -1163,7 +1265,7 @@ fn write_sla_stamp(
     if let Some(target) = stamp.resolution_breach_before {
         changed |= diesel::update(tickets::table.find(ticket_id))
             .filter(tickets::sla_resolution_breached_at.lt(target))
-            .filter(tickets::sla_resolution_breached_at.ge(kept))
+            .filter(tickets::sla_resolution_breached_at.ge(floor))
             .set(tickets::sla_resolution_breached_at.eq(None::<NaiveDateTime>))
             .execute(conn)?
             > 0;
@@ -1294,11 +1396,22 @@ pub fn scan_open_ticket_buckets(
     conn: &mut crate::db::DbConnection,
     limit: i64,
 ) -> diesel::QueryResult<OpenTicketScan> {
+    scan_open_ticket_buckets_of(conn, limit, crate::repository::sla::PolicySet::InForce)
+}
+
+/// [`scan_open_ticket_buckets`] over the policies `set` names: the admin's
+/// per-policy counts read every configured policy, so they still answer while
+/// SLA is off.
+pub fn scan_open_ticket_buckets_of(
+    conn: &mut crate::db::DbConnection,
+    limit: i64,
+    set: crate::repository::sla::PolicySet,
+) -> diesel::QueryResult<OpenTicketScan> {
     use crate::models::WorkflowStateCategory;
     use crate::schema::{tickets, workflow_states};
     use diesel::prelude::*;
 
-    let ctx = crate::repository::sla::load_for_pill_computation(conn)?;
+    let ctx = crate::repository::sla::load_context(conn, set)?;
 
     // Open = not in a terminal category (Done, Cancelled, Merged). Two
     // cheap queries: pick the open state ids + their pauses_sla flag, then
@@ -1354,8 +1467,8 @@ pub fn scan_open_ticket_buckets(
             .and_then(|u| groups_by_assignee.get(&u))
             .map(|v| v.as_slice())
             .unwrap_or(&[]);
-        // A per-ticket override to `none` has no SLA — exclude from the counts.
-        if ticket.sla_override == "none" {
+        // An untimed ticket has no SLA: exclude it from the counts.
+        if is_untimed(&ticket, ctx.on_since) {
             continue;
         }
         let Some(policy) = pick_policy(&ctx.policies, &ticket, assignee_groups) else {
@@ -1375,7 +1488,15 @@ pub fn scan_open_ticket_buckets(
                 .get(&calendar.id)
                 .cloned()
                 .unwrap_or_default();
-            compute_pill(&ticket, clock, policy, calendar, &holidays, now)
+            compute_pill(
+                &ticket,
+                clock,
+                policy,
+                calendar,
+                &holidays,
+                now,
+                ctx.on_since,
+            )
         });
 
         by_policy
@@ -1525,6 +1646,7 @@ mod tests {
             spam_suspected: false,
             sla_clock_started_at: None,
             sla_paused_at: None,
+            sla_timed_from: None,
             sla_override: "auto".to_string(),
             approval_state: None,
             number: 1,
@@ -1569,6 +1691,7 @@ mod tests {
             &calendar,
             &HashSet::new(),
             Utc::now(),
+            None,
         );
         assert!(pill.is_none(), "a No-SLA policy must produce no pill");
     }
@@ -1587,6 +1710,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             Utc::now(),
+            None,
         );
         assert!(pill.is_none(), "sla_override=none removes the SLA");
     }
@@ -1649,6 +1773,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             Utc::now(),
+            None,
         );
         assert!(
             pill.is_none(),
@@ -1672,6 +1797,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             Utc.with_ymd_and_hms(2026, 5, 4, 10, 30, 0).unwrap(),
+            None,
         )
         .expect("active ticket keeps an SLA via the created fallback");
         // target = created + 60 min.
@@ -1702,6 +1828,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             Utc.with_ymd_and_hms(2026, 5, 4, 10, 5, 0).unwrap(),
+            None,
         )
         .expect("started clock renders a pill");
         let resp = pill.response.unwrap();
@@ -1734,6 +1861,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             Utc.with_ymd_and_hms(2026, 5, 4, 10, 30, 0).unwrap(),
+            None,
         )
         .expect("created clock renders a pill even while the state pauses");
         assert!(
@@ -1762,6 +1890,7 @@ mod tests {
                 &all_hours_cal(),
                 &HashSet::new(),
                 later,
+                None,
             )
             .expect("a pill");
             assert!(!pill.primary.breached, "{clock_start}");
@@ -1823,6 +1952,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             now,
+            None,
         )
         .expect("a pill")
     }
@@ -1981,6 +2111,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             created + Duration::minutes(90),
+            None,
         )
         .expect("a pill");
         assert!(
@@ -2008,6 +2139,7 @@ mod tests {
             &all_hours_cal(),
             &HashSet::new(),
             created + Duration::minutes(80),
+            None,
         )
         .expect("a pill");
         assert!(!pill.primary.breached);

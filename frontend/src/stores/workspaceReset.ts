@@ -68,6 +68,7 @@ export async function resetWorkspaceScopedState(reason: WorkspaceResetReason): P
     import('@/composables/useWorkspaceCapabilities').then((m) =>
       m.resetWorkspaceCapabilities(),
     ),
+    import('@/composables/useWorkspaceFeatures').then((m) => m.resetWorkspaceFeatures()),
     import('@/stores/savedViews').then((m) => m.useSavedViewsStore().reset()),
     import('@/stores/assetGroups').then((m) => m.useAssetGroupsStore().reset()),
     // Recent-users picker: workspace-scoped (its members), but persisted to

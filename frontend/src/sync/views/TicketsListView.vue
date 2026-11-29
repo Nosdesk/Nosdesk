@@ -47,6 +47,7 @@ import {
 } from '@nosdesk/core/services/calendarOverlaysService'
 import CalendarView from './calendar/CalendarView.vue'
 import type { CalendarOverlay } from './calendar/calendarTypes'
+import { slaCalendarOverlays } from './calendar/slaOverlays'
 import AgendaView from './agenda/AgendaView.vue'
 import { agendaFor, MANUAL_SORT } from '@nosdesk/core/sync/views/planOrder'
 import TicketsHeader from '@/components/views/TicketsHeader.vue'
@@ -72,7 +73,6 @@ import { defaultGroupByFor, useTicketsGrouping } from '@/composables/useTicketsG
 import { useToday } from '@/composables/useToday'
 import { useCalendarRange } from '@/composables/useCalendarRange'
 import { planningTimezone, type Day } from '@nosdesk/core/utils/ticketDates'
-import { toCalendarDateString } from '@nosdesk/core/utils/dateMath'
 import { useTicketsSummary } from '@/composables/useTicketsSummary'
 import { useSplitView } from '@/composables/useSplitView'
 import { useDragGesture } from '@/composables/useDragGesture'
@@ -97,7 +97,6 @@ import { useTicketSelection } from '@/composables/useTicketSelection'
 import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { FACET_ORDER } from '@/components/views/filterFacets'
 import { TICKET_COLUMNS } from '@nosdesk/core/sync/views/ticketColumns'
-import { slaBucket } from '@nosdesk/core/sync/views/slaBucket'
 import { slaNow } from '@/composables/useSlaState'
 import { shareableTicketUrl } from '@/utils/shareUrl'
 import { pooledTicketNumber, ticketNumber, ticketPathForId, ticketRoute } from '@/utils/ticketNumbers'
@@ -1034,28 +1033,16 @@ function onCalendarVisibleRange(range: { start: string; end: string }): void {
   void loadOverlays(range.start, range.end)
 }
 
-const slaOverlays = computed<CalendarOverlay[]>(() => {
-  const out: CalendarOverlay[] = []
-  for (const card of afterViewFilter.value) {
-    const sla = card.sla
-    // A paused or finished ticket's target isn't coming up.
-    if (!sla || sla.paused || slaBucket(card, slaNow()) === 'none') continue
-    const target = new Date(sla.target_at)
-    if (Number.isNaN(target.getTime())) continue
-    // `target_at` is the next unmet target; `breached` is the ticket's.
-    // Mark the date breached only when this target is the one that fell.
-    const fell = sla.breached && (!!sla.met_at || target.getTime() < Date.now())
-    out.push({
-      id: `sla:${card.id}`,
-      // The day the target falls on where the calendar's today is.
-      date: toCalendarDateString(target, planningTimezone()),
-      kind: 'sla_breach',
-      label: t(fell ? 'calendar-sla-breached' : 'calendar-sla-target', { title: card.title }),
-      href: ticketRoute(card.number),
-    })
-  }
-  return out
-})
+const slaOverlays = computed<CalendarOverlay[]>(() =>
+  slaCalendarOverlays(afterViewFilter.value, {
+    slaEnabled: capabilities.slaEnabled.value,
+    now: slaNow(),
+    timezone: planningTimezone(),
+    label: (fell, card) =>
+      t(fell ? 'calendar-sla-breached' : 'calendar-sla-target', { title: card.title }),
+    href: (card) => ticketRoute(card.number),
+  }),
+)
 
 const mergedCalendarOverlays = computed<CalendarOverlay[]>(() => [
   ...calendarOverlays.value,

@@ -21,12 +21,71 @@ pub struct SlaContext {
     pub policies: Vec<SlaPolicy>,
     pub calendars_by_id: HashMap<i32, WorkingCalendar>,
     pub holidays_by_calendar: HashMap<i32, HashSet<chrono::NaiveDate>>,
+    /// When SLA was last turned back on in the workspace
+    /// (`services::sla::timing`).
+    pub on_since: Option<chrono::NaiveDateTime>,
 }
 
+/// Which policies a context holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicySet {
+    /// What the engine runs on: none while SLA is off.
+    InForce,
+    /// Every configured policy, SLA on or off, for an admin setting policies
+    /// up before turning SLA on. While SLA is off, read as though every
+    /// ticket were timed.
+    Configured,
+}
+
+/// The SLA policies the engine runs on in `workspace_id`: every policy while
+/// SLA is on there, none while it is off. Every engine read of the policies
+/// goes through here, so with SLA off no ticket matches a policy, has a pill
+/// or gets a target, and the per-ticket override has nothing to act on.
+pub fn policies_in_force(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+) -> QueryResult<Vec<SlaPolicy>> {
+    use crate::schema::sla_policies;
+    if !crate::repository::workspace_features::sla_running(conn, workspace_id)? {
+        return Ok(Vec::new());
+    }
+    sla_policies::table
+        .filter(sla_policies::workspace_id.eq(workspace_id))
+        .load(conn)
+}
+
+/// Everything the engine needs to compute pills in the workspace the
+/// connection is pinned to. With SLA off there, or no workspace pinned, it
+/// holds no policies, so no ticket gets a pill.
 pub fn load_for_pill_computation(conn: &mut DbConnection) -> QueryResult<SlaContext> {
+    load_context(conn, PolicySet::InForce)
+}
+
+/// [`load_for_pill_computation`] with the policies `set` names.
+pub fn load_context(conn: &mut DbConnection, set: PolicySet) -> QueryResult<SlaContext> {
     use crate::schema::{sla_policies, working_calendar_holidays, working_calendars};
 
-    let policies: Vec<SlaPolicy> = sla_policies::table.load(conn)?;
+    let workspace_id = crate::sync::session::current_workspace_id(conn)?;
+    let (policies, on_since): (Vec<SlaPolicy>, _) = match (workspace_id, set) {
+        (None, _) => (Vec::new(), None),
+        (Some(ws), PolicySet::InForce) => (
+            policies_in_force(conn, ws)?,
+            crate::repository::workspace_features::sla_on_since(conn, ws)?,
+        ),
+        (Some(ws), PolicySet::Configured) => {
+            let policies = sla_policies::table
+                .filter(sla_policies::workspace_id.eq(ws))
+                .load(conn)?;
+            // With SLA off, read as though every ticket were timed: what the
+            // policies would cover.
+            let on_since = if crate::repository::workspace_features::sla_running(conn, ws)? {
+                crate::repository::workspace_features::sla_on_since(conn, ws)?
+            } else {
+                None
+            };
+            (policies, on_since)
+        }
+    };
     let calendar_rows: Vec<WorkingCalendar> = working_calendars::table.load(conn)?;
     let holiday_rows: Vec<WorkingCalendarHoliday> = working_calendar_holidays::table.load(conn)?;
 
@@ -47,6 +106,7 @@ pub fn load_for_pill_computation(conn: &mut DbConnection) -> QueryResult<SlaCont
         policies,
         calendars_by_id,
         holidays_by_calendar,
+        on_since,
     })
 }
 

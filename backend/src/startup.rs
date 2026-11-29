@@ -1292,6 +1292,11 @@ pub fn configure_app(
                     // authenticated user; write endpoints admin-only.
                     .configure(crate::handlers::feature_flags::config)
 
+                    // Workspace shape: the effective feature map for any
+                    // member; the admin view and its writes for workspace
+                    // admins.
+                    .configure(crate::handlers::workspace_features::config)
+
                     // Backup and restore (admin only)
                     .configure(crate::handlers::backup::config)
 

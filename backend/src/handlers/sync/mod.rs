@@ -28,6 +28,9 @@ pub mod schema;
 /// poll interval rather than at their next full bootstrap.
 #[derive(Debug, serde::Serialize)]
 pub struct CapabilityFlags {
+    /// SLA runs here and has a policy to time tickets by. Derived from the
+    /// workspace's shape, so a client that predates `features` still hides
+    /// SLA chrome when an admin turns SLA off.
     pub sla_enabled: bool,
     /// Some request type needs approval (show approval chrome).
     pub approvals_enabled: bool,
@@ -37,6 +40,9 @@ pub struct CapabilityFlags {
     /// unless the workspace shows requesters none. A client that sees this
     /// change re-reads its snapshot, which drops or brings back the assets.
     pub assets_visible: bool,
+    /// The workspace's shape: every switchable feature and its state
+    /// (`repository::workspace_features::resolve`).
+    pub features: crate::models::FeatureMap,
 }
 
 pub fn capability_flags(
@@ -45,6 +51,19 @@ pub fn capability_flags(
 ) -> CapabilityFlags {
     use diesel::dsl::count_star;
     use diesel::prelude::*;
+    // The pinned workspace's shape. A failed read is the defaults with SLA
+    // off, as the engine reads it (`sla_running` errs to off), so the chrome
+    // never shows SLA the engine isn't running.
+    let features = crate::sync::session::current_workspace_id(conn)
+        .ok()
+        .flatten()
+        .and_then(|ws| crate::repository::workspace_features::resolve(conn, ws).ok())
+        .unwrap_or_else(|| {
+            crate::models::FeatureMap::from_rows([(
+                crate::models::Feature::Sla.key(),
+                crate::models::FeatureState::Off.as_str(),
+            )])
+        });
     // A count (rather than "any non-archived") is fine for v1: a workspace
     // either has SLA policies or it doesn't.
     let n: i64 = crate::schema::sla_policies::table
@@ -66,10 +85,11 @@ pub fn capability_flags(
         || crate::repository::assets::requester_asset_visibility(conn)
             .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
     CapabilityFlags {
-        sla_enabled: n > 0,
+        sla_enabled: features.is_running(crate::models::Feature::Sla) && n > 0,
         approvals_enabled,
         approvals_held,
         assets_visible,
+        features,
     }
 }
 

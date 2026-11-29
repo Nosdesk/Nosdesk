@@ -89,6 +89,9 @@ interface SyncTicketDetail {
   sla?: import('@nosdesk/core/types/sla').SlaPill | null
   /** Per-ticket SLA override: `'auto'` (normal) or `'none'` (SLA removed). */
   sla_override?: 'auto' | 'none'
+  /** Untimed: SLA removed, imported, or the ticket predates SLA being turned
+   * back on. The ticket offers "turn SLA on". Absent from an older backend. */
+  sla_untimed?: boolean
   created_by?: string | null
   closed_by?: string | null
   closed_at?: string | null
@@ -339,6 +342,7 @@ export function useTicketDetail(
       closed_at: r.closed_at ?? null,
       sla: r.sla ?? null,
       sla_override: r.sla_override ?? 'auto',
+      sla_untimed: r.sla_untimed ?? r.sla_override === 'none',
       cycle: cycle.value,
       resolution_notes: r.resolution_notes,
       tag_ids: r.tag_ids ?? [],
@@ -451,7 +455,13 @@ export function useTicketDetail(
   async function updateSlaOverride(value: 'auto' | 'none'): Promise<void> {
     const r = row.value
     const current = r?.sla_override ?? 'auto'
-    if (!r || current === value) return
+    if (!r) return
+    // Turning SLA on for an untimed ticket writes `auto` even when it is
+    // already `auto` (it predates SLA being turned back on): the server
+    // times it from now, and its event clears `sla_untimed`. The push takes
+    // only the ticket's writable fields, so the flag isn't sent.
+    const turningOn = value === 'auto' && r.sla_untimed === true
+    if (current === value && !turningOn) return
     await patchTicket({ sla_override: value }, { sla_override: current })
   }
 

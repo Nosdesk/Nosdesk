@@ -11,10 +11,12 @@ import {
   minRowSpanFor,
   minSpanFor,
   rowSpanFor,
+  widgetInPlay,
   widgetsForRole,
   withEntryCol,
   type WidgetCol,
 } from '@/views/dashboard/widgets'
+import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 
 const UNDO_CAP = 50
 
@@ -54,6 +56,7 @@ const UNDO_CAP = 50
  */
 export const useDashboardLayoutStore = defineStore('dashboardLayout', () => {
   const auth = useAuthStore()
+  const capabilities = useWorkspaceCapabilities()
 
   function currentRole(): UserRole {
     return auth.user ? effectiveRole(auth.user) : 'user'
@@ -391,8 +394,9 @@ export const useDashboardLayoutStore = defineStore('dashboardLayout', () => {
       layout.value.widgets.filter((w) => !w.visible).map((w) => w.id),
     )
     const storedIds = new Set(layout.value.widgets.map((w) => w.id))
+    const caps = { slaEnabled: capabilities.slaEnabled.value }
     return widgetsForRole(currentRole()).filter(
-      (w) => hidden.has(w.id) || !storedIds.has(w.id),
+      (w) => (hidden.has(w.id) || !storedIds.has(w.id)) && widgetInPlay(w, caps),
     )
   })
 

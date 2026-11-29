@@ -586,6 +586,18 @@ async fn source(pool: &TestPool) -> Source {
         ),
         ws,
     );
+    // The workspace's shape: SLA on and Projects tucked away, chosen by an
+    // admin. A seeded target starts with SLA off; the source's choices win.
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO workspace_features (workspace_id, feature, state, updated_by) \
+             VALUES ($1, 'sla', 'shown', '{ana_uuid}'), ($1, 'projects', 'tucked', '{ana_uuid}') \
+             ON CONFLICT (workspace_id, feature) DO UPDATE SET state = EXCLUDED.state, \
+               updated_by = EXCLUDED.updated_by"
+        ),
+        ws,
+    );
     exec(
         &mut conn,
         "INSERT INTO workspace_email_settings (workspace_id, enabled, from_name, from_email, \
@@ -1123,6 +1135,17 @@ async fn a_workspace_exported_imported_and_exported_again_comes_back_the_same() 
         text(&pool, "SELECT array_to_string(organisation_domains, ' ') AS value FROM site_settings WHERE workspace_id = $1", t).as_deref(),
         Some("acme.example it.acme.example"),
         "the organisation's domains carry over"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT string_agg(feature || '=' || state, ' ' ORDER BY feature) AS value \
+                     FROM workspace_features WHERE workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("projects=tucked sla=shown"),
+        "the shape carries over, the target's seeded SLA-off row replaced"
     );
     assert_eq!(
         text(&pool, "SELECT encrypted_smtp_password::text AS value FROM workspace_email_settings WHERE workspace_id = $1", t),
@@ -1802,4 +1825,49 @@ async fn an_assets_purchase_cost_rides_the_archive() {
     // One unit's cost on a stock-tracked asset, as it was: nothing scaled.
     assert_eq!(cost_of("Costed SSDs").as_deref(), Some("8000 NZD"));
     assert_eq!(cost_of("Uncosted dock").as_deref(), Some("none"));
+}
+
+/// A source on the default shape (no choices made) imported into a newly
+/// seeded workspace, whose SLA starts off, leaves the target on the default
+/// shape too: the import replaces the target's rows with the archive's,
+/// none, so SLA runs there as it did in the source.
+#[actix_web::test]
+async fn a_source_on_the_default_shape_turns_the_targets_seeded_sla_back_on() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(6);
+    fresh_workspace_ids(&mut pool.get().expect("conn"));
+    let seed = import_workspaces(&pool).a;
+    let ws = seed.workspace_id;
+    exec(
+        &mut pool.get().expect("conn"),
+        "DELETE FROM workspace_features WHERE workspace_id = $1",
+        ws,
+    );
+
+    let archive = export(&pool, &seed, ws).await;
+    let contents = read_archive(&archive, Some(PASSWORD)).expect("read the archive");
+    let target = fresh_target(&pool);
+    // Seeding starts a new workspace with SLA off; say so here as well, so
+    // this holds whatever the seed writes.
+    exec(
+        &mut pool.get().expect("conn"),
+        "INSERT INTO workspace_features (workspace_id, feature, state) VALUES ($1, 'sla', 'off') \
+         ON CONFLICT (workspace_id, feature) DO UPDATE SET state = 'off'",
+        target.id,
+    );
+    let (applied, _) = import(&pool, &contents, &target).await;
+    assert!(
+        applied.report.refusals.is_empty(),
+        "{:?}",
+        applied.report.refusals
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) AS n FROM workspace_features WHERE workspace_id = $1",
+            target.id
+        ),
+        0,
+        "the target takes the source's shape: no choices, SLA on"
+    );
 }

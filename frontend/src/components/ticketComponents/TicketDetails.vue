@@ -63,7 +63,7 @@ const assigneeRef = ref<InstanceType<typeof UserPicker> | null>(null);
 // receive ticket assignments (admin / technician).
 const authStore = useAuthStore();
 // A requester in a workspace that shows requesters no assets has none here.
-const { assetsVisible } = useWorkspaceCapabilities();
+const { assetsVisible, slaEnabled } = useWorkspaceCapabilities();
 const canSelfAssign = computed(() => authStore.isTechnician);
 const isAssignedToMe = computed(
   () => !!authStore.user && selectedAssignee.value === authStore.user.uuid,
@@ -143,6 +143,9 @@ const props = defineProps<{
     /** Per-ticket SLA override: `'auto'` (normal) or `'none'` (SLA removed for
      *  this ticket, regardless of policy). */
     sla_override?: 'auto' | 'none';
+    /** Untimed: SLA removed, imported, or the ticket predates SLA being
+     *  turned back on. The row offers to turn SLA on. */
+    sla_untimed?: boolean;
     /** Cycle membership embedded by the detail handler. The chip is
      *  clickable and opens the cycle's detail board at /cycles/:uuid. */
     cycle?: {
@@ -1118,20 +1121,25 @@ watchEffect(async () => {
             </div>
           </div>
 
-          <!-- SLA manually removed for this ticket: no pill, a restore action. -->
+          <!-- The ticket is untimed (SLA removed by hand, imported, or older
+               than SLA being turned back on): no pill, a restore action.
+               Only while the workspace has SLA: with SLA off nothing is
+               timed, so there is nothing to restore. -->
           <div
-            v-else-if="ticket.sla_override === 'none'"
+            v-else-if="(ticket.sla_override === 'none' || ticket.sla_untimed) && slaEnabled"
             class="flex items-center justify-between gap-2 text-xs min-h-6"
           >
             <span class="text-tertiary font-medium">{{ t('ticket-detail-sla-label') }}</span>
             <div class="flex items-center gap-2">
-              <span class="text-tertiary italic">{{ t('ticket-detail-sla-removed') }}</span>
+              <span class="text-tertiary italic">{{
+                ticket.sla_override === 'none' ? t('ticket-detail-sla-removed') : t('ticket-detail-sla-untimed')
+              }}</span>
               <button
                 type="button"
                 class="text-2xs text-tertiary hover:text-accent transition-colors"
                 @click="emit('update:slaOverride', 'auto')"
               >
-                {{ t('ticket-detail-sla-restore') }}
+                {{ ticket.sla_override === 'none' ? t('ticket-detail-sla-restore') : t('ticket-detail-sla-turn-on') }}
               </button>
             </div>
           </div>

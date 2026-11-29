@@ -237,6 +237,7 @@ fn stream_bootstrap_inner(
                 "approvals_enabled": capabilities.approvals_enabled,
                 "approvals_held": capabilities.approvals_held,
                 "assets_visible": capabilities.assets_visible,
+                "features": capabilities.features,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),
@@ -671,7 +672,15 @@ fn stream_bootstrap_inner(
                     crate::services::sla::StateClock::Paused,
                     crate::services::sla::StateClock::of,
                 );
-                crate::services::sla::compute_pill(&t, clock, policy, calendar, &holidays, now)
+                crate::services::sla::compute_pill(
+                    &t,
+                    clock,
+                    policy,
+                    calendar,
+                    &holidays,
+                    now,
+                    sla_ctx.on_since,
+                )
             })
             .and_then(|pill| serde_json::to_value(pill).ok())
             .unwrap_or(serde_json::Value::Null);
@@ -719,6 +728,7 @@ fn stream_bootstrap_inner(
                 "cycle_id": cycle_membership.get(&t.id),
                 "sla": sla,
                 "sla_override": t.sla_override,
+                "sla_untimed": crate::services::sla::is_untimed(&t, sla_ctx.on_since),
                 "recurrence_rule": t.recurrence_rule,
                 "tag_ids": tag_membership.get(&t.id).cloned().unwrap_or_default(),
                 "watcher_uuids": watcher_membership.get(&t.id).cloned().unwrap_or_default(),

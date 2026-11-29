@@ -65,6 +65,10 @@ export interface UseListGroupingOptions<T> {
    *  Defaults to 'none'. A view whose default is an axis stores an
    *  explicit 'none' when the user turns grouping off. */
   getDefaultGroupBy?: (viewId: string) => string
+  /** Whether an axis can be grouped on right now (SLA's, while the
+   *  workspace has SLA). A stored axis that can't reads as the view's
+   *  default, or none, and comes back when it can, untouched. */
+  isAxisAvailable?: (axisKey: string) => boolean
 }
 
 export interface GroupOption {
@@ -73,7 +77,8 @@ export interface GroupOption {
 }
 
 export interface UseListGrouping<T> {
-  groupBy: Ref<string>
+  /** The axis in effect: the stored choice while it is available. */
+  groupBy: Readonly<Ref<string>>
   setGroupBy: (axisKey: string) => void
   /** Project a reactive item list into buckets under the current
    *  axis. Empty array when groupBy is 'none' so consumers can
@@ -132,9 +137,18 @@ export function useListGrouping<T>(
     return validKeys.has(d) ? d : NONE_AXIS_KEY
   }
 
-  const groupBy = ref<string>(
+  const available = (key: string): boolean =>
+    key === NONE_AXIS_KEY || (options.isAxisAvailable?.(key) ?? true)
+
+  // The stored choice; `groupBy` is what is in effect.
+  const stored = ref<string>(
     loadGroupBy(storageNamespace, getViewId(), validKeys, defaultFor(getViewId())),
   )
+  const groupBy = computed<string>(() => {
+    if (available(stored.value)) return stored.value
+    const fallback = defaultFor(getViewId())
+    return available(fallback) ? fallback : NONE_AXIS_KEY
+  })
   const collapsed = ref<Set<string>>(loadCollapsed(storageNamespace, getViewId()))
 
   // Per-view scope: when the active view changes (saved-views
@@ -142,14 +156,14 @@ export function useListGrouping<T>(
   watch(
     () => getViewId(),
     (id) => {
-      groupBy.value = loadGroupBy(storageNamespace, id, validKeys, defaultFor(id))
+      stored.value = loadGroupBy(storageNamespace, id, validKeys, defaultFor(id))
       collapsed.value = loadCollapsed(storageNamespace, id)
     },
   )
 
   function setGroupBy(value: string): void {
     if (value !== NONE_AXIS_KEY && !validKeys.has(value)) return
-    groupBy.value = value
+    stored.value = value
     if (typeof localStorage === 'undefined') return
     const key = groupByStorageKey(storageNamespace, getViewId())
     if (value === defaultFor(getViewId())) localStorage.removeItem(key)
@@ -212,7 +226,7 @@ export function useListGrouping<T>(
 
   const axisOptions = computed<GroupOption[]>(() => [
     { key: NONE_AXIS_KEY, label: t('list-grouping-none') },
-    ...axes.map((a) => ({ key: a.key, label: t(a.labelKey) })),
+    ...axes.filter((a) => available(a.key)).map((a) => ({ key: a.key, label: t(a.labelKey) })),
   ])
 
   return {

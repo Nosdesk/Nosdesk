@@ -28,6 +28,7 @@ import { DUE_BUCKETS, dueBucket, type DueBucket } from '@nosdesk/core/utils/tick
 import type { ViewShape } from '@nosdesk/core/sync/views/types'
 import { slaNow, useSlaNow } from '@/composables/useSlaState'
 import { SLA_BUCKETS, slaBucket } from '@nosdesk/core/sync/views/slaBucket'
+import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 
 export type GroupBy =
   | 'none'
@@ -47,7 +48,9 @@ export interface TicketGroupBucket extends GroupBucket<CardData> {
 }
 
 export interface UseTicketsGrouping {
-  groupBy: Ref<GroupBy>
+  /** The axis in effect. A stored SLA grouping reads as the view's default
+   *  while the workspace has no SLA, and comes back with it. */
+  groupBy: Readonly<Ref<GroupBy>>
   setGroupBy: (value: GroupBy) => void
   buckets: (cards: ComputedRef<CardData[]>) => ComputedRef<TicketGroupBucket[]>
   toggleCollapsed: (key: string) => void
@@ -65,6 +68,13 @@ function slaLabel(k: string): string {
   if (k === 'on-track') return translate('sla-on-track', undefined, 'On track')
   if (k === 'paused') return translate('sla-paused', undefined, 'Paused')
   return translate('sla-none', undefined, 'No SLA')
+}
+
+/** Whether the tickets list can group on `axis`: SLA's only while the
+ *  workspace has SLA (on, with a policy). One rule for the menu and the
+ *  grouping in effect. */
+export function isTicketGroupAvailable(axis: GroupBy, slaEnabled: boolean): boolean {
+  return axis !== 'sla' || slaEnabled
 }
 
 /** The axis a view groups on until someone picks another: Due for a
@@ -92,6 +102,7 @@ export function useTicketsGrouping(
 ): UseTicketsGrouping {
   const { getUser } = useUsersDirectory()
   const today = useToday()
+  const { slaEnabled } = useWorkspaceCapabilities()
   useSlaNow()
 
   const axes: GroupAxisDef<CardData>[] = [
@@ -180,6 +191,7 @@ export function useTicketsGrouping(
     // light-weight test harness).
     t: (key, args) => translate(key, args, key),
     getDefaultGroupBy: () => getDefaultGroupBy(),
+    isAxisAvailable: (key) => isTicketGroupAvailable(key as GroupBy, slaEnabled.value),
   })
 
   // Adapter: tickets historically returned buckets with `cards`
@@ -201,7 +213,7 @@ export function useTicketsGrouping(
   }
 
   return {
-    groupBy: base.groupBy as Ref<GroupBy>,
+    groupBy: base.groupBy as Readonly<Ref<GroupBy>>,
     setGroupBy: (value) => base.setGroupBy(value === 'none' ? NONE_AXIS_KEY : value),
     buckets,
     toggleCollapsed: base.toggleCollapsed,
