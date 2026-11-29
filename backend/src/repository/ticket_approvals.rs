@@ -56,7 +56,13 @@ pub fn held_for_approval(conn: &mut DbConnection, ticket: &Ticket) -> QueryResul
     holds_waiting_requests(conn)
 }
 
-/// Whether the workspace holds requests back while they wait for approval.
+/// Whether the workspace holds requests back while they wait for approval:
+/// the one definition. Routing, the rules engine, the SLA counts, the ticket
+/// list's `hide_held`, the triage page and the sync bootstrap's
+/// `approvals_held` (which the client's `isHeldForApproval` reads) all read
+/// it. It is the workspace's display setting alone: a request already
+/// pending stays held when the last request type that needs approval stops
+/// needing it, since it still waits for a decision.
 pub fn holds_waiting_requests(conn: &mut DbConnection) -> QueryResult<bool> {
     use crate::schema::site_settings;
     Ok(site_settings::table
@@ -832,6 +838,59 @@ mod tests {
             counted(&mut conn),
             shown_total - 1,
             "its timer leaves the count"
+        );
+    }
+
+    /// The bootstrap flag, the triage page and the server's own readers give
+    /// one answer, from `holds_waiting_requests`: a request still pending
+    /// when the last request type that needs approval stops needing it stays
+    /// held everywhere.
+    #[test]
+    fn a_pending_request_stays_held_everywhere_when_the_last_approval_type_is_switched_off() {
+        let mut conn = setup_test_connection();
+        let approver = TestFixtures::create_user(&mut conn, "held_off_approver", "admin");
+        let requester = TestFixtures::create_user(&mut conn, "held_off_req", "user");
+        let category = approval_type(&mut conn, "any", false, &[approver.uuid]);
+        let ticket = ticket_in(&mut conn, category, requester.uuid);
+        diesel::update(tickets::table.find(ticket.id))
+            .set((
+                tickets::approval_state.eq(Some(PENDING)),
+                tickets::triage_state.eq(Some(crate::services::triage::UNTRIAGED)),
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        hold_waiting_requests(&mut conn);
+
+        let readers = |conn: &mut DbConnection| {
+            let ticket: Ticket = tickets::table.find(ticket.id).first(conn).unwrap();
+            let viewer = crate::sync::visibility::SyncViewer::resolve(conn, &approver);
+            let flags = crate::handlers::sync::capability_flags(conn, &viewer);
+            (
+                holds_waiting_requests(conn).unwrap(),
+                held_for_approval(conn, &ticket).unwrap(),
+                flags.approvals_held,
+                crate::services::triage::ticket_is_awaiting(conn, &ticket).unwrap(),
+            )
+        };
+        assert_eq!(
+            readers(&mut conn),
+            (true, true, true, false),
+            "held while approval is on"
+        );
+
+        diesel::update(crate::schema::ticket_categories::table)
+            .set(crate::schema::ticket_categories::approval_required.eq(false))
+            .execute(&mut conn)
+            .unwrap();
+        let viewer = crate::sync::visibility::SyncViewer::resolve(&mut conn, &approver);
+        assert!(
+            !crate::handlers::sync::capability_flags(&mut conn, &viewer).approvals_enabled,
+            "no request type needs approval now"
+        );
+        assert_eq!(
+            readers(&mut conn),
+            (true, true, true, false),
+            "still waiting for a decision, so still held, and every reader agrees"
         );
     }
 
