@@ -276,6 +276,8 @@ function actorKindLabel(kind: string): string {
       return t('admin-audit-actor-anonymous');
     case 'system':
       return t('admin-audit-actor-system');
+    case 'operator':
+      return t('admin-audit-actor-support');
     default:
       return kind || t('admin-audit-actor-system');
   }
@@ -288,6 +290,8 @@ function actorKindIcon(kind: string): IconName {
       return 'key';
     case 'system':
       return 'settings';
+    case 'operator':
+      return 'shieldCheck';
     default:
       return 'user';
   }
