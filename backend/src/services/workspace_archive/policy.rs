@@ -220,6 +220,9 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     // two-column keys.
     t("asset_statuses", Replace),
     t("site_settings", Replace),
+    // The workspace's shape: an admin's choices, carried like the settings.
+    // A target's seeded SLA-off row gives way to the source's choices.
+    t("workspace_features", Replace),
     t("user_field_schema", Replace),
     t("workspace_notification_defaults", Replace),
     t("documentation_collections", Replace),

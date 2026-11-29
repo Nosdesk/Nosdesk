@@ -21,6 +21,7 @@ import * as queue from './queue'
 import { setReferenceFetcher } from '@nosdesk/core/sync/composables'
 import { notifySyncActions } from '@nosdesk/core/sync/observers'
 import { applyWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
+import { applyWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { purgeAllCollabDocs } from '@/utils/collabLocalCache'
 import { authFetch } from '@/services/authFetch'
 import { workspaceReadyRef } from '@/services/activeWorkspace'
@@ -961,6 +962,7 @@ export async function pullDelta(): Promise<boolean> {
     // on a warm launch that never re-streams the bootstrap `__meta__`.
     if (body.capabilities) {
       applyWorkspaceCapabilities(body.capabilities)
+      applyWorkspaceFeatures(body.capabilities.features)
     }
     noteSnapshotMaxAge(body.snapshot_max_age_secs)
     applyActions(body.actions)
@@ -1307,6 +1309,7 @@ async function readBootstrap(
         // Surface workspace-level capability flags into the
         // shared composable so any UI component can read them.
         applyWorkspaceCapabilities(meta)
+        applyWorkspaceFeatures(meta.features)
         noteSnapshotMaxAge(meta.snapshot_max_age_secs)
         await followAssetVisibility(
           meta.assets_visible,

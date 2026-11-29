@@ -237,6 +237,7 @@ fn stream_bootstrap_inner(
                 "approvals_enabled": capabilities.approvals_enabled,
                 "approvals_held": capabilities.approvals_held,
                 "assets_visible": capabilities.assets_visible,
+                "features": capabilities.features,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),

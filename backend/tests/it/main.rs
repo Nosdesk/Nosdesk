@@ -311,6 +311,7 @@ mod workspace_cli;
 mod workspace_data_epoch;
 mod workspace_export_hygiene;
 mod workspace_export_v2;
+mod workspace_features;
 mod workspace_file_purge;
 mod workspace_fk_cascade_lint;
 mod workspace_fk_scope_lint;
