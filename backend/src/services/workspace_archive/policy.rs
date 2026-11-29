@@ -251,6 +251,11 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("notifications", Merge),
     t("email_suppressions", Merge),
     t("search_query_log", Merge),
+    // Nosdesk support's access log is the customer's record, kept for the
+    // workspace's life and in its export (support-access.md decision 13).
+    // It moves with the workspace: a log left behind would mean the move
+    // lost the record of who looked. Insert-only, so a load only adds rows.
+    t("support_access_log", Move),
     // Never carried.
     Table {
         name: "api_tokens",

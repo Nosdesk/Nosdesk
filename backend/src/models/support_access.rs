@@ -1,0 +1,96 @@
+//! Rows and API shapes for Nosdesk support's access to a workspace
+//! (docs/plans/support-access.md). Operator projections: ids, enums,
+//! numbers and masked addresses, never customer free text.
+
+use chrono::{DateTime, Utc};
+use diesel::prelude::*;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::models::{TicketPriority, WorkflowStateCategory};
+
+/// One row of the customer-visible support access log.
+#[derive(Debug, Clone, Queryable, Selectable, Serialize)]
+#[diesel(table_name = crate::schema::support_access_log)]
+pub struct SupportAccessLogEntry {
+    pub id: i64,
+    pub at: DateTime<Utc>,
+    pub grant_id: Uuid,
+    pub session_id: Option<Uuid>,
+    pub origin: String,
+    pub operator_label: String,
+    pub channel: String,
+    pub class: String,
+    pub tool: String,
+    pub target_kind: String,
+    pub target_id: Option<String>,
+    pub page_size: Option<i32>,
+    pub text_included: bool,
+    pub reason: String,
+}
+
+/// The row the support gate writes before a support handler runs.
+/// `workspace_id` comes from the pinned workspace's column default.
+#[derive(Debug, Clone, Insertable)]
+#[diesel(table_name = crate::schema::support_access_log)]
+pub struct NewSupportAccessLogEntry {
+    pub grant_id: Uuid,
+    pub session_id: Option<Uuid>,
+    pub origin: String,
+    pub cp_operator_id: Uuid,
+    pub operator_label: String,
+    pub channel: String,
+    pub class: String,
+    pub tool: String,
+    pub target_kind: String,
+    pub target_id: Option<String>,
+    pub page_size: Option<i32>,
+    pub text_included: bool,
+    pub reason: String,
+    pub cp_request_id: Uuid,
+}
+
+/// A ticket as support sees it: metadata only, no title or text.
+#[derive(Debug, Clone, Queryable, Serialize)]
+pub struct SupportTicketRow {
+    pub number: i32,
+    pub state_category: WorkflowStateCategory,
+    pub priority: TicketPriority,
+    pub assignee_uuid: Option<Uuid>,
+    pub requester_uuid: Option<Uuid>,
+    pub submitted_via: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+    pub spam_suspected: bool,
+}
+
+/// A member as support sees it: a masked address, no name.
+#[derive(Debug, Clone, Serialize)]
+pub struct SupportPersonRow {
+    pub user_uuid: Uuid,
+    pub role: String,
+    pub email_masked: Option<String>,
+    pub invited_at: DateTime<Utc>,
+    pub accepted_at: Option<DateTime<Utc>>,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
+/// One channel in the setup view: its id, kind and state, no name.
+#[derive(Debug, Clone, Queryable, Serialize)]
+pub struct SupportChannelRow {
+    pub id: i32,
+    pub kind: String,
+    pub enabled: bool,
+    pub last_polled_at: Option<DateTime<Utc>>,
+}
+
+/// A workspace's setup in numbers, for the operator's aggregate view.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceSetup {
+    pub members_by_role: std::collections::BTreeMap<String, i64>,
+    pub tickets_by_state_category: std::collections::BTreeMap<String, i64>,
+    pub channels: Vec<SupportChannelRow>,
+    pub rules: i64,
+    pub email_suppressions: i64,
+}

@@ -631,6 +631,11 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
     ),
     // Other binary and loose id columns.
     (
+        "support_access_log",
+        "target_id",
+        "what support asked for, as recorded at the call; a record of the past, not a link",
+    ),
+    (
         "article_contents",
         "yjs_client_id",
         "a Yjs client id, not a row",
