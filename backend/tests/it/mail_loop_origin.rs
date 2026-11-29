@@ -761,10 +761,13 @@ async fn a_staff_members_unverified_secondary_speaks_for_nobody() {
     );
     address(&desk.db, desk.ws.admin_uuid, OURS, false, false);
 
+    // In another case than the admin's row: a guest for the exact text of
+    // another account's row can't be stored beside it (the resolver keeps
+    // the case it came in for that).
     let rewrite = customer_message(
         &format!("'Alias' via Support <{OURS}>"),
         "alias-rewrite",
-        "X-Original-From: alias@customer.example\r\n",
+        "X-Original-From: Alias@Customer.example\r\n",
     );
     let ticket = opened(desk.receive(&rewrite).await);
     assert_ne!(
