@@ -218,9 +218,19 @@ fn ws_dkim_aad(workspace_id: i32) -> Vec<u8> {
 }
 
 /// RSA-2048 is the v1 default (universal receiver support; ed25519 is a future
-/// refinement). The selector is fixed for v1; rotation is a later concern.
+/// refinement).
 const DKIM_RSA_BITS: usize = 2048;
-const DKIM_SELECTOR: &str = "nosdesk";
+
+/// The selector for a key: `nd-` and the first 8 hex digits of the SHA-256 of
+/// its SPKI DER. Each key gets its own record name, so a new key never lands on
+/// the name an older key's record still holds (two TXT records at one selector
+/// fail DKIM at receivers). Rows provisioned before this keep the `nosdesk`
+/// selector they were published under; everything reads the row's selector.
+pub fn selector_for_key(spki_der: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(spki_der);
+    format!("nd-{}", &hex::encode(digest)[..8])
+}
 
 /// The DNS record a workspace admin publishes to authorise our DKIM signing.
 pub struct DkimDnsRecord {
@@ -287,7 +297,11 @@ pub fn provision_dkim(
     let private_pem = private
         .to_pkcs1_pem(LineEnding::LF)
         .map_err(|e| CredentialError::Crypto(format!("DKIM private key encode: {e}")))?;
-    let public_b64 = dkim_public_b64(&private_pem)?;
+    let spki = RsaPublicKey::from(&private)
+        .to_public_key_der()
+        .map_err(|e| CredentialError::Crypto(format!("DKIM public key encode: {e}")))?;
+    let public_b64 = base64::engine::general_purpose::STANDARD.encode(spki.as_bytes());
+    let selector = selector_for_key(spki.as_bytes());
 
     let kr = encryption::keyring();
     let aad = ws_dkim_aad(workspace_id);
@@ -301,7 +315,7 @@ pub fn provision_dkim(
         .set((
             w::sending_mode.eq(workspace_email_sending_mode::VERIFIED_DOMAIN),
             w::sending_domain.eq(domain),
-            w::dkim_selector.eq(DKIM_SELECTOR),
+            w::dkim_selector.eq(&selector),
             w::dkim_algorithm.eq("rsa"),
             w::encrypted_dkim_private_key.eq(Some(encrypted)),
             w::dkim_kek_id.eq(Some(kek_id)),
@@ -314,7 +328,7 @@ pub fn provision_dkim(
         return Err(CredentialError::Db(diesel::result::Error::NotFound));
     }
 
-    Ok(dkim_record(DKIM_SELECTOR, domain, &public_b64))
+    Ok(dkim_record(&selector, domain, &public_b64))
 }
 
 /// Decrypt the stored DKIM private key (PKCS#1 PEM), or `Ok(None)` when none is
@@ -669,7 +683,6 @@ mod tests {
         upsert(&mut conn, sample_fields()).unwrap();
 
         let record = provision_dkim(&mut conn, 1, "acme.test").unwrap();
-        assert_eq!(record.name, "nosdesk._domainkey.acme.test");
         assert!(record.txt_value.starts_with("v=DKIM1; k=rsa; p="));
         assert!(record.txt_value.len() > 200, "public key looks too short");
 
@@ -677,7 +690,13 @@ mod tests {
         assert_eq!(row.sending_mode, "verified_domain");
         assert_eq!(row.verification_status, "pending");
         assert_eq!(row.sending_domain.as_deref(), Some("acme.test"));
-        assert_eq!(row.dkim_selector.as_deref(), Some("nosdesk"));
+        let selector = row.dkim_selector.clone().expect("selector");
+        assert!(
+            selector.starts_with("nd-") && selector.len() == 11,
+            "{selector}"
+        );
+        assert_eq!(record.name, format!("{selector}._domainkey.acme.test"));
+        assert_eq!(record.selector, selector);
         assert!(row.encrypted_dkim_private_key.is_some());
         assert!(row.dkim_kek_id.is_some());
 

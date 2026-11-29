@@ -82,16 +82,32 @@ impl Signer {
     }
 
     /// The signer configured in the environment, or `None` when either
-    /// variable is unset or blank (self-hosted, dev). A set but unusable value
-    /// is logged and also yields `None`, so a bad key disables the feature
-    /// instead of failing boot.
+    /// variable is unset or blank (self-hosted, dev). Only one of the two set,
+    /// or a set but unusable value, is logged and also yields `None`, so a bad
+    /// key disables the feature instead of failing boot.
     pub fn from_env() -> Option<Self> {
-        let pem = std::env::var(SIGNING_KEY_ENV)
-            .ok()
-            .filter(|v| !v.trim().is_empty())?;
-        let key_id = std::env::var(KEY_ID_ENV)
-            .ok()
-            .filter(|v| !v.trim().is_empty())?;
+        let read = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        Self::from_parts(read(SIGNING_KEY_ENV), read(KEY_ID_ENV))
+    }
+
+    /// [`from_env`](Self::from_env) over already-read values.
+    fn from_parts(pem: Option<String>, key_id: Option<String>) -> Option<Self> {
+        let (pem, key_id) = match (pem, key_id) {
+            (Some(pem), Some(key_id)) => (pem, key_id),
+            (None, None) => return None,
+            (Some(_), None) => {
+                tracing::warn!(
+                    "Domain Connect signing disabled: {SIGNING_KEY_ENV} is set but {KEY_ID_ENV} is not"
+                );
+                return None;
+            }
+            (None, Some(_)) => {
+                tracing::warn!(
+                    "Domain Connect signing disabled: {KEY_ID_ENV} is set but {SIGNING_KEY_ENV} is not"
+                );
+                return None;
+            }
+        };
         match Self::from_pem(&pem, &key_id) {
             Ok(s) => Some(s),
             Err(e) => {
@@ -218,6 +234,14 @@ mod tests {
             Signer::from_pem(&test_pem(), "").unwrap_err(),
             SignerError::BadKeyId
         );
+    }
+
+    #[test]
+    fn half_configured_env_is_unavailable() {
+        assert!(Signer::from_parts(None, None).is_none());
+        assert!(Signer::from_parts(Some(test_pem()), None).is_none());
+        assert!(Signer::from_parts(None, Some("_dcpubkeyv1".into())).is_none());
+        assert!(Signer::from_parts(Some(test_pem()), Some("_dcpubkeyv1".into())).is_some());
     }
 
     #[test]

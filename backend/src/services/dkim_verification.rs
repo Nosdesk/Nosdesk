@@ -54,15 +54,37 @@ fn extract_p_tag(txt: &str) -> Option<String> {
         .map(|(_, v)| strip_ws(v))
 }
 
-/// True when any published TXT record carries our exact public key in its
-/// `p=` tag. Compares the key, not the literal record, since providers
-/// reformat TXT (segment splits, added whitespace, reordered tags).
-pub fn published_record_has_key(published: &[String], expected_public_b64: &str) -> bool {
-    let expected = strip_ws(expected_public_b64);
-    published
-        .iter()
-        .filter_map(|txt| extract_p_tag(txt))
-        .any(|p| p == expected)
+/// What is published at the selector, against our key.
+///
+/// Receivers fetch every TXT record at `<selector>._domainkey.<domain>`, and a
+/// second record there (an older key, or a DNS provider that adds beside an
+/// existing record instead of replacing it) makes DKIM fail for them. So a
+/// match needs exactly one record, carrying our key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DkimRecordState {
+    /// Exactly one record, carrying our key.
+    Match,
+    /// Nothing published.
+    Missing,
+    /// One record, with another key or none.
+    Mismatch,
+    /// More than one record at the name.
+    Conflict,
+}
+
+/// Classify the TXT records at the selector. Compares the key, not the
+/// literal record, since providers reformat TXT (segment splits, added
+/// whitespace, reordered tags).
+pub fn record_state(published: &[String], expected_public_b64: &str) -> DkimRecordState {
+    match published {
+        [] => DkimRecordState::Missing,
+        [one] if extract_p_tag(one) == Some(strip_ws(expected_public_b64)) => {
+            DkimRecordState::Match
+        }
+        [_] => DkimRecordState::Mismatch,
+        _ => DkimRecordState::Conflict,
+    }
 }
 
 /// Single source of truth for the email-auth DNS resolver, shared by the DKIM
@@ -118,10 +140,14 @@ pub(crate) async fn txt_lookup(name: &str) -> Result<Vec<String>, VerifyError> {
 /// it to our key, and persist `verified` or `pending`. Returns the new status.
 /// Reads the expected record on a pinned connection and releases it before the
 /// (slow) DNS lookup, then writes the result on a fresh one.
-pub async fn verify_dkim_domain(
-    pool: &Pool,
-    workspace_id: i32,
-) -> Result<&'static str, VerifyError> {
+/// The outcome of one verify: the stored status and what DNS showed.
+#[derive(Debug, Clone, Copy)]
+pub struct DkimCheck {
+    pub status: &'static str,
+    pub record: DkimRecordState,
+}
+
+pub async fn verify_dkim_domain(pool: &Pool, workspace_id: i32) -> Result<DkimCheck, VerifyError> {
     let record = run_in_workspace(pool, "dkim-verify-read", workspace_id, |conn| {
         let row = ws_settings::get_for_workspace(conn, workspace_id)?
             .ok_or(diesel::result::Error::NotFound)?;
@@ -132,7 +158,8 @@ pub async fn verify_dkim_domain(
     .ok_or(VerifyError::NotProvisioned)?;
 
     let published = txt_lookup(&record.name).await?;
-    let verified = published_record_has_key(&published, &record.public_b64);
+    let record_state = record_state(&published, &record.public_b64);
+    let verified = record_state == DkimRecordState::Match;
     let new_status = if verified {
         status::VERIFIED
     } else {
@@ -145,7 +172,10 @@ pub async fn verify_dkim_domain(
     })
     .map_err(VerifyError::Background)?;
 
-    Ok(new_status)
+    Ok(DkimCheck {
+        status: new_status,
+        record: record_state,
+    })
 }
 
 /// Outcome of one [`reverify_all`] sweep.
@@ -185,13 +215,14 @@ pub async fn reverify_all(pool: &Pool) -> Result<ReverifyStats, VerifyError> {
     for workspace_id in ids {
         stats.checked += 1;
         match verify_dkim_domain(pool, workspace_id).await {
-            Ok(s) if s == status::VERIFIED => stats.still_verified += 1,
-            Ok(_) => {
+            Ok(c) if c.status == status::VERIFIED => stats.still_verified += 1,
+            Ok(c) => {
                 stats.reverted += 1;
                 tracing::warn!(
                     workspace_id,
-                    "DKIM domain re-verification failed: published record no longer matches; \
-                     reverted to pending, sends now use the platform fallback identity"
+                    record = ?c.record,
+                    "DKIM domain re-verification failed: the selector no longer holds exactly \
+                     our record; reverted to pending, sends now use the platform fallback identity"
                 );
             }
             Err(e) => {
@@ -213,77 +244,91 @@ mod tests {
 
     const KEY: &str = "MIIBIjANBgkqhkiG9w0BAQEF";
 
+    fn state(published: &[&str], expected: &str) -> DkimRecordState {
+        let published: Vec<String> = published.iter().map(|s| s.to_string()).collect();
+        record_state(&published, expected)
+    }
+
     #[test]
     fn matches_exact_record() {
-        assert!(published_record_has_key(
-            &[format!("v=DKIM1; k=rsa; p={KEY}")],
-            KEY
-        ));
+        assert_eq!(
+            state(&[&format!("v=DKIM1; k=rsa; p={KEY}")], KEY),
+            DkimRecordState::Match
+        );
     }
 
     #[test]
     fn matches_with_wrapped_whitespace_in_key() {
         // Some DNS UIs insert spaces / tabs into a long p= value.
-        assert!(published_record_has_key(
-            &["v=DKIM1; k=rsa; p=MIIBIjAN Bgkqhki\tG9w0BAQEF".to_string()],
-            KEY
-        ));
+        assert_eq!(
+            state(&["v=DKIM1; k=rsa; p=MIIBIjAN Bgkqhki\tG9w0BAQEF"], KEY),
+            DkimRecordState::Match
+        );
     }
 
     #[test]
     fn matches_with_reordered_and_extra_tags() {
-        assert!(published_record_has_key(
-            &[format!("k=rsa; t=s; p={KEY}; s=email")],
-            KEY
-        ));
+        assert_eq!(
+            state(&[&format!("k=rsa; t=s; p={KEY}; s=email")], KEY),
+            DkimRecordState::Match
+        );
     }
 
     #[test]
     fn matches_when_expected_has_whitespace() {
-        assert!(published_record_has_key(
-            &[format!("v=DKIM1; k=rsa; p={KEY}")],
-            "MIIBIjAN Bgkqhki G9w0BAQEF"
-        ));
+        assert_eq!(
+            state(
+                &[&format!("v=DKIM1; k=rsa; p={KEY}")],
+                "MIIBIjAN Bgkqhki G9w0BAQEF"
+            ),
+            DkimRecordState::Match
+        );
     }
 
     #[test]
-    fn no_match_for_different_key() {
-        assert!(!published_record_has_key(
-            &["v=DKIM1; k=rsa; p=DIFFERENTKEY".to_string()],
-            KEY
-        ));
+    fn mismatch_for_different_key_or_no_p_tag() {
+        assert_eq!(
+            state(&["v=DKIM1; k=rsa; p=DIFFERENTKEY"], KEY),
+            DkimRecordState::Mismatch
+        );
+        assert_eq!(state(&["v=DKIM1; k=rsa"], KEY), DkimRecordState::Mismatch);
     }
 
     #[test]
-    fn no_match_without_p_tag() {
-        assert!(!published_record_has_key(
-            &["v=DKIM1; k=rsa".to_string()],
-            KEY
-        ));
+    fn missing_when_unpublished() {
+        assert_eq!(state(&[], KEY), DkimRecordState::Missing);
     }
 
     #[test]
-    fn no_match_when_unpublished() {
-        assert!(!published_record_has_key(&[], KEY));
-    }
-
-    #[test]
-    fn matches_among_multiple_records() {
-        assert!(published_record_has_key(
-            &[
-                "v=DKIM1; k=rsa; p=OLDKEY".to_string(),
-                format!("v=DKIM1; k=rsa; p={KEY}"),
-            ],
-            KEY
-        ));
+    fn two_records_are_a_conflict_even_when_one_matches() {
+        assert_eq!(
+            state(
+                &[
+                    "v=DKIM1; k=rsa; p=OLDKEY",
+                    &format!("v=DKIM1; k=rsa; p={KEY}")
+                ],
+                KEY
+            ),
+            DkimRecordState::Conflict
+        );
+        assert_eq!(
+            state(
+                &[
+                    &format!("v=DKIM1; k=rsa; p={KEY}"),
+                    &format!("v=DKIM1; k=rsa; p={KEY}")
+                ],
+                KEY
+            ),
+            DkimRecordState::Conflict
+        );
     }
 
     #[test]
     fn preserves_base64_padding() {
         let key = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQE=";
-        assert!(published_record_has_key(
-            &[format!("v=DKIM1; k=rsa; p={key}")],
-            key
-        ));
+        assert_eq!(
+            state(&[&format!("v=DKIM1; k=rsa; p={key}")], key),
+            DkimRecordState::Match
+        );
     }
 }

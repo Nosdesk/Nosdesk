@@ -427,8 +427,11 @@ pub async fn verify_domain(
     let Some(workspace_id) = tc.workspace_id() else {
         return Err(ApiError::BadRequest("no workspace context".into()));
     };
-    let status = run_dkim_verify(pool.get_ref(), workspace_id).await?;
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "verification_status": status })))
+    let check = run_dkim_verify(pool.get_ref(), workspace_id).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "verification_status": check.status,
+        "record_state": check.record,
+    })))
 }
 
 /// Check the published DKIM record and store the result. Shared by the verify
@@ -436,7 +439,7 @@ pub async fn verify_domain(
 pub(crate) async fn run_dkim_verify(
     pool: &Pool,
     workspace_id: i32,
-) -> Result<&'static str, ApiError> {
+) -> Result<dkim_verification::DkimCheck, ApiError> {
     // Re-ensure SES knows this domain before the DNS check can flip us to
     // verified, so a verified status always implies the domain is registered for
     // sending (closes the gap where set_domain stored the key but its SES call
@@ -449,7 +452,7 @@ pub(crate) async fn run_dkim_verify(
     }
 
     match dkim_verification::verify_dkim_domain(pool, workspace_id).await {
-        Ok(status) => Ok(status),
+        Ok(check) => Ok(check),
         Err(dkim_verification::VerifyError::NotProvisioned) => {
             Err(ApiError::BadRequest("no verified domain configured".into()))
         }

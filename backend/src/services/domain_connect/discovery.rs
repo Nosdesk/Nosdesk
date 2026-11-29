@@ -1,4 +1,4 @@
-//! Domain Connect discovery: who hosts a domain's DNS, and whether they have
+//! Domain Connect discovery: who hosts a zone's DNS, and whether they have
 //! enabled our templates.
 //!
 //! 1. TXT `_domainconnect.<zone>` names the provider's endpoint (host plus an
@@ -9,15 +9,16 @@
 //!    answers 2xx when the provider supports the template, 404 when not (the
 //!    normal state until a provider onboards us).
 //!
-//! Discovery works on the zone apex only, so a sending domain such as
-//! `mail.acme.com` walks up the labels until a `_domainconnect` record turns
-//! up, then applies with `domain=acme.com&host=mail`.
+//! The spec runs discovery on the zone only, which is the sending domain's
+//! organisational domain (Public Suffix List); a subdomain applies with
+//! `domain=<zone>&host=<rest>`.
 //!
 //! Everything discovery returns comes from whoever controls the domain's DNS,
-//! so it is treated as hostile: the HTTP calls go through the SSRF-safe
-//! `safe_http` client, HTTPS only, with short timeouts and a capped body, and
-//! every URL the browser will be sent to must be HTTPS. TXT lookups use the
-//! same host resolver as the DKIM check.
+//! so it is treated as hostile. Only providers that have onboarded our
+//! templates ([`ONBOARDED_PROVIDERS`]) are contacted or offered: the settings
+//! host, `urlAPI` and `urlSyncUX` must all be theirs. The HTTP calls go through
+//! the SSRF-safe `safe_http` client, HTTPS only, with short timeouts and a
+//! capped body. TXT lookups use the same host resolver as the DKIM check.
 
 use std::time::Duration;
 
@@ -35,8 +36,57 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_BODY_BYTES: usize = 64 * 1024;
 /// Longest provider name shown on the button.
 const MAX_DISPLAY_NAME: usize = 64;
-/// Most zone candidates tried for one domain.
-const MAX_ZONE_CANDIDATES: usize = 5;
+
+/// A DNS provider that has enabled the nosdesk.com templates, and the hosts
+/// its endpoints may live on.
+pub struct OnboardedProvider {
+    /// Its `providerId` in the settings response.
+    pub id: &'static str,
+    /// Hosts the `_domainconnect` record and `urlAPI` may point at.
+    pub api_hosts: &'static [&'static str],
+    /// Hosts `urlSyncUX` (where the admin's browser goes) may point at.
+    pub sync_ux_hosts: &'static [&'static str],
+}
+
+/// Providers we offer one-click setup with. Add one only after it has enabled
+/// our templates and its hosts are confirmed from its documentation.
+pub const ONBOARDED_PROVIDERS: &[OnboardedProvider] = &[OnboardedProvider {
+    id: "cloudflare.com",
+    api_hosts: &["api.cloudflare.com"],
+    sync_ux_hosts: &["dash.cloudflare.com"],
+}];
+
+fn host_of(url: &str) -> Option<String> {
+    Url::parse(url)
+        .ok()?
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+}
+
+/// Whether `host` serves an onboarded provider's API.
+pub fn is_onboarded_api_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    ONBOARDED_PROVIDERS
+        .iter()
+        .any(|p| p.api_hosts.contains(&host.as_str()))
+}
+
+/// Whether `settings` belong to an onboarded provider: its id is listed and
+/// both URLs are on that provider's hosts.
+pub fn is_onboarded(settings: &ProviderSettings) -> bool {
+    let Some(p) = ONBOARDED_PROVIDERS
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(&settings.provider_id))
+    else {
+        return false;
+    };
+    let api_ok = host_of(&settings.url_api).is_some_and(|h| p.api_hosts.contains(&h.as_str()));
+    let ux_ok = match settings.url_sync_ux.as_deref() {
+        Some(u) => host_of(u).is_some_and(|h| p.sync_ux_hosts.contains(&h.as_str())),
+        None => true,
+    };
+    api_ok && ux_ok
+}
 
 /// A provider's settings, validated.
 #[derive(Debug, Clone, Serialize)]
@@ -75,9 +125,10 @@ pub enum DiscoveryError {
 /// for DNS and the provider.
 #[async_trait]
 pub trait ProviderDirectory: Send + Sync {
-    /// Find the provider hosting `domain`'s zone, or `None` when the zone has
-    /// no Domain Connect record or the provider doesn't host it.
-    async fn discover(&self, domain: &str) -> Result<Option<Discovery>, DiscoveryError>;
+    /// The settings of the provider hosting `zone`, or `None` when the zone has
+    /// no Domain Connect record, names a provider we haven't onboarded, or the
+    /// provider doesn't host it.
+    async fn settings(&self, zone: &str) -> Result<Option<ProviderSettings>, DiscoveryError>;
 
     /// Whether the provider has enabled our `service` template.
     async fn template_supported(
@@ -86,8 +137,8 @@ pub trait ProviderDirectory: Send + Sync {
         service: Service,
     ) -> Result<bool, DiscoveryError>;
 
-    /// Whether `_dmarc.<domain>` publishes a DMARC record.
-    async fn has_dmarc(&self, domain: &str) -> Result<bool, DiscoveryError>;
+    /// The TXT records at `name`; empty when there are none.
+    async fn txt(&self, name: &str) -> Result<Vec<String>, DiscoveryError>;
 }
 
 /// The real directory: public DNS plus the provider's HTTPS endpoints.
@@ -95,30 +146,24 @@ pub struct LiveDirectory;
 
 #[async_trait]
 impl ProviderDirectory for LiveDirectory {
-    async fn discover(&self, domain: &str) -> Result<Option<Discovery>, DiscoveryError> {
-        if !is_dns_name(domain) {
+    async fn settings(&self, zone: &str) -> Result<Option<ProviderSettings>, DiscoveryError> {
+        if !is_dns_name(zone) {
             return Ok(None);
         }
-        for zone in zone_candidates(domain) {
-            let records = txt_lookup(&format!("_domainconnect.{zone}"))
-                .await
-                .map_err(|e| DiscoveryError::Dns(e.to_string()))?;
-            let Some(txt) = records.iter().map(|r| r.trim()).find(|r| !r.is_empty()) else {
-                continue;
-            };
-            let url = settings_url(txt, &zone)?;
-            let Some(body) = fetch(&url).await? else {
-                // The provider answered but doesn't host this zone.
-                return Ok(None);
-            };
-            let provider = parse_settings(&body)?;
-            return Ok(Some(Discovery {
-                host: relative_host(domain, &zone),
-                zone,
-                provider,
-            }));
+        let records = self.txt(&format!("_domainconnect.{zone}")).await?;
+        let Some(txt) = records.iter().map(|r| r.trim()).find(|r| !r.is_empty()) else {
+            return Ok(None);
+        };
+        let url = settings_url(txt, zone)?;
+        // Contact only providers that have onboarded us.
+        if !url.host_str().is_some_and(is_onboarded_api_host) {
+            return Ok(None);
         }
-        Ok(None)
+        let Some(body) = fetch(&url).await? else {
+            // The provider answered but doesn't host this zone.
+            return Ok(None);
+        };
+        parse_settings(&body).map(Some)
     }
 
     async fn template_supported(
@@ -135,13 +180,10 @@ impl ProviderDirectory for LiveDirectory {
         }
     }
 
-    async fn has_dmarc(&self, domain: &str) -> Result<bool, DiscoveryError> {
-        let records = txt_lookup(&format!("_dmarc.{domain}"))
+    async fn txt(&self, name: &str) -> Result<Vec<String>, DiscoveryError> {
+        txt_lookup(name)
             .await
-            .map_err(|e| DiscoveryError::Dns(e.to_string()))?;
-        Ok(records
-            .iter()
-            .any(|r| r.trim_start().to_ascii_lowercase().starts_with("v=dmarc1")))
+            .map_err(|e| DiscoveryError::Dns(e.to_string()))
     }
 }
 
@@ -159,19 +201,6 @@ pub fn is_dns_name(domain: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         })
-}
-
-/// The zones `domain` could belong to, longest first, stopping at two labels:
-/// `a.b.example.com` gives `a.b.example.com`, `b.example.com`, `example.com`.
-pub fn zone_candidates(domain: &str) -> Vec<String> {
-    let labels: Vec<&str> = domain.split('.').collect();
-    if labels.len() < 2 {
-        return Vec::new();
-    }
-    (0..=labels.len() - 2)
-        .map(|i| labels[i..].join("."))
-        .take(MAX_ZONE_CANDIDATES)
-        .collect()
 }
 
 /// `domain` relative to `zone`: `mail` for `mail.acme.com` in `acme.com`,
@@ -355,17 +384,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zone_candidates_walk_up_to_two_labels() {
-        assert_eq!(
-            zone_candidates("mail.acme.example.com"),
-            vec!["mail.acme.example.com", "acme.example.com", "example.com"]
-        );
-        assert_eq!(zone_candidates("acme.com"), vec!["acme.com"]);
-        assert!(zone_candidates("localhost").is_empty());
-        assert_eq!(
-            zone_candidates("a.b.c.d.e.f.g.h").len(),
-            MAX_ZONE_CANDIDATES
-        );
+    fn only_onboarded_providers_pass() {
+        let cf = ProviderSettings {
+            provider_id: "cloudflare.com".into(),
+            display_name: "Cloudflare".into(),
+            url_sync_ux: Some("https://dash.cloudflare.com/domainconnect".into()),
+            url_api: "https://api.cloudflare.com/client/v4/dns/domainconnect".into(),
+        };
+        assert!(is_onboarded(&cf));
+        assert!(is_onboarded_api_host("API.cloudflare.com"));
+        assert!(!is_onboarded_api_host("evil.example"));
+
+        // A listed id with a foreign host, or an unlisted id, fails.
+        for bad in [
+            ProviderSettings {
+                url_sync_ux: Some("https://dash.cloudflare.com.evil.example/x".into()),
+                ..cf.clone()
+            },
+            ProviderSettings {
+                url_api: "https://api.evil.example".into(),
+                ..cf.clone()
+            },
+            ProviderSettings {
+                provider_id: "evil.example".into(),
+                ..cf.clone()
+            },
+        ] {
+            assert!(!is_onboarded(&bad), "{bad:?}");
+        }
     }
 
     #[test]

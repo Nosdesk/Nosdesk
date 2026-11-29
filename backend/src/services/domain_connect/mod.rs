@@ -7,6 +7,11 @@
 //! the provider's synchronous apply URL, signed with our key, and the provider
 //! sends it back to the admin email page, where the existing verify runs.
 //!
+//! A URL signed by Nosdesk is a strong prompt at the provider, so one is minted
+//! only for an admin who holds a verified address at the sending domain or its
+//! organisational domain, at a limited rate, and only towards a provider we
+//! have onboarded.
+//!
 //! Templates live in `deploy/domain-connect/templates/` (provider
 //! `nosdesk.com`, services `email-dkim` and `email-dmarc`). The signing key is
 //! hosted-only configuration ([`signing::SIGNING_KEY_ENV`],
@@ -15,6 +20,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use async_trait::async_trait;
 use serde::Serialize;
 
 pub mod discovery;
@@ -26,6 +32,9 @@ pub use discovery::{
 };
 pub use signing::{Signer, SignerError};
 pub use state::StateContext;
+
+use crate::services::dkim_verification::{record_state, DkimRecordState};
+use crate::utils::email_domains::organisational_domain;
 
 /// Our provider id in the Domain Connect templates repository.
 pub const PROVIDER_ID: &str = "nosdesk.com";
@@ -39,15 +48,22 @@ pub const RETURN_STATE_PARAM: &str = "dc_state";
 /// origin (and the workspace slug in path mode).
 const RETURN_PATH: &str = "admin/email";
 
+/// Apply URLs one admin may mint per window.
+pub const MINTS_PER_ADMIN: u32 = 10;
+/// Apply URLs one workspace may mint per window, across its admins.
+pub const MINTS_PER_WORKSPACE: u32 = 30;
+/// The minting window.
+pub const MINT_WINDOW_SECS: u64 = 60 * 60;
+
 /// A Nosdesk template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Service {
-    /// `nosdesk._domainkey` TXT carrying the workspace's DKIM public key.
+    /// `<selector>._domainkey` TXT carrying the workspace's DKIM public key.
     #[serde(rename = "email-dkim")]
     EmailDkim,
-    /// `_dmarc` TXT with a monitoring-only policy, offered only when the
-    /// domain has none (Cloudflare ignores conflict matching, so applying it
-    /// over an existing record would leave two).
+    /// `_dmarc` TXT with a monitoring-only policy, offered only when no DMARC
+    /// record covers the domain (Cloudflare ignores conflict matching, so
+    /// applying it over an existing record would leave two).
     #[serde(rename = "email-dmarc")]
     EmailDmarc,
 }
@@ -77,7 +93,11 @@ pub enum Unavailable {
     Unconfigured,
     /// The workspace has no sending domain with a DKIM key yet.
     NoDomain,
-    /// The domain's DNS provider doesn't support Domain Connect.
+    /// The admin holds no verified address at the domain or its
+    /// organisational domain.
+    DomainNotProven,
+    /// The domain's DNS provider doesn't support Domain Connect, or isn't one
+    /// we have onboarded.
     NoProvider,
     /// DNS or the provider's endpoint failed; try again later.
     LookupFailed,
@@ -90,9 +110,12 @@ pub struct ProviderView {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct TemplateStatus {
+pub struct DkimStatus {
     /// The provider has enabled this template and can apply it.
     pub supported: bool,
+    /// Another record already sits at the selector name, so the admin must
+    /// replace it by hand (applying would leave two).
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,7 +131,7 @@ pub struct Status {
     pub available: bool,
     pub reason: Option<Unavailable>,
     pub provider: Option<ProviderView>,
-    pub dkim: TemplateStatus,
+    pub dkim: DkimStatus,
     pub dmarc: DmarcStatus,
 }
 
@@ -118,11 +141,96 @@ impl Status {
             available: false,
             reason: Some(reason),
             provider: None,
-            dkim: TemplateStatus { supported: false },
+            dkim: DkimStatus {
+                supported: false,
+                blocked: false,
+            },
             dmarc: DmarcStatus {
                 supported: false,
                 needed: false,
             },
+        }
+    }
+}
+
+/// The sending domain's DKIM record, as stored.
+pub struct DkimTarget<'a> {
+    pub domain: &'a str,
+    /// `<selector>._domainkey.<domain>`.
+    pub record_name: &'a str,
+    pub selector: &'a str,
+    pub public_b64: &'a str,
+}
+
+/// True when one of `verified_addresses` is at `domain` or at its
+/// organisational domain. A free-mail domain is never proven this way, since an
+/// address there stands for anyone with a personal account.
+pub fn domain_proven(domain: &str, verified_addresses: &[String]) -> bool {
+    let domain = domain.trim().to_ascii_lowercase();
+    if crate::utils::free_mail::is_free_mail(&domain) {
+        return false;
+    }
+    let org = organisational_domain(&domain);
+    verified_addresses.iter().any(|addr| {
+        let Some((_, at)) = addr.trim().rsplit_once('@') else {
+            return false;
+        };
+        let at = at.to_ascii_lowercase();
+        at == domain || org.as_deref() == Some(at.as_str())
+    })
+}
+
+/// The names DMARC could come from for `domain`: the domain itself, each label
+/// between it and the organisational domain, and the organisational domain.
+pub fn dmarc_policy_names(domain: &str) -> Vec<String> {
+    let domain = domain.to_ascii_lowercase();
+    let Some(org) = organisational_domain(&domain) else {
+        return vec![domain];
+    };
+    let mut names = Vec::new();
+    let mut current = domain.as_str();
+    loop {
+        names.push(current.to_string());
+        if current == org {
+            break;
+        }
+        match current.split_once('.') {
+            Some((_, parent)) if parent.len() >= org.len() => current = parent,
+            _ => break,
+        }
+    }
+    names
+}
+
+/// How many of `records` are DMARC policies.
+fn dmarc_count(records: &[String]) -> usize {
+    records
+        .iter()
+        .filter(|r| r.trim_start().to_ascii_lowercase().starts_with("v=dmarc1"))
+        .count()
+}
+
+/// Rate limit for minting apply URLs.
+#[async_trait]
+pub trait MintLimiter: Send + Sync {
+    /// Count one attempt under `key`; false once `max` is passed in the window.
+    async fn allow(&self, key: &str, max: u32, window_secs: u64) -> bool;
+}
+
+/// The shared Redis limiter. Fails closed: minting is refused when the count
+/// can't be kept, since the manual record still works.
+pub struct RedisMintLimiter;
+
+#[async_trait]
+impl MintLimiter for RedisMintLimiter {
+    async fn allow(&self, key: &str, max: u32, window_secs: u64) -> bool {
+        use crate::utils::rate_limit::{get_redis_url, RateLimiter};
+        match RateLimiter::check_rate_limit(&get_redis_url(), key, max, window_secs).await {
+            Ok(allowed) => allowed,
+            Err(e) => {
+                tracing::warn!(error = %e, "Domain Connect mint limit unavailable; refusing");
+                false
+            }
         }
     }
 }
@@ -134,6 +242,7 @@ pub struct DomainConnect {
     /// The agent app origin (`FRONTEND_URL`), where the provider returns.
     app_origin: Option<String>,
     directory: Arc<dyn ProviderDirectory>,
+    limiter: Arc<dyn MintLimiter>,
 }
 
 impl DomainConnect {
@@ -142,6 +251,7 @@ impl DomainConnect {
         state_key: Option<Vec<u8>>,
         app_origin: Option<String>,
         directory: Arc<dyn ProviderDirectory>,
+        limiter: Arc<dyn MintLimiter>,
     ) -> Self {
         let app_origin = app_origin
             .map(|o| o.trim().trim_end_matches('/').to_string())
@@ -151,17 +261,19 @@ impl DomainConnect {
             state_key,
             app_origin,
             directory,
+            limiter,
         }
     }
 
     /// From `DOMAIN_CONNECT_SIGNING_KEY`, `DOMAIN_CONNECT_KEY_ID`,
-    /// `JWT_SECRET` and `FRONTEND_URL`, with live DNS and HTTP.
+    /// `JWT_SECRET` and `FRONTEND_URL`, with live DNS, HTTP and Redis.
     pub fn from_env() -> Self {
         Self::new(
             Signer::from_env(),
             state::key_from_env(),
             std::env::var("FRONTEND_URL").ok(),
             Arc::new(LiveDirectory),
+            Arc::new(RedisMintLimiter),
         )
     }
 
@@ -181,13 +293,97 @@ impl DomainConnect {
         self.directory.as_ref()
     }
 
-    /// What one-click setup can do for `domain`. Lookup failures degrade to
-    /// "not offered" rather than an error, since the manual path still works.
-    pub async fn status(&self, domain: &str) -> Status {
+    /// Find the onboarded provider hosting `domain`'s zone (its organisational
+    /// domain), or `None`.
+    pub async fn discover(&self, domain: &str) -> Result<Option<Discovery>, DiscoveryError> {
+        let Some(zone) = organisational_domain(domain) else {
+            return Ok(None);
+        };
+        let Some(provider) = self.directory.settings(&zone).await? else {
+            return Ok(None);
+        };
+        if !discovery::is_onboarded(&provider) {
+            tracing::info!(
+                provider = %provider.provider_id,
+                "Domain Connect provider is not onboarded"
+            );
+            return Ok(None);
+        }
+        Ok(Some(Discovery {
+            host: discovery::relative_host(domain, &zone),
+            zone,
+            provider,
+        }))
+    }
+
+    /// Count a mint for this admin and workspace; false when either is over
+    /// its limit.
+    pub async fn mint_allowed(&self, workspace_id: i32, admin: uuid::Uuid) -> bool {
+        self.limiter
+            .allow(
+                &format!("domain_connect_mint_admin:{admin}"),
+                MINTS_PER_ADMIN,
+                MINT_WINDOW_SECS,
+            )
+            .await
+            && self
+                .limiter
+                .allow(
+                    &format!("domain_connect_mint_ws:{workspace_id}"),
+                    MINTS_PER_WORKSPACE,
+                    MINT_WINDOW_SECS,
+                )
+                .await
+    }
+
+    /// True when a record other than ours sits at the selector name, so
+    /// applying would leave two. Unsure (a lookup failed) counts as blocked.
+    pub async fn dkim_blocked(&self, target: &DkimTarget<'_>) -> bool {
+        match self.directory.txt(target.record_name).await {
+            Ok(records) => matches!(
+                record_state(&records, target.public_b64),
+                DkimRecordState::Mismatch | DkimRecordState::Conflict
+            ),
+            Err(_) => true,
+        }
+    }
+
+    /// True when no DMARC record exists at the domain, any label between it and
+    /// the organisational domain, or the organisational domain. A policy there
+    /// already covers the domain, and a `p=none` record beside or below it
+    /// would weaken or duplicate it. Unsure counts as not needed.
+    pub async fn dmarc_needed(&self, domain: &str) -> bool {
+        for name in dmarc_policy_names(domain) {
+            match self.directory.txt(&format!("_dmarc.{name}")).await {
+                Ok(records) if dmarc_count(&records) == 0 => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// The DMARC records now at `_dmarc.<domain>`, after an apply: one is
+    /// right, none means DNS hasn't caught up, more is a conflict.
+    pub async fn dmarc_state(&self, domain: &str) -> Option<DkimRecordState> {
+        let records = self.directory.txt(&format!("_dmarc.{domain}")).await.ok()?;
+        Some(match dmarc_count(&records) {
+            0 => DkimRecordState::Missing,
+            1 => DkimRecordState::Match,
+            _ => DkimRecordState::Conflict,
+        })
+    }
+
+    /// What one-click setup can do for the sending domain. Lookup failures
+    /// degrade to "not offered" rather than an error, since the manual path
+    /// still works. `proven`: the admin holds a verified address at the domain.
+    pub async fn status(&self, target: &DkimTarget<'_>, proven: bool) -> Status {
         if !self.available() {
             return Status::unavailable(Unavailable::Unconfigured);
         }
-        let found = match self.directory.discover(domain).await {
+        if !proven {
+            return Status::unavailable(Unavailable::DomainNotProven);
+        }
+        let found = match self.discover(target.domain).await {
             Ok(Some(d)) => d,
             Ok(None) => return Status::unavailable(Unavailable::NoProvider),
             Err(e) => {
@@ -205,40 +401,29 @@ impl DomainConnect {
                 ..Status::unavailable(Unavailable::NoProvider)
             };
         }
-        let (dkim, dmarc, needed) = tokio::join!(
+        let (dkim, dmarc, needed, blocked) = tokio::join!(
             self.directory
                 .template_supported(&found.provider, Service::EmailDkim),
             self.directory
                 .template_supported(&found.provider, Service::EmailDmarc),
-            self.dmarc_needed(domain, &found),
+            self.dmarc_needed(target.domain),
+            self.dkim_blocked(target),
         );
         let dkim = dkim.unwrap_or(false);
         let dmarc = dmarc.unwrap_or(false);
         Status {
-            available: dkim || (dmarc && needed),
+            available: (dkim && !blocked) || (dmarc && needed),
             reason: None,
             provider: Some(provider),
-            dkim: TemplateStatus { supported: dkim },
+            dkim: DkimStatus {
+                supported: dkim,
+                blocked,
+            },
             dmarc: DmarcStatus {
                 supported: dmarc,
                 needed,
             },
         }
-    }
-
-    /// True when neither the sending domain nor, for a subdomain, its zone
-    /// publishes DMARC. A zone policy already covers its subdomains, and a
-    /// `p=none` record on the subdomain would weaken a stricter one. Unsure
-    /// (a lookup failed) counts as not needed, so nothing is offered blind.
-    pub async fn dmarc_needed(&self, domain: &str, found: &Discovery) -> bool {
-        match self.directory.has_dmarc(domain).await {
-            Ok(false) => {}
-            _ => return false,
-        }
-        if found.host.is_empty() {
-            return true;
-        }
-        matches!(self.directory.has_dmarc(&found.zone).await, Ok(false))
     }
 
     /// Mint the return state for `service`. `None` when unconfigured.
@@ -263,27 +448,34 @@ impl DomainConnect {
         ))
     }
 
-    /// The signed synchronous apply URL. `dkim_public_b64` is the `%dkim%`
-    /// variable (the `p=` value alone; the template supplies `v=DKIM1; k=rsa;`).
+    /// The signed synchronous apply URL. For DKIM, `dkim` carries the selector
+    /// (`%selector%`) and the `p=` value alone (`%dkim%`; the template supplies
+    /// `v=DKIM1; k=rsa;`). Parameters are sorted by name before signing, then
+    /// `key` and `sig` follow, `sig` last.
     pub fn apply_url(
         &self,
         found: &Discovery,
         service: Service,
-        dkim_public_b64: &str,
+        dkim: Option<&DkimTarget<'_>>,
         redirect_uri: &str,
         state: &str,
     ) -> Option<String> {
         let signer = self.signer.as_ref()?;
         let sync_ux = found.provider.url_sync_ux.as_deref()?;
-        let mut params: Vec<(&str, &str)> = vec![("domain", found.zone.as_str())];
+        let mut params: Vec<(&str, &str)> = vec![
+            ("domain", found.zone.as_str()),
+            ("redirect_uri", redirect_uri),
+            ("state", state),
+        ];
         if !found.host.is_empty() {
             params.push(("host", found.host.as_str()));
         }
         if service == Service::EmailDkim {
-            params.push(("dkim", dkim_public_b64));
+            let target = dkim?;
+            params.push(("dkim", target.public_b64));
+            params.push(("selector", target.selector));
         }
-        params.push(("redirect_uri", redirect_uri));
-        params.push(("state", state));
+        params.sort_by(|a, b| a.0.cmp(b.0));
         let query = signing::signed_query(&signing::encode_query(&params), signer);
         Some(format!(
             "{}/v2/domainTemplates/providers/{PROVIDER_ID}/services/{}/apply?{query}",
@@ -295,6 +487,7 @@ impl DomainConnect {
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
@@ -327,14 +520,14 @@ pub(crate) mod test_support {
         }
     }
 
-    /// A directory with fixed answers that records which domains it was asked
-    /// about.
+    /// A directory with fixed answers.
     pub struct FixedDirectory {
+        /// The zone it hosts and the settings it answers with.
         pub zone: Option<(&'static str, ProviderSettings)>,
         pub dkim: bool,
         pub dmarc: bool,
-        pub dmarc_published: Vec<&'static str>,
-        pub asked_dmarc: Mutex<Vec<String>>,
+        /// TXT records by name.
+        pub txt: HashMap<String, Vec<String>>,
     }
 
     impl FixedDirectory {
@@ -343,23 +536,27 @@ pub(crate) mod test_support {
                 zone: Some((zone, cloudflare())),
                 dkim: true,
                 dmarc: true,
-                dmarc_published: Vec::new(),
-                asked_dmarc: Mutex::new(Vec::new()),
+                txt: HashMap::new(),
             }
+        }
+
+        pub fn with_txt(mut self, name: &str, value: &str) -> Self {
+            self.txt
+                .entry(name.to_string())
+                .or_default()
+                .push(value.to_string());
+            self
         }
     }
 
     #[async_trait]
     impl ProviderDirectory for FixedDirectory {
-        async fn discover(&self, domain: &str) -> Result<Option<Discovery>, DiscoveryError> {
-            Ok(self.zone.as_ref().and_then(|(zone, p)| {
-                let host = discovery::relative_host(domain, zone);
-                (domain == *zone || !host.is_empty()).then(|| Discovery {
-                    zone: zone.to_string(),
-                    host,
-                    provider: p.clone(),
-                })
-            }))
+        async fn settings(&self, zone: &str) -> Result<Option<ProviderSettings>, DiscoveryError> {
+            Ok(self
+                .zone
+                .as_ref()
+                .filter(|(z, _)| *z == zone)
+                .map(|(_, p)| p.clone()))
         }
 
         async fn template_supported(
@@ -373,22 +570,42 @@ pub(crate) mod test_support {
             })
         }
 
-        async fn has_dmarc(&self, domain: &str) -> Result<bool, DiscoveryError> {
-            self.asked_dmarc
-                .lock()
-                .expect("lock")
-                .push(domain.to_string());
-            Ok(self.dmarc_published.contains(&domain))
+        async fn txt(&self, name: &str) -> Result<Vec<String>, DiscoveryError> {
+            Ok(self.txt.get(name).cloned().unwrap_or_default())
         }
     }
 
-    pub fn configured(directory: FixedDirectory) -> DomainConnect {
+    /// Counts in memory, per key.
+    #[derive(Default)]
+    pub struct MemoryLimiter {
+        pub counts: Mutex<HashMap<String, u32>>,
+    }
+
+    #[async_trait]
+    impl MintLimiter for MemoryLimiter {
+        async fn allow(&self, key: &str, max: u32, _window_secs: u64) -> bool {
+            let mut counts = self.counts.lock().expect("lock");
+            let n = counts.entry(key.to_string()).or_insert(0);
+            *n += 1;
+            *n <= max
+        }
+    }
+
+    pub fn configured_with(
+        directory: FixedDirectory,
+        limiter: Arc<MemoryLimiter>,
+    ) -> DomainConnect {
         DomainConnect::new(
             Some(Signer::from_pem(&test_pem(), "_dcpubkeyv1").expect("signer")),
             Some(state::derive_key(b"test-secret")),
             Some("https://app.nosdesk.example/".into()),
             Arc::new(directory),
+            limiter,
         )
+    }
+
+    pub fn configured(directory: FixedDirectory) -> DomainConnect {
+        configured_with(directory, Arc::new(MemoryLimiter::default()))
     }
 }
 
@@ -423,6 +640,15 @@ mod tests {
             .collect()
     }
 
+    fn target<'a>(domain: &'a str, name: &'a str, key: &'a str) -> DkimTarget<'a> {
+        DkimTarget {
+            domain,
+            record_name: name,
+            selector: "nd-0123abcd",
+            public_b64: key,
+        }
+    }
+
     #[tokio::test]
     async fn unconfigured_reports_unavailable_without_lookups() {
         let dc = DomainConnect::new(
@@ -430,9 +656,11 @@ mod tests {
             Some(state::derive_key(b"s")),
             Some("https://app.example".into()),
             Arc::new(FixedDirectory::cloudflare_zone("acme.example")),
+            Arc::new(MemoryLimiter::default()),
         );
         assert!(!dc.available());
-        let s = dc.status("acme.example").await;
+        let t = target("acme.example", "nd-0123abcd._domainkey.acme.example", "K");
+        let s = dc.status(&t, true).await;
         assert!(!s.available);
         assert_eq!(s.reason, Some(Unavailable::Unconfigured));
         assert!(s.provider.is_none());
@@ -443,50 +671,190 @@ mod tests {
             Some(state::derive_key(b"s")),
             Some("not a url".into()),
             Arc::new(FixedDirectory::cloudflare_zone("acme.example")),
+            Arc::new(MemoryLimiter::default()),
         );
         assert!(!no_origin.available());
     }
 
     #[tokio::test]
+    async fn status_needs_a_proven_domain() {
+        let dc = configured(FixedDirectory::cloudflare_zone("acme.example"));
+        let t = target("acme.example", "nd-0123abcd._domainkey.acme.example", "K");
+        let s = dc.status(&t, false).await;
+        assert_eq!(s.reason, Some(Unavailable::DomainNotProven));
+        assert!(s.provider.is_none());
+    }
+
+    #[tokio::test]
     async fn status_reports_provider_and_templates() {
         let dc = configured(FixedDirectory::cloudflare_zone("acme.example"));
-        let s = dc.status("acme.example").await;
+        let t = target("acme.example", "nd-0123abcd._domainkey.acme.example", "K");
+        let s = dc.status(&t, true).await;
         assert!(s.available);
         assert_eq!(
             s.provider.as_ref().map(|p| p.name.as_str()),
             Some("Cloudflare")
         );
-        assert!(s.dkim.supported);
+        assert!(s.dkim.supported && !s.dkim.blocked);
         assert!(s.dmarc.supported && s.dmarc.needed);
     }
 
     #[tokio::test]
-    async fn status_without_provider() {
+    async fn status_without_provider_or_with_one_not_onboarded() {
         let dc = configured(FixedDirectory {
             zone: None,
             ..FixedDirectory::cloudflare_zone("x")
         });
-        let s = dc.status("acme.example").await;
-        assert_eq!(s.reason, Some(Unavailable::NoProvider));
-    }
+        let t = target("acme.example", "nd-0123abcd._domainkey.acme.example", "K");
+        assert_eq!(
+            dc.status(&t, true).await.reason,
+            Some(Unavailable::NoProvider)
+        );
 
-    #[tokio::test]
-    async fn dmarc_not_needed_when_the_zone_publishes_one() {
-        let dir = FixedDirectory {
-            dmarc_published: vec!["acme.example"],
-            ..FixedDirectory::cloudflare_zone("acme.example")
+        let rogue = ProviderSettings {
+            url_sync_ux: Some("https://phish.example/apply".into()),
+            ..cloudflare()
         };
-        let dc = configured(dir);
-        let s = dc.status("mail.acme.example").await;
-        assert!(s.dkim.supported);
-        assert!(!s.dmarc.needed, "the zone's DMARC covers the subdomain");
+        let dc = configured(FixedDirectory {
+            zone: Some(("acme.example", rogue)),
+            ..FixedDirectory::cloudflare_zone("x")
+        });
+        assert_eq!(
+            dc.status(&t, true).await.reason,
+            Some(Unavailable::NoProvider)
+        );
     }
 
     #[tokio::test]
-    async fn apply_url_is_signed_and_carries_the_long_dkim_value() {
+    async fn a_subdomain_discovers_its_organisational_zone() {
+        let dc = configured(FixedDirectory::cloudflare_zone("acme.co.uk"));
+        let found = dc
+            .discover("mail.eu.acme.co.uk")
+            .await
+            .expect("discover")
+            .expect("found");
+        assert_eq!(found.zone, "acme.co.uk");
+        assert_eq!(found.host, "mail.eu");
+    }
+
+    #[tokio::test]
+    async fn a_foreign_record_at_the_selector_blocks_dkim() {
+        let name = "nd-0123abcd._domainkey.acme.example";
+        let dc = configured(
+            FixedDirectory::cloudflare_zone("acme.example")
+                .with_txt(name, "v=DKIM1; k=rsa; p=SOMEONEELSE"),
+        );
+        let s = dc
+            .status(&target("acme.example", name, "OURKEY"), true)
+            .await;
+        assert!(s.dkim.supported && s.dkim.blocked);
+
+        // Our own record alone isn't a block.
+        let dc = configured(
+            FixedDirectory::cloudflare_zone("acme.example")
+                .with_txt(name, "v=DKIM1; k=rsa; p=OURKEY"),
+        );
+        assert!(
+            !dc.dkim_blocked(&target("acme.example", name, "OURKEY"))
+                .await
+        );
+    }
+
+    #[test]
+    fn dmarc_names_run_from_the_domain_to_its_organisational_domain() {
+        assert_eq!(dmarc_policy_names("acme.com"), ["acme.com"]);
+        assert_eq!(
+            dmarc_policy_names("a.b.acme.co.uk"),
+            ["a.b.acme.co.uk", "b.acme.co.uk", "acme.co.uk"]
+        );
+    }
+
+    #[tokio::test]
+    async fn dmarc_not_needed_when_any_covering_name_publishes_one() {
+        for at in [
+            "_dmarc.mail.eu.acme.example",
+            "_dmarc.eu.acme.example",
+            "_dmarc.acme.example",
+        ] {
+            let dc = configured(
+                FixedDirectory::cloudflare_zone("acme.example").with_txt(at, "v=DMARC1; p=reject"),
+            );
+            assert!(!dc.dmarc_needed("mail.eu.acme.example").await, "{at}");
+        }
+        let dc = configured(
+            FixedDirectory::cloudflare_zone("acme.example")
+                .with_txt("_dmarc.acme.example", "some other txt"),
+        );
+        assert!(dc.dmarc_needed("mail.eu.acme.example").await);
+    }
+
+    #[tokio::test]
+    async fn dmarc_state_after_apply() {
+        let dc = configured(FixedDirectory::cloudflare_zone("acme.example"));
+        assert_eq!(
+            dc.dmarc_state("acme.example").await,
+            Some(DkimRecordState::Missing)
+        );
+        let dc = configured(
+            FixedDirectory::cloudflare_zone("acme.example")
+                .with_txt("_dmarc.acme.example", "v=DMARC1; p=none;")
+                .with_txt("_dmarc.acme.example", "v=DMARC1; p=reject;"),
+        );
+        assert_eq!(
+            dc.dmarc_state("acme.example").await,
+            Some(DkimRecordState::Conflict)
+        );
+    }
+
+    #[test]
+    fn domain_proof_takes_the_domain_or_its_organisational_domain() {
+        let addrs = vec!["kim@acme.co.uk".to_string()];
+        assert!(domain_proven("acme.co.uk", &addrs));
+        assert!(domain_proven("mail.acme.co.uk", &addrs));
+        assert!(!domain_proven("other.co.uk", &addrs));
+        // An address at a sibling subdomain doesn't prove the parent.
+        assert!(!domain_proven(
+            "acme.co.uk",
+            &["kim@eu.acme.co.uk".to_string()]
+        ));
+        assert!(domain_proven(
+            "eu.acme.co.uk",
+            &["kim@EU.Acme.co.uk".to_string()]
+        ));
+        assert!(!domain_proven("acme.co.uk", &[]));
+        // Free mail proves nothing.
+        assert!(!domain_proven("gmail.com", &["kim@gmail.com".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn minting_is_limited_per_admin_and_per_workspace() {
+        let limiter = Arc::new(MemoryLimiter::default());
+        let dc = configured_with(
+            FixedDirectory::cloudflare_zone("acme.example"),
+            limiter.clone(),
+        );
+        let admin = Uuid::new_v4();
+        for _ in 0..MINTS_PER_ADMIN {
+            assert!(dc.mint_allowed(1, admin).await);
+        }
+        assert!(!dc.mint_allowed(1, admin).await, "admin over the limit");
+
+        // Other admins share the workspace's budget.
+        let mut allowed = MINTS_PER_ADMIN;
+        for _ in 0..(MINTS_PER_WORKSPACE * 2) {
+            if dc.mint_allowed(1, Uuid::new_v4()).await {
+                allowed += 1;
+            }
+        }
+        assert_eq!(allowed, MINTS_PER_WORKSPACE);
+        // Another workspace is unaffected.
+        assert!(dc.mint_allowed(2, Uuid::new_v4()).await);
+    }
+
+    #[tokio::test]
+    async fn apply_url_is_signed_sorted_and_carries_the_long_dkim_value() {
         let dc = configured(FixedDirectory::cloudflare_zone("acme.example"));
         let found = dc
-            .directory()
             .discover("mail.acme.example")
             .await
             .expect("discover")
@@ -508,16 +876,37 @@ mod tests {
 
         let dkim = long_dkim_b64();
         assert_eq!(dkim.len(), 392);
+        let t = DkimTarget {
+            domain: "mail.acme.example",
+            record_name: "nd-0123abcd._domainkey.mail.acme.example",
+            selector: "nd-0123abcd",
+            public_b64: &dkim,
+        };
         let url = dc
-            .apply_url(&found, Service::EmailDkim, &dkim, &redirect, &state)
+            .apply_url(&found, Service::EmailDkim, Some(&t), &redirect, &state)
             .expect("url");
         assert!(url.starts_with(
-            "https://dash.cloudflare.com/domainconnect/v2/domainTemplates/providers/nosdesk.com/services/email-dkim/apply?domain=acme.example&host=mail&dkim="
+            "https://dash.cloudflare.com/domainconnect/v2/domainTemplates/providers/nosdesk.com/services/email-dkim/apply?dkim="
         ), "{url}");
 
+        // Sorted by name, then key and sig.
+        let pairs = query_pairs(&url);
+        let keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "dkim",
+                "domain",
+                "host",
+                "redirect_uri",
+                "selector",
+                "state",
+                "key",
+                "sig"
+            ]
+        );
         // Every value decodes back exactly, including the base64 `+`, `/` and
         // `=` and the redirect URI's own query.
-        let pairs = query_pairs(&url);
         let get = |k: &str| {
             pairs
                 .iter()
@@ -528,10 +917,10 @@ mod tests {
         assert_eq!(get("domain"), "acme.example");
         assert_eq!(get("host"), "mail");
         assert_eq!(get("dkim"), dkim);
+        assert_eq!(get("selector"), "nd-0123abcd");
         assert_eq!(get("redirect_uri"), redirect);
         assert_eq!(get("state"), state);
         assert_eq!(get("key"), "_dcpubkeyv1");
-        assert_eq!(pairs.last().map(|(k, _)| k.as_str()), Some("sig"));
 
         // The provider's check: strip key and sig, verify the rest.
         let query = url.split_once('?').expect("query").1;
@@ -556,7 +945,6 @@ mod tests {
     async fn dmarc_apply_url_has_no_dkim_and_no_host_at_the_apex() {
         let dc = configured(FixedDirectory::cloudflare_zone("acme.example"));
         let found = dc
-            .directory()
             .discover("acme.example")
             .await
             .expect("discover")
@@ -565,7 +953,7 @@ mod tests {
             .apply_url(
                 &found,
                 Service::EmailDmarc,
-                "ignored",
+                None,
                 "https://r.example/x",
                 "s",
             )
