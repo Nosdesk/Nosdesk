@@ -63,9 +63,10 @@ async function go(to: Parameters<Router['push']>[0]): Promise<void> {
   await settle()
 }
 
+// slaBucket reads the live clock, so an on-track timer's target is ahead.
 const sla = (breached: boolean) => ({
   start_at: '2026-11-01T00:00:00Z',
-  target_at: '2026-11-02T00:00:00Z',
+  target_at: breached ? '2026-11-02T00:00:00Z' : '2099-11-02T00:00:00Z',
   breached,
   paused: false,
   pill_color: breached ? 'red' : 'green',
