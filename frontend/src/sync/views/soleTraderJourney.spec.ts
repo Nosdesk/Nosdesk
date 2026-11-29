@@ -25,7 +25,14 @@ const pool = vi.hoisted(() => ({ tickets: [] as unknown[] }))
 
 vi.mock('@/sync/useWorkspaceGroup', async () => {
   const { ref } = await import('vue')
-  return { useWorkspaceGroupSubscription: () => ({ ready: ref(true), populated: ref(true) }) }
+  return {
+    useWorkspaceGroupSubscription: () => ({
+      ready: ref(true),
+      populated: ref(true),
+      failed: ref(false),
+      retry: () => {},
+    }),
+  }
 })
 vi.mock('@/sync/stores/tickets', async () => {
   const { computed, ref } = await import('vue')
@@ -40,13 +47,14 @@ vi.mock('@/sync/stores/tickets', async () => {
   }
 })
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ user: { uuid: 'owner-uuid' }, isAdmin: true }),
+  useAuthStore: () => ({ user: { uuid: 'owner-uuid' }, isAdmin: true, isTechnician: true }),
 }))
 vi.mock('@/stores/savedViews', async () => {
-  const { ref } = await import('vue')
+  const { computed, ref } = await import('vue')
   return {
     useSavedViewsStore: () => ({
       viewsForProject: () => ref([]),
+      loadStatus: () => computed(() => 'loaded'),
       ensureLoaded: async () => {},
       create: async () => null,
       update: async () => null,
@@ -91,8 +99,17 @@ vi.mock('@/components/UserSelectionModal.vue', () => stubs.stub('UserSelectionMo
 vi.mock('@/components/ticketComponents/MergeTicketsDialog.vue', () => stubs.stub('MergeTicketsDialog'))
 vi.mock('./calendar/CalendarView.vue', () => stubs.stub('CalendarView'))
 vi.mock('./agenda/AgendaView.vue', () => stubs.stub('AgendaView'))
+// The nav bar, for its Tickets badge: what it reads beyond the pool.
+vi.mock('@/composables/useNotificationFeed', async () => {
+  const { ref } = await import('vue')
+  return { useNotificationFeed: () => ({ unreadCount: ref(0) }) }
+})
+vi.mock('@/plugins/loader', () => ({ getSlotRegistrations: () => [] }))
+vi.mock('@/components/documentationComponents/DocumentationNav.vue', () => stubs.stub('DocumentationNav'))
+vi.mock('@/components/RecentTickets.vue', () => stubs.stub('RecentTickets'))
 
 import TicketsListView from './TicketsListView.vue'
+import Navbar from '@/components/Navbar.vue'
 
 /** A viewport `width` CSS pixels wide: min-width and max-width queries
  * answer against it, anything else doesn't match. */
@@ -161,10 +178,12 @@ function mailTicket() {
 }
 
 const realMatchMedia = window.matchMedia
+const realWidth = window.innerWidth
 let wrapper: VueWrapper | null = null
 
 beforeEach(() => {
   window.matchMedia = viewport(PHONE_WIDTH)
+  window.innerWidth = PHONE_WIDTH
 })
 
 afterEach(() => {
@@ -173,6 +192,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   pool.tickets = []
   window.matchMedia = realMatchMedia
+  window.innerWidth = realWidth
 })
 
 /** Open the tickets list, at `view` or, with none, where the app lands. */
@@ -184,6 +204,23 @@ async function open(view?: string): Promise<VueWrapper> {
   await router.push(view ? { path: '/tickets', query: { view } } : { path: '/tickets' })
   await router.isReady()
   wrapper = mountWithProviders(TicketsListView, {}, {}, [router])
+  await flushPromises()
+  return wrapper
+}
+
+/** Open the app's nav bar at the dashboard, as the phone shows it. */
+async function openNav(): Promise<VueWrapper> {
+  const page = { render: () => null }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: ['/', '/tickets', '/projects', '/assets', '/users', '/documentation', '/inbox'].map(
+      (path) => ({ path, component: page }),
+    ),
+  })
+  await router.push('/')
+  await router.isReady()
+  const prefetch = { install: (app: import('vue').App) => void app.directive('prefetch', {}) }
+  wrapper = mountWithProviders(Navbar, {}, {}, [router, prefetch])
   await flushPromises()
   return wrapper
 }
@@ -230,9 +267,9 @@ describe('the sole trader on his phone, with one open job of his own', () => {
     expect(w.text()).not.toContain('ticket-list-empty-no-assigned-message')
   })
 
-  // On this branch the Triage view filters workflow_state.category = triage,
-  // and mail opens in Backlog, so it lists none of it.
-  it.skip('waits on fix/112-triage: reaches the new mail through the Triage view', async () => {
+  // Mail opens in Backlog, untriaged, and the Triage view lists what waits
+  // for triage, not only tickets in a triage state.
+  it('reaches the new mail through the Triage view', async () => {
     const mine = openJob()
     const mail = [mailTicket(), mailTicket()]
     pool.tickets = [finishedJob(), mine, ...mail]
@@ -241,10 +278,14 @@ describe('the sole trader on his phone, with one open job of his own', () => {
     expect(cardsShown(w)).toEqual(ids(mail))
   })
 
-  // On this branch no nav item counts tickets; only the Inbox tile carries a
-  // badge. fix/112-triage adds TriageNavBadge on the Tickets nav item, fed by
-  // useTriageCount, linking to the Triage view. Once it merges: mount the
-  // phone tab bar over this pool and expect the badge to read 2 and link to
-  // ?view=triage.
-  it.todo('waits on fix/112-triage: the Tickets nav badge counts the two new mails and opens Triage')
+  // The Tickets item on the phone's tab bar carries the count of tickets
+  // waiting for triage, a link of its own to the Triage view.
+  it('sees the Tickets nav badge count the two new mails and open Triage', async () => {
+    pool.tickets = [finishedJob(), openJob(), mailTicket(), mailTicket()]
+
+    const w = await openNav()
+    const badge = w.find('a[href="/tickets?view=triage"]')
+    expect(badge.exists(), 'the badge links to the Triage view').toBe(true)
+    expect(badge.text()).toBe('2')
+  })
 })
