@@ -26,7 +26,11 @@ pub const TRIAGED: &str = "triaged";
 /// The `submitted_via` of a request someone sends in: the portal, the request
 /// form and help widget, and an API token. A ticket from an inbound channel
 /// carries `origin_channel_id` instead.
-const REQUEST_SOURCES: [&str; 3] = ["portal", "guest", "api"];
+const REQUEST_SOURCES: [&str; 3] = [
+    "portal",
+    crate::models::SUBMITTED_VIA_GUEST,
+    crate::models::SUBMITTED_VIA_API,
+];
 
 /// Whether a new ticket opens awaiting triage: a request sent in from outside
 /// the team (or filed by someone who doesn't handle tickets, which
