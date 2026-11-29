@@ -14,7 +14,12 @@
 //!   4. pins the workspace and commits the customer-visible
 //!      `support_access_log` row; if that insert fails, so does the call
 //!      (a replayed token fails here, on its request id);
-//!   5. hands the handler a [`SupportContext`] carrying the operator actor.
+//!   5. hands the handler a [`SupportContext`] carrying the operator actor,
+//!      the clamped page (the size the log names is the size the handler
+//!      serves), and the request's only way to the database. That way is
+//!      `READ ONLY` for a read route and for every route under a `view`
+//!      grant, decided here, so no handler can opt out; support handlers
+//!      take no pool of their own (a test checks).
 //!
 //! Every support route is registered through [`support_route`], which takes
 //! the route's [`SupportRoute`] (class, tool, target) as a required value:
@@ -32,7 +37,7 @@ use diesel::prelude::*;
 use tracing::{error, warn};
 use uuid::Uuid;
 
-use super::platform_auth::{ActClaim, SupClaim, VerifiedOps, VerifiedSupport};
+use super::platform_auth::{ActClaim, OpsClaim, SupClaim, VerifiedOps, VerifiedSupport};
 use crate::db::{DbConnection, Pool};
 use crate::errors::{self, ApiError};
 use crate::models::NewSupportAccessLogEntry;
@@ -79,6 +84,41 @@ pub struct SupportRoute {
     pub target_kind: &'static str,
     /// The path parameter that names one target, if the route has one.
     pub target_param: Option<&'static str>,
+    /// The largest page the route serves, for a paged list; `None` for a
+    /// route that isn't paged.
+    pub max_page: Option<i64>,
+}
+
+/// A paged route's page, clamped by the gate: page from 1, `per_page` from 1
+/// to the route's `max_page`, defaulting to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub page: i64,
+    pub per_page: i64,
+    pub offset: i64,
+}
+
+impl Page {
+    fn from_query(query: &str, max: i64) -> Self {
+        let q = web::Query::<HashMap<String, String>>::from_query(query)
+            .map(|q| q.into_inner())
+            .unwrap_or_default();
+        let num = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok());
+        let page = num("page").unwrap_or(1).max(1);
+        let per_page = num("per_page").unwrap_or(max).clamp(1, max);
+        Page {
+            page,
+            per_page,
+            offset: (page - 1).saturating_mul(per_page),
+        }
+    }
+}
+
+/// Whether a call under `scope` to a route of `class` runs read-only. Every
+/// read is, and everything under a `view` grant is, whatever the route
+/// declares.
+pub fn read_only(scope: &str, class: SupportClass) -> bool {
+    class.is_read() || scope != "fix"
 }
 
 /// Whether a grant of `scope` from `origin` allows a route of `class`.
@@ -127,20 +167,22 @@ async fn support_gate(
         .app_data::<web::Data<Pool>>()
         .cloned()
         .ok_or_else(|| errors::internal_error("Database unavailable"))?;
+    let gate_pool = pool.clone();
     let slug = req.match_info().get("slug").unwrap_or_default().to_string();
     let target_id = spec
         .target_param
         .and_then(|p| req.match_info().get(p))
         .map(str::to_string);
-    let page_size = web::Query::<HashMap<String, String>>::from_query(req.query_string())
-        .ok()
-        .and_then(|q| q.get("per_page").and_then(|v| v.parse::<i32>().ok()));
+    let page = spec
+        .max_page
+        .map(|max| Page::from_query(req.query_string(), max));
+    let page_size = page.and_then(|p| i32::try_from(p.per_page).ok());
 
     // 2-4 run on the blocking pool: workspace, class, log row.
     let class_ok = class_allowed(&sup.origin, &sup.scope, spec.class);
     let (act_c, sup_c) = (act.clone(), sup.clone());
     let outcome = web::block(move || -> Result<(i32, i64), GateRefusal> {
-        let mut conn = pool.get().map_err(|e| {
+        let mut conn = gate_pool.get().map_err(|e| {
             error!(error = %e, "support gate: db pool exhausted");
             GateRefusal::Internal
         })?;
@@ -171,7 +213,7 @@ async fn support_gate(
             reason: sup_c.reason.clone(),
             cp_request_id: act_c.request_id,
         };
-        let log_id = with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
+        let log_seq = with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
             support_access::insert_log_entry(c, &entry)
         })
         .map_err(|e| match e {
@@ -184,12 +226,12 @@ async fn support_gate(
                 GateRefusal::Internal
             }
         })?;
-        Ok((workspace.id, log_id))
+        Ok((workspace.id, log_seq))
     })
     .await
     .map_err(|_| errors::internal_error("Support access check failed"))?;
 
-    let (workspace_id, log_id) = match outcome {
+    let (workspace_id, log_seq) = match outcome {
         Ok(v) => v,
         Err(refusal) => {
             warn!(
@@ -203,6 +245,7 @@ async fn support_gate(
 
     // 5. The operator actor, for the handler.
     let actor = ActorContext::operator(sup.grant, workspace_id);
+    let read_only = read_only(&sup.scope, spec.class);
     req.extensions_mut().insert(SupportContext {
         workspace_id,
         workspace_uuid: sup.workspace_uuid,
@@ -211,7 +254,10 @@ async fn support_gate(
         sup,
         class: spec.class,
         actor,
-        log_id,
+        log_seq,
+        page,
+        read_only,
+        pool,
     });
     next.call(req).await
 }
@@ -248,9 +294,10 @@ impl GateRefusal {
     }
 }
 
-/// What a support handler gets: the pinned workspace, the verified claims
-/// and the operator actor. Extracting it outside a gated route fails 401.
-#[derive(Debug, Clone)]
+/// What a support handler gets: the pinned workspace, the verified claims,
+/// the operator actor, the clamped page and its only database access.
+/// Extracting it outside a gated route fails 401.
+#[derive(Clone)]
 pub struct SupportContext {
     pub workspace_id: i32,
     pub workspace_uuid: Uuid,
@@ -259,8 +306,25 @@ pub struct SupportContext {
     pub sup: SupClaim,
     pub class: SupportClass,
     pub actor: ActorContext,
-    /// The access log row written for this call.
-    pub log_id: i64,
+    /// The access log row's `seq`, written for this call.
+    pub log_seq: i64,
+    page: Option<Page>,
+    /// Set by the gate from the grant's scope and the route's class.
+    read_only: bool,
+    pool: web::Data<Pool>,
+}
+
+impl std::fmt::Debug for SupportContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SupportContext")
+            .field("workspace_id", &self.workspace_id)
+            .field("grant", &self.grant)
+            .field("class", &self.class)
+            .field("log_seq", &self.log_seq)
+            .field("page", &self.page)
+            .field("read_only", &self.read_only)
+            .finish()
+    }
 }
 
 impl FromRequest for SupportContext {
@@ -281,17 +345,29 @@ impl FromRequest for SupportContext {
 }
 
 impl SupportContext {
+    /// The page the gate clamped and logged. A paged route always has one;
+    /// any other gets the first page of one row.
+    pub fn page(&self) -> Page {
+        self.page.unwrap_or(Page {
+            page: 1,
+            per_page: 1,
+            offset: 0,
+        })
+    }
+
     /// Run `f` on a connection pinned to the grant's workspace as the
-    /// operator. On a read route the transaction is `READ ONLY`, so a
-    /// handler that writes fails rather than changing anything.
-    pub async fn run<T, F>(&self, pool: &web::Data<Pool>, f: F) -> Result<T, ApiError>
+    /// operator: the support handler's only database access. The
+    /// transaction is `READ ONLY` whenever the gate said so (every read
+    /// route, every route under a `view` grant), so a handler that writes
+    /// fails rather than changing anything.
+    pub async fn run<T, F>(&self, f: F) -> Result<T, ApiError>
     where
         F: FnOnce(&mut DbConnection) -> QueryResult<T> + Send + 'static,
         T: Send + 'static,
     {
-        let pool = pool.clone();
+        let pool = self.pool.clone();
         let actor = self.actor.clone();
-        let read_only = self.class.is_read();
+        let read_only = self.read_only;
         let outcome = web::block(move || -> Result<T, BlockError> {
             let mut conn = pool.get().map_err(|_| BlockError::Pool)?;
             with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
@@ -326,11 +402,15 @@ impl From<BlockError> for ApiError {
     }
 }
 
-/// What an ops (Tier A) handler gets: the operator's verified attribution.
-/// Extracting it outside the ops surface fails 401.
-#[derive(Debug, Clone)]
+/// What an ops (Tier A) handler gets: the operator's verified attribution,
+/// the one workspace the token names, and a read-only way to it. Extracting
+/// it outside the ops surface fails 401.
+#[derive(Clone)]
 pub struct OpsContext {
     pub act: ActClaim,
+    pub ops: OpsClaim,
+    slug: String,
+    pool: Option<web::Data<Pool>>,
 }
 
 impl FromRequest for OpsContext {
@@ -341,7 +421,12 @@ impl FromRequest for OpsContext {
         ready(
             req.extensions()
                 .get::<VerifiedOps>()
-                .map(|v| OpsContext { act: v.act.clone() })
+                .map(|v| OpsContext {
+                    act: v.act.clone(),
+                    ops: v.ops.clone(),
+                    slug: req.match_info().get("slug").unwrap_or_default().to_string(),
+                    pool: req.app_data::<web::Data<Pool>>().cloned(),
+                })
                 .ok_or_else(|| {
                     warn!("OpsContext extracted without a verified ops token");
                     errors::unauthorized_error("Unauthorized")
@@ -350,9 +435,69 @@ impl FromRequest for OpsContext {
     }
 }
 
+impl OpsContext {
+    /// Run `f` on the token's workspace, read-only, pinned as a system actor
+    /// named for the operator: the ops handler's only database access. 404
+    /// when `{slug}` isn't the workspace the token names, as a grant's
+    /// wrong workspace is.
+    pub async fn run<T, F>(&self, f: F) -> Result<(crate::models::Workspace, T), ApiError>
+    where
+        F: FnOnce(&mut DbConnection, i32) -> QueryResult<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let pool = self
+            .pool
+            .clone()
+            .ok_or_else(|| ApiError::Internal("Database unavailable".into()))?;
+        let slug = self.slug.clone();
+        let expected = self.ops.workspace_uuid;
+        let actor = ActorContext::system(format!("ops:{}", self.act.operator));
+        let outcome = web::block(move || -> Result<_, BlockError> {
+            let mut conn = pool.get().map_err(|_| BlockError::Pool)?;
+            let workspace = workspaces::find_by_slug(&mut conn, &slug)
+                .map_err(BlockError::Db)?
+                .filter(|w| w.uuid == expected)
+                .ok_or_else(|| BlockError::NotFound("Workspace not found".into()))?;
+            let actor = actor.with_workspace(workspace.id);
+            let ws = workspace.id;
+            let value = with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
+                diesel::sql_query("SET TRANSACTION READ ONLY").execute(c)?;
+                f(c, ws)
+            })
+            .map_err(BlockError::Db)?;
+            Ok((workspace, value))
+        })
+        .await
+        .map_err(|_| ApiError::Internal("Ops read failed".into()))?;
+        outcome.map_err(ApiError::from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_is_read_only_for_every_route() {
+        use SupportClass::*;
+        for class in [Read, ReadText, Change] {
+            assert!(read_only("view", class));
+            assert!(read_only("", class));
+        }
+        assert!(read_only("fix", Read));
+        assert!(!read_only("fix", Change));
+    }
+
+    #[test]
+    fn the_page_is_clamped_to_the_route() {
+        let p = Page::from_query("page=0&per_page=500", 50);
+        assert_eq!((p.page, p.per_page, p.offset), (1, 50, 0));
+        let p = Page::from_query("page=3&per_page=20", 50);
+        assert_eq!((p.page, p.per_page, p.offset), (3, 20, 40));
+        let p = Page::from_query("per_page=-4&page=x", 50);
+        assert_eq!((p.page, p.per_page), (1, 1));
+        assert_eq!(Page::from_query("", 50).per_page, 50);
+    }
 
     #[test]
     fn view_reads_metadata_only_and_fix_adds_changes() {

@@ -21,9 +21,10 @@
 //!   * `/workspaces/{slug}/support/*`: `platform:support`, carrying both
 //!     the operator `act` claim and the customer grant `sup` claim
 //!     (docs/plans/support-access.md §3, §7). Anything else is 401.
-//!   * `/workspaces/{slug}/ops/*`: `platform:ops`, carrying `act` and no
-//!     `sup` (aggregates that need no grant). Missing `act` is 401; a `sup`
-//!     here is 403.
+//!   * `/workspaces/{slug}/ops/*`: `platform:ops`, carrying `act`, the
+//!     `ops` claim naming the one workspace it may read, and no `sup`
+//!     (aggregates that need no grant). Missing `act` or `ops` is 401; a
+//!     `sup` here is 403.
 //!   * every other route: `platform:provision`, as before. A validly signed
 //!     operator token (one with `sup`, or an operator scope) is 403 here,
 //!     so a grant can't open the provisioning surface.
@@ -31,7 +32,8 @@
 //! Operator tokens (support and ops) live 60 seconds: they must carry
 //! `iat`, `exp - iat` may not exceed 60, and the clock leeway is 5
 //! seconds rather than jsonwebtoken's default 60, which would otherwise let
-//! a revoked grant's last token work for two minutes.
+//! a revoked grant's last token work for two minutes. When `PLATFORM_KEY_ID`
+//! is set, an operator token's header `kid` must match it.
 //!
 //! ## Middleware + extractor split
 //!
@@ -100,6 +102,13 @@ pub struct SupClaim {
     pub reason: String,
 }
 
+/// The workspace an ops (Tier A) token may read. The ops surface's answer to
+/// `sup.workspace_uuid`: one token, one workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpsClaim {
+    pub workspace_uuid: Uuid,
+}
+
 /// Claims we read off the token. Issuer and expiry are validated by
 /// `jsonwebtoken` itself (see [`verify_token`]). `act` and `sup` are read
 /// raw first, so a malformed one still counts as present.
@@ -113,6 +122,8 @@ struct PlatformClaims {
     act: Option<serde_json::Value>,
     #[serde(default)]
     sup: Option<serde_json::Value>,
+    #[serde(default)]
+    ops: Option<serde_json::Value>,
 }
 
 /// Which internal surface a request path is on. Decides the scope and
@@ -150,7 +161,7 @@ impl Surface {
 pub(crate) enum Verified {
     Provision,
     Support { act: ActClaim, sup: SupClaim },
-    Ops { act: ActClaim },
+    Ops { act: ActClaim, ops: OpsClaim },
 }
 
 /// The verified support claims, for the support gate. Only the platform
@@ -165,6 +176,7 @@ pub(crate) struct VerifiedSupport {
 #[derive(Debug, Clone)]
 pub(crate) struct VerifiedOps {
     pub act: ActClaim,
+    pub ops: OpsClaim,
 }
 
 /// Zero-sized extractor: add `_: PlatformAuth` to a handler signature to
@@ -274,8 +286,8 @@ pub async fn platform_auth_middleware(
         Verified::Support { act, sup } => {
             req.extensions_mut().insert(VerifiedSupport { act, sup });
         }
-        Verified::Ops { act } => {
-            req.extensions_mut().insert(VerifiedOps { act });
+        Verified::Ops { act, ops } => {
+            req.extensions_mut().insert(VerifiedOps { act, ops });
         }
     }
     next.call(req).await
@@ -316,7 +328,14 @@ fn verify(req: &HttpRequest) -> Result<Verified, PlatformAuthError> {
         .filter(|t| !t.is_empty())
         .ok_or(PlatformAuthError::Unauthorized)?;
 
-    verify_token(token, &public_key, &issuer, Surface::of(req.path()))
+    let key_id = required_env("PLATFORM_KEY_ID");
+    verify_token(
+        token,
+        &public_key,
+        &issuer,
+        key_id.as_deref(),
+        Surface::of(req.path()),
+    )
 }
 
 /// Verify a presented JWT against the platform key + issuer, for the
@@ -326,6 +345,7 @@ fn verify_token(
     token: &str,
     public_key_pem: &str,
     issuer: &str,
+    key_id: Option<&str>,
     surface: Surface,
 ) -> Result<Verified, PlatformAuthError> {
     let key = DecodingKey::from_ed_pem(public_key_pem.as_bytes()).map_err(|e| {
@@ -334,6 +354,15 @@ fn verify_token(
     })?;
 
     let operator_surface = surface != Surface::Provision;
+    if operator_surface {
+        if let Some(expected) = key_id {
+            let kid = jsonwebtoken::decode_header(token).ok().and_then(|h| h.kid);
+            if kid.as_deref() != Some(expected) {
+                warn!("operator token carries the wrong key id");
+                return Err(PlatformAuthError::Unauthorized);
+            }
+        }
+    }
     let mut validation = Validation::new(Algorithm::EdDSA);
     validation.validate_exp = true;
     validation.validate_aud = false; // provisioning tokens carry no audience
@@ -356,7 +385,11 @@ fn verify_token(
         Surface::Provision => {
             // A genuine operator token is refused outright on the
             // provisioning surface, whatever else it carries.
-            if claims.sup.is_some() || claims.scope == SUPPORT_SCOPE || claims.scope == OPS_SCOPE {
+            if claims.sup.is_some()
+                || claims.ops.is_some()
+                || claims.scope == SUPPORT_SCOPE
+                || claims.scope == OPS_SCOPE
+            {
                 warn!(scope = %claims.scope, "operator token presented on a provisioning route");
                 return Err(PlatformAuthError::Forbidden);
             }
@@ -387,7 +420,8 @@ fn verify_token(
                 return Err(PlatformAuthError::Unauthorized);
             }
             let act = parse_claim::<ActClaim>(claims.act, "act")?;
-            Ok(Verified::Ops { act })
+            let ops = parse_claim::<OpsClaim>(claims.ops, "ops")?;
+            Ok(Verified::Ops { act, ops })
         }
     }
 }
@@ -462,25 +496,25 @@ mod tests {
     #[test]
     fn accepts_valid_provision_token() {
         let token = mint(TEST_ISS, PROVISION_SCOPE, 300);
-        assert!(verify_token(&token, TEST_PUB, TEST_ISS, Surface::Provision).is_ok());
+        assert!(verify_token(&token, TEST_PUB, TEST_ISS, None, Surface::Provision).is_ok());
     }
 
     #[test]
     fn rejects_wrong_issuer() {
         let token = mint("https://evil.test", PROVISION_SCOPE, 300);
-        assert!(verify_token(&token, TEST_PUB, TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token(&token, TEST_PUB, TEST_ISS, None, Surface::Provision).is_err());
     }
 
     #[test]
     fn rejects_wrong_scope() {
         let token = mint(TEST_ISS, "platform:other", 300);
-        assert!(verify_token(&token, TEST_PUB, TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token(&token, TEST_PUB, TEST_ISS, None, Surface::Provision).is_err());
     }
 
     #[test]
     fn rejects_expired_token() {
         let token = mint(TEST_ISS, PROVISION_SCOPE, -300);
-        assert!(verify_token(&token, TEST_PUB, TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token(&token, TEST_PUB, TEST_ISS, None, Surface::Provision).is_err());
     }
 
     #[test]
@@ -489,7 +523,7 @@ mod tests {
         let last = token.chars().last().unwrap();
         let repl = if last == 'a' { 'b' } else { 'a' };
         let tampered = format!("{}{repl}", &token[..token.len() - 1]);
-        assert!(verify_token(&tampered, TEST_PUB, TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token(&tampered, TEST_PUB, TEST_ISS, None, Surface::Provision).is_err());
     }
 
     /// An operator token's claims, signed. `lifetime` is `exp - iat`;
@@ -513,6 +547,9 @@ mod tests {
                 "channel": "console",
             });
         }
+        if scope == OPS_SCOPE {
+            claims["ops"] = serde_json::json!({ "workspace_uuid": Uuid::now_v7() });
+        }
         if sup {
             claims["sup"] = serde_json::json!({
                 "grant": Uuid::now_v7(),
@@ -531,7 +568,7 @@ mod tests {
     }
 
     fn check(token: &str, surface: Surface) -> Result<Verified, PlatformAuthError> {
-        verify_token(token, TEST_PUB, TEST_ISS, surface)
+        verify_token(token, TEST_PUB, TEST_ISS, None, surface)
     }
 
     #[test]
@@ -637,10 +674,111 @@ mod tests {
         ));
     }
 
+    /// Sign `claims` with a header `kid`, or none.
+    fn sign_with_kid(claims: &serde_json::Value, kid: Option<&str>) -> String {
+        let mut header = Header::new(Algorithm::EdDSA);
+        header.kid = kid.map(str::to_string);
+        encode(
+            &header,
+            claims,
+            &EncodingKey::from_ed_pem(TEST_PRIV.as_bytes()).expect("encode key"),
+        )
+        .expect("mint token")
+    }
+
+    fn operator_claims(scope: &str) -> serde_json::Value {
+        let now = chrono::Utc::now().timestamp();
+        let mut claims = serde_json::json!({
+            "iss": TEST_ISS,
+            "sub": "control-plane",
+            "scope": scope,
+            "iat": now,
+            "exp": now + 60,
+            "act": {
+                "operator": Uuid::now_v7(),
+                "operator_label": "Kyle, Nosdesk support",
+                "session": null,
+                "request_id": Uuid::now_v7(),
+                "channel": "console",
+            },
+        });
+        if scope == OPS_SCOPE {
+            claims["ops"] = serde_json::json!({ "workspace_uuid": Uuid::now_v7() });
+        } else {
+            claims["sup"] = serde_json::json!({
+                "grant": Uuid::now_v7(),
+                "origin": "granted",
+                "scope": "view",
+                "workspace_uuid": Uuid::now_v7(),
+                "reason": "help",
+            });
+        }
+        claims
+    }
+
+    #[test]
+    fn an_operator_token_without_iat_is_refused() {
+        for (scope, surface) in [(SUPPORT_SCOPE, Surface::Support), (OPS_SCOPE, Surface::Ops)] {
+            let mut claims = operator_claims(scope);
+            claims.as_object_mut().unwrap().remove("iat");
+            assert!(matches!(
+                check(&sign_with_kid(&claims, None), surface),
+                Err(PlatformAuthError::Unauthorized)
+            ));
+        }
+    }
+
+    #[test]
+    fn an_ops_token_must_name_its_workspace() {
+        let mut claims = operator_claims(OPS_SCOPE);
+        claims.as_object_mut().unwrap().remove("ops");
+        assert!(matches!(
+            check(&sign_with_kid(&claims, None), Surface::Ops),
+            Err(PlatformAuthError::Unauthorized)
+        ));
+        claims["ops"] = serde_json::json!({ "workspace_uuid": "not-a-uuid" });
+        assert!(matches!(
+            check(&sign_with_kid(&claims, None), Surface::Ops),
+            Err(PlatformAuthError::Unauthorized)
+        ));
+    }
+
+    #[test]
+    fn a_configured_key_id_must_match_on_operator_tokens() {
+        for (scope, surface) in [(SUPPORT_SCOPE, Surface::Support), (OPS_SCOPE, Surface::Ops)] {
+            let claims = operator_claims(scope);
+            let run = |kid: Option<&str>, expected: Option<&str>| {
+                verify_token(
+                    &sign_with_kid(&claims, kid),
+                    TEST_PUB,
+                    TEST_ISS,
+                    expected,
+                    surface,
+                )
+            };
+            assert!(run(Some("platform-1"), Some("platform-1")).is_ok());
+            assert!(run(Some("platform-2"), Some("platform-1")).is_err());
+            assert!(run(None, Some("platform-1")).is_err());
+            // Unconfigured: not checked.
+            assert!(run(None, None).is_ok());
+            assert!(run(Some("anything"), None).is_ok());
+        }
+        // Provisioning tokens are unchanged.
+        let provision = mint(TEST_ISS, PROVISION_SCOPE, 300);
+        assert!(verify_token(
+            &provision,
+            TEST_PUB,
+            TEST_ISS,
+            Some("platform-1"),
+            Surface::Provision
+        )
+        .is_ok());
+    }
+
     #[test]
     fn rejects_garbage_and_bad_key() {
-        assert!(verify_token("not-a-jwt", TEST_PUB, TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token("not-a-jwt", TEST_PUB, TEST_ISS, None, Surface::Provision).is_err());
         let token = mint(TEST_ISS, PROVISION_SCOPE, 300);
-        assert!(verify_token(&token, "not-a-pem", TEST_ISS, Surface::Provision).is_err());
+        assert!(verify_token(&token, "not-a-pem", TEST_ISS, None, Surface::Provision).is_err());
     }
 }

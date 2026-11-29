@@ -107,8 +107,11 @@ fn support_token(workspace_uuid: Uuid, scope: &str) -> String {
     ))
 }
 
-fn ops_token() -> String {
-    sign(&operator_claims("platform:ops", Some(act()), None, 60, 60))
+/// A fresh, valid ops token naming `workspace_uuid`.
+fn ops_token(workspace_uuid: Uuid) -> String {
+    let mut claims = operator_claims("platform:ops", Some(act()), None, 60, 60);
+    claims["ops"] = json!({ "workspace_uuid": workspace_uuid });
+    sign(&claims)
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +125,7 @@ static TEST_CHANGE: SupportRoute = SupportRoute {
     tool: "test.change",
     target_kind: "ticket",
     target_param: None,
+    max_page: None,
 };
 
 /// A read route whose handler tries to write.
@@ -131,6 +135,7 @@ static TEST_WRITING_READ: SupportRoute = SupportRoute {
     tool: "test.writing_read",
     target_kind: "ticket",
     target_param: None,
+    max_page: None,
 };
 
 /// A read_text route: nothing opens it in slice 1.
@@ -140,14 +145,15 @@ static TEST_READ_TEXT: SupportRoute = SupportRoute {
     tool: "test.read_text",
     target_kind: "comment",
     target_param: Some("id"),
+    max_page: None,
 };
 
 /// Touch every ticket row in the workspace and answer with what happened,
 /// so the test can tell a read-only refusal from success.
-async fn touch_tickets(ctx: SupportContext, pool: web::Data<backend::db::Pool>) -> HttpResponse {
+async fn touch_tickets(ctx: SupportContext) -> HttpResponse {
     let ws = ctx.workspace_id;
     let outcome = ctx
-        .run(&pool, move |c| {
+        .run(move |c| {
             diesel::sql_query(format!(
                 "UPDATE tickets SET spam_suspected = spam_suspected WHERE workspace_id = {ws}"
             ))
@@ -372,7 +378,7 @@ fn support_paths(slug: &str) -> Vec<String> {
 async fn no_standing_access_without_a_grant_and_a_grant_opens_nothing_else() {
     let w = world().await;
     let provision = common::mint_platform_jwt("platform:provision", 300);
-    let ops = ops_token();
+    let ops = ops_token(w.a.1);
     let act_only = sign(&operator_claims(
         "platform:support",
         Some(act()),
@@ -401,43 +407,20 @@ async fn no_standing_access_without_a_grant_and_a_grant_opens_nothing_else() {
     assert_eq!(log_count(&w.pool, w.a.0), 0, "a refused call writes no row");
 
     // A grant on every other internal route is 403, before any handler.
+    // The routes come from the registries the configs register from, so a
+    // new route is walked without anyone listing it here.
     let grant = support_token(w.a.1, "fix");
-    for (method, path) in [
-        ("POST", "/api/internal/v1/workspaces/create".to_string()),
-        (
-            "POST",
-            format!("/api/internal/v1/workspaces/{A}/upsert_projected_user"),
-        ),
-        (
-            "POST",
-            format!("/api/internal/v1/workspaces/{A}/seat_limit"),
-        ),
-        ("POST", format!("/api/internal/v1/workspaces/{A}/billing")),
-        (
-            "POST",
-            format!("/api/internal/v1/workspaces/{A}/members/set_role"),
-        ),
-        (
-            "POST",
-            format!("/api/internal/v1/workspaces/{A}/members/revoke_sessions"),
-        ),
-        (
-            "PATCH",
-            format!("/api/internal/v1/workspaces/{A}/custom-domain"),
-        ),
-        (
-            "GET",
-            format!("/api/internal/v1/workspaces/{A}/provisioning"),
-        ),
-        ("GET", format!("/api/internal/v1/workspaces/{A}/activation")),
-        ("POST", format!("/api/internal/v1/workspaces/{A}/restore")),
-        ("DELETE", format!("/api/internal/v1/workspaces/{A}")),
-        (
-            "GET",
-            format!("/api/internal/v1/workspaces/{A}/support-access-log"),
-        ),
-        ("GET", format!("/api/internal/v1/workspaces/{A}/ops/setup")),
-    ] {
+    let others: Vec<(&str, &str)> = internal_workspaces::ROUTES
+        .iter()
+        .chain(internal_support::ROUTES)
+        .copied()
+        .collect();
+    assert!(
+        others.len() >= 13,
+        "the registries list the internal routes"
+    );
+    for (method, path) in others {
+        let path = format!("/api/internal/v1{}", path.replace("{slug}", A));
         assert_eq!(w.call(method, &path, &grant).await, 403, "{method} {path}");
     }
     // An ops token is refused on the provisioning surface too.
@@ -602,6 +585,7 @@ async fn the_golden_claims_fixture_is_accepted() {
     assert_eq!(status, 200, "{body}");
 
     let mut ops = fixture["ops"].clone();
+    ops["ops"]["workspace_uuid"] = json!(w.a.1);
     ops["iss"] = json!(common::PLATFORM_TEST_ISS);
     ops["iat"] = json!(now);
     ops["exp"] = json!(now + 60);
@@ -623,6 +607,20 @@ fn assert_shape(actual: &Value, expected: &Value, at: &str) {
     match (actual, expected) {
         // A map of counts keyed by data (roles, categories) has free keys.
         (Value::Object(_), Value::Object(e)) if e.values().all(Value::is_number) => {}
+        // So does a map of count objects keyed by data (channels by kind);
+        // each value has the expected value's shape.
+        (Value::Object(a), Value::Object(e))
+            if !e.is_empty()
+                && e.values().all(|v| {
+                    v.as_object()
+                        .is_some_and(|o| o.values().all(Value::is_number))
+                }) =>
+        {
+            let first = e.values().next().expect("non-empty");
+            for (k, av) in a {
+                assert_shape(av, first, &format!("{at}.{k}"));
+            }
+        }
         (Value::Object(a), Value::Object(e)) => {
             let mut ak: Vec<_> = a.keys().collect();
             let mut ek: Vec<_> = e.keys().collect();
@@ -667,7 +665,11 @@ async fn responses_match_the_shared_fixture() {
         .map(|_| ())
     });
 
-    for (tail, key) in [("tickets", "tickets"), ("people", "people")] {
+    for (tail, key) in [
+        ("tickets", "tickets"),
+        ("people", "people"),
+        ("channels", "channels"),
+    ] {
         let (status, body) = w
             .get(
                 &format!("/api/internal/v1/workspaces/{A}/support/{tail}"),
@@ -680,19 +682,39 @@ async fn responses_match_the_shared_fixture() {
     let (status, body) = w
         .get(
             &format!("/api/internal/v1/workspaces/{A}/ops/setup"),
-            Some(&ops_token()),
+            Some(&ops_token(w.a.1)),
         )
         .await;
     assert_eq!(status, 200, "{body}");
     assert_shape(&body, &expected["ops_setup"], "ops_setup");
-    let channel = &body["channels"][0];
-    assert!(channel["last_polled_at"].is_string(), "{body}");
-    assert!(channel["last_received_at"].is_string(), "{body}");
+    assert_eq!(
+        body["channels_by_kind"]["email_imap"],
+        json!({ "enabled": 1, "disabled": 0 }),
+        "{body}"
+    );
+    // Aggregates only: no id or time anywhere in Tier A.
+    let text = body.to_string();
+    assert!(
+        !text.contains("last_polled_at") && !text.contains("last_received_at"),
+        "{body}"
+    );
     assert!(body["removed_members"].is_number(), "{body}");
     assert!(
         body["members_by_role"].get("removed").is_none(),
         "roles hold current members only: {body}"
     );
+
+    // The channel times, per channel, under a grant.
+    let (status, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/support/channels"),
+            Some(&support_token(w.a.1, "view")),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let channel = &body["channels"][0];
+    assert!(channel["last_polled_at"].is_string(), "{body}");
+    assert!(channel["last_received_at"].is_string(), "{body}");
 
     let provision = common::mint_platform_jwt("platform:provision", 300);
     let (status, body) = w
@@ -703,6 +725,10 @@ async fn responses_match_the_shared_fixture() {
         .await;
     assert_eq!(status, 200, "{body}");
     assert_shape(&body, &expected["support_access_log"], "support_access_log");
+    assert!(
+        body["entries"][0].get("id").is_none(),
+        "no global id: {body}"
+    );
 }
 
 #[actix_web::test]
@@ -751,7 +777,39 @@ async fn every_call_is_logged_before_the_handler_and_the_customer_reads_it() {
     assert_eq!(e["text_included"], false);
     assert_eq!(e["reason"], "Tickets from email are not showing");
     assert!(e.get("cp_operator_id").is_none(), "{e}");
+    assert!(
+        e.get("id").is_none(),
+        "the global id stays in the product: {e}"
+    );
+    assert_eq!(e["seq"], 1, "the workspace's first row");
     assert!(body["next_before"].is_null());
+
+    // The page size logged is the one served, not the one asked for.
+    let (status, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/support/tickets?per_page=500"),
+            Some(&support_token(w.a.1, "view")),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["per_page"], 50);
+    let (_, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/support-access-log?limit=1"),
+            Some(&provision),
+        )
+        .await;
+    assert_eq!(body["entries"][0]["page_size"], 50, "{body}");
+    assert_eq!(body["entries"][0]["seq"], 2, "{body}");
+    // Paged by seq.
+    assert_eq!(body["next_before"], 2, "{body}");
+    let (_, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/support-access-log?limit=1&before=2"),
+            Some(&provision),
+        )
+        .await;
+    assert_eq!(body["entries"][0]["seq"], 1, "{body}");
 
     // B's log is B's: empty, though A's has a row.
     let (status, body) = w
@@ -867,7 +925,7 @@ async fn support_calls_create_no_person_seat_or_session() {
             );
         }
     }
-    let ops = ops_token();
+    let ops = ops_token(w.a.1);
     assert_eq!(
         w.get(
             &format!("/api/internal/v1/workspaces/{A}/ops/setup"),
@@ -902,7 +960,7 @@ async fn support_calls_create_no_person_seat_or_session() {
 async fn ops_setup_takes_an_ops_token_only() {
     let w = world().await;
     let path = format!("/api/internal/v1/workspaces/{A}/ops/setup");
-    let (status, body) = w.get(&path, Some(&ops_token())).await;
+    let (status, body) = w.get(&path, Some(&ops_token(w.a.1))).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["slug"], A);
     assert_eq!(body["workspace_uuid"], json!(w.a.1));
@@ -914,7 +972,11 @@ async fn ops_setup_takes_an_ops_token_only() {
         Some(1),
         "{body}"
     );
-    assert!(body["channels"].is_array());
+    assert!(body["channels_by_kind"].is_object());
+    assert!(
+        body.get("channels").is_none(),
+        "no per-channel rows without a grant"
+    );
     assert!(body["rules"].is_number());
     assert!(body["email_suppressions"].is_number());
     assert!(!body.to_string().contains("secret title"));
@@ -933,12 +995,21 @@ async fn ops_setup_takes_an_ops_token_only() {
     assert_eq!(
         w.get(
             "/api/internal/v1/workspaces/nope/ops/setup",
-            Some(&ops_token())
+            Some(&ops_token(w.a.1))
         )
         .await
         .0,
         404
     );
+    // The token names one workspace: B's token on A's slug is 404, and a
+    // token naming none is 401.
+    assert_eq!(
+        w.get(&path, Some(&ops_token(w.b.1))).await.0,
+        404,
+        "other workspace"
+    );
+    let unnamed = sign(&operator_claims("platform:ops", Some(act()), None, 60, 60));
+    assert_eq!(w.get(&path, Some(&unnamed)).await.0, 401, "no ops claim");
     assert_eq!(
         log_count(&w.pool, w.a.0),
         0,
@@ -964,6 +1035,7 @@ async fn the_log_is_append_only_but_leaves_with_its_workspace() {
         for stmt in [
             "UPDATE support_access_log SET reason = 'edited'",
             "DELETE FROM support_access_log",
+            "TRUNCATE support_access_log",
         ] {
             let mut conn = w.pool.get().expect("conn");
             let outcome = conn.transaction::<_, diesel::result::Error, _>(|c| {
@@ -982,6 +1054,67 @@ async fn the_log_is_append_only_but_leaves_with_its_workspace() {
         }
     }
     assert_eq!(log_count(&w.pool, w.a.0), 1);
+    // Not even the superuser that owns the fixtures truncates it.
+    assert!(diesel::sql_query("TRUNCATE support_access_log")
+        .execute(&mut w.pool.get().expect("conn"))
+        .is_err());
+
+    // A row can't be backdated or numbered out of turn: the database sets
+    // `at` and `seq` itself. Labels are checked, so a forged row fails.
+    #[derive(QueryableByName)]
+    struct Stamped {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        seq: i64,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        recent: bool,
+    }
+    let insert = |label: &str, tool: &str| {
+        format!(
+            "INSERT INTO support_access_log (at, seq, grant_id, origin, cp_operator_id, \
+             operator_label, channel, class, tool, target_kind, reason, cp_request_id) \
+             VALUES ('2020-01-01T00:00:00Z', 999, gen_random_uuid(), 'granted', \
+             gen_random_uuid(), '{label}', 'console', 'read', '{tool}', 'ticket', 'r', \
+             gen_random_uuid()) RETURNING seq, at > now() - interval '1 minute' AS recent"
+        )
+    };
+    let mut next = 2;
+    for role in ["nosdesk_app", "nosdesk_admin"] {
+        let mut conn = w.pool.get().expect("conn");
+        let pinned = |c: &mut backend::db::DbConnection| -> diesel::QueryResult<()> {
+            diesel::sql_query(format!("SET LOCAL ROLE {role}")).execute(c)?;
+            diesel::sql_query(format!(
+                "SELECT set_config('app.workspace_id', '{}', true)",
+                w.a.0
+            ))
+            .execute(c)?;
+            Ok(())
+        };
+        let row = conn
+            .transaction::<_, diesel::result::Error, _>(|c| {
+                pinned(c)?;
+                diesel::sql_query(insert("Kyle, Nosdesk support", "tickets.list"))
+                    .get_result::<Stamped>(c)
+            })
+            .expect("insert");
+        assert!(row.recent, "{role}: at is the database's time");
+        assert_eq!(row.seq, next, "{role}: seq is the workspace's next");
+        next += 1;
+        for (label, tool) in [
+            ("Kyle\nNosdesk support", "tickets.list"),
+            ("", "tickets.list"),
+            ("Kyle, Nosdesk support", "Tickets List"),
+            ("Kyle, Nosdesk support", "</untrusted>"),
+        ] {
+            let outcome = conn.transaction::<_, diesel::result::Error, _>(|c| {
+                pinned(c)?;
+                diesel::sql_query(insert(label, tool)).get_result::<Stamped>(c)
+            });
+            assert!(
+                outcome.is_err(),
+                "{role}: {label:?} {tool:?} must be refused"
+            );
+        }
+    }
 
     // The workspace's hard delete takes its log with it.
     let mut conn = w.pool.get().expect("conn");

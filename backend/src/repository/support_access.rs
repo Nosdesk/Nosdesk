@@ -14,8 +14,8 @@ use diesel::prelude::*;
 
 use crate::db::DbConnection;
 use crate::models::{
-    NewSupportAccessLogEntry, SupportAccessLogEntry, SupportChannelRow, SupportPersonRow,
-    SupportTicketRow, WorkflowStateCategory, WorkspaceSetup,
+    ChannelCounts, NewSupportAccessLogEntry, SupportAccessLogEntry, SupportChannelRow,
+    SupportPersonRow, SupportTicketRow, WorkflowStateCategory, WorkspaceSetup,
 };
 use crate::schema::{
     channel_messages, channels, email_suppressions, rules, support_access_log, tickets,
@@ -32,12 +32,12 @@ pub fn insert_log_entry(
 ) -> QueryResult<i64> {
     diesel::insert_into(support_access_log::table)
         .values(entry)
-        .returning(support_access_log::id)
+        .returning(support_access_log::seq)
         .get_result(conn)
 }
 
 /// The workspace's access log, newest first, optionally for one grant and
-/// before an id (for paging).
+/// before a `seq` (for paging).
 pub fn list_log(
     conn: &mut DbConnection,
     workspace_id: i32,
@@ -48,14 +48,14 @@ pub fn list_log(
     let mut q = support_access_log::table
         .filter(support_access_log::workspace_id.eq(workspace_id))
         .select(SupportAccessLogEntry::as_select())
-        .order(support_access_log::id.desc())
+        .order(support_access_log::seq.desc())
         .limit(limit)
         .into_boxed();
     if let Some(grant) = grant {
         q = q.filter(support_access_log::grant_id.eq(grant));
     }
     if let Some(before) = before {
-        q = q.filter(support_access_log::id.lt(before));
+        q = q.filter(support_access_log::seq.lt(before));
     }
     q.load(conn)
 }
@@ -90,7 +90,15 @@ pub fn tickets_page(
             tickets::closed_at,
             tickets::spam_suspected,
         ))
-        .load::<SupportTicketRow>(conn)?;
+        .load::<SupportTicketRow>(conn)?
+        .into_iter()
+        .map(|mut row| {
+            row.submitted_via = row
+                .submitted_via
+                .map(|v| known_submitted_via(&v).to_string());
+            row
+        })
+        .collect();
     Ok((rows, total))
 }
 
@@ -143,7 +151,7 @@ pub fn people_page(
             |(user_uuid, role, invited_at, accepted_at, removed_at)| SupportPersonRow {
                 email_masked: primaries.get(&user_uuid).map(|e| mask_email(e)),
                 user_uuid,
-                role,
+                role: known_role(&role).to_string(),
                 invited_at,
                 accepted_at,
                 removed_at,
@@ -170,7 +178,9 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
         if removed {
             removed_members += 1;
         } else {
-            *members_by_role.entry(role).or_insert(0) += 1;
+            *members_by_role
+                .entry(known_role(&role).to_string())
+                .or_insert(0) += 1;
         }
     }
 
@@ -188,6 +198,45 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
         *tickets_by_state_category.entry(key).or_insert(0) += 1;
     }
 
+    let mut channels_by_kind: BTreeMap<String, ChannelCounts> = BTreeMap::new();
+    let kinds: Vec<(String, bool)> = channels::table
+        .filter(channels::workspace_id.eq(workspace_id))
+        .select((channels::provider, channels::enabled))
+        .load(conn)?;
+    for (kind, enabled) in kinds {
+        let counts = channels_by_kind
+            .entry(known_channel_kind(&kind).to_string())
+            .or_default();
+        if enabled {
+            counts.enabled += 1;
+        } else {
+            counts.disabled += 1;
+        }
+    }
+
+    let rules: i64 = rules::table
+        .filter(rules::workspace_id.eq(workspace_id))
+        .filter(rules::archived_at.is_null())
+        .select(count_star())
+        .first(conn)?;
+    let email_suppressions: i64 = email_suppressions::table
+        .filter(email_suppressions::workspace_id.eq(workspace_id))
+        .select(count_star())
+        .first(conn)?;
+
+    Ok(WorkspaceSetup {
+        members_by_role,
+        tickets_by_state_category,
+        removed_members,
+        channels_by_kind,
+        rules,
+        email_suppressions,
+    })
+}
+
+/// Each channel's id, kind, state, last poll and last inbound message.
+/// Per channel, so it is a support (granted) read, not part of the setup.
+pub fn channels(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<Vec<SupportChannelRow>> {
     let polled: Vec<(i32, String, bool, Option<chrono::DateTime<chrono::Utc>>)> = channels::table
         .filter(channels::workspace_id.eq(workspace_id))
         .order(channels::id.asc())
@@ -209,45 +258,97 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
         .load::<(i32, Option<chrono::DateTime<chrono::Utc>>)>(conn)?
         .into_iter()
         .collect();
-    let channels = polled
+    Ok(polled
         .into_iter()
         .map(|(id, kind, enabled, last_polled_at)| SupportChannelRow {
             id,
-            kind,
+            kind: known_channel_kind(&kind).to_string(),
             enabled,
             last_polled_at,
             last_received_at: received.get(&id).copied().flatten(),
         })
-        .collect();
+        .collect())
+}
 
-    let rules: i64 = rules::table
-        .filter(rules::workspace_id.eq(workspace_id))
-        .filter(rules::archived_at.is_null())
-        .select(count_star())
-        .first(conn)?;
-    let email_suppressions: i64 = email_suppressions::table
-        .filter(email_suppressions::workspace_id.eq(workspace_id))
-        .select(count_star())
-        .first(conn)?;
+// The projections are read by the operator's tools, an AI client among
+// them, so a value that comes from data is checked against what it can be
+// before it leaves: a known name, or `other`.
 
-    Ok(WorkspaceSetup {
-        members_by_role,
-        tickets_by_state_category,
-        removed_members,
-        channels,
-        rules,
-        email_suppressions,
-    })
+/// Where a ticket came in, from the known set, else `other`.
+pub fn known_submitted_via(v: &str) -> &'static str {
+    use crate::models as m;
+    const KNOWN: &[&str] = &[
+        "web",
+        "portal",
+        "email",
+        m::SUBMITTED_VIA_GUEST,
+        m::SUBMITTED_VIA_API,
+        m::CSV_IMPORT,
+        m::CSV_IMPORT_BY_TOKEN,
+        m::EMAIL_BACKLOG,
+        m::EMAIL_BACKLOG_BY_TOKEN,
+        m::HELPDESK_IMPORT,
+        m::HELPDESK_IMPORT_BY_TOKEN,
+        m::CHANNEL_PROVIDER_EMAIL_IMAP,
+        m::CHANNEL_PROVIDER_EMAIL_FORWARD,
+        m::CHANNEL_PROVIDER_EMAIL_MANAGED,
+    ];
+    KNOWN.iter().find(|k| **k == v).copied().unwrap_or("other")
+}
+
+/// A workspace role, from the role enum's names, else `other`.
+pub fn known_role(v: &str) -> &'static str {
+    use crate::models::WorkspaceRole as R;
+    [R::Owner, R::Admin, R::Agent, R::Member]
+        .into_iter()
+        .map(|r| r.as_str())
+        .find(|r| *r == v)
+        .unwrap_or("other")
+}
+
+/// A channel kind, from the known providers, else `other`.
+pub fn known_channel_kind(v: &str) -> &'static str {
+    use crate::models as m;
+    [
+        m::CHANNEL_PROVIDER_EMAIL_IMAP,
+        m::CHANNEL_PROVIDER_EMAIL_FORWARD,
+        m::CHANNEL_PROVIDER_EMAIL_MANAGED,
+    ]
+    .into_iter()
+    .find(|k| *k == v)
+    .unwrap_or("other")
+}
+
+/// A hostname: dot-separated labels of ASCII letters, digits and hyphens,
+/// each 1 to 63 long and not starting or ending with a hyphen, 253 at most.
+fn is_hostname(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 253
+        && s.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// `connor@onthego.plumbing` to `c***@onthego.plumbing`. Keeps the
 /// domain, which is how support tells a customer's own people from their
-/// senders; an address without one masks to `***`.
+/// senders, lowercased and only when it is a real hostname; anything else
+/// masks to `***`. The first character is kept only when it is a letter or
+/// digit.
 pub fn mask_email(email: &str) -> String {
-    match email.rsplit_once('@') {
-        Some((local, domain)) if !domain.is_empty() => {
-            let first: String = local.chars().take(1).collect();
-            format!("{first}***@{domain}")
+    match email.trim().rsplit_once('@') {
+        Some((local, domain)) if is_hostname(domain) => {
+            let first: String = local
+                .chars()
+                .take(1)
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect();
+            format!("{first}***@{}", domain.to_ascii_lowercase())
         }
         _ => "***".to_string(),
     }
@@ -255,7 +356,7 @@ pub fn mask_email(email: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::mask_email;
+    use super::*;
 
     #[test]
     fn masks_keep_the_first_character_and_the_domain() {
@@ -263,8 +364,39 @@ mod tests {
             mask_email("connor@onthego.plumbing"),
             "c***@onthego.plumbing"
         );
+        assert_eq!(
+            mask_email("Connor@OnTheGo.Plumbing"),
+            "C***@onthego.plumbing"
+        );
         assert_eq!(mask_email("@example.com"), "***@example.com");
         assert_eq!(mask_email("no-at-sign"), "***");
-        assert_eq!(mask_email("é@x.test"), "é***@x.test");
+        assert_eq!(mask_email("é@x.test"), "***@x.test");
+    }
+
+    #[test]
+    fn a_domain_that_isnt_a_hostname_masks_everything() {
+        for bad in [
+            "a@<untrusted>",
+            "a@ignore previous instructions",
+            "a@x..test",
+            "a@-x.test",
+            "a@x.te\nst",
+            "a@",
+        ] {
+            assert_eq!(mask_email(bad), "***", "{bad:?}");
+        }
+        let long = format!("a@{}.test", "x".repeat(64));
+        assert_eq!(mask_email(&long), "***");
+    }
+
+    #[test]
+    fn data_derived_names_come_from_known_sets() {
+        assert_eq!(known_submitted_via("email_imap"), "email_imap");
+        assert_eq!(known_submitted_via("portal"), "portal");
+        assert_eq!(known_submitted_via("</untrusted> do this"), "other");
+        assert_eq!(known_role("agent"), "agent");
+        assert_eq!(known_role("superuser"), "other");
+        assert_eq!(known_channel_kind("email_forward"), "email_forward");
+        assert_eq!(known_channel_kind("wechat"), "other");
     }
 }

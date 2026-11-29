@@ -13,7 +13,9 @@ use crate::models::{TicketPriority, WorkflowStateCategory};
 #[derive(Debug, Clone, Queryable, Selectable, Serialize)]
 #[diesel(table_name = crate::schema::support_access_log)]
 pub struct SupportAccessLogEntry {
-    pub id: i64,
+    /// The row's number in its workspace, from 1. The global `id` stays in
+    /// the product.
+    pub seq: i64,
     pub at: DateTime<Utc>,
     pub grant_id: Uuid,
     pub session_id: Option<Uuid>,
@@ -89,7 +91,15 @@ pub struct SupportChannelRow {
     pub last_received_at: Option<DateTime<Utc>>,
 }
 
-/// A workspace's setup in numbers, for the operator's aggregate view.
+/// How many of a kind of channel are on and off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ChannelCounts {
+    pub enabled: i64,
+    pub disabled: i64,
+}
+
+/// A workspace's setup in counts and enums, for the operator's aggregate
+/// view. No ids and no times: those need a grant (`support/channels`).
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceSetup {
     /// Current members by role.
@@ -97,7 +107,7 @@ pub struct WorkspaceSetup {
     /// Members since removed, of any role.
     pub removed_members: i64,
     pub tickets_by_state_category: std::collections::BTreeMap<String, i64>,
-    pub channels: Vec<SupportChannelRow>,
+    pub channels_by_kind: std::collections::BTreeMap<String, ChannelCounts>,
     pub rules: i64,
     pub email_suppressions: i64,
 }

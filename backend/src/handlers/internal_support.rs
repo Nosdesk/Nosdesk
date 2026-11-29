@@ -43,6 +43,7 @@ pub static TICKETS: SupportRoute = SupportRoute {
     tool: "tickets.list",
     target_kind: "ticket",
     target_param: None,
+    max_page: Some(MAX_PAGE),
 };
 
 /// `GET /support/people`: the workspace's members, masked.
@@ -52,85 +53,84 @@ pub static PEOPLE: SupportRoute = SupportRoute {
     tool: "people.list",
     target_kind: "person",
     target_param: None,
+    max_page: Some(MAX_PAGE),
+};
+
+/// `GET /support/channels`: each channel's id, kind, state and times. Per
+/// channel, so it needs a grant; `ops/setup` only counts them.
+pub static CHANNELS: SupportRoute = SupportRoute {
+    path: "/channels",
+    class: SupportClass::Read,
+    tool: "channels.list",
+    target_kind: "channel",
+    target_param: None,
+    max_page: None,
 };
 
 /// Every support route, for the tests that walk them.
-pub static SUPPORT_ROUTES: &[&SupportRoute] = &[&TICKETS, &PEOPLE];
+pub static SUPPORT_ROUTES: &[&SupportRoute] = &[&TICKETS, &PEOPLE, &CHANNELS];
 
 /// Mounted inside the `/api/internal/v1` scope, beside the provisioning
 /// routes, so the platform middleware's surface rules cover it.
 pub fn config(cfg: &mut web::ServiceConfig) {
-    cfg.service(web::scope("/workspaces/{slug}/support").configure(support_config))
-        .route("/workspaces/{slug}/ops/setup", web::get().to(ops_setup))
-        .route(
-            "/workspaces/{slug}/support-access-log",
-            web::get().to(support_access_log),
-        );
+    cfg.service(web::scope("/workspaces/{slug}/support").configure(support_config));
+    routes(cfg);
 }
 
-/// The support routes, each through the gate.
+// The routes outside the support scope: Tier A and the customer's log.
+crate::handlers::internal_routes::internal_routes! {
+    get "/workspaces/{slug}/ops/setup" => ops_setup,
+    get "/workspaces/{slug}/support-access-log" => support_access_log,
+}
+
+/// The support routes, each through the gate. Support handlers take a
+/// [`SupportContext`] and no pool: the context is their only way to the
+/// database (a test checks).
 pub fn support_config(cfg: &mut web::ServiceConfig) {
     support_route(cfg, &TICKETS, web::get().to(list_tickets));
     support_route(cfg, &PEOPLE, web::get().to(list_people));
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PageQuery {
-    pub page: Option<i64>,
-    pub per_page: Option<i64>,
-}
-
-impl PageQuery {
-    /// `(page, per_page, offset)`, clamped: page from 1, at most
-    /// [`MAX_PAGE`] rows.
-    fn clamp(&self) -> (i64, i64, i64) {
-        let page = self.page.unwrap_or(1).max(1);
-        let per_page = self.per_page.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-        (page, per_page, (page - 1) * per_page)
-    }
+    support_route(cfg, &CHANNELS, web::get().to(list_channels));
 }
 
 /// `GET /api/internal/v1/workspaces/{slug}/support/tickets?page=&per_page=`
-pub async fn list_tickets(
-    ctx: SupportContext,
-    pool: web::Data<Pool>,
-    query: web::Query<PageQuery>,
-) -> Result<HttpResponse, ApiError> {
-    let (page, per_page, offset) = query.clamp();
+pub async fn list_tickets(ctx: SupportContext) -> Result<HttpResponse, ApiError> {
+    let page = ctx.page();
     let ws = ctx.workspace_id;
     let (tickets, total) = ctx
-        .run(&pool, move |c| {
-            support_access::tickets_page(c, ws, offset, per_page)
-        })
+        .run(move |c| support_access::tickets_page(c, ws, page.offset, page.per_page))
         .await?;
     Ok(HttpResponse::Ok().json(json!({
         "workspace_uuid": ctx.workspace_uuid,
-        "page": page,
-        "per_page": per_page,
+        "page": page.page,
+        "per_page": page.per_page,
         "total": total,
         "tickets": tickets,
     })))
 }
 
 /// `GET /api/internal/v1/workspaces/{slug}/support/people?page=&per_page=`
-pub async fn list_people(
-    ctx: SupportContext,
-    pool: web::Data<Pool>,
-    query: web::Query<PageQuery>,
-) -> Result<HttpResponse, ApiError> {
-    let (page, per_page, offset) = query.clamp();
+pub async fn list_people(ctx: SupportContext) -> Result<HttpResponse, ApiError> {
+    let page = ctx.page();
     let ws = ctx.workspace_id;
     let (people, total) = ctx
-        .run(&pool, move |c| {
-            support_access::people_page(c, ws, offset, per_page)
-        })
+        .run(move |c| support_access::people_page(c, ws, page.offset, page.per_page))
         .await?;
     Ok(HttpResponse::Ok().json(json!({
         "workspace_uuid": ctx.workspace_uuid,
-        "page": page,
-        "per_page": per_page,
+        "page": page.page,
+        "per_page": page.per_page,
         "total": total,
         "people": people,
+    })))
+}
+
+/// `GET /api/internal/v1/workspaces/{slug}/support/channels`
+pub async fn list_channels(ctx: SupportContext) -> Result<HttpResponse, ApiError> {
+    let ws = ctx.workspace_id;
+    let channels = ctx.run(move |c| support_access::channels(c, ws)).await?;
+    Ok(HttpResponse::Ok().json(json!({
+        "workspace_uuid": ctx.workspace_uuid,
+        "channels": channels,
     })))
 }
 
@@ -168,20 +168,12 @@ where
 }
 
 /// `GET /api/internal/v1/workspaces/{slug}/ops/setup`: the workspace's
-/// setup in ids, enums and numbers (ops-mcp.md `ops_workspace_setup`). No
-/// grant, so no customer text and no access log row; the call is traced
-/// with the operator's attribution.
-pub async fn ops_setup(
-    ops: OpsContext,
-    pool: web::Data<Pool>,
-    path: web::Path<String>,
-) -> Result<HttpResponse, ApiError> {
-    let slug = path.into_inner();
-    let actor = ActorContext::system(format!("ops:{}", ops.act.operator));
-    let (workspace, setup) = pinned_read(&pool, slug, actor, |c, ws| {
-        support_access::workspace_setup(c, ws)
-    })
-    .await?;
+/// setup in counts and enums (ops-mcp.md `ops_workspace_setup`). No grant,
+/// so no ids, times or customer text and no access log row; the call is
+/// traced with the operator's attribution. The token names the one
+/// workspace it may read.
+pub async fn ops_setup(ops: OpsContext) -> Result<HttpResponse, ApiError> {
+    let (workspace, setup) = ops.run(support_access::workspace_setup).await?;
     info!(
         operator = %ops.act.operator,
         request_id = %ops.act.request_id,
@@ -194,7 +186,7 @@ pub async fn ops_setup(
         "members_by_role": setup.members_by_role,
         "removed_members": setup.removed_members,
         "tickets_by_state_category": setup.tickets_by_state_category,
-        "channels": setup.channels,
+        "channels_by_kind": setup.channels_by_kind,
         "rules": setup.rules,
         "email_suppressions": setup.email_suppressions,
     })))
@@ -209,7 +201,8 @@ pub struct LogQuery {
 
 /// `GET /api/internal/v1/workspaces/{slug}/support-access-log?grant=&before=&limit=`:
 /// the customer's support access log, newest first, for the control
-/// plane's dashboard.
+/// plane's dashboard. Rows are named and paged by their per-workspace
+/// `seq`; `before` takes one.
 pub async fn support_access_log(
     _: PlatformAuth,
     pool: web::Data<Pool>,
@@ -230,11 +223,39 @@ pub async fn support_access_log(
         }
     })?;
     let next_before = (entries.len() as i64 == limit)
-        .then(|| entries.last().map(|e| e.id))
+        .then(|| entries.last().map(|e| e.seq))
         .flatten();
     Ok(HttpResponse::Ok().json(json!({
         "workspace_uuid": workspace.uuid,
         "entries": entries,
         "next_before": next_before,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    /// A support handler's only way to the database is its
+    /// [`SupportContext`](crate::extractors::SupportContext), which the gate
+    /// made read-only where the grant or route says so. A handler that also
+    /// took a pool could open a writable connection of its own.
+    #[test]
+    fn support_handlers_take_no_pool() {
+        let src = include_str!("internal_support.rs");
+        let mut checked = 0;
+        for chunk in src.split("pub async fn ").skip(1) {
+            let signature = chunk.split('{').next().unwrap_or_default();
+            if signature.contains("SupportContext") {
+                checked += 1;
+                assert!(
+                    !signature.contains("Pool") && !signature.contains("DbConnection"),
+                    "a support handler takes a pool: {signature}"
+                );
+            }
+        }
+        assert_eq!(
+            checked,
+            super::SUPPORT_ROUTES.len(),
+            "one handler per route"
+        );
+    }
 }
