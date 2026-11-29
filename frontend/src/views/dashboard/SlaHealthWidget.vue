@@ -32,7 +32,7 @@ const { data, isPending, isLoading, error, refetch } = useQuery({
 })
 
 const counts = computed(
-  () => data.value ?? { total: 0, on_track: 0, at_risk: 0, breached: 0, paused: 0 },
+  () => data.value ?? { total: 0, matched: 0, on_track: 0, at_risk: 0, breached: 0, paused: 0 },
 )
 const isRefreshing = computed(() => isLoading.value && data.value !== undefined)
 const errorMessage = computed(() => (error.value ? t('dashboard-sla-health-error') : null))
@@ -66,7 +66,9 @@ onBeforeUnmount(() => {
 // "tracked" cell is the at-a-glance health number.
 //
 // The drill-down links open All Active with an SLA chip set, so the
-// list shows the state the number counts and the pill says so.
+// list shows the state the number counts and the pill says so. Tracked
+// is `total`, the tickets in one of the four buckets, so it lists the
+// tickets its link's four chips do; a not-started clock is in neither.
 const kpis = computed<Kpi[]>(() => [
   {
     id: 'tracked',

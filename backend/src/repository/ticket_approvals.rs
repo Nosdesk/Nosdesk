@@ -821,7 +821,7 @@ mod tests {
             crate::services::sla::scan_open_ticket_buckets(conn, 100_000)
                 .unwrap()
                 .workspace_total
-                .total
+                .matched
         };
 
         assert!(listed(&mut conn), "shown while nothing is held back");
