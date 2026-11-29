@@ -573,9 +573,10 @@ async fn process(
     // answer to it. Its ticket is imported (no approval round, no
     // `ticket_created` rules) and its comment reopens nothing, notifies
     // nobody and runs no reply rules.
-    let before_connection = adapter
-        .connected_at()
-        .is_some_and(|at| super::predates_connection(at, msg.received_at));
+    let before_connection = msg.received_at_from_server
+        && adapter
+            .connected_at()
+            .is_some_and(|at| super::predates_connection(at, msg.received_at));
 
     // Raw RFC-822 archive. Done before the transaction because
     // storage uploads are async and shouldn't hold a DB connection;
@@ -1582,6 +1583,7 @@ mod tests {
             attachments: vec![],
             references,
             received_at: Utc::now(),
+            received_at_from_server: false,
             loop_markers: LoopMarkers::default(),
             raw_metadata: json!({"k": "v"}),
             recipients: vec!["support@yourco.com".into()],

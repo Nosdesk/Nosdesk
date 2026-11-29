@@ -1542,6 +1542,7 @@ pub fn parse_rfc822_into_inbound_message(
         attachments,
         references,
         received_at,
+        received_at_from_server: internal_date.is_some(),
         loop_markers,
         raw_metadata,
         recipients,
@@ -2913,12 +2914,14 @@ hi\r\n";
         let stamp = Utc::now();
         let msg = parse_rfc822_into_inbound_message(SIMPLE, Some(stamp)).unwrap();
         assert_eq!(msg.received_at.timestamp(), stamp.timestamp());
+        assert!(msg.received_at_from_server, "the server's own time");
     }
 
     #[test]
     fn falls_back_to_date_header_when_internal_date_missing() {
         let msg = parse_rfc822_into_inbound_message(SIMPLE, None).unwrap();
-        assert_eq!(msg.received_at.timestamp(), 1704110400); // 2024-01-01 12:00Z
+        assert_eq!(msg.received_at.timestamp(), 1704110400); // 2024-01-01 12:00Z        // The sender's Date can be anything: it never makes mail backlog.
+        assert!(!msg.received_at_from_server);
     }
 
     #[test]
