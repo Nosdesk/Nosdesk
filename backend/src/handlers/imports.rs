@@ -189,6 +189,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::post().to(crate::handlers::imports::send_invites),
     )
     .configure(crate::handlers::imports_docs::config)
+    .configure(crate::handlers::imports_helpdesk::config)
     .service(
         web::resource("/admin/import/{id}")
             .route(web::get().to(crate::handlers::imports::get_job))
@@ -249,6 +250,10 @@ pub async fn upload(
     // here reads a spreadsheet.
     if query.job_type == crate::services::imports::documentation::JOB_TYPE {
         return crate::handlers::imports_docs::upload(tc, auth, storage, req, payload).await;
+    }
+    // A helpdesk import streams another helpdesk's export or a bundle.
+    if query.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
+        return crate::handlers::imports_helpdesk::upload(tc, auth, storage, req, payload).await;
     }
 
     let job_type = match parse_type(query.job_type.as_str()) {
@@ -1785,6 +1790,9 @@ pub async fn get_job(
         if documentation::reconcile::stalled(&job, chrono::Utc::now()) {
             return documentation::reconcile::settle(conn, id);
         }
+        if crate::services::imports::helpdesk::job::stalled(&job, chrono::Utc::now()) {
+            crate::services::imports::helpdesk::job::settle(conn, id)?;
+        }
         Ok(Vec::new())
     });
     match settled {
@@ -3267,11 +3275,15 @@ pub async fn remove_created(
                 records,
             ));
         }
-        let outcome = if records {
-            remove::remove_records(conn, plan, &mut touched)?
-        } else {
-            remove::remove(conn, &rows, plan, &deleted)?
-        };
+        // Undoing an import is as quiet as the import was: nobody was told
+        // the rows arrived, so nobody is told they went.
+        let outcome = crate::sync::session::as_import(conn, id, |conn| {
+            if records {
+                remove::remove_records(conn, plan, &mut touched)
+            } else {
+                remove::remove(conn, &rows, plan, &deleted)
+            }
+        })?;
         let value = serde_json::to_value(&outcome)
             .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?;
         let updated = repo::record_removal(conn, id, auth.user_uuid, value)?;

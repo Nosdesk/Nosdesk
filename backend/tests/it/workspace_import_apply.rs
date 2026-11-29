@@ -484,8 +484,28 @@ async fn importing_into_workspace_one_serves_the_imported_tickets() {
         mode: DeploymentMode::SelfHosted,
         runner: Runner::Operator { user: None },
     };
+    let newest_event = || -> i64 {
+        #[derive(QueryableByName)]
+        struct Newest {
+            #[diesel(sql_type = BigInt)]
+            n: i64,
+        }
+        diesel::sql_query("SELECT COALESCE(max(sync_id), 0) AS n FROM sync_actions")
+            .get_result::<Newest>(&mut pool.get().expect("conn"))
+            .expect("newest event")
+            .n
+    };
+    let before_import = newest_event();
     let applied = import_into(&pool, &contents, &target).expect("imports");
     assert_eq!(applied.workspace_id, 1);
+    // Quiet by construction: the archive loads rows without writing a sync
+    // event, so no outbox has anything to send (clients start over from the
+    // epoch bump instead).
+    assert_eq!(
+        newest_event(),
+        before_import,
+        "an archive import writes no sync events"
+    );
     assert!(
         applied.cleared.iter().any(|f| f.what == "workflow_states"),
         "the seeded states are replaced: {:?}",

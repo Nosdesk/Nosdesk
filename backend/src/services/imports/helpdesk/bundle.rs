@@ -362,9 +362,17 @@ pub enum PriorityLevel {
 #[serde(rename_all = "snake_case")]
 pub enum BodyFormat {
     Plain,
-    /// HTML as the source rendered it. The loader sanitises it.
+    /// HTML as the source rendered a message, mail included: sanitised the
+    /// way an inbound email is and kept in its render tier, with the
+    /// original beside it. Tables, colours and layout survive.
     Html,
+    /// Markdown: read into the document tree and written as the comment
+    /// editor's HTML (`docs_markdown::comment_html`).
     Markdown,
+    /// HTML a helpdesk's own editor wrote, not mail: read through the
+    /// document tree like Markdown, so it lands as a reply written here
+    /// would.
+    EditorHtml,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

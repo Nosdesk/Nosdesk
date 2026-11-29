@@ -168,7 +168,8 @@ pub struct ImportedTicket {
 /// leaves `updated_at` alone: a tag, watcher, file or link change, a merge
 /// into it. The quiet ticket events aren't edits (a reorder leaves
 /// `updated_at` alone; a reply moving the last activity comes with the reply),
-/// so a board drag doesn't hold a ticket back.
+/// so a board drag doesn't hold a ticket back. Import writes are told apart
+/// by `sync::actor::IMPORT_REF_PREFIX`.
 fn untouched() -> String {
     let quiet = crate::repository::tickets::QUIET_TICKET_EVENTS
         .iter()
@@ -445,4 +446,74 @@ pub fn record(
         })
         .execute(conn)
         .map(|_| ())
+}
+
+/// A ticket an import job brought across, as it stands here.
+#[derive(Debug, Clone, QueryableByName)]
+pub struct JobTicket {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source_scope: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub source_id: String,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub ticket_id: i32,
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    pub number: i32,
+    /// Nobody has changed it here since the import last wrote it
+    /// ([`untouched`]).
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub untouched: bool,
+    /// Merged into another ticket, or another merged into it.
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub merged: bool,
+}
+
+// sync-audit-only: read-only (what "Remove this import" would remove)
+/// The tickets job `job_id` brought into `workspace_id` that are still here,
+/// by number. A rerun's new replies on them are on the map under the rerun's
+/// job; the tickets stay this job's.
+pub fn tickets_of_job(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    job_id: Uuid,
+) -> QueryResult<Vec<JobTicket>> {
+    let untouched = untouched();
+    diesel::sql_query(format!(
+        "SELECT m.source::text AS source, m.source_scope, m.source_id, t.id AS ticket_id, \
+                t.number, {untouched} AS untouched, \
+                EXISTS (SELECT 1 FROM ticket_merges g \
+                        WHERE g.ticket_id = t.id OR g.merged_into_ticket_id = t.id) AS merged \
+         FROM import_source_ids m \
+         JOIN tickets t ON t.id::text = m.target_id AND t.workspace_id = m.workspace_id \
+         WHERE m.workspace_id = $1 AND m.job_id = $2 AND m.entity = 'ticket' \
+         ORDER BY t.number"
+    ))
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Uuid, _>(job_id)
+    .load(conn)
+}
+
+// sync-audit-only: import bookkeeping no client reads; the ticket's own delete is synced and audited
+/// Forget ticket `ticket_id`'s mappings, its replies' and its files', before
+/// "Remove this import" deletes it: importing the source again brings it
+/// back, where a ticket someone deleted by hand stays deleted.
+pub fn forget_ticket(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    ticket_id: i32,
+) -> QueryResult<usize> {
+    diesel::sql_query(
+        "DELETE FROM import_source_ids m WHERE m.workspace_id = $1 AND ( \
+           (m.entity = 'ticket' AND m.target_id = $2::text) \
+           OR (m.entity = 'comment' AND m.target_id IN \
+                (SELECT c.id::text FROM comments c WHERE c.ticket_id = $2)) \
+           OR (m.entity = 'attachment' AND m.target_id IN \
+                (SELECT a.id::text FROM attachments a JOIN comments c ON c.id = a.comment_id \
+                 WHERE c.ticket_id = $2)))",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Integer, _>(ticket_id)
+    .execute(conn)
 }

@@ -456,6 +456,56 @@ async fn old_mail_opens_an_imported_ticket_that_runs_no_rules_while_new_mail_doe
     let new_ticket = inbox.ticket(new);
     assert_eq!(new_ticket.submitted_via.as_deref(), Some("email_imap"));
     assert_eq!(new_ticket.origin_channel_id, old_ticket.origin_channel_id);
+    assert_eq!(
+        old_ticket.sla_override, "none",
+        "old mail lands with SLA off"
+    );
+    assert_eq!(new_ticket.sla_override, "auto");
+
+    // Old mail is written as an import of the mailbox, which every outbox
+    // skips; the new ticket's creation reaches each of them. Read before
+    // anything drains an outbox, so a zero is a row never queued.
+    let outboxed = |ticket: i32| -> Vec<(String, i64, i64)> {
+        #[derive(diesel::QueryableByName)]
+        struct Row {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            actor_ref: String,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            events: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            outboxed: i64,
+        }
+        let mut conn = h.db.pool().get().expect("conn");
+        diesel::sql_query(
+            "SELECT COALESCE(s.actor_ref, '') AS actor_ref, count(*) AS events, \
+                    count(*) FILTER (WHERE EXISTS \
+                        (SELECT 1 FROM notification_outbox o WHERE o.sync_id = s.sync_id)) \
+                  + count(*) FILTER (WHERE EXISTS \
+                        (SELECT 1 FROM rule_event_outbox o WHERE o.sync_id = s.sync_id)) \
+                  + count(*) FILTER (WHERE EXISTS \
+                        (SELECT 1 FROM webhook_outbox o WHERE o.sync_id = s.sync_id)) AS outboxed \
+             FROM sync_actions s WHERE s.groups @> ARRAY['ticket:' || $1::text] \
+             GROUP BY 1",
+        )
+        .bind::<diesel::sql_types::Integer, _>(ticket)
+        .load::<Row>(&mut conn)
+        .expect("outboxed")
+        .into_iter()
+        .map(|r| (r.actor_ref, r.events, r.outboxed))
+        .collect()
+    };
+    let history = outboxed(old);
+    let mailbox = format!("import:mailbox:{}", inbox.channel.id);
+    assert!(
+        !history.is_empty() && history.iter().all(|(r, _, n)| *r == mailbox && *n == 0),
+        "old mail: {history:?}"
+    );
+    let live = outboxed(new);
+    assert!(
+        live.iter()
+            .any(|(r, _, n)| r == "channels:inbound" && *n >= 3),
+        "new mail reaches the notification, rule and webhook outboxes: {live:?}"
+    );
 
     inbox.wait_for_ack(new).await;
     assert_eq!(inbox.acks(old), 0, "no acknowledgement for old mail");

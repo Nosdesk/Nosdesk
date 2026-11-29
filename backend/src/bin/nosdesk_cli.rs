@@ -1486,6 +1486,8 @@ async fn helpdesk_import(args: HelpdeskImportArgs) -> Result<()> {
         batch_size: loader::DEFAULT_BATCH,
         people_batch_size: loader::PEOPLE_BATCH,
         cancel: CancellationToken::new(),
+        adopt_job: false,
+        mapping: Default::default(),
     };
     println!();
     println!(

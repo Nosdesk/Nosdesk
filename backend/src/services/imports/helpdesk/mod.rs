@@ -18,8 +18,10 @@
 //!    history notifies nobody. SLA is off on imported tickets.
 
 pub mod bundle;
+pub mod job;
 pub mod loader;
 pub mod people;
+pub mod remove;
 pub mod report;
 pub mod source;
 pub mod zendesk;

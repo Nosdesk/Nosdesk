@@ -591,7 +591,11 @@ async fn commit(
     };
     let result = tokio::task::spawn_blocking(move || {
         let mut tc = tc;
-        tc.run_result(|conn| write.apply(conn, id, token))
+        // Quiet, like every import: the pages reach the sync pool, the feed
+        // and search, and no outbox (`sync::actor::IMPORT_REF_PREFIX`).
+        tc.run_result(|conn| {
+            crate::sync::session::as_import(conn, id, |conn| write.apply(conn, id, token))
+        })
     })
     .await
     .map_err(|e| Failure::Internal(format!("write task: {e}")))?;

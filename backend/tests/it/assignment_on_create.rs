@@ -500,8 +500,8 @@ async fn a_held_request_moved_by_import_is_assigned_once_approved() {
 }
 
 /// A CSV import brings in history, not requests: an imported ticket of a
-/// request type that needs approval starts no round, and its creation runs
-/// no rules.
+/// request type that needs approval starts no round, and its creation, written
+/// as the import's (as `imports::apply` writes it), runs no rules.
 #[actix_web::test]
 async fn an_imported_ticket_starts_no_approval_and_runs_no_rules() {
     let h = Harness::new();
@@ -510,17 +510,19 @@ async fn an_imported_ticket_starts_no_approval_and_runs_no_rules() {
     let laptops = holding_requests(&h, a);
     let ticket = h.as_admin(a, |c| {
         let open = workflow_states::default_state(c)?;
-        tickets::create_ticket(
-            c,
-            NewTicket {
-                title: "Laptop from 2019".to_string(),
-                workflow_state_id: open.id,
-                requester_uuid: Some(a.member_uuid),
-                category_id: Some(laptops),
-                submitted_via: Some(backend::models::CSV_IMPORT.to_string()),
-                ..Default::default()
-            },
-        )
+        backend::sync::session::as_import(c, uuid::Uuid::now_v7(), |c| {
+            tickets::create_ticket(
+                c,
+                NewTicket {
+                    title: "Laptop from 2019".to_string(),
+                    workflow_state_id: open.id,
+                    requester_uuid: Some(a.member_uuid),
+                    category_id: Some(laptops),
+                    submitted_via: Some(backend::models::CSV_IMPORT.to_string()),
+                    ..Default::default()
+                },
+            )
+        })
     });
     assert_eq!(ticket.approval_state, None, "no approval round");
     let approvals: i64 = h.as_admin(a, |c| {

@@ -78,7 +78,13 @@ pub fn to_comment_html(markdown: &str, ticket_ids: &HashMap<i32, i32>) -> String
     for event in Parser::new_ext(markdown, options()) {
         w.event(event);
     }
-    SANITISER.clean(&w.out).to_string()
+    sanitise(&w.out)
+}
+
+/// `html` cut down to the comment editor's elements and attributes: what
+/// any writer of comment HTML ends with (`docs_markdown::comment_html`).
+pub fn sanitise(html: &str) -> String {
+    SANITISER.clean(html).to_string()
 }
 
 struct Writer<'m> {

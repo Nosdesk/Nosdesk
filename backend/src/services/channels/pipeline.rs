@@ -613,11 +613,21 @@ async fn process(
             // first insert aborts the whole ingest transaction. The channel
             // owns the workspace the inbound message belongs to.
             // Processing a held message anyway is the releasing admin's write.
+            //
+            // Mail the mailbox held before the channel connected is written
+            // as an import of that mailbox, whoever processes it: the
+            // outboxes skip it, so it notifies nobody, runs no rule and calls
+            // no webhook, while the pool, feed and search still see it.
             let actor = match &release {
                 Some(r) => r.actor.clone(),
                 None => {
                     ActorContext::system("channels:inbound").with_workspace(channel.workspace_id)
                 }
+            };
+            let actor = if before_connection {
+                actor.importing(format_args!("mailbox:{}", channel.id))
+            } else {
+                actor
             };
             session::set_actor(conn, &actor)?;
 

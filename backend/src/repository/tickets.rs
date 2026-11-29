@@ -421,8 +421,11 @@ pub fn create_ticket_acknowledged(
 ) -> QueryResult<Ticket> {
     conn.transaction(|conn| {
         let new_ticket = crate::services::triage::opening(new_ticket);
+        // Imported history lands with SLA off, before the stamp below reads
+        // it (`initial_sla_override`).
+        let sla_override = crate::models::initial_sla_override(new_ticket.submitted_via.as_deref());
         let ticket: Ticket = diesel::insert_into(tickets::table)
-            .values(&new_ticket)
+            .values((&new_ticket, tickets::sla_override.eq(sla_override)))
             .get_result(conn)?;
         // Link to the project BEFORE computing groups so
         // `for_ticket` reads the fresh `project_tickets` row and

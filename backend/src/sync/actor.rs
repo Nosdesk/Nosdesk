@@ -22,6 +22,28 @@ use uuid::Uuid;
 /// WorkspaceContext or from a workspace_members lookup.
 pub const BOOTSTRAP_WORKSPACE_ID: i32 = 1;
 
+/// The `actor_ref` prefix every import writes under: a helpdesk import, a
+/// spreadsheet or documentation import, mail a mailbox held before its channel
+/// connected. The notification, rule and webhook outbox triggers skip a
+/// `sync_actions` row whose `actor_ref` starts with it
+/// (`2026-11-26-085040_helpdesk_import`), so imported history notifies nobody,
+/// fires no rule and calls no webhook, while the sync pool, the activity feed,
+/// search and plugins still see it. This is the one place an import is told
+/// apart from live work at write time; SQL that reads it (the triggers,
+/// `repository::import_source_ids`) matches `LIKE 'import:%'`.
+pub const IMPORT_REF_PREFIX: &str = "import:";
+
+/// The `actor_ref` of an import run: [`IMPORT_REF_PREFIX`] and the run, such
+/// as its `import_jobs` id.
+pub fn import_reference(run: impl std::fmt::Display) -> String {
+    format!("{IMPORT_REF_PREFIX}{run}")
+}
+
+/// Whether `actor_ref` marks an import's write.
+pub fn is_import_reference(actor_ref: Option<&str>) -> bool {
+    actor_ref.is_some_and(|r| r.starts_with(IMPORT_REF_PREFIX))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorKind {
@@ -158,6 +180,22 @@ impl ActorContext {
         Self::user(user_uuid, None).with_workspace(workspace_id)
     }
 
+    /// A system actor for an import run with no person behind each write (a
+    /// helpdesk import, mail a mailbox held before its channel connected):
+    /// its writes are quiet ([`IMPORT_REF_PREFIX`]).
+    pub fn import(run: impl std::fmt::Display) -> Self {
+        Self::system(import_reference(run))
+    }
+
+    /// This actor writing an import run: the same person, workspace and audit
+    /// attribution, with the reference that keeps the writes quiet
+    /// ([`IMPORT_REF_PREFIX`]). For a spreadsheet or documentation import an
+    /// admin commits.
+    pub fn importing(mut self, run: impl std::fmt::Display) -> Self {
+        self.reference = Some(import_reference(run));
+        self
+    }
+
     /// Builder that pins the workspace for this actor context.
     /// Called by the request pipeline after `ActorContext::user(...)`
     /// once the `WorkspaceContext` middleware has resolved one. The
@@ -196,6 +234,37 @@ mod tests {
         assert_eq!(actor.workspace_id, Some(9));
         // Fits sync_actions.actor_kind varchar(16).
         assert!(actor.kind.as_str().len() <= 16);
+    }
+
+    #[test]
+    fn an_import_is_marked_by_its_reference_alone() {
+        let admin = Uuid::now_v7();
+        let job = Uuid::now_v7();
+        let actor = ActorContext::user_at_workspace(admin, 3).importing(job);
+        assert_eq!(actor.kind, ActorKind::User);
+        assert_eq!(actor.uuid, Some(admin));
+        assert_eq!(actor.workspace_id, Some(3));
+        assert_eq!(actor.reference, Some(format!("import:{job}")));
+        assert!(is_import_reference(actor.reference.as_deref()));
+
+        let run = ActorContext::import("mailbox:7");
+        assert_eq!(run.kind, ActorKind::System);
+        assert_eq!(run.reference.as_deref(), Some("import:mailbox:7"));
+        assert!(!is_import_reference(Some("channels:inbound")));
+        assert!(!is_import_reference(None));
+    }
+
+    /// The triggers match the prefix in SQL; this keeps the two spellings
+    /// one.
+    #[test]
+    fn the_outbox_triggers_skip_the_same_prefix() {
+        let sql = include_str!("../../migrations/2026-11-26-085040_helpdesk_import/up.sql");
+        let pattern = format!("NEW.actor_ref LIKE '{IMPORT_REF_PREFIX}%'");
+        assert_eq!(
+            sql.matches(&pattern).count(),
+            3,
+            "one skip per outbox trigger"
+        );
     }
 
     #[test]

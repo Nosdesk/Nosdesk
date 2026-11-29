@@ -454,7 +454,7 @@ pub fn placeholder(conn: &mut DbConnection, opts: &PeopleOptions<'_>) -> QueryRe
 
 /// What the profile fill would do or did: organizations and phones, by
 /// account.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct ProfileTally {
     /// Organizations written (or, in a plan, to write).
     pub organizations: u64,

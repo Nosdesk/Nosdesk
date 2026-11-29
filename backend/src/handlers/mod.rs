@@ -57,6 +57,7 @@ pub mod helpers;
 pub mod image_proxy;
 pub mod imports;
 pub mod imports_docs;
+pub mod imports_helpdesk;
 pub mod inbound_dead_letters;
 pub mod inbound_email;
 pub mod internal_routes;

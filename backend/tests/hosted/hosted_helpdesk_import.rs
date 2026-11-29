@@ -283,6 +283,8 @@ async fn hosted_import_seats_no_staff_and_writes_nothing_global() {
         batch_size: 10,
         people_batch_size: 10,
         cancel: Default::default(),
+        adopt_job: false,
+        mapping: Default::default(),
     };
     let plan = loader::plan(&pool, &bundle, &opts).await.expect("plan");
     assert_eq!(plan.refused, None, "the one missing is gone at Zendesk");
