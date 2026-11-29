@@ -585,6 +585,43 @@ mod handler_tests {
     }
 
     #[actix_web::test]
+    async fn dmarc_round_trip_returns_without_a_verify() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true);
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "POST",
+            "/admin/email/outbound/domain-connect",
+            Some(json!({ "service": "email-dmarc" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = body["apply_url"].as_str().expect("apply_url");
+        assert!(url.contains("/services/email-dmarc/apply?domain=acme.example&redirect_uri="));
+        assert!(!url.contains("dkim="));
+        let state = url::form_urlencoded::parse(url.split_once('?').expect("query").1.as_bytes())
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .expect("state");
+
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "POST",
+            "/admin/email/outbound/domain-connect/return",
+            Some(json!({ "state": state })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["service"], json!("email-dmarc"));
+        assert_eq!(body["error"], Value::Null);
+        assert_eq!(body["verification_status"], Value::Null);
+    }
+
+    #[actix_web::test]
     async fn dmarc_is_refused_when_the_domain_has_one() {
         let pool = setup_test_pool();
         let admin = seed(&pool, "admin", true);
