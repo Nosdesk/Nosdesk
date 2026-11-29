@@ -18,8 +18,8 @@ use crate::models::{
     SupportTicketRow, WorkflowStateCategory, WorkspaceSetup,
 };
 use crate::schema::{
-    channels, email_suppressions, rules, support_access_log, tickets, user_emails, workflow_states,
-    workspace_members,
+    channel_messages, channels, email_suppressions, rules, support_access_log, tickets,
+    user_emails, workflow_states, workspace_members,
 };
 
 // sync-audit-only: the access log is itself the record of the call; it is not workspace content and never syncs
@@ -153,11 +153,12 @@ pub fn people_page(
     Ok((rows, total))
 }
 
-// members-any-status: counted by role with removed members under their own key
+// members-any-status: current members by role, removed members counted apart
 /// The workspace's setup in numbers: members by role, tickets by state
 /// category, channels by kind and state, live rules and suppressions.
 pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<WorkspaceSetup> {
     let mut members_by_role = BTreeMap::new();
+    let mut removed_members = 0;
     let roles: Vec<(String, bool)> = workspace_members::table
         .filter(workspace_members::workspace_id.eq(workspace_id))
         .select((
@@ -166,8 +167,11 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
         ))
         .load(conn)?;
     for (role, removed) in roles {
-        let key = if removed { "removed".to_string() } else { role };
-        *members_by_role.entry(key).or_insert(0) += 1;
+        if removed {
+            removed_members += 1;
+        } else {
+            *members_by_role.entry(role).or_insert(0) += 1;
+        }
     }
 
     let mut tickets_by_state_category = BTreeMap::new();
@@ -184,7 +188,7 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
         *tickets_by_state_category.entry(key).or_insert(0) += 1;
     }
 
-    let channels = channels::table
+    let polled: Vec<(i32, String, bool, Option<chrono::DateTime<chrono::Utc>>)> = channels::table
         .filter(channels::workspace_id.eq(workspace_id))
         .order(channels::id.asc())
         .select((
@@ -193,7 +197,28 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
             channels::enabled,
             channels::last_polled_at,
         ))
-        .load::<SupportChannelRow>(conn)?;
+        .load(conn)?;
+    let received: BTreeMap<i32, Option<chrono::DateTime<chrono::Utc>>> = channel_messages::table
+        .filter(channel_messages::workspace_id.eq(workspace_id))
+        .filter(channel_messages::direction.eq("inbound"))
+        .group_by(channel_messages::channel_id)
+        .select((
+            channel_messages::channel_id,
+            diesel::dsl::max(channel_messages::received_at),
+        ))
+        .load::<(i32, Option<chrono::DateTime<chrono::Utc>>)>(conn)?
+        .into_iter()
+        .collect();
+    let channels = polled
+        .into_iter()
+        .map(|(id, kind, enabled, last_polled_at)| SupportChannelRow {
+            id,
+            kind,
+            enabled,
+            last_polled_at,
+            last_received_at: received.get(&id).copied().flatten(),
+        })
+        .collect();
 
     let rules: i64 = rules::table
         .filter(rules::workspace_id.eq(workspace_id))
@@ -208,6 +233,7 @@ pub fn workspace_setup(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
     Ok(WorkspaceSetup {
         members_by_role,
         tickets_by_state_category,
+        removed_members,
         channels,
         rules,
         email_suppressions,

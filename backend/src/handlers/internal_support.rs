@@ -192,6 +192,7 @@ pub async fn ops_setup(
         "workspace_uuid": workspace.uuid,
         "slug": workspace.slug,
         "members_by_role": setup.members_by_role,
+        "removed_members": setup.removed_members,
         "tickets_by_state_category": setup.tickets_by_state_category,
         "channels": setup.channels,
         "rules": setup.rules,

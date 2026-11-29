@@ -77,18 +77,25 @@ pub struct SupportPersonRow {
 }
 
 /// One channel in the setup view: its id, kind and state, no name.
-#[derive(Debug, Clone, Queryable, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SupportChannelRow {
     pub id: i32,
     pub kind: String,
     pub enabled: bool,
+    /// When the channel last checked for mail (IMAP poll, Graph sync); NULL
+    /// for push channels that never poll.
     pub last_polled_at: Option<DateTime<Utc>>,
+    /// When the channel last brought in an inbound message.
+    pub last_received_at: Option<DateTime<Utc>>,
 }
 
 /// A workspace's setup in numbers, for the operator's aggregate view.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceSetup {
+    /// Current members by role.
     pub members_by_role: std::collections::BTreeMap<String, i64>,
+    /// Members since removed, of any role.
+    pub removed_members: i64,
     pub tickets_by_state_category: std::collections::BTreeMap<String, i64>,
     pub channels: Vec<SupportChannelRow>,
     pub rules: i64,

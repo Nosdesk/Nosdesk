@@ -614,6 +614,97 @@ async fn the_golden_claims_fixture_is_accepted() {
     assert_eq!(status, 200, "{body}");
 }
 
+/// `actual` has exactly the keys `expected` has, recursively; an array is
+/// checked by its first element when both have one. Values aren't compared:
+/// this is the shape the control plane and its dashboard read. An object of
+/// counts only (members by role, tickets by category) is keyed by data, so
+/// its keys aren't compared.
+fn assert_shape(actual: &Value, expected: &Value, at: &str) {
+    match (actual, expected) {
+        // A map of counts keyed by data (roles, categories) has free keys.
+        (Value::Object(_), Value::Object(e)) if e.values().all(Value::is_number) => {}
+        (Value::Object(a), Value::Object(e)) => {
+            let mut ak: Vec<_> = a.keys().collect();
+            let mut ek: Vec<_> = e.keys().collect();
+            ak.sort();
+            ek.sort();
+            assert_eq!(ak, ek, "keys at {at}");
+            for (k, ev) in e {
+                assert_shape(&a[k], ev, &format!("{at}.{k}"));
+            }
+        }
+        (Value::Array(a), Value::Array(e)) => {
+            if let (Some(a0), Some(e0)) = (a.first(), e.first()) {
+                assert_shape(a0, e0, &format!("{at}[0]"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every route answers in the shape the shared fixture's `responses` gives;
+/// the control plane's tests serve those same objects from their mock
+/// product. A channel with inbound mail is set up so the channel row is
+/// checked too.
+#[actix_web::test]
+async fn responses_match_the_shared_fixture() {
+    let w = world().await;
+    let raw =
+        std::fs::read_to_string(common::fixture_path("support_claims.json")).expect("fixture");
+    let fixture: Value = serde_json::from_str(&raw).expect("fixture json");
+    let expected = &fixture["responses"];
+    pinned(&w.pool, w.a.0, |c| {
+        diesel::sql_query(format!(
+            "WITH ch AS (INSERT INTO channels (provider, name, enabled, config, runtime_state, \
+             workspace_id, last_polled_at) VALUES ('email_imap', 'Support', true, '{{}}', '{{}}', \
+             {ws}, now()) RETURNING id) \
+             INSERT INTO channel_messages (channel_id, external_id, direction, received_at, \
+             workspace_id) SELECT id, '<m1@example.test>', 'inbound', now() - interval '5 minutes', \
+             {ws} FROM ch",
+            ws = w.a.0
+        ))
+        .execute(c)
+        .map(|_| ())
+    });
+
+    for (tail, key) in [("tickets", "tickets"), ("people", "people")] {
+        let (status, body) = w
+            .get(
+                &format!("/api/internal/v1/workspaces/{A}/support/{tail}"),
+                Some(&support_token(w.a.1, "view")),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_shape(&body, &expected[key], key);
+    }
+    let (status, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/ops/setup"),
+            Some(&ops_token()),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_shape(&body, &expected["ops_setup"], "ops_setup");
+    let channel = &body["channels"][0];
+    assert!(channel["last_polled_at"].is_string(), "{body}");
+    assert!(channel["last_received_at"].is_string(), "{body}");
+    assert!(body["removed_members"].is_number(), "{body}");
+    assert!(
+        body["members_by_role"].get("removed").is_none(),
+        "roles hold current members only: {body}"
+    );
+
+    let provision = common::mint_platform_jwt("platform:provision", 300);
+    let (status, body) = w
+        .get(
+            &format!("/api/internal/v1/workspaces/{A}/support-access-log"),
+            Some(&provision),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_shape(&body, &expected["support_access_log"], "support_access_log");
+}
+
 #[actix_web::test]
 async fn every_call_is_logged_before_the_handler_and_the_customer_reads_it() {
     let w = world().await;
@@ -841,7 +932,7 @@ async fn ops_setup_takes_an_ops_token_only() {
     assert_eq!(w.get(&path, Some(&expired)).await.0, 401, "expired");
     assert_eq!(
         w.get(
-            &format!("/api/internal/v1/workspaces/nope/ops/setup"),
+            "/api/internal/v1/workspaces/nope/ops/setup",
             Some(&ops_token())
         )
         .await
