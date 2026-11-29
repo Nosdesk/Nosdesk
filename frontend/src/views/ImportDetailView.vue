@@ -33,7 +33,6 @@ import {
   importService,
   type ImportJob,
 } from '@nosdesk/core/services/importService'
-import webhookService from '@nosdesk/core/services/webhookService'
 
 import {
   STATE_KEY,
@@ -45,8 +44,7 @@ import {
   resumeTarget,
 } from '@/components/import/historyModel'
 import { errorBody, refusalText, restoreRefusalText } from '@/components/import/refusals'
-import { previousValuesHelp, removalState } from '@/components/import/removeModel'
-import { webhookHearsImport } from '@/components/import/reviewModel'
+import { previousValuesHelp } from '@/components/import/removeModel'
 
 const fluent = useFluent()
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args)
@@ -85,14 +83,6 @@ const kindOptions = computed(() => assetKinds.value.map((k) => ({ value: k.slug,
 
 const queryCache = useQueryCache()
 
-/** The workspace's webhooks, for the removal dialog's line about asset or
- *  record events. Read while removal is offered. */
-const webhooksQuery = useQuery({
-  key: ['webhooks'],
-  query: () => webhookService.listWebhooks(),
-  enabled: () => !!job.value && !docsJob.value && removalState(job.value) === 'offer',
-})
-const webhooksHear = computed(() => webhookHearsImport(webhooksQuery.data.value ?? [], jobType.value))
 
 /** Remove imported assets ran: the page shows its result, and Recent
  *  imports its count. The previous values counts aren't on the removal's
@@ -409,7 +399,7 @@ const linkClass =
               {{ previousHelp }}
             </p>
           </div>
-          <ImportRemoveBlock :job="job" :webhooks="webhooksHear" @removed="onRemoved" @refreshed="onRemoved" />
+          <ImportRemoveBlock :job="job" @removed="onRemoved" @refreshed="onRemoved" />
         </template>
 
         <p class="text-sm">

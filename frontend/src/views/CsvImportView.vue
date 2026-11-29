@@ -48,7 +48,6 @@ import SegmentedControl from '@/components/common/SegmentedControl.vue'
 import Spinner from '@/components/common/Spinner.vue'
 import { ticketListLink } from '@/utils/ticketListLink'
 import { formatFileSize } from '@nosdesk/core/utils/formatFileSize'
-import webhookService from '@nosdesk/core/services/webhookService'
 import ImportMapStep from '@/components/import/ImportMapStep.vue'
 import ImportReviewStep from '@/components/import/ImportReviewStep.vue'
 import ImportSheetPanel from '@/components/import/ImportSheetPanel.vue'
@@ -57,7 +56,7 @@ import { detailPath, doneHeadline, reportOffered, resumeTarget } from '@/compone
 import ImportRemoveBlock from '@/components/import/ImportRemoveBlock.vue'
 import ImportSignInLine from '@/components/import/ImportSignInLine.vue'
 import { errorBody, refusalText } from '@/components/import/refusals'
-import { outcomes, planDelta, webhookHearsImport } from '@/components/import/reviewModel'
+import { outcomes, planDelta } from '@/components/import/reviewModel'
 import { cards as valueCards, needsValues } from '@/components/import/valuesModel'
 import { useAssetKindsQuery } from '@/composables/useAssetKindsQuery'
 import { saveFile } from '@/platform'
@@ -189,16 +188,6 @@ const valuesAllMatched = computed(
     valueCards(valuesView.value, {}).length === 0,
 )
 
-/** The workspace's webhooks, for the confirmation's line about asset or
- *  record events. Read on Review of an asset or service history import. */
-const webhooksQuery = useQuery({
-  key: ['webhooks'],
-  query: () => webhookService.listWebhooks(),
-  enabled: () =>
-    (step.value === 'review' || step.value === 'done') &&
-    (jobType.value === 'assets' || jobType.value === 'asset_records'),
-})
-const webhooksHear = computed(() => webhookHearsImport(webhooksQuery.data.value ?? [], jobType.value))
 
 /** The field whose card Match values opens on: Review's "Fix at Match
  *  values". */
@@ -1080,7 +1069,6 @@ async function includeDuplicates(include: boolean) {
         :discarding="busy === 'discard-draft'"
         :downloading="downloadingReport"
         :values-all-matched="valuesAllMatched"
-        :webhooks="webhooksHear"
         @back="goTo('map')"
         @discard="discardDraft"
         @see-values="seeValues"
@@ -1156,7 +1144,7 @@ async function includeDuplicates(include: boolean) {
           </Button>
         </div>
 
-        <ImportRemoveBlock :job="job" :webhooks="webhooksHear" @removed="onRemoved" @refreshed="onRemoved" />
+        <ImportRemoveBlock :job="job" @removed="onRemoved" @refreshed="onRemoved" />
 
         <p class="text-sm">
           <RouterLink :class="linkClass" to="/admin/data-import" data-test="import-done-recent">

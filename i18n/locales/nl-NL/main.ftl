@@ -5104,11 +5104,6 @@ import-review-confirm-columns = { $count ->
    *[other] { $count } kolommen uit het bestand worden niet geïmporteerd.
    }
 # MT: pending native review (nl-NL)
-import-review-confirm-webhooks = { $count ->
-    [one] Webhooks ontvangen gebeurtenissen voor 1 asset.
-   *[other] Webhooks ontvangen gebeurtenissen voor { $count } assets.
-   }
-# MT: pending native review (nl-NL)
 import-review-plan-changed-more = { $count ->
     [one] Er is iets veranderd sinds de controle: 1 rij meer zou worden overgeslagen. Bekijk het nieuwe plan.
    *[other] Er is iets veranderd sinds de controle: { $count } rijen meer zouden worden overgeslagen. Bekijk het nieuwe plan.
@@ -5335,11 +5330,6 @@ import-remove-gone = { $count ->
    }
 # MT: pending native review (nl-NL)
 import-remove-catalog = { $list } die deze import heeft aangemaakt, worden verwijderd als niets anders ze gebruikt.
-# MT: pending native review (nl-NL)
-import-remove-webhooks = { $count ->
-    [one] Webhooks ontvangen 1 asset.deleted-gebeurtenis.
-   *[other] Webhooks ontvangen { $count } asset.deleted-gebeurtenissen.
-   }
 # MT: pending native review (nl-NL)
 import-remove-which-kept = { $count ->
     [one] Welke blijft bewaard
@@ -12996,16 +12986,6 @@ admin-webhooks-event-asset-record-created = Registratie aangemaakt
 admin-webhooks-event-asset-record-updated = Registratie bijgewerkt
 # MT: pending native review (nl-NL)
 admin-webhooks-event-asset-record-deleted = Registratie verwijderd
-# MT: pending native review (nl-NL)
-import-review-confirm-webhooks-records = { $count ->
-    [one] Webhooks ontvangen gebeurtenissen voor 1 registratie.
-   *[other] Webhooks ontvangen gebeurtenissen voor { $count } registraties.
-   }
-# MT: pending native review (nl-NL)
-import-remove-webhooks-records = { $count ->
-    [one] Webhooks ontvangen 1 asset.record_deleted-gebeurtenis.
-   *[other] Webhooks ontvangen { $count } asset.record_deleted-gebeurtenissen.
-   }
 # MT: pending native review (nl-NL)
 admin-rule-editor-action-open-asset-record = Een registratie openen op de gekoppelde activa
 # MT: pending native review (nl-NL)

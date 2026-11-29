@@ -2,7 +2,7 @@
  * Review rules, kept out of the component so they can be tested on their
  * own: the four outcome counts and the filter Review opens on, where each
  * Top problems entry is fixed, the Not imported lines, and what the
- * changed-plan banner and the webhook sentence say.
+ * changed-plan banner says.
  *
  * Imported means new plus updated: an unchanged row matches a record and
  * writes nothing to it, so it is counted on its own.
@@ -274,29 +274,6 @@ export function notImported(
 export function planDelta(before: ImportSummary | null, after: ImportSummary | null): number {
   if (!before || !after) return 0
   return outcomes(after).skipped - outcomes(before).skipped
-}
-
-type HookList = { enabled: boolean; events: string[] }[]
-
-/** Whether an enabled webhook hears about assets. Record events share the
- *  `asset.` prefix but an asset import sends none of them. */
-export function webhookHearsAssets(webhooks: HookList): boolean {
-  return webhooks.some(
-    (w) => w.enabled && w.events.some((e) => e.startsWith('asset.') && !e.startsWith('asset.record_')),
-  )
-}
-
-/** Whether an enabled webhook hears about asset records. */
-export function webhookHearsRecords(webhooks: HookList): boolean {
-  return webhooks.some((w) => w.enabled && w.events.some((e) => e.startsWith('asset.record_')))
-}
-
-/** Whether an enabled webhook hears what an import of `jobType` writes:
- *  assets for an asset import, records for a service history import. */
-export function webhookHearsImport(webhooks: HookList, jobType: string): boolean {
-  if (jobType === 'assets') return webhookHearsAssets(webhooks)
-  if (jobType === 'asset_records') return webhookHearsRecords(webhooks)
-  return false
 }
 
 /** Whether a key press belongs to a field being typed in, so a single-key

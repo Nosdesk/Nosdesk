@@ -183,7 +183,8 @@ describe('ImportDetailView', () => {
     expect(wrapper!.find('[data-test="import-detail-previous-help"]').text()).toBe('import-previous-help-blank')
     expect(wrapper!.find('[data-test="import-what-changes"]').text()).toContain('import-review-changes-blank-before')
     expect(wrapper!.find('[data-test="import-remove-button"]').exists()).toBe(true)
-    expect(hooks.list).toHaveBeenCalled()
+    // An import is quiet, so removal asks about no webhooks.
+    expect(hooks.list).not.toHaveBeenCalled()
 
     api.previousValues.mockResolvedValue({ blob: new Blob(['x']), filename: 'cameras-previous-values.csv' })
     URL.createObjectURL = vi.fn(() => 'blob:x')

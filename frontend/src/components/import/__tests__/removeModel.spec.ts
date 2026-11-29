@@ -124,26 +124,22 @@ describe('removalState', () => {
 })
 
 describe('dialogMessage', () => {
-  it('reads as the design writes it, with the webhook line when a webhook hears about assets', () => {
-    expect(dialogMessage(t, plan(), { webhooks: true, list })).toBe(
+  it('reads as the design writes it, and promises no webhook events', () => {
+    expect(dialogMessage(t, plan(), { list })).toBe(
       'This import created 407 assets. 398 have not been changed since and will be deleted. ' +
         '9 have been changed since and will be kept: 4 edited, 3 with photos, 2 linked to tickets. ' +
-        '1 manufacturer and 9 models created by this import will be removed if nothing else uses them. ' +
-        'Webhooks will receive 398 asset.deleted events.',
+        '1 manufacturer and 9 models created by this import will be removed if nothing else uses them.',
     )
   })
 
   it('leaves the webhook line out when no webhook hears about assets', () => {
-    expect(dialogMessage(t, plan(), { webhooks: false, list })).not.toContain('Webhooks')
   })
 
-  it('names record delete events when a webhook hears about records', () => {
+  it('words a service history import by its records', () => {
     const records = plan({ kept: [], catalog: { manufacturers: 0, models: 0, groups: 0 } })
-    expect(dialogMessage(t, records, { webhooks: true, list, records: true })).toBe(
-      'This import created 407 records. 398 have not been changed since and will be deleted. ' +
-        'Webhooks will receive 398 asset.record_deleted events.',
+    expect(dialogMessage(t, records, { list, records: true })).toBe(
+      'This import created 407 records. 398 have not been changed since and will be deleted.',
     )
-    expect(dialogMessage(t, records, { webhooks: false, list, records: true })).not.toContain('Webhooks')
   })
 
   it('has no kept or catalog sentence when everything goes and nothing was created', () => {
@@ -151,7 +147,7 @@ describe('dialogMessage', () => {
       dialogMessage(
         t,
         plan({ created: 8, deletable: 8, kept: [], catalog: { manufacturers: 0, models: 0, groups: 0 } }),
-        { webhooks: false, list },
+        { list },
       ),
     ).toBe('This import created 8 assets. 8 have not been changed since and will be deleted.')
   })
@@ -159,7 +155,6 @@ describe('dialogMessage', () => {
   it('counts assets already deleted, and drops the delete and catalog lines when nothing goes', () => {
     expect(
       dialogMessage(t, plan({ created: 3, deletable: 0, gone: 1, kept: linked(1).concat(edited(1)) }), {
-        webhooks: true,
         list,
       }),
     ).toBe(
@@ -170,13 +165,13 @@ describe('dialogMessage', () => {
 
   it('says only that an import that created no assets has nothing to remove', () => {
     expect(
-      dialogMessage(t, plan({ created: 0, deletable: 0, gone: 0, kept: [] }), { webhooks: true, list }),
+      dialogMessage(t, plan({ created: 0, deletable: 0, gone: 0, kept: [] }), { list }),
     ).toBe('This import created no assets, so there is nothing to remove.')
   })
 
   it('says every asset the import created was already deleted', () => {
     expect(
-      dialogMessage(t, plan({ created: 2, deletable: 0, gone: 2, kept: [] }), { webhooks: true, list }),
+      dialogMessage(t, plan({ created: 2, deletable: 0, gone: 2, kept: [] }), { list }),
     ).toBe('This import created 2 assets. 2 were already deleted.')
   })
 
