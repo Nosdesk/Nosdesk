@@ -485,3 +485,19 @@ export function findBuiltinView(id: string): BuiltInView | null {
     ?? DASHBOARD_BUILTIN_VIEWS.find((v) => v.id === id)
     ?? null
 }
+
+/**
+ * Whether a view lists held requests: the approval queue does, as do All
+ * Tickets (every ticket) and the dashboard drill-downs, whose KPIs count held
+ * requests, so each list matches the number that led to it. Pass a saved
+ * copy's built-in id, so the copy behaves as the built-in does.
+ *
+ * INTERIM(what a view includes, declared on the view in the 1.2 view catalogue)
+ */
+export function showsHeldRequests(viewId: string): boolean {
+  return (
+    viewId === AWAITING_APPROVAL_VIEW.id
+    || viewId === ALL_TICKETS_VIEW.id
+    || isDashboardBuiltinViewId(viewId)
+  )
+}

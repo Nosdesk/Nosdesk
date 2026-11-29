@@ -13,6 +13,7 @@
  */
 import { TERMINAL_CATEGORIES, type WorkflowStateCategory } from '../../types/workflow'
 import { matchesGroup } from './filter'
+import { isHeldForApproval, type HeldContext } from './heldForApproval'
 import type { CardData, FilterGroup } from './types'
 
 /** The definition as a filter, which the Triage view uses as its predicate.
@@ -50,17 +51,9 @@ export interface TriageFields {
   approval_state?: CardData['approval_state']
 }
 
-export interface TriageContext {
-  /** The workspace holds requests waiting for approval out of the queues. */
-  approvalsHeld: boolean
-}
-
-/** Whether a request waiting for approval is held out of the queues.
- * INTERIM(heldForApproval.ts): replaced by the single definition in
- * `heldForApproval.ts` (stream A) when this branch rebases onto it. */
-export function isHeldForApproval(ticket: TriageFields, ctx: TriageContext): boolean {
-  return ctx.approvalsHeld && ticket.approval_state === 'pending'
-}
+/** What the definition reads of the workspace: whether it holds requests
+ * waiting for approval (`heldForApproval.ts`, the list's one definition). */
+export type TriageContext = HeldContext
 
 /** Whether the ticket waits for triage. */
 export function isAwaitingTriage(ticket: TriageFields, ctx: TriageContext): boolean {
