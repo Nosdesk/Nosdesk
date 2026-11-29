@@ -496,6 +496,8 @@ ticket-list-load-failed-description = Controleer je verbinding en probeer het op
 # MACHINE TRANSLATION, pending native review
 ticket-list-retry = Opnieuw proberen
 # MACHINE TRANSLATION, pending native review
+ticket-list-load-partial = Het laden kon niet worden voltooid.
+# MACHINE TRANSLATION, pending native review
 ticket-list-empty-no-assigned-message = Geen open tickets aan u toegewezen.
 ticket-list-empty-showing-all-active = Alle actieve tickets worden weergegeven.
 ticket-list-empty-no-match-title = Geen tickets gevonden.

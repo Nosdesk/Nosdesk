@@ -500,6 +500,8 @@ ticket-list-load-failed-description = Vérifiez votre connexion, puis réessayez
 # MACHINE TRANSLATION, pending native review
 ticket-list-retry = Réessayer
 # MACHINE TRANSLATION, pending native review
+ticket-list-load-partial = Le chargement n'a pas pu se terminer.
+# MACHINE TRANSLATION, pending native review
 ticket-list-empty-no-assigned-message = Aucun ticket ouvert ne vous est assigné.
 ticket-list-empty-showing-all-active = Affichage de tous les tickets actifs à la place.
 ticket-list-empty-no-match-title = Aucun ticket ne correspond.

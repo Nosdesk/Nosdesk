@@ -226,13 +226,26 @@ describe('a list whose tickets did not load', () => {
     expect(w.text()).not.toContain('ticket-list-empty-all-caught-up-title')
   })
 
-  it('keeps showing rows it has, even when the refresh failed', async () => {
+  it('shows the rows it has, and says it could not finish loading', async () => {
     const mine = ticket('active', ME)
     ticketsList.tickets = [mine]
     ticketsList.failed = true
     const w = await mountAt({ view: 'my-open' })
     expect(w.find('[data-list-notice]').exists()).toBe(false)
     expect(shownIds(w)).toEqual([mine.id])
+    const partial = w.find('[data-load-partial]')
+    expect(partial.text()).toContain('ticket-list-load-partial')
+    expect(partial.text()).toContain('ticket-list-retry')
+  })
+
+  it('says the load failed, not that the view is empty, when none of a partial load is in the view', async () => {
+    ticketsList.tickets = [ticket('active', ME)]
+    ticketsList.failed = true
+    const w = await mountAt({ view: 'unassigned' })
+    expect(w.find('[data-list-notice]').text()).toContain('ticket-list-load-failed-title')
+    expect(w.text()).not.toContain('ticket-list-empty-unassigned-title')
+    expect(w.text()).not.toContain('ticket-list-empty-all-caught-up-title')
+    expect(w.find('[data-load-partial]').exists()).toBe(false)
   })
 })
 
