@@ -9,7 +9,8 @@
 --
 -- `frontend/src/sync/views/savedViewBuiltins.spec.ts` holds each built-in's
 -- current filter to the last migration of this kind: a change to a built-in's
--- filter needs a new one, with a row for the old filter.
+-- filter needs a new one, with a row for the old filter. Triage changed
+-- before this one shipped, so its old filter (a triage state) is a row here.
 --
 -- Run once and idempotent: a stamped row is left alone. saved_views has no
 -- audit or updated_at trigger, so the repair isn't recorded as an edit.
@@ -31,7 +32,8 @@ WITH fingerprints (old_predicate, old_quick, shape_is, shape_not, base_view, pre
     ('{"combinator":"AND","children":[]}'::jsonb, '[]'::jsonb, 'calendar'::text, NULL::text, 'calendar', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["merged"]}]}'::jsonb, '[]'::jsonb),
     ('{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["merged"]}]}'::jsonb, '[]'::jsonb, NULL::text, 'calendar'::text, 'all-tickets', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["merged"]}]}'::jsonb, '[]'::jsonb),
     ('{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["merged"]}]}'::jsonb, '[]'::jsonb, 'calendar'::text, NULL::text, 'calendar', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["merged"]}]}'::jsonb, '[]'::jsonb),
-    ('{"combinator":"AND","children":[{"field":"workflow_state.category","op":"eq","value":"triage"}]}'::jsonb, '[]'::jsonb, NULL::text, NULL::text, 'triage', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"eq","value":"triage"}]}'::jsonb, '[]'::jsonb),
+    ('{"combinator":"AND","children":[{"field":"workflow_state.category","op":"eq","value":"triage"}]}'::jsonb, '[]'::jsonb, NULL::text, NULL::text, 'triage', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["done","cancelled","merged"]},{"combinator":"OR","children":[{"field":"triage_state","op":"eq","value":"untriaged"},{"combinator":"AND","children":[{"field":"triage_state","op":"is_empty","value":null},{"field":"workflow_state.category","op":"eq","value":"triage"}]}]}]}'::jsonb, '[]'::jsonb),
+    ('{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["done","cancelled","merged"]},{"combinator":"OR","children":[{"field":"triage_state","op":"eq","value":"untriaged"},{"combinator":"AND","children":[{"field":"triage_state","op":"is_empty","value":null},{"field":"workflow_state.category","op":"eq","value":"triage"}]}]}]}'::jsonb, '[]'::jsonb, NULL::text, NULL::text, 'triage', '{"combinator":"AND","children":[{"field":"workflow_state.category","op":"not_in","value":["done","cancelled","merged"]},{"combinator":"OR","children":[{"field":"triage_state","op":"eq","value":"untriaged"},{"combinator":"AND","children":[{"field":"triage_state","op":"is_empty","value":null},{"field":"workflow_state.category","op":"eq","value":"triage"}]}]}]}'::jsonb, '[]'::jsonb),
     ('{"combinator":"AND","children":[{"field":"approval_state","op":"eq","value":"pending"}]}'::jsonb, '[]'::jsonb, NULL::text, NULL::text, 'awaiting-approval', '{"combinator":"AND","children":[{"field":"approval_state","op":"eq","value":"pending"}]}'::jsonb, '[]'::jsonb)
 )
 UPDATE public.saved_views AS v
