@@ -156,14 +156,32 @@ function row(category: WorkflowStateCategory, assignee_uuid: string | null) {
   }
 }
 
-/** A finished job of his: done, cancelled or merged, and assigned to him. */
-function finishedJob(category: 'done' | 'cancelled' | 'merged' = 'done') {
-  return { ...row(category, ME), triage_state: 'triaged' as const }
+/** A ticket the inbound pipeline opened: it has marked every channel ticket
+ * untriaged since before 1.1.12, and nothing cleared the mark until then. */
+function fromMail(category: WorkflowStateCategory, assignee_uuid: string | null) {
+  return { ...row(category, assignee_uuid), triage_state: 'untriaged' as 'untriaged' | 'triaged' }
 }
 
-/** A job he is working on. */
+/** What the 1.2 deploy's backfill (migration
+ * 2026-11-29-000000_triage_state_backfill) leaves on an untriaged ticket:
+ * triaged once it is assigned, off the default Backlog state or finished,
+ * unless it sits in a triage state. */
+function afterBackfill<T extends ReturnType<typeof fromMail>>(t: T): T {
+  const c = t.workflow_state.category
+  const finished = c === 'done' || c === 'cancelled' || c === 'merged'
+  const handled = finished || (c !== 'triage' && (t.assignee_uuid != null || c !== 'backlog'))
+  return t.triage_state === 'untriaged' && handled ? { ...t, triage_state: 'triaged' } : t
+}
+
+/** A finished job of his: done, cancelled or merged, and assigned to him.
+ * His mail opened it, then the backfill marked it triaged. */
+function finishedJob(category: 'done' | 'cancelled' | 'merged' = 'done') {
+  return afterBackfill(fromMail(category, ME))
+}
+
+/** A job he is working on, opened by his mail and backfilled. */
 function openJob() {
-  return { ...row('active', ME), triage_state: 'triaged' as const }
+  return afterBackfill(fromMail('active', ME))
 }
 
 /** A customer's email as the inbound pipeline opens it: unassigned, in the
@@ -267,6 +285,16 @@ describe('the sole trader on his phone, with one open job of his own', () => {
     expect(w.text()).not.toContain('ticket-list-empty-no-assigned-message')
   })
 
+  it('keeps an old mail nobody picked up in Triage after the backfill', async () => {
+    const mine = openJob()
+    const forgotten = afterBackfill(fromMail('backlog', null))
+    const parked = afterBackfill(fromMail('in_review', null))
+    pool.tickets = [finishedJob(), finishedJob('merged'), mine, forgotten, parked]
+
+    const w = await open('triage')
+    expect(cardsShown(w)).toEqual([forgotten.id])
+  })
+
   // Mail opens in Backlog, untriaged, and the Triage view lists what waits
   // for triage, not only tickets in a triage state.
   it('reaches the new mail through the Triage view', async () => {
@@ -282,6 +310,10 @@ describe('the sole trader on his phone, with one open job of his own', () => {
   // waiting for triage, a link of its own to the Triage view.
   it('sees the Tickets nav badge count the two new mails and open Triage', async () => {
     pool.tickets = [finishedJob(), openJob(), mailTicket(), mailTicket()]
+    // His older jobs came in by mail too, untriaged; only the backfill takes
+    // them out of triage.
+    expect(fromMail('active', ME).triage_state).toBe('untriaged')
+    expect(openJob().triage_state).toBe('triaged')
 
     const w = await openNav()
     const badge = w.find('a[href="/tickets?view=triage"]')
