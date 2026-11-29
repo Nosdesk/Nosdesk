@@ -337,29 +337,27 @@ impl DomainConnect {
     }
 
     /// True when a record other than ours sits at the selector name, so
-    /// applying would leave two. Unsure (a lookup failed) counts as blocked.
-    pub async fn dkim_blocked(&self, target: &DkimTarget<'_>) -> bool {
-        match self.directory.txt(target.record_name).await {
-            Ok(records) => matches!(
-                record_state(&records, target.public_b64),
-                DkimRecordState::Mismatch | DkimRecordState::Conflict
-            ),
-            Err(_) => true,
-        }
+    /// applying would leave two. A failed lookup is an error, not a finding.
+    pub async fn dkim_blocked(&self, target: &DkimTarget<'_>) -> Result<bool, DiscoveryError> {
+        let records = self.directory.txt(target.record_name).await?;
+        Ok(matches!(
+            record_state(&records, target.public_b64),
+            DkimRecordState::Mismatch | DkimRecordState::Conflict
+        ))
     }
 
     /// True when no DMARC record exists at the domain, any label between it and
     /// the organisational domain, or the organisational domain. A policy there
     /// already covers the domain, and a `p=none` record beside or below it
-    /// would weaken or duplicate it. Unsure counts as not needed.
-    pub async fn dmarc_needed(&self, domain: &str) -> bool {
+    /// would weaken or duplicate it. A failed lookup is an error, not a finding.
+    pub async fn dmarc_needed(&self, domain: &str) -> Result<bool, DiscoveryError> {
         for name in dmarc_policy_names(domain) {
-            match self.directory.txt(&format!("_dmarc.{name}")).await {
-                Ok(records) if dmarc_count(&records) == 0 => {}
-                _ => return false,
+            let records = self.directory.txt(&format!("_dmarc.{name}")).await?;
+            if dmarc_count(&records) > 0 {
+                return Ok(false);
             }
         }
-        true
+        Ok(true)
     }
 
     /// The DMARC records now at `_dmarc.<domain>`, after an apply: one is
@@ -409,11 +407,15 @@ impl DomainConnect {
             self.dmarc_needed(target.domain),
             self.dkim_blocked(target),
         );
-        let dkim = dkim.unwrap_or(false);
-        let dmarc = dmarc.unwrap_or(false);
+        // A failed lookup offers nothing rather than claim a record is there.
+        let lookup_failed = blocked.is_err() || needed.is_err();
+        let (blocked, needed) = (blocked.unwrap_or(false), needed.unwrap_or(false));
+        let dkim = dkim.unwrap_or(false) && !lookup_failed;
+        let dmarc = dmarc.unwrap_or(false) && !lookup_failed;
+        let available = (dkim && !blocked) || (dmarc && needed);
         Status {
-            available: (dkim && !blocked) || (dmarc && needed),
-            reason: None,
+            available,
+            reason: (lookup_failed && !available).then_some(Unavailable::LookupFailed),
             provider: Some(provider),
             dkim: DkimStatus {
                 supported: dkim,
@@ -572,6 +574,29 @@ pub(crate) mod test_support {
 
         async fn txt(&self, name: &str) -> Result<Vec<String>, DiscoveryError> {
             Ok(self.txt.get(name).cloned().unwrap_or_default())
+        }
+    }
+
+    /// Answers settings and templates like Cloudflare, but every TXT lookup
+    /// fails.
+    pub struct FailingTxt(pub FixedDirectory);
+
+    #[async_trait]
+    impl ProviderDirectory for FailingTxt {
+        async fn settings(&self, zone: &str) -> Result<Option<ProviderSettings>, DiscoveryError> {
+            self.0.settings(zone).await
+        }
+
+        async fn template_supported(
+            &self,
+            provider: &ProviderSettings,
+            service: Service,
+        ) -> Result<bool, DiscoveryError> {
+            self.0.template_supported(provider, service).await
+        }
+
+        async fn txt(&self, _name: &str) -> Result<Vec<String>, DiscoveryError> {
+            Err(DiscoveryError::Dns("SERVFAIL".into()))
         }
     }
 
@@ -754,10 +779,28 @@ mod tests {
             FixedDirectory::cloudflare_zone("acme.example")
                 .with_txt(name, "v=DKIM1; k=rsa; p=OURKEY"),
         );
-        assert!(
-            !dc.dkim_blocked(&target("acme.example", name, "OURKEY"))
-                .await
+        assert!(!dc
+            .dkim_blocked(&target("acme.example", name, "OURKEY"))
+            .await
+            .expect("lookup"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_record_lookup_offers_nothing_and_claims_nothing() {
+        let dc = DomainConnect::new(
+            Signer::from_pem(&test_pem(), "_dcpubkeyv1").ok(),
+            Some(state::derive_key(b"s")),
+            Some("https://app.example".into()),
+            Arc::new(FailingTxt(FixedDirectory::cloudflare_zone("acme.example"))),
+            Arc::new(MemoryLimiter::default()),
         );
+        let t = target("acme.example", "nd-0123abcd._domainkey.acme.example", "K");
+        let s = dc.status(&t, true).await;
+        assert!(!s.available);
+        assert_eq!(s.reason, Some(Unavailable::LookupFailed));
+        assert!(!s.dkim.blocked && !s.dmarc.needed);
+        assert!(dc.dkim_blocked(&t).await.is_err());
+        assert!(dc.dmarc_needed("acme.example").await.is_err());
     }
 
     #[test]
@@ -779,13 +822,21 @@ mod tests {
             let dc = configured(
                 FixedDirectory::cloudflare_zone("acme.example").with_txt(at, "v=DMARC1; p=reject"),
             );
-            assert!(!dc.dmarc_needed("mail.eu.acme.example").await, "{at}");
+            assert!(
+                !dc.dmarc_needed("mail.eu.acme.example")
+                    .await
+                    .expect("lookup"),
+                "{at}"
+            );
         }
         let dc = configured(
             FixedDirectory::cloudflare_zone("acme.example")
                 .with_txt("_dmarc.acme.example", "some other txt"),
         );
-        assert!(dc.dmarc_needed("mail.eu.acme.example").await);
+        assert!(dc
+            .dmarc_needed("mail.eu.acme.example")
+            .await
+            .expect("lookup"));
     }
 
     #[tokio::test]

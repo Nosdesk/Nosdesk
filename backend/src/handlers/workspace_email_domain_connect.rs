@@ -81,10 +81,13 @@ fn load_domain(tc: &mut TenantConn, admin: uuid::Uuid) -> Result<Option<SendingD
         let (Some(domain), Some(record)) = (row.sending_domain, record) else {
             return Ok(None);
         };
-        // Verified: the address proved itself, or its source vouches for it.
+        // Proven at deployment level (the mailbox answered, a deployment OIDC
+        // login, or the control plane). `is_verified` and `proven_at` don't
+        // count: a workspace's own SSO or directory, which its admin controls,
+        // can set those.
         let verified: Vec<String> = user_emails::get_user_emails_by_uuid(conn, &admin)?
             .into_iter()
-            .filter(|e| e.is_verified || e.proven_at.is_some())
+            .filter(|e| e.standing == "proven")
             .map(|e| e.email)
             .collect();
         Ok(Some(SendingDomain {
@@ -191,20 +194,30 @@ pub async fn start(
             return Ok(bad_gateway("Couldn't reach the domain's DNS provider."));
         }
     }
-    match service {
-        Service::EmailDkim if dc.dkim_blocked(&sending.target()).await => {
+    let clear = match service {
+        Service::EmailDkim => dc.dkim_blocked(&sending.target()).await.map(|b| !b),
+        Service::EmailDmarc => dc.dmarc_needed(&sending.domain).await,
+    };
+    match (service, clear) {
+        (_, Ok(true)) => {}
+        (Service::EmailDkim, Ok(false)) => {
             return Ok(conflict_with_code(
                 "Another record already sits at this DKIM name. Replace it with the record shown by hand.",
                 "DOMAIN_CONNECT_RECORD_EXISTS",
             ));
         }
-        Service::EmailDmarc if !dc.dmarc_needed(&sending.domain).await => {
+        (Service::EmailDmarc, Ok(false)) => {
             return Ok(conflict_with_code(
                 "The domain already has a DMARC record.",
                 "DOMAIN_CONNECT_DMARC_PRESENT",
             ));
         }
-        _ => {}
+        (_, Err(e)) => {
+            tracing::info!(error = %e, "Domain Connect record lookup failed");
+            return Ok(bad_gateway(
+                "Couldn't check the domain's DNS records. Try again.",
+            ));
+        }
     }
 
     let ctx = StateContext {
@@ -381,8 +394,11 @@ mod handler_tests {
     /// How the seeded user relates to the sending domain.
     #[derive(Clone, Copy, PartialEq)]
     enum Address {
-        /// A verified address at the domain.
+        /// An address at the domain its mailbox proved.
         Verified,
+        /// An address there marked verified by a vouch (a workspace's SSO or
+        /// directory) but never proven.
+        Vouched,
         /// An address there that isn't verified.
         Unverified,
         /// No address there.
@@ -397,13 +413,19 @@ mod handler_tests {
         let user = TestFixtures::create_user(&mut conn, &format!("dc-{}", Uuid::now_v7()), role);
         let local = &user.uuid.simple().to_string()[..8];
         match address {
-            Address::Verified => {
-                TestFixtures::create_user_email(
-                    &mut conn,
-                    user.uuid,
-                    &format!("{local}@{DOMAIN}"),
-                    true,
-                );
+            Address::Verified | Address::Vouched => {
+                let email = format!("{local}@{DOMAIN}");
+                TestFixtures::create_user_email(&mut conn, user.uuid, &email, true);
+                if address == Address::Verified {
+                    let claim = crate::repository::addresses::claim(
+                        &mut conn,
+                        user.uuid,
+                        &email,
+                        crate::repository::addresses::How::Mailbox,
+                    )
+                    .expect("claim");
+                    assert!(claim.refusal().is_none());
+                }
             }
             Address::Unverified => {
                 use crate::schema::user_emails;
@@ -573,7 +595,8 @@ mod handler_tests {
         let pool = setup_test_pool();
         let elsewhere = seed(&pool, "admin", true, Address::None);
         let unverified = seed(&pool, "admin", false, Address::Unverified);
-        for admin in [&elsewhere, &unverified] {
+        let vouched = seed(&pool, "admin", false, Address::Vouched);
+        for admin in [&elsewhere, &unverified, &vouched] {
             let (status, body) = call(&pool, cf(), admin, "GET", STATUS, None).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body["available"], json!(false));
@@ -777,6 +800,36 @@ mod handler_tests {
         .await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["code"], json!("DOMAIN_CONNECT_DMARC_PRESENT"));
+    }
+
+    #[actix_web::test]
+    async fn a_failed_record_lookup_is_a_gateway_error_not_a_conflict() {
+        use crate::services::domain_connect::test_support::FailingTxt;
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true, Address::Verified);
+        let dc = Arc::new(DomainConnect::new(
+            crate::services::domain_connect::Signer::from_pem(
+                &crate::services::domain_connect::test_support::test_pem(),
+                "_dcpubkeyv1",
+            )
+            .ok(),
+            Some(state::derive_key(b"test-secret")),
+            Some("https://app.nosdesk.example".into()),
+            Arc::new(FailingTxt(FixedDirectory::cloudflare_zone(DOMAIN))),
+            Arc::new(MemoryLimiter::default()),
+        ));
+        for service in ["email-dkim", "email-dmarc"] {
+            let (status, body) = call(
+                &pool,
+                dc.clone(),
+                &admin,
+                "POST",
+                START,
+                Some(json!({ "service": service })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "{service}: {body}");
+        }
     }
 
     #[actix_web::test]
