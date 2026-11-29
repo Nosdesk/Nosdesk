@@ -42,7 +42,12 @@ describe('withoutReturn', () => {
 })
 
 describe('outcome', () => {
-  const base = { service: 'email-dkim' as const, error: null, verification_status: null }
+  const base = {
+    service: 'email-dkim' as const,
+    error: null,
+    verification_status: null,
+    record_state: null,
+  }
 
   it('reports a cancel softly and other errors as failures', () => {
     expect(outcome({ ...base, error: 'access_denied' }).key).toBe('email-domain-connect-cancelled')
@@ -62,7 +67,19 @@ describe('outcome', () => {
     )
   })
 
-  it('reports DMARC added', () => {
-    expect(outcome({ ...base, service: 'email-dmarc' }).key).toBe('email-domain-connect-dmarc-added')
+  it('reports DMARC added, or a second DMARC record as a conflict', () => {
+    expect(outcome({ ...base, service: 'email-dmarc', record_state: 'match' }).key).toBe(
+      'email-domain-connect-dmarc-added',
+    )
+    expect(outcome({ ...base, service: 'email-dmarc', record_state: 'conflict' })).toEqual({
+      tone: 'error',
+      key: 'email-domain-connect-dmarc-conflict',
+    })
+  })
+
+  it('reports two DKIM records at the selector as a conflict', () => {
+    expect(
+      outcome({ ...base, verification_status: 'pending', record_state: 'conflict' }),
+    ).toEqual({ tone: 'error', key: 'email-domain-dkim-conflict' })
   })
 })

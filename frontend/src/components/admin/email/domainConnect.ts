@@ -42,8 +42,11 @@ export function outcome(result: DomainConnectReturn): {
   if (result.error === 'access_denied') return { tone: 'info', key: 'email-domain-connect-cancelled' };
   if (result.error) return { tone: 'error', key: 'email-domain-connect-failed' };
   if (result.service === 'email-dmarc') {
-    return { tone: 'success', key: 'email-domain-connect-dmarc-added' };
+    return result.record_state === 'conflict'
+      ? { tone: 'error', key: 'email-domain-connect-dmarc-conflict' }
+      : { tone: 'success', key: 'email-domain-connect-dmarc-added' };
   }
+  if (result.record_state === 'conflict') return { tone: 'error', key: 'email-domain-dkim-conflict' };
   return result.verification_status === 'verified'
     ? { tone: 'success', key: 'email-domain-connect-verified' }
     : { tone: 'info', key: 'email-domain-connect-pending' };

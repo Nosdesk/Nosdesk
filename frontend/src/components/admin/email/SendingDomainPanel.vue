@@ -54,24 +54,39 @@ const connectQuery = useWorkspaceQuery({
   enabled: () => hasDomain.value,
 });
 const provider = computed(() => connectQuery.data.value?.provider?.name ?? '');
-const connectDkim = computed(
+const dkimSupported = computed(
   () => !verified.value && !!provider.value && !!connectQuery.data.value?.dkim.supported,
 );
+// Another record at the DKIM name: adding ours beside it would break DKIM, so
+// the admin replaces it by hand instead.
+const dkimBlocked = ref(false);
+const connectBlocked = computed(
+  () => dkimSupported.value && (dkimBlocked.value || !!connectQuery.data.value?.dkim.blocked),
+);
+const connectDkim = computed(() => dkimSupported.value && !connectBlocked.value);
 const connectDmarc = computed(() => {
   const status = connectQuery.data.value;
   return !!provider.value && !!status?.dmarc.supported && status.dmarc.needed;
 });
 
 // Same window: the provider sends the browser back to this page when done.
-const connect = (service: DomainConnectService) =>
-  run(
-    service,
-    async () => {
-      const { apply_url } = await workspaceEmailService.domainConnectStart(service);
-      window.location.assign(apply_url);
-    },
-    'email-domain-connect-error-start',
-  );
+// The button stays busy until the page goes, so a second click can't mint again.
+async function connect(service: DomainConnectService) {
+  if (busy.value) return;
+  error.value = '';
+  busy.value = service;
+  try {
+    const { apply_url } = await workspaceEmailService.domainConnectStart(service);
+    window.location.assign(apply_url);
+  } catch (e) {
+    busy.value = null;
+    if (errorCode(e) === 'DOMAIN_CONNECT_RECORD_EXISTS') {
+      dkimBlocked.value = true;
+    } else {
+      error.value = extractErrorMessage(e, t('email-domain-connect-error-start'));
+    }
+  }
+}
 
 async function run(kind: NonNullable<typeof busy.value>, fn: () => Promise<void>, fallbackKey: string) {
   error.value = '';
@@ -109,9 +124,10 @@ const verify = () =>
   run(
     'verify',
     async () => {
-      const { verification_status } = await workspaceEmailService.verify();
+      const { verification_status, record_state } = await workspaceEmailService.verify();
       emit('changed');
       if (verification_status === 'verified') toast.success(t('email-domain-verified-success'));
+      else if (record_state === 'conflict') toast.error(t('email-domain-dkim-conflict'));
       else toast.info(t('email-domain-pending-still'));
     },
     'email-domain-error-verify',
@@ -206,11 +222,20 @@ async function copy(text: string) {
           {{ fluent.$t('email-domain-connect-intro', { provider }) }}
         </p>
         <div class="flex">
-          <Button :loading="busy === 'email-dkim'" @click="connect('email-dkim')">
+          <Button
+            :loading="busy === 'email-dkim'"
+            :disabled="!!busy"
+            @click="connect('email-dkim')"
+          >
             {{ fluent.$t('email-domain-connect-button', { provider }) }}
           </Button>
         </div>
       </div>
+
+      <p v-if="connectBlocked" class="text-sm text-secondary flex items-start gap-2">
+        <Icon name="info" size="sm" class="mt-0.5 shrink-0" />
+        {{ t('email-domain-connect-blocked') }}
+      </p>
 
       <div v-if="record" class="flex flex-col gap-3">
         <p class="text-sm text-secondary">
@@ -261,6 +286,7 @@ async function copy(text: string) {
           <Button
             variant="secondary"
             :loading="busy === 'email-dmarc'"
+            :disabled="!!busy"
             @click="connect('email-dmarc')"
           >
             {{ fluent.$t('email-domain-connect-dmarc-button', { provider }) }}
