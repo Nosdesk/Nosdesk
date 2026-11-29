@@ -282,4 +282,41 @@ mod tests {
         let parts = unsupported_parts(&json!({ "predicate": predicate, "quick_filters": [] }));
         assert!(parts.contains(&"nesting".to_string()));
     }
+
+    /// Every built-in filter the saved-view migration writes, Triage's
+    /// awaiting-triage predicate among them, saves as a copy of its built-in:
+    /// "Save as view" on any built-in stores that filter with its `base_view`.
+    #[test]
+    fn accepts_every_filter_the_builtin_migration_writes() {
+        let sql = include_str!(
+            "../../../migrations/2026-11-28-100000_saved_view_builtin_references/up.sql"
+        );
+        let mut rows = 0;
+        for line in sql.lines().filter(|l| l.trim_start().starts_with("('")) {
+            let jsonb: Vec<Value> = line
+                .split("'::jsonb")
+                .filter_map(|part| part.rsplit_once('\'').map(|(_, json)| json))
+                .map(|json| serde_json::from_str(json).expect("a jsonb literal"))
+                .collect();
+            let [_, _, predicate, quick] = jsonb.as_slice() else {
+                panic!("a row has four jsonb values: {line}");
+            };
+            let base_view = line
+                .rsplit_once("::text, '")
+                .and_then(|(_, rest)| rest.split('\'').next())
+                .expect("a row names its built-in");
+            let copy = json!({
+                "predicate": predicate,
+                "quick_filters": quick,
+                "base_view": base_view,
+            });
+            assert_eq!(
+                unsupported_parts(&copy),
+                Vec::<String>::new(),
+                "{base_view}: {line}"
+            );
+            rows += 1;
+        }
+        assert!(rows > 0, "the migration's rows were read");
+    }
 }
