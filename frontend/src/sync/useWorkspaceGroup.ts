@@ -1,7 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useMyWorkspacesStore } from '@/stores/myWorkspaces'
-import { caughtUp, subscribe } from '@/sync/lifecycle'
+import { retrySyncLoad, subscribe, useSyncLoadState } from '@/sync/lifecycle'
 import { logger } from '@nosdesk/core/utils/logger'
 
 /** The subscribe in flight per group. `subscribe` returns at once for a
@@ -31,9 +31,10 @@ function subscribeShared(group: string): Promise<void> {
  * never sticks on a bootstrap failure. `populated` says the pool reflects
  * the server; until it does, a view with no rows is still loading, whatever
  * `ready` says (`subscribe` returns at once for a group already subscribed
- * or a fetch deferred until the runtime is ready). `failed` says the
- * subscribe itself rejected, so a view with no rows can say the load failed
- * rather than that there is nothing; `retry` starts the load over.
+ * or a fetch deferred until the runtime is ready). Both `populated` and
+ * `failed` read the group's sync load state (`useSyncLoadState`): `failed`
+ * says its snapshot didn't complete, so a view with no rows can say the load
+ * failed rather than that there is nothing; `retry` is `retrySyncLoad`.
  * `alongside` runs per workspace, at the same time as its bootstrap, for
  * workspace-scoped loads the view also needs (its saved views), so they
  * don't wait for every ticket.
@@ -48,26 +49,28 @@ export function useWorkspaceGroupSubscription(
 } {
   const { activeWorkspaceId } = storeToRefs(useMyWorkspacesStore())
   const ready = ref(false)
+  const group = computed(() =>
+    activeWorkspaceId.value == null ? null : `workspace:${activeWorkspaceId.value}`,
+  )
+  const load = useSyncLoadState(group)
   // True only while the pool reflects the server: `ready` clears loading
   // states even on a failed bootstrap, but a first-run decision ("this
   // workspace has no tickets") must not be made on an empty pool that
-  // simply never loaded. Reactive to the runtime, since a subscribe made
-  // before hydration finishes bootstraps later.
-  const populated = computed(() => ready.value && caughtUp.value)
-  // Only a rejection is a failure: a bootstrap still streaming elsewhere
-  // (another view's, or one deferred until hydration) is a load in progress.
-  // INTERIM(the sync layer's exported load state, from the sync stream)
-  const rejected = ref(false)
-  const failed = computed(() => rejected.value && !caughtUp.value)
+  // simply never loaded. A group brought current once stays populated while
+  // a reconnect catches it up, so the decision doesn't flap with the stream.
+  const populated = computed(
+    () => ready.value && (load.value === 'ready' || load.value === 'reconnecting'),
+  )
+  // A bootstrap still streaming elsewhere (another view's, or one deferred
+  // until hydration) is `loading`, not a failure.
+  const failed = computed(() => load.value === 'failed')
 
   watch(
     activeWorkspaceId,
     async (id) => {
       if (id == null) return
       ready.value = false
-      rejected.value = false
       const subscribed = subscribeShared(`workspace:${id}`).catch((error) => {
-        rejected.value = true
         logger.warn('Subscribing to the workspace failed', { workspaceId: id, error })
       })
       // Runs whether or not the bootstrap gets through: a warm pool still
@@ -81,10 +84,11 @@ export function useWorkspaceGroupSubscription(
     { immediate: true },
   )
 
-  // A failed bootstrap leaves its group subscribed, so subscribing again
-  // would not fetch it; a reload hydrates and bootstraps from the start.
-  // INTERIM(the sync layer's retry, from the sync stream)
-  const retry = () => window.location.reload()
+  // A failed snapshot is owed and retried by the sync layer on its own;
+  // "try again" retries it now.
+  const retry = () => {
+    void retrySyncLoad()
+  }
 
   return { ready, populated, failed, retry }
 }
