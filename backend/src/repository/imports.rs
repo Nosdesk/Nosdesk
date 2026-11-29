@@ -755,6 +755,7 @@ pub fn stale_helpdesk_jobs(
         .filter(j::status.eq_any(HELPDESK_RUNNING))
         .filter(j::updated_at.lt(cutoff))
         .select(j::id)
+        .order(j::id)
         .into_boxed();
     if let Some(ws) = workspace_id {
         q = q.filter(j::workspace_id.eq(ws));

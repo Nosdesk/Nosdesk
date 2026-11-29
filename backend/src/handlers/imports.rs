@@ -1849,7 +1849,6 @@ pub async fn delete_job(
     // A helpdesk import's running step is cancelled first, whether the job
     // then goes or stays as the record of what it wrote, and its unpacked
     // copy goes either way.
-    let mut helpdesk_workspace = None;
     let mut cancelled_step = None;
     let result = tc.run(|conn| {
         if !repo::try_lock_job(conn, id)? {
@@ -1863,7 +1862,9 @@ pub async fn delete_job(
         if job.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
             cancelled_step = crate::services::imports::helpdesk::job::cancel(conn, id)?
                 .map(|(_, step)| step);
-            helpdesk_workspace = Some(job.workspace_id);
+            // Under the job's row lock, before a later step can start and
+            // unpack its own copy.
+            crate::services::imports::helpdesk::workdir::discard(job.workspace_id, id);
         }
         if job.status == "done" || job.records_committed.is_some() || job.record_ids.is_some() {
             return Ok(DeleteOutcome::Conflict(
@@ -1875,11 +1876,8 @@ pub async fn delete_job(
         Ok(DeleteOutcome::Deleted)
     });
 
-    if let (Ok(_), Some(ws)) = (&result, helpdesk_workspace) {
-        if let Some(step) = cancelled_step {
-            crate::services::imports::helpdesk::job::cancel_running(step);
-        }
-        crate::services::imports::helpdesk::workdir::discard(ws, id);
+    if let (Ok(_), Some(step)) = (&result, cancelled_step) {
+        crate::services::imports::helpdesk::job::cancel_running(step);
     }
     match result {
         Ok(DeleteOutcome::Deleted) => {

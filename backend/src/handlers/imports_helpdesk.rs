@@ -83,6 +83,21 @@ pub struct UploadCap(pub u64);
 #[derive(Debug, Clone, Copy)]
 pub struct MaxPeople(pub u64);
 
+/// The tickets bound, when an app sets one other than the configured one
+/// (the tests, to send an export past it).
+#[derive(Debug, Clone, Copy)]
+pub struct MaxTickets(pub u64);
+
+/// A slot for a memory-heavy step (survey, check or run) from the app's
+/// slots (the tests' own) or the process's, or the refusal naming why
+/// there is none.
+fn take_slot(req: &HttpRequest) -> Result<limits::StepSlot, HttpResponse> {
+    req.app_data::<web::Data<limits::StepSlots>>()
+        .map_or_else(limits::StepSlots::global, |s| s.get_ref().clone())
+        .take()
+        .map_err(|r| errors::conflict_with_code(r.message, r.code))
+}
+
 fn not_found(id: Uuid) -> HttpResponse {
     errors::not_found_msg(format!("import job {id} not found"))
 }
@@ -165,13 +180,37 @@ impl Step {
     }
 
     /// Record how the step ended and that none runs now, unless a cancel,
-    /// a stall recovery or a later step has taken the job since.
-    async fn finish(&self, update: ImportJobUpdate) {
-        self.record(ImportJobUpdate {
-            step_id: Some(None),
-            ..update
+    /// a stall recovery or a later step has taken the job since. Only then
+    /// are `files` stored beside the job and, with `discard`, its unpacked
+    /// copy removed, all under the job's row lock ([`job::finish_step`]):
+    /// an overtaken step leaves nothing. Whether it was still the job's.
+    async fn finish(
+        &self,
+        update: ImportJobUpdate,
+        files: Vec<(String, serde_json::Value)>,
+        discard: bool,
+    ) -> bool {
+        let (id, step, workspace_id) = (self.job_id, self.step_id, self.workspace_id);
+        let storage = self.scoped.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let done = crate::services::imports::documentation::background::db(&self.tc, move |conn| {
+            job::finish_step(conn, id, step, update, || {
+                for (key, value) in &files {
+                    runtime.block_on(put_json(storage.as_ref(), id, key, value));
+                }
+                if discard {
+                    workdir::discard(workspace_id, id);
+                }
+            })
         })
         .await;
+        match done {
+            Ok(finished) => finished,
+            Err(e) => {
+                error!(id = %id, error = ?e, "failed to record a helpdesk import step");
+                false
+            }
+        }
     }
 
     /// Record the step's progress, while the job still names it.
@@ -185,16 +224,12 @@ impl Step {
             error!(id = %id, error = ?e, "failed to record a helpdesk import step");
         }
     }
+}
 
-    async fn put_json(&self, key: &str, value: &serde_json::Value) {
-        let bytes = serde_json::to_vec(value).unwrap_or_default();
-        if let Err(e) = self.scoped.put_file(&bytes, key, "application/json").await {
-            warn!(id = %self.job_id, error = ?e, "couldn't store a helpdesk import file");
-        }
-    }
-
-    fn discard_copy(&self) {
-        workdir::discard(self.workspace_id, self.job_id);
+async fn put_json(storage: &dyn Storage, id: Uuid, key: &str, value: &serde_json::Value) {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    if let Err(e) = storage.put_file(&bytes, key, "application/json").await {
+        warn!(id = %id, error = ?e, "couldn't store a helpdesk import file");
     }
 }
 
@@ -359,6 +394,12 @@ pub async fn upload(
         Err(e) => return refused_response(Refused::new("helpdesk_upload_refused", e.to_string())),
     }
 
+    // The survey holds the bundle's ids in memory: one of the process's
+    // slots for memory-heavy steps, taken before the upload is kept.
+    let slot = match take_slot(&req) {
+        Ok(slot) => slot,
+        Err(resp) => return resp,
+    };
     if let Err(e) = spool::store(
         storage.0.as_ref(),
         &spooled,
@@ -383,6 +424,9 @@ pub async fn upload(
             max_people: req
                 .app_data::<web::Data<MaxPeople>>()
                 .map_or_else(limits::max_people, |m| m.0),
+            max_tickets: req
+                .app_data::<web::Data<MaxTickets>>()
+                .map_or_else(limits::max_tickets, |m| m.0),
         }),
     };
     let user = auth.user_uuid;
@@ -444,7 +488,7 @@ pub async fn upload(
     };
     info!(id = %job_id, byte_count = source.size, kind = ?source.input, "helpdesk import uploaded");
     let step = step.started(&job);
-    spawn_survey(step, source, spooled);
+    spawn_survey(step, source, spooled, slot);
     respond_started(&mut tc, job)
 }
 
@@ -458,33 +502,35 @@ async fn discard_upload(storage: &ScopedStorage, job_id: Uuid) {
 
 /// Read the bundle and plan it under the default choices: what the survey
 /// shows. Runs in the background, from the upload as it was spooled.
-fn spawn_survey(step: Step, source: JobSource, spooled: spool::Spooled) {
+fn spawn_survey(step: Step, source: JobSource, spooled: spool::Spooled, slot: limits::StepSlot) {
     tokio::spawn(async move {
         let beat = step.beat();
         let result = survey_bundle(&step, &source, spooled.path(), beat.token()).await;
         drop(beat);
         drop(spooled);
-        let update = match result {
+        drop(slot);
+        let (update, discard) = match result {
             Ok(view) => {
                 let mut source = source;
                 source.survey = Some(view);
-                ImportJobUpdate {
+                let update = ImportJobUpdate {
                     status: Some("parsed".to_string()),
                     source: Some(serde_json::to_value(&source).ok()),
                     error_message: Some(None),
                     ..Default::default()
-                }
+                };
+                (update, false)
             }
             Err(message) => {
-                step.discard_copy();
-                ImportJobUpdate {
+                let update = ImportJobUpdate {
                     status: Some("failed".to_string()),
                     error_message: Some(Some(message)),
                     ..Default::default()
-                }
+                };
+                (update, true)
             }
         };
-        step.finish(update).await;
+        step.finish(update, Vec::new(), discard).await;
     });
 }
 
@@ -504,8 +550,13 @@ async fn survey_bundle(
     )
     .await
     .map_err(|r| r.message)?;
-    let opts =
-        WizardOptions::default().load_options(step.job_id, step.workspace_id, step.actor, cancel);
+    let opts = WizardOptions::default().load_options(
+        step.job_id,
+        step.workspace_id,
+        step.actor,
+        source.limits(),
+        cancel,
+    );
     let plan = loader::plan(&step.pool, &bundle, &opts)
         .await
         .map_err(|e| public_error(step.job_id, &e))?;
@@ -777,6 +828,10 @@ pub async fn check(
         Ok(s) => s,
         Err(resp) => return resp,
     };
+    let slot = match take_slot(&req) {
+        Ok(slot) => slot,
+        Err(resp) => return resp,
+    };
     let job = match begin(
         &mut tc,
         id,
@@ -793,33 +848,38 @@ pub async fn check(
         let beat = step.beat();
         let result = check_bundle(&step, &source, &options, beat.token()).await;
         drop(beat);
-        let update = match result {
-            Ok(plan) => ImportJobUpdate {
-                status: Some("dry_run_done".to_string()),
-                summary: Some(Some(serde_json::json!({ "plan": plan }))),
-                error_message: Some(None),
-                ..Default::default()
-            },
+        drop(slot);
+        match result {
+            Ok((plan, samples)) => {
+                let update = ImportJobUpdate {
+                    status: Some("dry_run_done".to_string()),
+                    summary: Some(Some(serde_json::json!({ "plan": plan }))),
+                    error_message: Some(None),
+                    ..Default::default()
+                };
+                let files = vec![(job::samples_key(step.job_id), samples)];
+                step.finish(update, files, false).await;
+            }
             Err(message) => {
-                step.discard_copy();
-                ImportJobUpdate {
+                let update = ImportJobUpdate {
                     status: Some("parsed".to_string()),
                     error_message: Some(Some(message)),
                     ..Default::default()
-                }
+                };
+                step.finish(update, Vec::new(), true).await;
             }
-        };
-        step.finish(update).await;
+        }
     });
     respond_started(&mut tc, job)
 }
 
+/// The plan as the wizard reads it, and the sample tickets.
 async fn check_bundle(
     step: &Step,
     source: &JobSource,
     options: &WizardOptions,
     cancel: tokio_util::sync::CancellationToken,
-) -> Result<serde_json::Value, String> {
+) -> Result<(serde_json::Value, serde_json::Value), String> {
     let bundle = job::materialize(
         step.scoped.clone(),
         step.workspace_id,
@@ -830,19 +890,20 @@ async fn check_bundle(
     )
     .await
     .map_err(|r| r.message)?;
-    let opts = options.load_options(step.job_id, step.workspace_id, step.actor, cancel);
+    let opts = options.load_options(
+        step.job_id,
+        step.workspace_id,
+        step.actor,
+        source.limits(),
+        cancel,
+    );
     let plan = loader::plan(&step.pool, &bundle, &opts)
         .await
         .map_err(|e| public_error(step.job_id, &e))?;
     let samples = loader::sample(&step.pool, &bundle, &opts, job::SAMPLE_TICKETS)
         .await
         .map_err(|e| public_error(step.job_id, &e))?;
-    step.put_json(
-        &job::samples_key(step.job_id),
-        &serde_json::Value::Array(samples),
-    )
-    .await;
-    Ok(job::plan_view(&plan))
+    Ok((job::plan_view(&plan), serde_json::Value::Array(samples)))
 }
 
 /// `GET .../helpdesk/plan`: the check's plan.
@@ -914,6 +975,10 @@ pub async fn run(
         Ok(s) => s,
         Err(resp) => return resp,
     };
+    let slot = match take_slot(&req) {
+        Ok(slot) => slot,
+        Err(resp) => return resp,
+    };
     let job = match begin(
         &mut tc,
         id,
@@ -930,6 +995,7 @@ pub async fn run(
         let beat = step.beat();
         let report = run_bundle(&step, &source, &options, beat.token()).await;
         drop(beat);
+        drop(slot);
         finish_run(&step, plan, report).await;
         // Whatever landed is searchable, even after a failure.
         let ws = step.workspace_id;
@@ -990,7 +1056,13 @@ async fn run_bundle(
             return Err((Box::default(), public_error(step.job_id, &e)));
         }
     }
-    let opts = options.load_options(step.job_id, step.workspace_id, step.actor, cancel);
+    let opts = options.load_options(
+        step.job_id,
+        step.workspace_id,
+        step.actor,
+        source.limits(),
+        cancel,
+    );
     loader::load(&step.pool, step.base.clone(), &bundle, &opts, &|_| {})
         .await
         .map_err(|f| {
@@ -1009,7 +1081,6 @@ async fn finish_run(step: &Step, plan: serde_json::Value, result: RunResult) {
         Err((r, e)) => (r.as_ref(), Some(e.as_str())),
     };
     let view = job::report_view(report, error);
-    step.put_json(&report_key(step.job_id), &view).await;
     let counts = serde_json::json!({
         "tickets_written": report.tickets_written,
         "tickets_updated": report.tickets_updated,
@@ -1019,16 +1090,21 @@ async fn finish_run(step: &Step, plan: serde_json::Value, result: RunResult) {
         "attachments_written": report.attachments_written,
         "people": report.people,
     });
-    step.finish(ImportJobUpdate {
-        status: Some(if error.is_some() { "failed" } else { "done" }.to_string()),
-        summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
-        error_message: Some(error.map(str::to_string)),
-        completed_at: Some(Some(chrono::Utc::now())),
-        ..Default::default()
-    })
-    .await;
-    step.discard_copy();
-    if result.is_ok() {
+    let finished = step
+        .finish(
+            ImportJobUpdate {
+                status: Some(if error.is_some() { "failed" } else { "done" }.to_string()),
+                summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
+                error_message: Some(error.map(str::to_string)),
+                completed_at: Some(Some(chrono::Utc::now())),
+                ..Default::default()
+            },
+            vec![(report_key(step.job_id), view)],
+            true,
+        )
+        .await;
+    // An overtaken run leaves the upload to the step that overtook it.
+    if finished && result.is_ok() {
         if let Err(e) = step.scoped.delete_file(&job::upload_key(step.job_id)).await {
             warn!(id = %step.job_id, error = ?e, "couldn't delete a finished import's upload");
         }
@@ -1267,12 +1343,18 @@ pub async fn cancel(mut tc: TenantConn, auth: AuthContext, path: web::Path<Uuid>
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    match tc.run(|conn| job::cancel(conn, id)) {
+    // The copy goes under the job's row lock, before a later step can
+    // start and unpack its own.
+    let cancelled = tc.run(|conn| {
+        let cancelled = job::cancel(conn, id)?;
+        if cancelled.as_ref().is_some_and(|(c, _)| c.status != "done") {
+            workdir::discard(job.workspace_id, id);
+        }
+        Ok(cancelled)
+    });
+    match cancelled {
         Ok(Some((cancelled, step))) => {
             job::cancel_running(step);
-            if cancelled.status != "done" {
-                workdir::discard(job.workspace_id, id);
-            }
             info!(id = %id, status = %cancelled.status, "helpdesk import step cancelled");
             respond(&mut tc, cancelled)
         }

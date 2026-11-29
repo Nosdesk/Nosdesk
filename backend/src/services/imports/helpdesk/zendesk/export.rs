@@ -237,8 +237,9 @@ pub async fn read_export(
     // can name them. The tickets themselves still stream.
     let scanned = if zips.len() > 1 || filling {
         let paths = zips.to_vec();
+        let bounds = max_people;
         Some(
-            tokio::task::spawn_blocking(move || ticket_scan(&paths, lim))
+            tokio::task::spawn_blocking(move || ticket_scan(&paths, lim, &bounds))
                 .await
                 .map_err(|e| SourceError::Protocol(format!("export reader stopped: {e}")))??,
         )
@@ -309,12 +310,18 @@ pub async fn read_export(
         let other_copy_wins = winners
             .as_ref()
             .is_some_and(|w| w.get(&t.id).is_some_and(|&kept| kept != zip));
-        if other_copy_wins || !seen.insert(t.id) {
+        if other_copy_wins || seen.contains(&t.id) {
             *run.counts
                 .entry("duplicate_tickets_skipped".into())
                 .or_default() += 1;
             continue;
         }
+        // Each ticket's id is held, so their number is bounded as they are
+        // read, not once memory runs out.
+        if seen.len() as u64 >= max_people.max_tickets {
+            return Err(SourceError::TooManyTickets(max_people.max_tickets));
+        }
+        seen.insert(t.id);
         let Some(created_at) = map::ticket_created_at(&t) else {
             *run.counts
                 .entry("tickets_without_dates".into())
@@ -397,6 +404,9 @@ pub async fn read_export(
             }
         }
         people::mentioned(&ticket, &mut mentioned);
+        if mentioned.len() as u64 > max_people.max_people {
+            return Err(SourceError::TooMany(max_people.max_people));
+        }
         writer.write(&ticket)?;
         stats.tickets = 1;
         run.add(&stats);
@@ -556,6 +566,7 @@ fn keep_later<T>(
 fn ticket_scan(
     paths: &[PathBuf],
     lim: Limits,
+    bounds: &crate::services::imports::helpdesk::limits::JobLimits,
 ) -> Result<(HashMap<i64, usize>, HashSet<i64>), SourceError> {
     #[derive(serde::Deserialize)]
     struct Stamp {
@@ -567,12 +578,21 @@ fn ticket_scan(
     }
     let mut best: HashMap<i64, (usize, Option<chrono::DateTime<chrono::Utc>>)> = HashMap::new();
     let mut orgs = HashSet::new();
+    let mut too_many = None;
     for (i, path) in paths.iter().enumerate() {
         each_record(path, &[Kind::Ticket], lim, |_, v| {
             if let Ok(s) = serde_json::from_value::<Stamp>(v) {
                 orgs.extend(s.organization_id);
+                if orgs.len() as u64 > bounds.max_people {
+                    too_many = Some(SourceError::TooMany(bounds.max_people));
+                    return false;
+                }
                 match best.get(&s.id) {
                     Some((_, at)) if *at >= s.updated_at => {}
+                    _ if !best.contains_key(&s.id) && best.len() as u64 >= bounds.max_tickets => {
+                        too_many = Some(SourceError::TooManyTickets(bounds.max_tickets));
+                        return false;
+                    }
                     _ => {
                         best.insert(s.id, (i, s.updated_at));
                     }
@@ -580,6 +600,9 @@ fn ticket_scan(
             }
             true
         })?;
+        if let Some(e) = too_many.take() {
+            return Err(e);
+        }
     }
     Ok((
         best.into_iter().map(|(id, (zip, _))| (id, zip)).collect(),

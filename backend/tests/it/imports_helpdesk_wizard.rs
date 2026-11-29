@@ -29,7 +29,26 @@ async fn call(
     req: TestRequest,
     cap: Option<u64>,
 ) -> (StatusCode, serde_json::Value, Vec<u8>) {
-    call_limited(pool, ws, user, req, cap, None).await
+    call_limited(
+        pool,
+        ws,
+        user,
+        req,
+        Hooks {
+            cap,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// What a test app sets other than the configured bounds.
+#[derive(Default, Clone)]
+struct Hooks {
+    cap: Option<u64>,
+    max_people: Option<u64>,
+    max_tickets: Option<u64>,
+    slots: Option<backend::services::imports::helpdesk::limits::StepSlots>,
 }
 
 async fn call_limited(
@@ -37,9 +56,14 @@ async fn call_limited(
     ws: &WorkspaceSeed,
     user: Uuid,
     req: TestRequest,
-    cap: Option<u64>,
-    max_people: Option<u64>,
+    hooks: Hooks,
 ) -> (StatusCode, serde_json::Value, Vec<u8>) {
+    let Hooks {
+        cap,
+        max_people,
+        max_tickets,
+        slots,
+    } = hooks;
     use actix_web::dev::Service;
     use actix_web::test as http_test;
     use actix_web::{web, App, HttpMessage};
@@ -92,7 +116,18 @@ async fn call_limited(
             backend::handlers::imports_helpdesk::MaxPeople(
                 max_people.unwrap_or_else(backend::services::imports::helpdesk::limits::max_people),
             ),
-        ));
+        ))
+        .app_data(web::Data::new(
+            backend::handlers::imports_helpdesk::MaxTickets(
+                max_tickets
+                    .unwrap_or_else(backend::services::imports::helpdesk::limits::max_tickets),
+            ),
+        ))
+        .app_data(web::Data::new(slots.unwrap_or_else(|| {
+            // Each test its own, so one test's held slots never refuse
+            // another's steps.
+            backend::services::imports::helpdesk::limits::StepSlots::new(64)
+        })));
     let app = http_test::init_service(
         app.wrap_fn(move |req, srv| {
             req.extensions_mut().insert(workspace.clone());
@@ -1170,15 +1205,29 @@ async fn survey_fails(
     cap: Option<u64>,
     max_people: Option<u64>,
 ) -> String {
-    let (status, job, _) = call_limited(
+    survey_fails_with(
         pool,
         ws,
-        ws.admin_uuid,
-        upload_request(query, zip),
-        cap,
-        max_people,
+        query,
+        zip,
+        Hooks {
+            cap,
+            max_people,
+            ..Default::default()
+        },
     )
-    .await;
+    .await
+}
+
+async fn survey_fails_with(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    query: &str,
+    zip: &[u8],
+    hooks: Hooks,
+) -> String {
+    let (status, job, _) =
+        call_limited(pool, ws, ws.admin_uuid, upload_request(query, zip), hooks).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{job}");
     let id = job["id"].as_str().expect("id").to_string();
     let job = wait_out_of(pool, ws, &id, "checking").await;
@@ -1524,4 +1573,201 @@ async fn a_run_that_fails_before_writing_leaves_the_choices_open() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "the choices are still open: {body}");
+}
+
+/// More tickets, or more people named, than an import may hold stop the
+/// survey with a reason, through a bundle and through a Zendesk export.
+#[actix_web::test]
+async fn tickets_and_people_past_their_bounds_stop_the_survey() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let bounded = |max_tickets, max_people| Hooks {
+        max_tickets,
+        max_people,
+        ..Default::default()
+    };
+
+    let message = survey_fails_with(
+        &pool,
+        ws,
+        "source=bundle",
+        &bundle_zip(),
+        bounded(Some(1), None),
+    )
+    .await;
+    assert!(message.contains("more than 1 tickets"), "{message}");
+    let message = survey_fails_with(
+        &pool,
+        ws,
+        "source=bundle",
+        &bundle_zip(),
+        bounded(None, Some(1)),
+    )
+    .await;
+    assert!(message.contains("more than 1 people"), "{message}");
+
+    let lines: Vec<serde_json::Value> = (1..=5)
+        .map(|i| {
+            serde_json::json!({"ticket": {"id": i, "subject": "x", "status": "open",
+                "requester_id": 100 + i, "created_at": "2023-05-01T09:00:00Z", "comments": []}})
+        })
+        .collect();
+    let message = survey_fails_with(
+        &pool,
+        ws,
+        "source=zendesk&subdomain=acme",
+        &zendesk_export(&lines),
+        bounded(Some(2), None),
+    )
+    .await;
+    assert!(message.contains("more than 2 tickets"), "{message}");
+}
+
+/// A survey, a check or a run takes one of the server's slots for
+/// memory-heavy steps, across every workspace; with none free it is
+/// refused saying why, and leaves nothing behind.
+#[actix_web::test]
+async fn a_step_needs_a_slot_and_is_refused_with_the_reason_when_none_is_free() {
+    use backend::services::imports::helpdesk::limits::StepSlots;
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let slots = StepSlots::new(1);
+    let with = |req: TestRequest| {
+        let hooks = Hooks {
+            slots: Some(slots.clone()),
+            ..Default::default()
+        };
+        let pool = pool.clone();
+        async move { call_limited(&pool, ws, ws.admin_uuid, req, hooks).await }
+    };
+    let jobs = || {
+        count(
+            &pool,
+            "SELECT count(*) AS n FROM import_jobs WHERE job_type = $1",
+            "helpdesk",
+        )
+    };
+
+    let held = slots.take().expect("the one slot");
+    let (status, body, _) = with(upload_request("source=bundle", &bundle_zip())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "helpdesk_import_server_busy", "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|m| m.contains("as many helpdesk import steps")),
+        "{body}"
+    );
+    assert_eq!(jobs(), 0, "no job is left behind");
+
+    drop(held);
+    let (status, job, _) = with(upload_request("source=bundle", &bundle_zip())).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let id = job["id"].as_str().expect("id").to_string();
+    assert_eq!(
+        wait_out_of(&pool, ws, &id, "checking").await["status"],
+        "parsed"
+    );
+
+    let held = slots.take().expect("the survey gave its slot back");
+    let check = || TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/check"));
+    let (status, body, _) = with(check()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "helpdesk_import_server_busy", "{body}");
+    let (_, job) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(job["status"], "parsed", "the refused check didn't start");
+
+    drop(held);
+    let (status, body, _) = with(check()).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    wait_out_of(&pool, ws, &id, "checking").await;
+}
+
+/// A step a later step has overtaken finishes without leaving anything:
+/// it can't remove the later step's unpacked copy or overwrite its files,
+/// and records nothing on the job. The step the job names does all three.
+#[actix_web::test]
+async fn an_overtaken_step_leaves_the_later_steps_copy_and_files_alone() {
+    use backend::services::imports::helpdesk::{job, workdir};
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let id = uploaded(&pool, ws, "source=bundle").await;
+    let job_id: Uuid = id.parse().expect("id");
+    let begin = || -> Uuid {
+        run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+            job::begin_step(
+                c,
+                job_id,
+                &["parsed", "dry_run_done", "failed"],
+                "checking",
+                Default::default(),
+            )
+        })
+        .expect("begin")
+        .expect("started")
+        .step_id
+        .expect("a step id")
+    };
+    let old = begin();
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| job::cancel(c, job_id))
+        .expect("cancel")
+        .expect("was running");
+    let new = begin();
+
+    // The new step's copy and report.
+    let copy = workdir::dir(ws.workspace_id, job_id);
+    std::fs::create_dir_all(&copy).expect("copy");
+    let files = tempfile::tempdir().expect("files");
+    let report = files.path().join("report.json");
+    std::fs::write(&report, b"new").expect("report");
+
+    let finish = |step: Uuid, status: &str| -> bool {
+        let report = report.clone();
+        let ws_id = ws.workspace_id;
+        run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+            job::finish_step(
+                c,
+                job_id,
+                step,
+                backend::models::ImportJobUpdate {
+                    status: Some(status.to_string()),
+                    ..Default::default()
+                },
+                move || {
+                    std::fs::write(&report, b"old").expect("write");
+                    workdir::discard(ws_id, job_id);
+                },
+            )
+        })
+        .expect("finish")
+    };
+    assert!(!finish(old, "failed"), "the old step was overtaken");
+    assert!(copy.exists(), "the new step's copy stays");
+    assert_eq!(std::fs::read(&report).expect("report"), b"new");
+    let (_, job) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(job["status"], "checking", "nothing recorded: {job}");
+
+    assert!(finish(new, "dry_run_done"), "the job names the new step");
+    assert!(!copy.exists());
+    assert_eq!(std::fs::read(&report).expect("report"), b"old");
+    let (_, job) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(job["status"], "dry_run_done", "{job}");
 }

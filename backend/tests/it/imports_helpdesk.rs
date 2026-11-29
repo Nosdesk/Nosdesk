@@ -263,6 +263,7 @@ fn options(ws: &WorkspaceSeed, job: Uuid) -> LoadOptions {
         cancel: Default::default(),
         adopt_job: false,
         mapping: Default::default(),
+        limits: backend::services::imports::helpdesk::limits::JobLimits::configured(),
     }
 }
 

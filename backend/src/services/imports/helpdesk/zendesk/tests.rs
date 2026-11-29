@@ -2295,3 +2295,80 @@ async fn deferred_files_are_fetched_only_by_the_run_and_within_its_budget() {
         b"hello"
     );
 }
+
+/// An export's tickets, and the people they name, are bounded as they are
+/// read: the read stops at the bound with no more in the bundle than it
+/// allows, through one zip and through several (where a first pass picks
+/// each ticket's copy).
+#[tokio::test]
+async fn an_export_stops_at_the_ticket_and_people_bounds_as_it_reads() {
+    use crate::services::imports::helpdesk::limits::JobLimits;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let lines = |from: i64| -> Vec<u8> {
+        (from..from + 50)
+            .map(|i| {
+                json!({"ticket": {
+                    "id": i, "subject": "s", "status": "open", "requester_id": 1000 + i,
+                    "created_at": "2023-05-01T09:00:00Z", "comments": []
+                }})
+                .to_string()
+                    + "\n"
+            })
+            .collect::<String>()
+            .into_bytes()
+    };
+    let one = export_zip(dir.path(), &[("tickets.json", lines(1))]);
+    let other_dir = tempfile::tempdir().expect("tempdir");
+    let two = export_zip(other_dir.path(), &[("tickets.json", lines(26))]);
+    let bounded = |max_tickets, max_people| {
+        ZendeskSource::for_export("acme")
+            .expect("source")
+            .without_api_fill()
+            .deferring_files()
+            .with_limits(
+                JobLimits {
+                    upload_cap: 1 << 30,
+                    max_people,
+                    max_tickets,
+                },
+                1 << 30,
+            )
+    };
+    let read = |n: &str, zips: Vec<std::path::PathBuf>, src: ZendeskSource| {
+        let out = dir.path().join(n);
+        async move {
+            let bundle = Bundle::create(&out).expect("bundle");
+            let result =
+                read_export(&src, &zips, &bundle, &no_progress, CancellationToken::new()).await;
+            let written = std::fs::read_to_string(
+                out.join(crate::services::imports::helpdesk::bundle::TICKETS),
+            )
+            .unwrap_or_default()
+            .lines()
+            .count();
+            (result, written)
+        }
+    };
+
+    let (result, written) = read("tickets", vec![one.clone()], bounded(10, 1000)).await;
+    assert!(
+        matches!(result, Err(SourceError::TooManyTickets(10))),
+        "{result:?}"
+    );
+    assert!(written <= 10, "{written} tickets written");
+
+    let (result, written) = read("people", vec![one.clone()], bounded(1000, 5)).await;
+    assert!(matches!(result, Err(SourceError::TooMany(5))), "{result:?}");
+    assert!(written <= 5, "{written} tickets written");
+
+    // Two zips: 75 distinct tickets, refused in the first pass.
+    let (result, written) = read("both", vec![one.clone(), two], bounded(60, 1000)).await;
+    assert!(
+        matches!(result, Err(SourceError::TooManyTickets(60))),
+        "{result:?}"
+    );
+    assert_eq!(written, 0, "the first pass refused before any was written");
+
+    let (result, _) = read("fits", vec![one], bounded(50, 50)).await;
+    result.expect("within the bounds");
+}

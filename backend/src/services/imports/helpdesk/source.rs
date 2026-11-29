@@ -39,6 +39,9 @@ pub enum SourceError {
     /// hold in memory (the bound).
     #[error("more than {0} people and organisations")]
     TooMany(u64),
+    /// The export holds more tickets than an import may hold in memory.
+    #[error("more than {0} tickets")]
+    TooManyTickets(u64),
 }
 
 pub trait HelpdeskSource {

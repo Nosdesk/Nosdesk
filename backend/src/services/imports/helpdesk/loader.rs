@@ -98,6 +98,8 @@ pub struct LoadOptions {
     pub adopt_job: bool,
     /// Where source statuses and types land, where the admin chose.
     pub mapping: Mapping,
+    /// What the import may hold in memory: the job's, kept from its upload.
+    pub limits: super::limits::JobLimits,
 }
 
 /// The admin's say over where tickets land, beside the defaults (a status
@@ -630,15 +632,16 @@ struct Scan {
 }
 
 /// Reads tickets.jsonl through `each`, skipping (and counting) lines that
-/// don't read as a ticket. Any other read error stops it.
+/// don't read as a ticket. Any other read error, or an error from `each`,
+/// stops it.
 fn each_ticket(
     bundle: &Bundle,
     unreadable: &mut u64,
-    mut each: impl FnMut(bundle::Ticket),
+    mut each: impl FnMut(bundle::Ticket) -> Result<(), LoadError>,
 ) -> Result<(), LoadError> {
     for t in bundle.tickets()? {
         match t {
-            Ok(t) => each(t),
+            Ok(t) => each(t)?,
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => *unreadable += 1,
             Err(e) => return Err(e.into()),
         }
@@ -646,7 +649,17 @@ fn each_ticket(
     Ok(())
 }
 
-fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, LoadError> {
+/// Reads the bundle's tickets once, holding each one's id and the ids of
+/// the people it names, and refuses as soon as either passes the import's
+/// bounds: an upload of millions of tiny tickets stops at the bound, not
+/// once memory runs out. Every other read of the tickets holds no more than
+/// this one did, so this is the one check.
+fn scan(
+    bundle: &Bundle,
+    bounds: &super::limits::JobLimits,
+    mut also: impl FnMut(&bundle::Ticket),
+) -> Result<Scan, LoadError> {
+    use super::limits;
     let mut out = Scan {
         numbers_ok: true,
         ..Default::default()
@@ -654,9 +667,20 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
     let mut seen = HashSet::new();
     let mut numbers: HashMap<i64, String> = HashMap::new();
     let mut unreadable = 0;
+    let refused = |r: crate::services::imports::refusal::Refused| LoadError::Refused(r.message);
     each_ticket(bundle, &mut unreadable, |t| {
-        also(&t);
+        let long = |id: &String| id.len() > limits::MAX_SOURCE_ID_BYTES;
+        if long(&t.source_id) || people::named(&t).any(long) {
+            return Err(refused(limits::id_too_long()));
+        }
         people::mentioned(&t, &mut out.mentioned);
+        if out.mentioned.len() as u64 > bounds.max_people {
+            return Err(refused(limits::too_many_people(bounds.max_people)));
+        }
+        if !seen.contains(&t.source_id) && seen.len() as u64 >= bounds.max_tickets {
+            return Err(refused(limits::too_many_tickets(bounds.max_tickets)));
+        }
+        also(&t);
         // Unique per ticket: the same ticket listed twice may repeat it.
         match t.number {
             Some(n)
@@ -673,6 +697,7 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
         } else {
             out.repeated += 1;
         }
+        Ok(())
     })?;
     out.unreadable = unreadable;
     if !out.numbers_ok {
@@ -686,10 +711,11 @@ fn scan(bundle: &Bundle, mut also: impl FnMut(&bundle::Ticket)) -> Result<Scan, 
 fn mentioned_people(
     bundle: &Bundle,
     mentioned: &HashSet<String>,
+    bounds: &super::limits::JobLimits,
 ) -> Result<(Vec<bundle::Person>, u64), LoadError> {
-    // Held in memory, so bounded: by how many the tickets name, and by the
-    // bytes those people come to as read.
-    let bounds = super::limits::JobLimits::configured();
+    // Held in memory, so bounded: by how many the tickets name (checked as
+    // the scan read them, again here), and by the bytes those people come
+    // to as read.
     let too_many = || LoadError::Refused(super::limits::too_many_people(bounds.max_people).message);
     if mentioned.len() as u64 > bounds.max_people {
         return Err(too_many());
@@ -802,7 +828,7 @@ fn missing_people(
     let mut unreadable = 0;
     each_ticket(bundle, &mut unreadable, |t| {
         if !seen.insert(t.source_id.clone()) {
-            return;
+            return Ok(());
         }
         let mut named = HashSet::new();
         people::mentioned(&t, &mut named);
@@ -818,6 +844,7 @@ fn missing_people(
                 .filter(|c| c.author.as_deref().is_some_and(|a| set.contains(a)))
                 .count() as u64;
         }
+        Ok(())
     })?;
     let absence = Absence::of(manifest.people_source, people_unreadable > 0);
     let group = |n: usize, (tickets, replies): (u64, u64), absence: Absence| {
@@ -932,7 +959,7 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         // Each ticket's requester and organization, for what portal sharing
         // by domain would show.
         let mut raised: Vec<(String, Option<String>)> = Vec::new();
-        let found = scan(&b, |t| {
+        let found = scan(&b, &o.limits, |t| {
             if !counted.insert(t.source_id.clone()) {
                 return;
             }
@@ -975,7 +1002,7 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         plan.keep_numbers = keep;
         plan.numbers_reason = reason;
 
-        let (persons, bad_people) = mentioned_people(&b, &found.mentioned)?;
+        let (persons, bad_people) = mentioned_people(&b, &found.mentioned, &o.limits)?;
         let unreadable = found.unreadable + bad_people;
         if unreadable > 0 {
             plan.notes.push(format!(
@@ -1201,7 +1228,7 @@ pub async fn load(
     let mut report = LoadReport::default();
     // Read and checked before anything is written, the job row included: a
     // refused run leaves no trace in the workspace.
-    let opened = match prepare(bundle) {
+    let opened = match prepare(bundle, &opts.limits) {
         Ok(prepared) => {
             report.missing_people = prepared.missing.clone();
             report.gone_people = prepared.gone.clone();
@@ -1261,10 +1288,10 @@ struct Prepared {
     gone: Option<MissingPeople>,
 }
 
-fn prepare(bundle: &Bundle) -> Result<Prepared, LoadError> {
+fn prepare(bundle: &Bundle, bounds: &super::limits::JobLimits) -> Result<Prepared, LoadError> {
     let manifest = bundle.read_manifest()?;
-    let found = scan(bundle, |_| {})?;
-    let (persons, bad_people) = mentioned_people(bundle, &found.mentioned)?;
+    let found = scan(bundle, bounds, |_| {})?;
+    let (persons, bad_people) = mentioned_people(bundle, &found.mentioned, bounds)?;
     let (missing, gone) =
         missing_people(bundle, &manifest, &found.mentioned, &persons, bad_people)?;
     let people_total = persons.len() as u64;
@@ -1491,7 +1518,7 @@ pub async fn sample(
     opts: &LoadOptions,
     n: usize,
 ) -> Result<Vec<serde_json::Value>, LoadError> {
-    let prepared = prepare(bundle)?;
+    let prepared = prepare(bundle, &opts.limits)?;
     // The first tickets in the bundle, enough to find `n` not imported yet.
     let mut candidates = Vec::new();
     for t in bundle.tickets()?.filter_map(Result::ok) {
@@ -2927,6 +2954,75 @@ mod tests {
         };
         let note = import_note("zendesk", &nobody, None, None, &absent);
         assert!(!note.contains("user"), "{note}");
+    }
+
+    /// A bundle of `n` tickets, each naming a requester of its own.
+    fn bundle_of(dir: &std::path::Path, n: usize, id: impl Fn(usize) -> String) -> Bundle {
+        let b = Bundle::create(dir).expect("bundle");
+        let mut w = b.tickets_writer(0).expect("tickets");
+        for i in 0..n {
+            w.write(&bundle::Ticket {
+                source_id: id(i),
+                number: Some(i as i64 + 1),
+                subject: "s".into(),
+                status: StatusKind::Open,
+                status_label: "open".into(),
+                priority: None,
+                ticket_type: None,
+                tags: vec![],
+                requester: Some(format!("p{i}")),
+                assignee: None,
+                watchers: vec![],
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+                solved_at: None,
+                organization_id: None,
+                fields: BTreeMap::new(),
+                comments: vec![],
+            })
+            .expect("ticket");
+        }
+        w.checkpoint().expect("flush");
+        b
+    }
+
+    /// The scan stops at the ticket or people bound as it reads, holding no
+    /// more than the bound: the tickets after it are never read.
+    #[test]
+    fn the_scan_stops_at_the_bound_as_it_reads() {
+        let dir = tempfile::tempdir().expect("dir");
+        let b = bundle_of(dir.path(), 50, |i| i.to_string());
+        let bounds = |max_tickets, max_people| super::super::limits::JobLimits {
+            upload_cap: 1 << 30,
+            max_people,
+            max_tickets,
+        };
+        let mut read = 0;
+        let refused = scan(&b, &bounds(10, 1000), |_| read += 1).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("more than 10 tickets")),
+            "{refused}"
+        );
+        assert_eq!(read, 10, "nothing past the bound is held");
+
+        let mut read = 0;
+        let refused = scan(&b, &bounds(1000, 5), |_| read += 1).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("more than 5 people")),
+            "{refused}"
+        );
+        assert_eq!(read, 5);
+
+        let found = scan(&b, &bounds(50, 50), |_| {}).expect("within the bounds");
+        assert_eq!(found.ids.len(), 50);
+
+        let dir = tempfile::tempdir().expect("dir");
+        let long = bundle_of(dir.path(), 2, |i| "x".repeat(200 + i * 100));
+        let refused = scan(&long, &bounds(50, 50), |_| {}).unwrap_err();
+        assert!(
+            matches!(&refused, LoadError::Refused(m) if m.contains("longer than 255 bytes")),
+            "{refused}"
+        );
     }
 
     #[test]

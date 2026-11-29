@@ -1,7 +1,8 @@
-//! How much disk a helpdesk import may use: the one place every bound on an
-//! upload, an unpacked bundle, an export read and the files a run downloads
-//! comes from. Nothing here is unlimited, self-hosted included; an operator
-//! raises a bound by setting it.
+//! How much disk and memory a helpdesk import may use: the one place every
+//! bound on an upload, an unpacked bundle, an export read, the files a run
+//! downloads, the tickets and people a step holds and the steps a process
+//! runs at once comes from. Nothing here is unlimited, self-hosted
+//! included; an operator raises a bound by setting it.
 
 use std::path::Path;
 
@@ -77,12 +78,31 @@ pub const BYTES_PER_PERSON: u64 = 4 * 1024;
 /// The longest record a source export may hold, by default.
 pub const DEFAULT_MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Tickets one import may hold in memory (each one's id, while a step reads
+/// them). Unset, [`HOSTED_MAX_TICKETS`] on hosted and
+/// [`SELF_HOSTED_MAX_TICKETS`] self-hosted.
+pub const MAX_TICKETS_ENV: &str = "HELPDESK_IMPORT_MAX_TICKETS";
+
+/// The hosted bound: a small team's helpdesk many times over. Larger moves
+/// are support-run.
+pub const HOSTED_MAX_TICKETS: u64 = 250_000;
+
+/// The self-hosted default: high, since the operator owns the memory, but a
+/// bound all the same.
+pub const SELF_HOSTED_MAX_TICKETS: u64 = 2_000_000;
+
+/// The longest source id a ticket or person may have, in bytes: an id is
+/// held once per ticket or person, so its length is bounded with their
+/// number.
+pub const MAX_SOURCE_ID_BYTES: usize = 255;
+
 /// What an operator raises for one CLI run (`nosdesk-cli import helpdesk`):
 /// the process's own bounds, set once at its start.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Overrides {
     pub upload_cap: Option<u64>,
     pub max_people: Option<u64>,
+    pub max_tickets: Option<u64>,
     pub max_record_bytes: Option<u64>,
 }
 
@@ -110,6 +130,30 @@ pub fn max_people() -> u64 {
         .unwrap_or(DEFAULT_MAX_PEOPLE)
 }
 
+/// Tickets one import may hold, for a deployment, from
+/// [`MAX_TICKETS_ENV`]'s value. Only a count changes it.
+pub fn tickets_bound(hosted: bool, raw: Option<&str>) -> u64 {
+    let default = if hosted {
+        HOSTED_MAX_TICKETS
+    } else {
+        SELF_HOSTED_MAX_TICKETS
+    };
+    raw.map(str::trim)
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(default)
+}
+
+/// Tickets one import may hold in this process.
+pub fn max_tickets() -> u64 {
+    overrides().max_tickets.unwrap_or_else(|| {
+        tickets_bound(
+            crate::middleware::workspace_context::is_hosted(),
+            std::env::var(MAX_TICKETS_ENV).ok().as_deref(),
+        )
+    })
+}
+
 /// The longest record an export may hold.
 pub fn max_record_bytes() -> u64 {
     overrides()
@@ -123,6 +167,10 @@ pub fn max_record_bytes() -> u64 {
 pub struct JobLimits {
     pub upload_cap: u64,
     pub max_people: u64,
+    /// A job uploaded before tickets were bounded takes the configured
+    /// bound.
+    #[serde(default = "max_tickets")]
+    pub max_tickets: u64,
 }
 
 impl JobLimits {
@@ -130,6 +178,7 @@ impl JobLimits {
         Self {
             upload_cap: configured_upload_cap(),
             max_people: max_people(),
+            max_tickets: max_tickets(),
         }
     }
 
@@ -144,6 +193,26 @@ pub fn too_many_people(max: u64) -> Refused {
         "helpdesk_import_too_many_people",
         format!(
             "This export has more than {max} people and organisations, more than an import here takes. Contact support to move it."
+        ),
+    )
+}
+
+/// The refusal for an export with more tickets than an import may hold.
+pub fn too_many_tickets(max: u64) -> Refused {
+    Refused::new(
+        "helpdesk_import_too_many_tickets",
+        format!(
+            "This export has more than {max} tickets, more than an import here takes. Contact support to move it."
+        ),
+    )
+}
+
+/// The refusal for an export with an id past [`MAX_SOURCE_ID_BYTES`].
+pub fn id_too_long() -> Refused {
+    Refused::new(
+        "helpdesk_import_id_too_long",
+        format!(
+            "This export has a ticket or person whose id is longer than {MAX_SOURCE_ID_BYTES} bytes, which an import here doesn't take."
         ),
     )
 }
@@ -260,6 +329,62 @@ fn no_room() -> Refused {
     )
 }
 
+/// Memory-heavy helpdesk steps (a survey, a check, a run) this process
+/// runs at once, across every workspace. Unset,
+/// [`DEFAULT_CONCURRENT_STEPS`].
+pub const CONCURRENT_STEPS_ENV: &str = "HELPDESK_IMPORT_CONCURRENT_STEPS";
+
+/// Two at once: each holds at most its bounds' worth of ids in memory.
+pub const DEFAULT_CONCURRENT_STEPS: usize = 2;
+
+/// The slots memory-heavy steps take, one each, for as long as they run.
+/// Process-wide ([`StepSlots::global`]); a test makes its own.
+#[derive(Clone)]
+pub struct StepSlots(std::sync::Arc<tokio::sync::Semaphore>);
+
+/// A step's slot, given back when dropped.
+#[derive(Debug)]
+pub struct StepSlot(#[allow(dead_code)] tokio::sync::OwnedSemaphorePermit);
+
+impl StepSlots {
+    pub fn new(slots: usize) -> Self {
+        Self(std::sync::Arc::new(tokio::sync::Semaphore::new(slots)))
+    }
+
+    /// This process's slots, [`CONCURRENT_STEPS_ENV`] of them.
+    pub fn global() -> Self {
+        static GLOBAL: std::sync::OnceLock<StepSlots> = std::sync::OnceLock::new();
+        GLOBAL
+            .get_or_init(|| {
+                let slots = std::env::var(CONCURRENT_STEPS_ENV)
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .filter(|n| *n > 0)
+                    .unwrap_or(DEFAULT_CONCURRENT_STEPS);
+                StepSlots::new(slots)
+            })
+            .clone()
+    }
+
+    /// A slot, or the refusal naming why there is none: the server is
+    /// running as many import steps as it takes at once.
+    pub fn take(&self) -> Result<StepSlot, Refused> {
+        self.0
+            .clone()
+            .try_acquire_owned()
+            .map(StepSlot)
+            .map_err(|_| server_busy())
+    }
+}
+
+/// The refusal when every slot is taken.
+pub fn server_busy() -> Refused {
+    Refused::new(
+        "helpdesk_import_server_busy",
+        "The server is running as many helpdesk import steps as it takes at once, for other workspaces or this one. Try again in a few minutes.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +402,32 @@ mod tests {
             );
             assert_eq!(upload_cap(true, Some(lifts_nothing)), HOSTED_UPLOAD_CAP);
         }
+    }
+
+    #[test]
+    fn tickets_are_bounded_everywhere_and_only_a_count_changes_it() {
+        assert_eq!(tickets_bound(true, None), HOSTED_MAX_TICKETS);
+        assert_eq!(tickets_bound(false, None), SELF_HOSTED_MAX_TICKETS);
+        assert_eq!(tickets_bound(false, Some("5000000")), 5_000_000);
+        for lifts_nothing in ["0", "unlimited", " "] {
+            assert_eq!(tickets_bound(true, Some(lifts_nothing)), HOSTED_MAX_TICKETS);
+        }
+        let old: JobLimits =
+            serde_json::from_value(serde_json::json!({"upload_cap": 1, "max_people": 2}))
+                .expect("a job from before the ticket bound");
+        assert_eq!(old.max_tickets, max_tickets());
+    }
+
+    #[test]
+    fn steps_past_the_slots_are_refused_until_one_ends() {
+        let slots = StepSlots::new(2);
+        let first = slots.take().expect("first");
+        let _second = slots.take().expect("second");
+        let refused = slots.take().unwrap_err();
+        assert_eq!(refused.code, "helpdesk_import_server_busy");
+        assert!(refused.message.contains("as many helpdesk import steps"));
+        drop(first);
+        slots.take().expect("a slot again once one ends");
     }
 
     #[test]

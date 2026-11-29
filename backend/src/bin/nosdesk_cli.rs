@@ -159,6 +159,11 @@ struct HelpdeskImportArgs {
     #[arg(long)]
     max_people: Option<u64>,
 
+    /// Hold up to this many tickets (default: the server's helpdesk import
+    /// bound, 2,000,000 self-hosted).
+    #[arg(long)]
+    max_tickets: Option<u64>,
+
     /// Read export records up to this many bytes (default 16 MiB).
     #[arg(long)]
     max_record_bytes: Option<u64>,
@@ -1349,6 +1354,7 @@ async fn helpdesk_import(args: HelpdeskImportArgs) -> Result<()> {
         backend::services::imports::helpdesk::limits::Overrides {
             upload_cap: args.max_archive_bytes,
             max_people: args.max_people,
+            max_tickets: args.max_tickets,
             max_record_bytes: args.max_record_bytes,
         },
     );
@@ -1509,6 +1515,7 @@ async fn helpdesk_import(args: HelpdeskImportArgs) -> Result<()> {
         cancel: CancellationToken::new(),
         adopt_job: false,
         mapping: Default::default(),
+        limits: backend::services::imports::helpdesk::limits::JobLimits::configured(),
     };
     println!();
     println!(

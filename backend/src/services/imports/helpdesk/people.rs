@@ -1312,12 +1312,16 @@ pub fn source_title(source: &str) -> String {
 
 /// The source ids of everyone `t` mentions.
 pub fn mentioned(t: &super::bundle::Ticket, out: &mut HashSet<String>) {
-    out.extend(t.requester.iter().cloned());
-    out.extend(t.assignee.iter().cloned());
-    out.extend(t.watchers.iter().cloned());
-    for c in &t.comments {
-        out.extend(c.author.iter().cloned());
-    }
+    out.extend(named(t).cloned());
+}
+
+/// The people ticket `t` names, by source id, repeats included.
+pub fn named(t: &super::bundle::Ticket) -> impl Iterator<Item = &String> {
+    t.requester
+        .iter()
+        .chain(t.assignee.iter())
+        .chain(t.watchers.iter())
+        .chain(t.comments.iter().flat_map(|c| c.author.iter()))
 }
 
 #[cfg(test)]

@@ -235,12 +235,14 @@ impl WizardOptions {
         None
     }
 
-    /// The loader's options for a run of `job_id` by `actor`.
+    /// The loader's options for a run of `job_id` by `actor`, within the
+    /// job's bounds.
     pub fn load_options(
         &self,
         job_id: Uuid,
         workspace_id: i32,
         actor: Uuid,
+        limits: limits::JobLimits,
         cancel: CancellationToken,
     ) -> LoadOptions {
         LoadOptions {
@@ -256,6 +258,7 @@ impl WizardOptions {
             cancel,
             adopt_job: true,
             mapping: self.mapping.clone(),
+            limits,
         }
     }
 }
@@ -395,6 +398,7 @@ async fn fill(
             .map_err(|e| match e {
                 super::source::SourceError::Cancelled => cancelled(),
                 super::source::SourceError::TooMany(max) => limits::too_many_people(max),
+                super::source::SourceError::TooManyTickets(max) => limits::too_many_tickets(max),
                 super::source::SourceError::Protocol(why) => {
                     tracing::warn!(error = %why, "a Zendesk export couldn't be read");
                     Refused::new(
@@ -717,12 +721,14 @@ impl NotStarted {
 
 /// The helpdesk import in `workspace_id`, other than `except`, whose step is
 /// running, once any stalled step there has been put back. In the caller's
-/// transaction.
+/// transaction, under the workspace's step lock: putting back locks several
+/// job rows, which happens only under that lock (see [`begin_step`]).
 pub fn running_in(
     conn: &mut DbConnection,
     workspace_id: i32,
     except: Uuid,
 ) -> diesel::QueryResult<Option<Uuid>> {
+    repo::lock_helpdesk_steps(conn, workspace_id)?;
     settle_stale_in(conn, workspace_id)?;
     repo::running_helpdesk_job(conn, workspace_id, except)
 }
@@ -733,6 +739,11 @@ pub fn running_in(
 /// so a workspace runs one at a time and a removal never runs beside an
 /// import of the same tickets. In the caller's transaction; the returned
 /// job carries the step's id.
+///
+/// Locks in one order: the workspace's step lock, then job rows (the
+/// stalled ones it puts back, by id, then this one). Everything else that
+/// locks a job row without the step lock locks that row alone, so nothing
+/// waits on this while holding a row it wants.
 pub fn begin_step(
     conn: &mut DbConnection,
     id: Uuid,
@@ -740,11 +751,12 @@ pub fn begin_step(
     to: &str,
     also: ImportJobUpdate,
 ) -> diesel::QueryResult<Result<ImportJob, NotStarted>> {
-    let job = repo::get_for_update(conn, id)?;
-    repo::lock_helpdesk_steps(conn, job.workspace_id)?;
-    if let Some(other) = running_in(conn, job.workspace_id, id)? {
+    let workspace_id = repo::get(conn, id)?.workspace_id;
+    repo::lock_helpdesk_steps(conn, workspace_id)?;
+    if let Some(other) = running_in(conn, workspace_id, id)? {
         return Ok(Err(NotStarted::Busy(other)));
     }
+    let job = repo::get_for_update(conn, id)?;
     if stalled(&job, chrono::Utc::now()) {
         settle(conn, id)?;
     }
@@ -763,6 +775,38 @@ pub fn begin_step(
         },
     )?;
     Ok(Ok(job))
+}
+
+/// Finish step `step_id` of job `id`, in the caller's transaction: under
+/// the job's row lock, and only while the job still names the step, `leave`
+/// runs (what the step leaves beside the job: its report or samples, its
+/// unpacked copy discarded) and `update` is recorded with the step id
+/// cleared. A step a cancel, a stall recovery or a later step has overtaken
+/// leaves nothing, so it can neither remove a later step's copy nor
+/// overwrite its files; a later step can't start until this one's files
+/// are down. Whether the step was still the job's.
+pub fn finish_step(
+    conn: &mut DbConnection,
+    id: Uuid,
+    step_id: Uuid,
+    update: ImportJobUpdate,
+    leave: impl FnOnce(),
+) -> diesel::QueryResult<bool> {
+    let job = repo::get_for_update(conn, id)?;
+    if job.step_id != Some(step_id) {
+        return Ok(false);
+    }
+    leave();
+    let finished = repo::update_if_step(
+        conn,
+        id,
+        step_id,
+        ImportJobUpdate {
+            step_id: Some(None),
+            ..update
+        },
+    )?;
+    Ok(finished.is_some())
 }
 
 /// Cancel job `id`'s running step, in the caller's transaction: the job
