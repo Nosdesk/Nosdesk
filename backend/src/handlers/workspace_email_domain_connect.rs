@@ -1,0 +1,652 @@
+//! Admin endpoints for Domain Connect: adding the sending domain's DKIM (and,
+//! when missing, DMARC) record at the DNS provider with one click.
+//!
+//! * `GET  /admin/email/outbound/domain-connect`: whether one-click setup is
+//!   offered for the saved domain, by which provider, for which templates.
+//! * `POST /admin/email/outbound/domain-connect`: a signed apply URL for
+//!   `email-dkim` or `email-dmarc`, which the browser opens.
+//! * `POST /admin/email/outbound/domain-connect/return`: the admin page posts
+//!   the state the provider sent back; this checks it is this admin's, in this
+//!   workspace, for this domain, then runs the DKIM verify.
+//!
+//! Workspace-admin gated. Unavailable (no signing key) on self-hosted and dev,
+//! where the admin page shows the manual record alone.
+
+use std::sync::Arc;
+
+use actix_web::{web, HttpRequest, HttpResponse};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::db::Pool;
+use crate::errors::{bad_gateway, bad_request_with_code, conflict_with_code, ApiError};
+use crate::extractors::{TenantConn, WorkspaceContext};
+use crate::models::{Claims, WorkspaceRole};
+use crate::repository::workspace_email_settings as ws_settings;
+use crate::services::domain_connect::{DomainConnect, Service, StateContext, Status, Unavailable};
+use crate::utils::rbac;
+
+fn require_admin(req: &HttpRequest) -> Result<Claims, ApiError> {
+    rbac::require_workspace_role(req, WorkspaceRole::Admin)
+}
+
+fn admin_uuid(claims: &Claims) -> Result<uuid::Uuid, ApiError> {
+    uuid::Uuid::parse_str(&claims.sub).map_err(|_| ApiError::BadRequest("invalid user id".into()))
+}
+
+/// The injected service (tests), else the one read from the environment.
+fn domain_connect(req: &HttpRequest) -> Arc<DomainConnect> {
+    req.app_data::<web::Data<Arc<DomainConnect>>>()
+        .map(|d| d.get_ref().clone())
+        .unwrap_or_else(|| DomainConnect::global().clone())
+}
+
+/// The saved sending domain and the `p=` value of its DKIM key.
+struct SendingDomain {
+    domain: String,
+    public_b64: String,
+}
+
+fn load_domain(tc: &mut TenantConn) -> Result<Option<SendingDomain>, ApiError> {
+    tc.run(|conn| {
+        let Some(row) = ws_settings::get(conn)? else {
+            return Ok(None);
+        };
+        let record = ws_settings::dns_record_for(&row)
+            .map_err(|e| diesel::result::Error::QueryBuilderError(e.to_string().into()))?;
+        Ok(match (row.sending_domain, record) {
+            (Some(domain), Some(r)) => Some(SendingDomain {
+                domain,
+                public_b64: r.public_b64,
+            }),
+            _ => None,
+        })
+    })
+    .map_err(|e| ApiError::Internal(format!("load sending domain: {e}")))
+}
+
+/// GET /admin/email/outbound/domain-connect
+pub async fn get_status(mut tc: TenantConn, req: HttpRequest) -> Result<HttpResponse, ApiError> {
+    require_admin(&req)?;
+    let dc = domain_connect(&req);
+    if !dc.available() {
+        return Ok(HttpResponse::Ok().json(Status::unavailable(Unavailable::Unconfigured)));
+    }
+    let Some(sending) = load_domain(&mut tc)? else {
+        return Ok(HttpResponse::Ok().json(Status::unavailable(Unavailable::NoDomain)));
+    };
+    Ok(HttpResponse::Ok().json(dc.status(&sending.domain).await))
+}
+
+#[derive(Deserialize)]
+pub struct StartRequest {
+    service: String,
+}
+
+/// POST /admin/email/outbound/domain-connect: mint a signed apply URL.
+///
+/// Discovery runs again here rather than trusting the page, so the URL always
+/// targets the provider that hosts the domain now.
+pub async fn start(
+    mut tc: TenantConn,
+    req: HttpRequest,
+    ws: WorkspaceContext,
+    body: web::Json<StartRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_admin(&req)?;
+    let admin = admin_uuid(&claims)?;
+    let dc = domain_connect(&req);
+    if !dc.available() {
+        return Ok(conflict_with_code(
+            "One-click DNS setup isn't available on this server.",
+            "DOMAIN_CONNECT_UNAVAILABLE",
+        ));
+    }
+    let Some(service) = Service::parse(body.service.trim()) else {
+        return Ok(bad_request_with_code(
+            "Unknown DNS template.",
+            "DOMAIN_CONNECT_UNKNOWN_TEMPLATE",
+        ));
+    };
+    let Some(sending) = load_domain(&mut tc)? else {
+        return Ok(bad_request_with_code(
+            "Set up a sending domain first.",
+            "DOMAIN_CONNECT_NO_DOMAIN",
+        ));
+    };
+
+    let found = match dc.directory().discover(&sending.domain).await {
+        Ok(Some(found)) if found.provider.url_sync_ux.is_some() => found,
+        Ok(_) => {
+            return Ok(conflict_with_code(
+                "The domain's DNS provider doesn't support one-click setup.",
+                "DOMAIN_CONNECT_NO_PROVIDER",
+            ))
+        }
+        Err(e) => {
+            tracing::info!(error = %e, "Domain Connect discovery failed");
+            return Ok(bad_gateway("Couldn't reach the domain's DNS provider."));
+        }
+    };
+    match dc
+        .directory()
+        .template_supported(&found.provider, service)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(conflict_with_code(
+                "The DNS provider hasn't enabled this setup yet.",
+                "DOMAIN_CONNECT_NOT_SUPPORTED",
+            ))
+        }
+        Err(e) => {
+            tracing::info!(error = %e, "Domain Connect template check failed");
+            return Ok(bad_gateway("Couldn't reach the domain's DNS provider."));
+        }
+    }
+    if service == Service::EmailDmarc && !dc.dmarc_needed(&sending.domain, &found).await {
+        return Ok(conflict_with_code(
+            "The domain already has a DMARC record.",
+            "DOMAIN_CONNECT_DMARC_PRESENT",
+        ));
+    }
+
+    let ctx = StateContext {
+        workspace_id: ws.workspace_id,
+        admin,
+        domain: &sending.domain,
+    };
+    let now = chrono::Utc::now().timestamp();
+    let state = dc
+        .mint_state(&ctx, service, now)
+        .ok_or_else(|| ApiError::Internal("Domain Connect state key missing".into()))?;
+    // Path mode: the agent app carries the workspace slug in the URL.
+    let slug = crate::middleware::workspace_context::selection_resolution_enabled()
+        .then_some(ws.slug.as_str());
+    let redirect_uri = dc
+        .return_uri(slug, &state)
+        .ok_or_else(|| ApiError::Internal("Domain Connect return origin missing".into()))?;
+    let apply_url = dc
+        .apply_url(&found, service, &sending.public_b64, &redirect_uri, &state)
+        .ok_or_else(|| ApiError::Internal("Domain Connect apply URL".into()))?;
+
+    tc.run(|conn| {
+        ws_settings::record_domain_connect_requested(
+            conn,
+            service.id(),
+            &sending.domain,
+            &found.provider.provider_id,
+        )
+    })
+    .map_err(|e| ApiError::Internal(format!("record Domain Connect start: {e}")))?;
+
+    Ok(HttpResponse::Ok().json(json!({
+        "apply_url": apply_url,
+        "provider": {
+            "id": found.provider.provider_id,
+            "name": found.provider.display_name,
+        },
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ReturnRequest {
+    state: String,
+    /// The provider's error code, e.g. `access_denied` when the admin
+    /// cancelled. Absent on success.
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// Keep a provider error code to its documented shape (`access_denied`,
+/// `server_error`, ...), so arbitrary text from the return URL is never stored.
+fn error_code(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let code: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || *c == '_')
+        .take(40)
+        .collect();
+    Some(if code.is_empty() {
+        "unknown".to_string()
+    } else {
+        code
+    })
+}
+
+/// POST /admin/email/outbound/domain-connect/return: the provider sent the
+/// admin back. Checks the state, records the return, and for DKIM runs the
+/// verify the admin would otherwise click.
+pub async fn finish(
+    mut tc: TenantConn,
+    req: HttpRequest,
+    pool: web::Data<Pool>,
+    ws: WorkspaceContext,
+    body: web::Json<ReturnRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = require_admin(&req)?;
+    let admin = admin_uuid(&claims)?;
+    let dc = domain_connect(&req);
+    let Some(sending) = load_domain(&mut tc)? else {
+        return Ok(bad_request_with_code(
+            "Set up a sending domain first.",
+            "DOMAIN_CONNECT_NO_DOMAIN",
+        ));
+    };
+    let ctx = StateContext {
+        workspace_id: ws.workspace_id,
+        admin,
+        domain: &sending.domain,
+    };
+    let now = chrono::Utc::now().timestamp();
+    let Some(service) = dc.check_state(&ctx, body.state.trim(), now) else {
+        return Ok(bad_request_with_code(
+            "This setup link has expired or was started by someone else. Start again.",
+            "DOMAIN_CONNECT_STATE_INVALID",
+        ));
+    };
+    let error = error_code(body.error.as_deref());
+
+    tc.run(|conn| {
+        ws_settings::record_domain_connect_returned(
+            conn,
+            service.id(),
+            &sending.domain,
+            error.as_deref(),
+        )
+    })
+    .map_err(|e| ApiError::Internal(format!("record Domain Connect return: {e}")))?;
+
+    if let Some(error) = error {
+        return Ok(HttpResponse::Ok().json(json!({
+            "service": service,
+            "error": error,
+            "verification_status": null,
+        })));
+    }
+    let verification_status = match service {
+        Service::EmailDkim => Some(
+            crate::handlers::workspace_email::run_dkim_verify(pool.get_ref(), ws.workspace_id)
+                .await?,
+        ),
+        Service::EmailDmarc => None,
+    };
+    Ok(HttpResponse::Ok().json(json!({
+        "service": service,
+        "error": null,
+        "verification_status": verification_status,
+    })))
+}
+
+#[cfg(test)]
+mod handler_tests {
+    use std::sync::Arc;
+
+    use actix_web::http::StatusCode;
+    use actix_web::{test, web, App, HttpMessage};
+    use base64::Engine;
+    use diesel::prelude::*;
+    use rsa::pkcs1v15::{Signature, VerifyingKey};
+    use rsa::signature::Verifier;
+    use rsa::RsaPublicKey;
+    use serde_json::{json, Value};
+    use sha2::Sha256;
+    use uuid::Uuid;
+
+    use crate::extractors::WorkspaceContext;
+    use crate::middleware::RequestContext;
+    use crate::models::{Claims, UpsertWorkspaceEmailSettings};
+    use crate::repository::workspace_email_settings as ws_settings;
+    use crate::services::domain_connect::test_support::{configured, test_key, FixedDirectory};
+    use crate::services::domain_connect::{state, DomainConnect, LiveDirectory};
+    use crate::sync::actor::ActorContext;
+    use crate::test_helpers::{create_test_claims, setup_test_pool, TestFixtures};
+
+    const DOMAIN: &str = "acme.example";
+
+    /// A user with `role` (`admin` = workspace admin, `user` = member) and,
+    /// for `with_domain`, a provisioned sending domain on workspace 1.
+    fn seed(pool: &crate::db::Pool, role: &str, with_domain: bool) -> Claims {
+        let mut conn = pool.get().expect("conn");
+        let user = TestFixtures::create_user(&mut conn, &format!("dc-{}", Uuid::now_v7()), role);
+        if with_domain {
+            ws_settings::upsert(
+                &mut conn,
+                UpsertWorkspaceEmailSettings {
+                    enabled: true,
+                    from_name: "Acme Support".into(),
+                    from_email: format!("support@{DOMAIN}"),
+                    smtp_host: String::new(),
+                    smtp_port: 587,
+                    smtp_security: "starttls".into(),
+                    smtp_username: String::new(),
+                    sending_mode: "verified_domain".into(),
+                },
+            )
+            .expect("upsert");
+            ws_settings::provision_dkim(&mut conn, 1, DOMAIN).expect("provision");
+        }
+        create_test_claims(&user)
+    }
+
+    fn public_b64(pool: &crate::db::Pool) -> String {
+        let mut conn = pool.get().expect("conn");
+        let row = ws_settings::get(&mut conn).expect("get").expect("row");
+        ws_settings::dns_record_for(&row)
+            .expect("record")
+            .expect("some")
+            .public_b64
+    }
+
+    async fn call(
+        pool: &crate::db::Pool,
+        dc: DomainConnect,
+        claims: &Claims,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(pool.clone()))
+                .app_data(web::Data::new(Arc::new(dc)))
+                .configure(crate::handlers::email::config),
+        )
+        .await;
+        let req = match method {
+            "GET" => test::TestRequest::get(),
+            _ => test::TestRequest::post(),
+        }
+        .uri(path);
+        let req = match body {
+            Some(b) => req.set_json(b),
+            None => req,
+        }
+        .to_request();
+        let user = Uuid::parse_str(&claims.sub).expect("uuid");
+        req.extensions_mut().insert(claims.clone());
+        req.extensions_mut().insert(RequestContext::new(
+            Uuid::now_v7(),
+            ActorContext::user(user, None).with_workspace(1),
+        ));
+        req.extensions_mut().insert(WorkspaceContext {
+            workspace_id: 1,
+            workspace_uuid: Uuid::nil(),
+            slug: "default".into(),
+            name: "Default".into(),
+            custom_domain: None,
+            organisation_id: None,
+        });
+        let resp = test::call_service(&app, req).await;
+        let status = resp.status();
+        let bytes = test::read_body(resp).await;
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    fn unconfigured() -> DomainConnect {
+        DomainConnect::new(
+            None,
+            Some(state::derive_key(b"test-secret")),
+            Some("https://app.nosdesk.example".into()),
+            Arc::new(LiveDirectory),
+        )
+    }
+
+    fn events(pool: &crate::db::Pool, event_type: &str) -> i64 {
+        use crate::schema::sync_actions::dsl as s;
+        let mut conn = pool.get().expect("conn");
+        s::sync_actions
+            .filter(s::event_type.eq(event_type))
+            .count()
+            .get_result(&mut conn)
+            .expect("count")
+    }
+
+    #[actix_web::test]
+    async fn unconfigured_server_reports_unavailable() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", false);
+        let path = "/admin/email/outbound/domain-connect";
+        let (status, body) = call(&pool, unconfigured(), &admin, "GET", path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["available"], json!(false));
+        assert_eq!(body["reason"], json!("unconfigured"));
+
+        let (status, body) = call(
+            &pool,
+            unconfigured(),
+            &admin,
+            "POST",
+            path,
+            Some(json!({ "service": "email-dkim" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], json!("DOMAIN_CONNECT_UNAVAILABLE"));
+    }
+
+    #[actix_web::test]
+    async fn configured_without_a_domain_reports_no_domain() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", false);
+        let dc = configured(FixedDirectory::cloudflare_zone(DOMAIN));
+        let (status, body) = call(
+            &pool,
+            dc,
+            &admin,
+            "GET",
+            "/admin/email/outbound/domain-connect",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["reason"], json!("no_domain"));
+    }
+
+    #[actix_web::test]
+    async fn non_admins_are_refused() {
+        let pool = setup_test_pool();
+        let member = seed(&pool, "user", false);
+        let agent = seed(&pool, "technician", false);
+        for claims in [&member, &agent] {
+            for (method, path, body) in [
+                ("GET", "/admin/email/outbound/domain-connect", None),
+                (
+                    "POST",
+                    "/admin/email/outbound/domain-connect",
+                    Some(json!({ "service": "email-dkim" })),
+                ),
+                (
+                    "POST",
+                    "/admin/email/outbound/domain-connect/return",
+                    Some(json!({ "state": "x" })),
+                ),
+            ] {
+                let dc = configured(FixedDirectory::cloudflare_zone(DOMAIN));
+                let (status, _) = call(&pool, dc, claims, method, path, body).await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+            }
+        }
+    }
+
+    #[actix_web::test]
+    async fn start_mints_a_signed_url_and_the_return_is_bound_to_the_admin() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true);
+        let other_admin = seed(&pool, "admin", false);
+        let dkim = public_b64(&pool);
+
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "GET",
+            "/admin/email/outbound/domain-connect",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["available"], json!(true));
+        assert_eq!(body["provider"]["name"], json!("Cloudflare"));
+        assert_eq!(body["dkim"]["supported"], json!(true));
+
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "POST",
+            "/admin/email/outbound/domain-connect",
+            Some(json!({ "service": "email-dkim" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = body["apply_url"].as_str().expect("apply_url").to_string();
+        assert!(url.starts_with(
+            "https://dash.cloudflare.com/domainconnect/v2/domainTemplates/providers/nosdesk.com/services/email-dkim/apply?domain=acme.example&dkim="
+        ), "{url}");
+
+        let query = url.split_once('?').expect("query").1;
+        let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let get = |k: &str| {
+            pairs
+                .iter()
+                .find(|(pk, _)| pk == k)
+                .map(|(_, v)| v.clone())
+                .expect(k)
+        };
+        assert_eq!(get("dkim"), dkim);
+        let state = get("state");
+        assert_eq!(
+            get("redirect_uri"),
+            format!("https://app.nosdesk.example/admin/email?dc_state={state}")
+        );
+        let signed = query.split_once("&key=").expect("key").0;
+        let sig = base64::engine::general_purpose::STANDARD
+            .decode(get("sig"))
+            .expect("base64");
+        VerifyingKey::<Sha256>::new(RsaPublicKey::from(test_key()))
+            .verify(
+                signed.as_bytes(),
+                &Signature::try_from(sig.as_slice()).expect("sig"),
+            )
+            .expect("signature verifies");
+        assert_eq!(events(&pool, "data.email.domain_connect_requested"), 1);
+
+        // Another admin can't complete this admin's return.
+        let ret = "/admin/email/outbound/domain-connect/return";
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &other_admin,
+            "POST",
+            ret,
+            Some(json!({ "state": state })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], json!("DOMAIN_CONNECT_STATE_INVALID"));
+
+        // A forged state is refused.
+        let (status, _) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "POST",
+            ret,
+            Some(json!({ "state": "email-dkim.9999999999.00.00" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // The admin cancelled at the provider: recorded, no verify.
+        let (status, body) = call(
+            &pool,
+            configured(FixedDirectory::cloudflare_zone(DOMAIN)),
+            &admin,
+            "POST",
+            ret,
+            Some(json!({ "state": state, "error": "access_denied" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["service"], json!("email-dkim"));
+        assert_eq!(body["error"], json!("access_denied"));
+        assert_eq!(body["verification_status"], Value::Null);
+        assert_eq!(events(&pool, "data.email.domain_connect_returned"), 1);
+    }
+
+    #[actix_web::test]
+    async fn dmarc_is_refused_when_the_domain_has_one() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true);
+        let dir = FixedDirectory {
+            dmarc_published: vec![DOMAIN],
+            ..FixedDirectory::cloudflare_zone(DOMAIN)
+        };
+        let (status, body) = call(
+            &pool,
+            configured(dir),
+            &admin,
+            "POST",
+            "/admin/email/outbound/domain-connect",
+            Some(json!({ "service": "email-dmarc" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], json!("DOMAIN_CONNECT_DMARC_PRESENT"));
+    }
+
+    #[actix_web::test]
+    async fn template_not_enabled_by_the_provider() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true);
+        let dir = FixedDirectory {
+            dkim: false,
+            ..FixedDirectory::cloudflare_zone(DOMAIN)
+        };
+        let (status, body) = call(
+            &pool,
+            configured(dir),
+            &admin,
+            "POST",
+            "/admin/email/outbound/domain-connect",
+            Some(json!({ "service": "email-dkim" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], json!("DOMAIN_CONNECT_NOT_SUPPORTED"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_code;
+
+    #[test]
+    fn error_code_keeps_only_the_code_shape() {
+        assert_eq!(error_code(None), None);
+        assert_eq!(error_code(Some("  ")), None);
+        assert_eq!(
+            error_code(Some("access_denied")).as_deref(),
+            Some("access_denied")
+        );
+        assert_eq!(
+            error_code(Some("<script>alert(1)</script>")).as_deref(),
+            Some("scriptalertscript")
+        );
+        assert_eq!(error_code(Some("123")).as_deref(), Some("unknown"));
+        assert_eq!(
+            error_code(Some(&"a".repeat(500))).map(|c| c.len()),
+            Some(40)
+        );
+    }
+}

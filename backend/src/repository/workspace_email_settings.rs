@@ -426,6 +426,65 @@ pub fn set_verification_status(
     Ok(())
 }
 
+// ===========================================================================
+// Domain Connect audit events
+// ===========================================================================
+
+/// Record that an admin was sent to `provider_id` to apply our `service`
+/// template on `domain`. Starting the flow writes no row, so the audit trail is
+/// this tier-1 event; the DNS change itself happens at the provider.
+pub fn record_domain_connect_requested(
+    conn: &mut DbConnection,
+    service: &str,
+    domain: &str,
+    provider_id: &str,
+) -> QueryResult<()> {
+    crate::sync::emit::record(
+        conn,
+        crate::sync::emit::SyncEmit {
+            aggregate: crate::models::SyncAggregate::Data,
+            aggregate_id: "email".to_string(),
+            op: crate::models::SyncOp::Insert,
+            event_type: "data.email.domain_connect_requested",
+            data: serde_json::json!({
+                "service": service,
+                "domain": domain,
+                "provider": provider_id,
+            }),
+            groups: crate::sync::groups::workspace(),
+            causation_id: None,
+        },
+    )?;
+    Ok(())
+}
+
+/// Record the provider sending the admin back. `error` is the provider's error
+/// code (`access_denied` when the admin cancelled), absent on success.
+pub fn record_domain_connect_returned(
+    conn: &mut DbConnection,
+    service: &str,
+    domain: &str,
+    error: Option<&str>,
+) -> QueryResult<()> {
+    crate::sync::emit::record(
+        conn,
+        crate::sync::emit::SyncEmit {
+            aggregate: crate::models::SyncAggregate::Data,
+            aggregate_id: "email".to_string(),
+            op: crate::models::SyncOp::Insert,
+            event_type: "data.email.domain_connect_returned",
+            data: serde_json::json!({
+                "service": service,
+                "domain": domain,
+                "error": error,
+            }),
+            groups: crate::sync::groups::workspace(),
+            causation_id: None,
+        },
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

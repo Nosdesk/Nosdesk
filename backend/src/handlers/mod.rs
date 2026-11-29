@@ -104,6 +104,7 @@ pub mod widget;
 pub mod workflow_states;
 pub mod workspace_data_export;
 pub mod workspace_email;
+pub mod workspace_email_domain_connect;
 pub mod workspace_export;
 pub mod workspace_import;
 pub mod workspace_members;
