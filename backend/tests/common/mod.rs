@@ -945,6 +945,24 @@ pub fn seed_two_workspaces(conn: &mut TestPooledConn) -> TwoWorkspaces {
     }
 }
 
+/// Put `workspace_id`'s SLA back on its default, on, as a workspace upgraded
+/// from before the shape has it. A newly seeded workspace starts with SLA
+/// off; a test of the SLA engine itself starts here. Removes the choice
+/// rather than switching it, so no open ticket is left untimed.
+pub fn sla_on(conn: &mut backend::db::DbConnection, workspace_id: i32) {
+    use backend::sync::actor::ActorContext;
+    use backend::sync::session::with_actor_context;
+    let actor = ActorContext::system("test:sla_on").with_workspace(workspace_id);
+    with_actor_context::<_, diesel::result::Error>(conn, &actor, |c| {
+        diesel::sql_query(
+            "DELETE FROM workspace_features WHERE workspace_id = $1 AND feature = 'sla'",
+        )
+        .bind::<diesel::sql_types::Integer, _>(workspace_id)
+        .execute(c)
+    })
+    .expect("turn SLA on");
+}
+
 /// Names of every user table (ordinary + partitioned parent,
 /// excluding partition children and Diesel's migration ledger).
 /// Match the writer's view from `backup_service::create_backup`.

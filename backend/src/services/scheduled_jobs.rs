@@ -1534,43 +1534,15 @@ pub async fn detect_sla_breaches(
 fn scan_breach_candidates(
     conn: &mut crate::db::DbConnection,
 ) -> Result<Vec<(i32, SlaBreachKind, i32)>> {
-    use crate::schema::tickets;
     use crate::sync::actor::ActorContext;
-    use crate::sync::groups::PENDING_VERIFICATION as PENDING;
     use crate::sync::session::with_actor_bypass_context;
-    use diesel::prelude::*;
 
     let actor = ActorContext::system(SLA_BREACH_ACTOR_REF);
     let now = chrono::Utc::now().naive_utc();
     // cross-tenant: the SLA breach scan covers every workspace's tickets.
     let candidates = with_actor_bypass_context::<_, diesel::result::Error>(conn, &actor, |conn| {
-        // Order by the target time so the most-overdue breaches fire first,
-        // fairly across tenants (an unordered LIMIT let one workspace's large
-        // backlog crowd out an earlier breach in another). SKIP LOCKED avoids
-        // two instances re-scanning the same rows; the atomic breached_at stamp
-        // in process_one_breach is the real cross-instance dedup.
-        let response = tickets::table
-            .filter(tickets::sla_response_target_at.is_not_null())
-            .filter(tickets::sla_response_target_at.le(now))
-            .filter(tickets::sla_response_breached_at.is_null())
-            .filter(tickets::verification_state.is_distinct_from(PENDING))
-            .select((tickets::id, tickets::workspace_id))
-            .order(tickets::sla_response_target_at.asc())
-            .limit(SLA_BREACH_SCAN_LIMIT)
-            .for_update()
-            .skip_locked()
-            .load::<(i32, i32)>(conn)?;
-        let resolution = tickets::table
-            .filter(tickets::sla_resolution_target_at.is_not_null())
-            .filter(tickets::sla_resolution_target_at.le(now))
-            .filter(tickets::sla_resolution_breached_at.is_null())
-            .filter(tickets::verification_state.is_distinct_from(PENDING))
-            .select((tickets::id, tickets::workspace_id))
-            .order(tickets::sla_resolution_target_at.asc())
-            .limit(SLA_BREACH_SCAN_LIMIT)
-            .for_update()
-            .skip_locked()
-            .load::<(i32, i32)>(conn)?;
+        let response = scan_timer(conn, "response", now)?;
+        let resolution = scan_timer(conn, "resolution", now)?;
         Ok(response
             .into_iter()
             .map(|(id, ws)| (id, SlaBreachKind::Response, ws))
@@ -1582,6 +1554,68 @@ fn scan_breach_candidates(
             .collect())
     })?;
     Ok(candidates)
+}
+
+/// One timer's candidates for the breach sweep, across tenants: open
+/// (confirmed) tickets whose stored target has passed and that have no breach
+/// in their current spell, most overdue first, at most
+/// `SLA_BREACH_SCAN_LIMIT`. The timing rule (`services::sla::timing`) is
+/// applied here, in SQL, so a ticket the engine doesn't time is never a
+/// candidate: its SLA removed or imported (`sla_override` none), its
+/// workspace's SLA off, or created before SLA was last turned back on there
+/// with no `sla_timed_from` since. Stale targets such tickets keep can't hold
+/// the slots under the limit and delay another workspace's breaches.
+///
+/// The target, mark and override conditions are written exactly as the
+/// partial index `tickets_sla_{timer}_scan_idx` has them, so the scan walks
+/// that index in target order (migration `2026-11-30-120300`). The
+/// workspace's switch and `on_since` are scalar subqueries, per-row filters
+/// on that walk: written as a join, the planner reads every passed target and
+/// sorts them before the LIMIT (checked with EXPLAIN at a million tickets:
+/// about 1 ms against 50). SKIP LOCKED keeps two instances off the same rows; the
+/// stamp in [`process_one_breach`] is the real dedup.
+fn scan_timer(
+    conn: &mut crate::db::DbConnection,
+    timer: &'static str,
+    now: chrono::NaiveDateTime,
+) -> diesel::QueryResult<Vec<(i32, i32)>> {
+    use diesel::prelude::*;
+    use diesel::sql_types::{Integer, Text, Timestamptz};
+
+    #[derive(QueryableByName)]
+    struct Candidate {
+        #[diesel(sql_type = Integer)]
+        id: i32,
+        #[diesel(sql_type = Integer)]
+        workspace_id: i32,
+    }
+    let target = format!("sla_{timer}_target_at");
+    let mark = format!("sla_{timer}_breached_at");
+    let rows: Vec<Candidate> = diesel::sql_query(format!(
+        "SELECT t.id, t.workspace_id FROM public.tickets t \
+         WHERE t.{target} IS NOT NULL \
+           AND (t.{mark} IS NULL OR t.{mark} < t.sla_timed_from) \
+           AND t.sla_override <> 'none' \
+           AND t.{target} <= $1 \
+           AND t.verification_state IS DISTINCT FROM $2 \
+           AND COALESCE((SELECT wf.state FROM public.workspace_features wf \
+                         WHERE wf.workspace_id = t.workspace_id AND wf.feature = $3), '') <> $4 \
+           AND (t.created_at >= COALESCE((SELECT wf.on_since FROM public.workspace_features wf \
+                                          WHERE wf.workspace_id = t.workspace_id AND wf.feature = $3), \
+                                         '-infinity') \
+                OR t.sla_timed_from >= (SELECT wf.on_since FROM public.workspace_features wf \
+                                        WHERE wf.workspace_id = t.workspace_id AND wf.feature = $3)) \
+         ORDER BY t.{target} \
+         LIMIT $5 \
+         FOR UPDATE OF t SKIP LOCKED"
+    ))
+    .bind::<Timestamptz, _>(now)
+    .bind::<Text, _>(crate::sync::groups::PENDING_VERIFICATION)
+    .bind::<Text, _>(crate::models::Feature::Sla.key())
+    .bind::<Text, _>(crate::models::FeatureState::Off.as_str())
+    .bind::<diesel::sql_types::BigInt, _>(SLA_BREACH_SCAN_LIMIT)
+    .load(conn)?;
+    Ok(rows.into_iter().map(|c| (c.id, c.workspace_id)).collect())
 }
 
 /// Everything the orchestrator needs to fan out an SLA breach
@@ -1627,6 +1661,10 @@ fn process_one_breach(
 
     let actor = ActorContext::system(SLA_BREACH_ACTOR_REF).with_workspace(workspace_id);
     with_actor_context(conn, &actor, |conn| {
+        // SLA turned off since the scan: nothing is stamped or sent.
+        if !crate::repository::workspace_features::sla_running(conn, workspace_id)? {
+            return Ok(None);
+        }
         // A finished ticket (Done, Cancelled, Merged) can't breach. A target
         // it still carries is left from before it finished; recomputing
         // clears it, and nothing is stamped, emitted or sent.
@@ -1646,17 +1684,38 @@ fn process_one_breach(
             crate::services::sla::recompute_and_stamp_sla_for_ticket(conn, &ticket);
             return Ok(None);
         }
+        // The stored target is only where to look. Stamp a breach only when
+        // the timer, computed as things stand now, is past its target; a stale
+        // target (an untimed ticket, SLA switched off and on, a changed policy)
+        // is recomputed, which clears or moves it, and nothing is sent.
+        let response = matches!(kind, SlaBreachKind::Response);
+        if !crate::services::sla::timer_overdue(conn, &ticket, response, chrono::Utc::now()) {
+            crate::services::sla::recompute_and_stamp_sla_for_ticket(conn, &ticket);
+            return Ok(None);
+        }
 
-        // Atomic idempotency stamp — the `WHERE breached_at IS NULL`
-        // predicate makes a concurrent tick a no-op rather than a
-        // duplicate emit.
+        // Atomic idempotency stamp — the `WHERE` predicate (no mark in the
+        // current spell) makes a concurrent tick a no-op rather than a
+        // duplicate emit. A mark from an earlier spell, before the ticket's
+        // SLA was last turned on, is replaced by this spell's breach: a
+        // breach stays recorded and the new spell's breach is told. The
+        // earlier spell's time is overwritten; nothing outside the engine
+        // reads breach marks, so that is accepted (one column per timer).
         let stamped = match kind {
             SlaBreachKind::Response => diesel::update(tickets::table.find(ticket_id))
-                .filter(tickets::sla_response_breached_at.is_null())
+                .filter(
+                    tickets::sla_response_breached_at
+                        .is_null()
+                        .or(tickets::sla_response_breached_at.lt(tickets::sla_timed_from)),
+                )
                 .set(tickets::sla_response_breached_at.eq(diesel::dsl::now))
                 .execute(conn)?,
             SlaBreachKind::Resolution => diesel::update(tickets::table.find(ticket_id))
-                .filter(tickets::sla_resolution_breached_at.is_null())
+                .filter(
+                    tickets::sla_resolution_breached_at
+                        .is_null()
+                        .or(tickets::sla_resolution_breached_at.lt(tickets::sla_timed_from)),
+                )
                 .set(tickets::sla_resolution_breached_at.eq(diesel::dsl::now))
                 .execute(conn)?,
         };

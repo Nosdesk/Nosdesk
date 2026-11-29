@@ -257,7 +257,7 @@ pub fn create_policy(
 /// provisioned workspace, so SLA tracking works out of the box. The policy
 /// references the calendar just created (not a hardcoded id). No-ops when
 /// the workspace already has a working calendar. Caller must run inside an
-/// actor context pinned to the target workspace.
+/// actor context pinned to the target workspace. Returns whether it seeded.
 ///
 /// The UTC 9-5 calendar is a neutral placeholder; the owner-facing
 /// timezone/language setup phase (tracked separately) is the intended path
@@ -266,29 +266,20 @@ pub fn create_policy(
 pub fn seed_defaults_if_empty(
     conn: &mut DbConnection,
     created_by: Option<Uuid>,
-) -> QueryResult<()> {
+) -> QueryResult<bool> {
     use diesel::dsl::count_star;
 
     let existing: i64 = working_calendars::table.select(count_star()).first(conn)?;
     if existing > 0 {
-        return Ok(());
+        return Ok(false);
     }
 
-    let schedule = serde_json::json!({
-        "mon": [["09:00", "17:00"]],
-        "tue": [["09:00", "17:00"]],
-        "wed": [["09:00", "17:00"]],
-        "thu": [["09:00", "17:00"]],
-        "fri": [["09:00", "17:00"]],
-        "sat": [],
-        "sun": [],
-    });
     let calendar = create_calendar(
         conn,
         WorkingCalendarBody {
             name: "Default 9-5".to_string(),
-            timezone: Some("UTC".to_string()),
-            schedule,
+            timezone: Some(DEFAULT_TIMEZONE.to_string()),
+            schedule: default_schedule(),
             is_default: Some(true),
         },
         created_by,
@@ -298,8 +289,8 @@ pub fn seed_defaults_if_empty(
         conn,
         SlaPolicyBody {
             name: "Default".to_string(),
-            target_response_minutes: Some(240),
-            target_resolution_minutes: Some(1440),
+            target_response_minutes: Some(DEFAULT_RESPONSE_MINUTES),
+            target_resolution_minutes: Some(DEFAULT_RESOLUTION_MINUTES),
             working_calendar_id: Some(calendar.id),
             priority_filter: None,
             category_id_filter: None,
@@ -311,7 +302,63 @@ pub fn seed_defaults_if_empty(
         created_by,
     )?;
 
-    Ok(())
+    Ok(true)
+}
+
+/// The seeded policy's targets and calendar, which
+/// [`default_policy_untouched`] compares against.
+const DEFAULT_RESPONSE_MINUTES: i32 = 240;
+const DEFAULT_RESOLUTION_MINUTES: i32 = 1440;
+const DEFAULT_TIMEZONE: &str = "UTC";
+
+fn default_schedule() -> serde_json::Value {
+    serde_json::json!({
+        "mon": [["09:00", "17:00"]],
+        "tue": [["09:00", "17:00"]],
+        "wed": [["09:00", "17:00"]],
+        "thu": [["09:00", "17:00"]],
+        "fri": [["09:00", "17:00"]],
+        "sat": [],
+        "sun": [],
+    })
+}
+
+/// Whether the workspace the connection is pinned to times every ticket
+/// against the Default policy exactly as it was seeded: its only policy is
+/// the default, with 4 h and 24 h targets and no filters, measured on the
+/// only calendar, Monday to Friday 9 to 5 UTC with no holidays. The SLA page
+/// and the setup area then offer to turn SLA off (decision 16). Compared by
+/// value, not by timestamps, so the policy the initial migration made for the
+/// first workspace counts too. Says nothing of whether SLA is on.
+pub fn default_policy_untouched(conn: &mut DbConnection) -> QueryResult<bool> {
+    let policies: Vec<SlaPolicy> = sla_policies::table.load(conn)?;
+    let [policy] = policies.as_slice() else {
+        return Ok(false);
+    };
+    let policy_untouched = policy.is_default
+        && !policy.no_sla
+        && policy.target_response_minutes == Some(DEFAULT_RESPONSE_MINUTES)
+        && policy.target_resolution_minutes == Some(DEFAULT_RESOLUTION_MINUTES)
+        && policy.priority_filter.is_none()
+        && policy.category_id_filter.is_none()
+        && policy.assignee_group_id_filter.is_none();
+    if !policy_untouched {
+        return Ok(false);
+    }
+    let calendars: Vec<WorkingCalendar> = working_calendars::table.load(conn)?;
+    let [calendar] = calendars.as_slice() else {
+        return Ok(false);
+    };
+    if policy
+        .working_calendar_id
+        .is_some_and(|id| id != calendar.id)
+        || calendar.timezone != DEFAULT_TIMEZONE
+        || calendar.schedule != default_schedule()
+    {
+        return Ok(false);
+    }
+    let holidays: i64 = working_calendar_holidays::table.count().get_result(conn)?;
+    Ok(holidays == 0)
 }
 
 // sync-pending-wire: SLA config; needs a future SLA aggregate to surface changes

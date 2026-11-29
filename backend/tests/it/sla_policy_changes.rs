@@ -144,6 +144,10 @@ async fn creating_editing_and_deleting_a_policy_restamps_the_open_tickets_it_cov
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     // The app's own role, as in production.
     let pool = db.runtime_pool(4);
     let calendar = default_calendar(&pool, &ws);
@@ -193,6 +197,10 @@ async fn a_policy_without_a_calendar_is_measured_on_the_workspace_default_calend
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     // The app's own role, as in production.
     let pool = db.runtime_pool(4);
     let ticket_id = existing_urgent_ticket(&pool, &ws);
@@ -217,6 +225,10 @@ async fn a_target_of_zero_minutes_is_refused() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     // The app's own role, as in production.
     let pool = db.runtime_pool(4);
     let calendar = default_calendar(&pool, &ws);
@@ -244,6 +256,10 @@ async fn a_new_ticket_gets_its_targets_when_it_is_created() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     // The app's own role, as in production.
     let pool = db.runtime_pool(4);
     let calendar = default_calendar(&pool, &ws);
@@ -343,6 +359,10 @@ async fn an_unconfirmed_guest_ticket_gets_no_targets_until_it_is_confirmed() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     let calendar = around_the_clock(&pool, &ws).await;
     let resp = create(&pool, &ws, policy_body(60, calendar, "created")).await;
@@ -410,6 +430,10 @@ async fn a_policy_save_that_moves_no_target_writes_no_ticket() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     let calendar = around_the_clock(&pool, &ws).await;
     let ticket = existing_urgent_ticket(&pool, &ws);
@@ -446,6 +470,10 @@ async fn a_restamp_starts_a_running_ticket_from_when_it_was_opened_and_keeps_it(
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     let calendar = around_the_clock(&pool, &ws).await;
     let ticket = existing_urgent_ticket(&pool, &ws);
@@ -495,6 +523,10 @@ async fn a_longer_target_clears_a_breach_that_no_longer_stands() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     let calendar = around_the_clock(&pool, &ws).await;
     let ticket = existing_urgent_ticket(&pool, &ws);
@@ -535,6 +567,10 @@ async fn a_target_that_goes_away_reaches_clients() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     let calendar = around_the_clock(&pool, &ws).await;
     let ticket = existing_urgent_ticket(&pool, &ws);
@@ -604,6 +640,10 @@ async fn an_edit_starts_a_running_tickets_missing_clock_from_when_it_was_opened(
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     // The seeded default policy counts from activation.
     let ticket = old_ticket_in(&pool, &ws, "In Progress");
@@ -647,6 +687,10 @@ async fn moving_a_ticket_into_a_running_state_starts_its_clock_then() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     let pool = db.runtime_pool(4);
     // Waited in Backlog, which pauses the clock, for two hours.
     let ticket = old_ticket_in(&pool, &ws, "Backlog");

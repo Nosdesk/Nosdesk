@@ -369,10 +369,14 @@ pub struct Ticket {
     /// ticket moves to another day or another assignee without a place
     /// (`services::ticket_plan`).
     pub rank: Option<String>,
-    /// How long the job takes, in minutes. NULL means not sized. Must stay
-    /// the LAST field to match `schema.rs` column order (positional
-    /// Queryable).
+    /// How long the job takes, in minutes. NULL means not sized.
     pub estimate_minutes: Option<i32>,
+    /// When someone last turned this ticket's SLA on after it was untimed
+    /// (removed by hand, imported, or created before SLA was turned back on in
+    /// its workspace): it is timed from then (`services::sla::timing`). Must
+    /// stay the LAST field to match `schema.rs` column order (positional
+    /// Queryable).
+    pub sla_timed_from: Option<NaiveDateTime>,
 }
 
 /// `submitted_via` of a ticket an API token created. The server sets it; a
@@ -1230,6 +1234,9 @@ pub struct CompleteTicket {
     /// round-trip to recompute.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub sla: serde_json::Value,
+    /// Untimed (`services::sla::timing`): the ticket offers "turn SLA on".
+    #[serde(default)]
+    pub sla_untimed: bool,
     /// Tag ids attached to the ticket. Frontend resolves each
     /// id to a `Tag` row via the workspace tag store. Empty
     /// array when no tags are attached. Sorted ascending for
@@ -1460,6 +1467,7 @@ mod new_ticket_write_tests {
             start_date: Some(now),
             sla_clock_started_at: None,
             sla_paused_at: None,
+            sla_timed_from: None,
             sla_override: "none".into(),
             approval_state: None,
             number: 1,

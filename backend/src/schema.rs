@@ -2097,6 +2097,7 @@ diesel::table! {
         start_time -> Nullable<Time>,
         rank -> Nullable<Text>,
         estimate_minutes -> Nullable<Int4>,
+        sla_timed_from -> Nullable<Timestamptz>,
     }
 }
 
@@ -2472,6 +2473,7 @@ diesel::table! {
         state -> Text,
         updated_at -> Timestamptz,
         updated_by -> Nullable<Uuid>,
+        on_since -> Nullable<Timestamptz>,
     }
 }
 

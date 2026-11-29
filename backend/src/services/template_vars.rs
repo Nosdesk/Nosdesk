@@ -153,6 +153,7 @@ mod tests {
             spam_suspected: false,
             sla_clock_started_at: None,
             sla_paused_at: None,
+            sla_timed_from: None,
             sla_override: "auto".to_string(),
             approval_state: None,
             // Distinct from the id, so output that quotes the id fails.

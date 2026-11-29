@@ -46,6 +46,7 @@ import Checkbox from '@/components/common/Checkbox.vue'
 import Button from '@/components/common/Button.vue'
 import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
+import SlaSwitchCard from '@/components/admin/SlaSwitchCard.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import FormNumber from '@/components/common/FormNumber.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
@@ -661,6 +662,9 @@ const clockStartOptions = computed(() => [
 
       <template v-else>
         <p v-if="liveError" class="text-sm text-status-error">{{ liveError }}</p>
+
+        <!-- SLA on or off, before what it runs on. -->
+        <SlaSwitchCard />
 
         <!-- Working calendars. First because policies depend on them;
              the reading order encodes the dependency the old

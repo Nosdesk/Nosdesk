@@ -51,13 +51,19 @@ pub fn capability_flags(
 ) -> CapabilityFlags {
     use diesel::dsl::count_star;
     use diesel::prelude::*;
-    // The pinned workspace's shape. A failed read is the defaults, which is
-    // what every workspace had before shape existed.
+    // The pinned workspace's shape. A failed read is the defaults with SLA
+    // off, as the engine reads it (`sla_running` errs to off), so the chrome
+    // never shows SLA the engine isn't running.
     let features = crate::sync::session::current_workspace_id(conn)
         .ok()
         .flatten()
         .and_then(|ws| crate::repository::workspace_features::resolve(conn, ws).ok())
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            crate::models::FeatureMap::from_rows([(
+                crate::models::Feature::Sla.key(),
+                crate::models::FeatureState::Off.as_str(),
+            )])
+        });
     // A count (rather than "any non-archived") is fine for v1: a workspace
     // either has SLA policies or it doesn't.
     let n: i64 = crate::schema::sla_policies::table

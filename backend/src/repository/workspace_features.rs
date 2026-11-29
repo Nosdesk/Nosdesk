@@ -57,25 +57,36 @@ pub fn sla_running(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bo
     Ok(state(conn, workspace_id, Feature::Sla)? != FeatureState::Off)
 }
 
-/// [`sla_running`] for the workspace the connection is pinned to. A
-/// connection pinned to none has no workspace whose SLA could run.
-pub fn sla_running_here(conn: &mut DbConnection) -> QueryResult<bool> {
-    match crate::sync::session::current_workspace_id(conn)? {
-        Some(workspace_id) => sla_running(conn, workspace_id),
-        None => Ok(false),
-    }
+/// When SLA was last turned back on in `workspace_id` after being off: a
+/// ticket created before then is untimed until someone turns its SLA on.
+/// `None` when it never was.
+pub fn sla_on_since(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+) -> QueryResult<Option<chrono::NaiveDateTime>> {
+    let since: Option<Option<chrono::DateTime<Utc>>> = workspace_features::table
+        .filter(workspace_features::workspace_id.eq(workspace_id))
+        .filter(workspace_features::feature.eq(Feature::Sla.key()))
+        .select(workspace_features::on_since)
+        .first(conn)
+        .optional()?;
+    Ok(since.flatten().map(|t| t.naive_utc()))
 }
 
-/// Every workspace with `feature` off, across tenants: the breach sweep's
-/// skip list. The caller runs it under a bypass context. Off is never a
-/// default (no engine defaults to off), so the rows are the whole answer.
-pub fn workspaces_with_off(conn: &mut DbConnection, feature: Feature) -> QueryResult<Vec<i32>> {
-    debug_assert_ne!(feature.default_state(), FeatureState::Off);
-    workspace_features::table
-        .filter(workspace_features::feature.eq(feature.key()))
-        .filter(workspace_features::state.eq(FeatureState::Off.as_str()))
-        .select(workspace_features::workspace_id)
-        .load(conn)
+// sync-audit-only: puts a feature back on its default; the audit trigger records the delete, and the demo seed that calls it runs before any client
+/// Put `feature` back on its default in `workspace_id`, as though no admin
+/// had chosen: the demo seed uses it so its backdated tickets are timed.
+pub fn reset_to_default(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    feature: Feature,
+) -> QueryResult<usize> {
+    diesel::delete(
+        workspace_features::table
+            .filter(workspace_features::workspace_id.eq(workspace_id))
+            .filter(workspace_features::feature.eq(feature.key())),
+    )
+    .execute(conn)
 }
 
 /// What a write changed.
@@ -109,6 +120,17 @@ pub enum SetStateError {
 /// the connection is pinned to, and do what the change itself does, in one
 /// transaction.
 /// Choosing the state a feature is already in rewrites nothing.
+///
+/// SLA (decision 16) writes nothing to tickets either way, so switching it
+/// costs the same in a workspace of any size:
+/// - on to off: the engine and the breach sweep stop;
+/// - off to on: the row records `on_since`, and SLA times tickets created
+///   from then; an older ticket stays untimed until someone turns its SLA on
+///   (`services::sla::timing`). No breach is stamped.
+///
+/// Either way every client's pills and flags change at once, so the
+/// workspace's resync floor rises and clients take a fresh snapshot, keeping
+/// their caches, unsent writes and documents (no new data epoch).
 pub fn set_state(
     conn: &mut DbConnection,
     workspace_id: i32,
@@ -166,6 +188,22 @@ pub fn set_state(
             .do_update()
             .set(&row)
             .execute(conn)?;
+        if feature == Feature::Sla {
+            if before == FeatureState::Off {
+                diesel::update(
+                    workspace_features::table
+                        .filter(workspace_features::workspace_id.eq(workspace_id))
+                        .filter(workspace_features::feature.eq(feature.key())),
+                )
+                .set(workspace_features::on_since.eq(Some(row.updated_at)))
+                .execute(conn)?;
+            }
+            // elevated-in-workspace: back on the owner role for this workspace's own `workspaces` row
+            // (the resync floor), which nosdesk_app can only read.
+            diesel::sql_query("SET LOCAL ROLE nosdesk_admin").execute(conn)?;
+            crate::repository::workspaces::raise_resync_floor(conn, workspace_id)?;
+            diesel::sql_query("SET LOCAL ROLE nosdesk_app").execute(conn)?;
+        }
         Ok(change)
     })
 }

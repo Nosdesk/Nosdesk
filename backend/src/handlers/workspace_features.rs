@@ -4,7 +4,9 @@
 //!   for integrations and scripts. Clients read the same map from the sync
 //!   meta and every delta.
 //! - `GET   /api/admin/workspace/features`: each feature with its kind, the
-//!   states it takes, its default and the stored choice. Workspace admins.
+//!   states it takes, its default and the stored choice, and the prompts the
+//!   admin is shown (SLA still on the untouched Default policy). Workspace
+//!   admins.
 //! - `PATCH /api/admin/workspace/features`: `{ "feature": "sla", "state": "off" }`
 //!   sets one feature. Workspace admins. The row's audit trigger records it.
 
@@ -65,6 +67,17 @@ pub struct AdminFeature {
 #[derive(Debug, Serialize)]
 pub struct AdminFeatures {
     pub features: Vec<AdminFeature>,
+    pub prompts: AdminPrompts,
+}
+
+/// What the admin is asked about, from facts the product can see.
+#[derive(Debug, Serialize)]
+pub struct AdminPrompts {
+    /// SLA is on and times every ticket against the Default policy exactly
+    /// as it was seeded (4 h and 24 h, Monday to Friday 9 to 5 UTC). The SLA
+    /// page and the setup area offer to turn it off; nothing changes until
+    /// an admin does (decision 16).
+    pub sla_default_untouched: bool,
 }
 
 fn admin_view(
@@ -88,7 +101,14 @@ fn admin_view(
             }
         })
         .collect();
-    Ok(AdminFeatures { features })
+    let sla_default_untouched = map.is_running(Feature::Sla)
+        && crate::repository::sla_admin::default_policy_untouched(conn)?;
+    Ok(AdminFeatures {
+        features,
+        prompts: AdminPrompts {
+            sla_default_untouched,
+        },
+    })
 }
 
 /// GET /api/admin/workspace/features

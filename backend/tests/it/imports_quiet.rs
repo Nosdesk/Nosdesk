@@ -338,6 +338,7 @@ async fn switching_sla_on_for_an_imported_ticket_starts_its_clock_then() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn).a;
+    crate::common::sla_on(&mut conn, ws.workspace_id);
     strict_default_policy(&mut conn, ws.workspace_id);
     let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
     let open = |c: &mut DbConnection, via: Option<&str>| -> i32 {
@@ -450,6 +451,7 @@ async fn toggling_sla_keeps_an_earlier_breach_and_times_the_new_spell_afresh() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn).a;
+    crate::common::sla_on(&mut conn, ws.workspace_id);
     strict_default_policy(&mut conn, ws.workspace_id);
     let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
     let ticket = with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {

@@ -252,6 +252,8 @@ fn ticket_sync_row_with_sla(
     ticket: &Ticket,
     sla: serde_json::Value,
 ) -> QueryResult<serde_json::Value> {
+    let on_since = crate::repository::workspace_features::sla_on_since(conn, ticket.workspace_id)?;
+    let sla_untimed = crate::services::sla::is_untimed(ticket, on_since);
     Ok(json!({
         "id": ticket.id,
         "number": ticket.number,
@@ -285,6 +287,8 @@ fn ticket_sync_row_with_sla(
         "origin_channel_id": ticket.origin_channel_id,
         "sla": sla,
         "sla_override": ticket.sla_override,
+        // Untimed (`services::sla::timing`): the ticket offers "turn SLA on".
+        "sla_untimed": sla_untimed,
         "recurrence_rule": ticket.recurrence_rule,
         "recurrence_template_id": ticket.recurrence_template_id,
         "created_at": ticket.created_at,
@@ -1008,22 +1012,29 @@ pub fn update_ticket_partial(
                 ensure_requester(conn, locked.workspace_id, requester)?;
             }
         }
+        // Whether the ticket was untimed before this write (`services::sla::timing`):
+        // SLA removed by hand, imported, or created before SLA was turned back on.
+        let was_untimed = ticket_update.sla_override.as_deref() == Some("auto") && {
+            let on_since =
+                crate::repository::workspace_features::sla_on_since(conn, locked.workspace_id)?;
+            crate::services::sla::is_untimed(&locked, on_since)
+        };
         let result: Ticket = diesel::update(tickets::table.find(ticket_id))
             .set(&ticket_update)
             .get_result(conn)?;
-        // An imported ticket's SLA switched on counts from now: measured from
-        // its original creation it would breach the moment it was turned on,
-        // and the breach sweep would tell people about history. A breach
-        // marked in an earlier spell of SLA stays for reports; the timers
-        // read only marks since this one began (`services::sla::timed_from`).
-        let result = if locked.sla_override == "none"
-            && result.sla_override != "none"
-            && result.is_imported()
-        {
+        // Turning an untimed ticket's SLA on times it from now: measured from
+        // its creation it would breach the moment it was turned on, and the
+        // breach sweep would tell people about history. Its clock starts now
+        // and the old clock's pause goes. Its breach marks stay: they are
+        // history reports count, and the pill reads only marks from its
+        // current clock (`services::sla::compute_pill`).
+        let result = if was_untimed {
+            let now = Some(chrono::Utc::now().naive_utc());
             let none: Option<chrono::NaiveDateTime> = None;
             diesel::update(tickets::table.find(ticket_id))
                 .set((
-                    tickets::sla_clock_started_at.eq(Some(chrono::Utc::now().naive_utc())),
+                    tickets::sla_timed_from.eq(now),
+                    tickets::sla_clock_started_at.eq(now),
                     tickets::sla_paused_at.eq(none),
                 ))
                 .get_result(conn)?
@@ -1602,11 +1613,14 @@ pub fn get_complete_ticket(
                 calendar,
                 &holidays,
                 chrono::Utc::now(),
+                ctx.on_since,
             )
         })
         .and_then(|pill| serde_json::to_value(pill).ok())
         .unwrap_or(serde_json::Value::Null);
 
+    let on_since = crate::repository::workspace_features::sla_on_since(conn, ticket.workspace_id)?;
+    let sla_untimed = crate::services::sla::is_untimed(&ticket, on_since);
     let tag_ids = crate::repository::tags::tag_ids_for_ticket(conn, ticket_id).unwrap_or_default();
     let watcher_uuids =
         crate::repository::ticket_watchers::watcher_uuids(conn, ticket_id).unwrap_or_default();
@@ -1624,6 +1638,7 @@ pub fn get_complete_ticket(
         projects,
         cycle,
         sla,
+        sla_untimed,
         tag_ids,
         watcher_uuids,
     })

@@ -13,6 +13,10 @@ import { useTicketsFilters, type SlaFilter } from '@/composables/useTicketsFilte
 import { useTicketsGrouping } from '@/composables/useTicketsGrouping'
 import { useTicketsSummary } from '@/composables/useTicketsSummary'
 import { rowSlaToneClass } from '@/utils/priorityHelpers'
+import {
+  applyWorkspaceCapabilities,
+  resetWorkspaceCapabilities,
+} from '@/composables/useWorkspaceCapabilities'
 
 vi.mock('@/composables/useUsersDirectory', () => ({
   useUsersDirectory: () => ({ getUser: () => computed(() => undefined) }),
@@ -84,9 +88,12 @@ beforeEach(() => {
   localStorage.clear()
   vi.useFakeTimers()
   vi.setSystemTime(new Date(NOW))
+  // The SLA grouping is there only while the workspace has SLA.
+  applyWorkspaceCapabilities({ sla_enabled: true })
 })
 afterEach(() => {
   vi.useRealTimers()
+  resetWorkspaceCapabilities()
 })
 
 describe('SLA counts agree', () => {

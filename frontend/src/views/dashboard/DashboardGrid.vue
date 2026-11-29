@@ -90,12 +90,14 @@ import {
   rowSpanClass,
   rowSpanFor,
   widgetById,
+  widgetInPlay,
   type WidgetCol,
   type WidgetDef,
   type WidgetSpan,
 } from './widgets'
 import type { MoveDirection, ResizeAxis, ResizePreviewIntent } from './widgetContext'
 import WidgetFrame from './WidgetFrame.vue'
+import { useWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import Icon from '@/components/common/Icon.vue'
 
 type LayoutEntry = {
@@ -106,6 +108,7 @@ type LayoutEntry = {
 }
 
 const store = useDashboardLayoutStore()
+const { slaEnabled } = useWorkspaceCapabilities()
 const fluent = useFluent()
 
 const gridGap = computed(() => (store.editMode ? 'gap-4' : 'gap-3'))
@@ -163,7 +166,11 @@ const visibleEntries = computed(() => {
   store.layout.widgets.forEach((entry, originalIndex) => {
     if (!entry.visible) return
     const def = widgetById(entry.id)
-    if (def) out.push({ entry, originalIndex, def })
+    // A widget for a feature the workspace doesn't have (SLA off) isn't
+    // drawn; its entry stays in the layout for when it does.
+    if (def && widgetInPlay(def, { slaEnabled: slaEnabled.value })) {
+      out.push({ entry, originalIndex, def })
+    }
   })
   return out
 })

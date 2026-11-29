@@ -157,6 +157,8 @@ pub struct WorkspaceFeatureRow {
     pub state: String,
     pub updated_at: DateTime<Utc>,
     pub updated_by: Option<Uuid>,
+    /// For an engine, when it was last turned back on after being off.
+    pub on_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Insertable, AsChangeset)]

@@ -192,6 +192,23 @@ pub fn create_initial_admin(
         // already exist (e.g. CLI seeded, then web setup re-runs).
         crate::repository::categories::seed_defaults_if_empty(c, Some(user.uuid))?;
 
+        // A new install's first workspace starts with SLA off, as a newly
+        // provisioned one does: the initial migration seeded its Default
+        // policy, so `seed_workspace_defaults` would see it as seeded. Only
+        // while the workspace has no tickets, so a workspace already in use
+        // keeps SLA as it is.
+        let tickets: i64 = crate::schema::tickets::table
+            .filter(crate::schema::tickets::workspace_id.eq(BOOTSTRAP_WORKSPACE_ID))
+            .count()
+            .get_result(c)?;
+        if tickets == 0 {
+            crate::repository::workspace_features::seed_state(
+                c,
+                crate::models::Feature::Sla,
+                crate::models::FeatureState::Off,
+            )?;
+        }
+
         Ok((user, user_email))
     })
     .map_err(|e| match e {

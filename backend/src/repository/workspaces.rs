@@ -1055,6 +1055,33 @@ pub fn bump_data_epoch(conn: &mut DbConnection, workspace_id: i32) -> QueryResul
     })
 }
 
+// sync-audit-only: the floor is how clients learn of it (every delta compares its cursor with it); `workspaces` is a global meta-table, not on any tenant's live-sync stream
+/// Make every client take a fresh snapshot of this workspace, keeping what it
+/// holds meanwhile: raise `resync_floor` above every cursor handed out so far
+/// and leave `data_epoch` alone. A delta from an older cursor answers
+/// `resync_required`, and the client snapshots its groups again without
+/// wiping its pool, its unsent writes or its documents. For a change that
+/// alters how many rows read (SLA switched on or off) without replacing any;
+/// a replacement of the data is [`bump_data_epoch`].
+///
+/// `nosdesk_app` can only read `workspaces`: the caller runs this on an
+/// elevated connection.
+pub fn raise_resync_floor(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<DataFence> {
+    use diesel::dsl::sql;
+    use diesel::sql_types::{BigInt, Nullable};
+    let (epoch, resync_floor) =
+        diesel::update(workspaces::table.filter(workspaces::id.eq(workspace_id)))
+            .set(workspaces::resync_floor.eq(sql::<Nullable<BigInt>>(
+                "nextval('public.sync_actions_sync_id_seq')",
+            )))
+            .returning((workspaces::data_epoch, workspaces::resync_floor))
+            .get_result::<(Option<Uuid>, Option<i64>)>(conn)?;
+    Ok(DataFence {
+        epoch,
+        resync_floor,
+    })
+}
+
 /// Advisory-lock space for workspace imports and resets ("WSIM"), apart from
 /// the CSV import locks in `repository::imports`.
 const WORKSPACE_IMPORT_LOCK_SPACE: i32 = 0x5753_494D;

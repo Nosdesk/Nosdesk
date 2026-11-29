@@ -108,6 +108,10 @@ async fn the_dashboard_counts_open_tickets_by_the_list_rule_and_a_closed_ticket_
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let ws = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn")).a;
+    common::sla_on(
+        &mut db.pool_with_size(1).get().expect("conn"),
+        ws.workspace_id,
+    );
     // The app's own role, as in production.
     let pool = db.runtime_pool(4);
     let mut conn = pool.get().expect("conn");
