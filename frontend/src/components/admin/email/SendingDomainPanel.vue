@@ -4,8 +4,9 @@
  * a DKIM key for the From domain. Setting a domain up (again) makes a new key,
  * so a domain that is already set up is switched to, not re-entered.
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useFluent } from 'fluent-vue';
+import { useWorkspaceQuery } from '@/queries/workspaceQuery';
 import FormInput from '@/components/common/FormInput.vue';
 import Button from '@/components/common/Button.vue';
 import IconButton from '@/components/common/IconButton.vue';
@@ -15,6 +16,7 @@ import AlertMessage from '@/components/common/AlertMessage.vue';
 import ConfirmModal from '@/components/common/ConfirmModal.vue';
 import DnsHealth from './DnsHealth.vue';
 import workspaceEmailService, {
+  type DomainConnectService,
   type OutboundSettings,
 } from '@nosdesk/core/services/workspaceEmailService';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
@@ -42,7 +44,57 @@ const redo = ref(false);
 const showForm = computed(() => !hasDomain.value || redo.value);
 
 const error = ref('');
-const busy = ref<'setup' | 'verify' | 'use' | 'remove' | null>(null);
+const busy = ref<'setup' | 'verify' | 'use' | 'remove' | DomainConnectService | null>(null);
+
+// One-click setup at the domain's DNS provider (Domain Connect), when the
+// server can sign requests and the provider has enabled our templates.
+const connectQuery = useWorkspaceQuery({
+  key: () => ['domain-connect', props.settings.sending_domain ?? ''],
+  query: () => workspaceEmailService.domainConnectStatus(),
+  enabled: () => hasDomain.value,
+});
+const provider = computed(() => connectQuery.data.value?.provider?.name ?? '');
+const dkimSupported = computed(
+  () => !verified.value && !!provider.value && !!connectQuery.data.value?.dkim.supported,
+);
+// Another record at the DKIM name: adding ours beside it would break DKIM, so
+// the admin replaces it by hand instead.
+const dkimBlocked = ref(false);
+const connectBlocked = computed(
+  () => dkimSupported.value && (dkimBlocked.value || !!connectQuery.data.value?.dkim.blocked),
+);
+const connectDkim = computed(() => dkimSupported.value && !connectBlocked.value);
+const connectDmarc = computed(() => {
+  const status = connectQuery.data.value;
+  return !!provider.value && !!status?.dmarc.supported && status.dmarc.needed;
+});
+
+// A back/forward-cache restore (Back from the provider) brings the page back
+// as it was left, busy; free the buttons again.
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) busy.value = null;
+}
+onMounted(() => window.addEventListener('pageshow', onPageShow));
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow));
+
+// Same window: the provider sends the browser back to this page when done.
+// The button stays busy until the page goes, so a second click can't mint again.
+async function connect(service: DomainConnectService) {
+  if (busy.value) return;
+  error.value = '';
+  busy.value = service;
+  try {
+    const { apply_url } = await workspaceEmailService.domainConnectStart(service);
+    window.location.assign(apply_url);
+  } catch (e) {
+    busy.value = null;
+    if (errorCode(e) === 'DOMAIN_CONNECT_RECORD_EXISTS') {
+      dkimBlocked.value = true;
+    } else {
+      error.value = extractErrorMessage(e, t('email-domain-connect-error-start'));
+    }
+  }
+}
 
 async function run(kind: NonNullable<typeof busy.value>, fn: () => Promise<void>, fallbackKey: string) {
   error.value = '';
@@ -80,9 +132,10 @@ const verify = () =>
   run(
     'verify',
     async () => {
-      const { verification_status } = await workspaceEmailService.verify();
+      const { verification_status, record_state } = await workspaceEmailService.verify();
       emit('changed');
       if (verification_status === 'verified') toast.success(t('email-domain-verified-success'));
+      else if (record_state === 'conflict') toast.error(t('email-domain-dkim-conflict'));
       else toast.info(t('email-domain-pending-still'));
     },
     'email-domain-error-verify',
@@ -172,8 +225,30 @@ async function copy(text: string) {
         {{ t('email-domain-pending-fallback-note') }}
       </p>
 
+      <div v-if="connectDkim" class="flex flex-col gap-3">
+        <p class="text-sm text-secondary">
+          {{ fluent.$t('email-domain-connect-intro', { provider }) }}
+        </p>
+        <div class="flex">
+          <Button
+            :loading="busy === 'email-dkim'"
+            :disabled="!!busy"
+            @click="connect('email-dkim')"
+          >
+            {{ fluent.$t('email-domain-connect-button', { provider }) }}
+          </Button>
+        </div>
+      </div>
+
+      <p v-if="connectBlocked" class="text-sm text-secondary flex items-start gap-2">
+        <Icon name="info" size="sm" class="mt-0.5 shrink-0" />
+        {{ t('email-domain-connect-blocked') }}
+      </p>
+
       <div v-if="record" class="flex flex-col gap-3">
-        <p class="text-sm text-secondary">{{ t('email-domain-record-instructions') }}</p>
+        <p class="text-sm text-secondary">
+          {{ connectDkim ? t('email-domain-connect-manual') : t('email-domain-record-instructions') }}
+        </p>
         <div class="flex flex-col gap-1">
           <span class="text-xs text-tertiary">{{ t('email-domain-record-name-label') }}</span>
           <div class="flex items-center gap-2">
@@ -209,6 +284,22 @@ async function copy(text: string) {
         <Button variant="ghost-danger" :loading="busy === 'remove'" @click="confirmingRemove = true">
           {{ t('email-domain-remove-button') }}
         </Button>
+      </div>
+
+      <div v-if="connectDmarc" class="flex flex-col gap-3 border-t border-default pt-4">
+        <p class="text-sm text-secondary">
+          {{ fluent.$t('email-domain-connect-dmarc-intro', { provider }) }}
+        </p>
+        <div class="flex">
+          <Button
+            variant="secondary"
+            :loading="busy === 'email-dmarc'"
+            :disabled="!!busy"
+            @click="connect('email-dmarc')"
+          >
+            {{ fluent.$t('email-domain-connect-dmarc-button', { provider }) }}
+          </Button>
+        </div>
       </div>
 
       <DnsHealth v-if="active" :description="t('email-domain-dns-description')" />

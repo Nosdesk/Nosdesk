@@ -11,7 +11,7 @@
 
 use serde::Serialize;
 
-use crate::services::dkim_verification::{published_record_has_key, txt_lookup};
+use crate::services::dkim_verification::{record_state, txt_lookup, DkimRecordState};
 
 /// Status of one record check. Maps to a colour in the UI.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -114,22 +114,32 @@ fn classify_spf(result: TxtResult) -> RecordCheck {
 }
 
 fn classify_dkim(result: TxtResult, expected_b64: &str) -> RecordCheck {
-    match result {
-        Err(e) => RecordCheck::new(CheckStatus::Info, format!("Couldn't check DKIM: {e}"), None),
-        Ok(records) if published_record_has_key(&records, expected_b64) => RecordCheck::new(
+    let records = match result {
+        Err(e) => {
+            return RecordCheck::new(CheckStatus::Info, format!("Couldn't check DKIM: {e}"), None)
+        }
+        Ok(records) => records,
+    };
+    match record_state(&records, expected_b64) {
+        DkimRecordState::Match => RecordCheck::new(
             CheckStatus::Pass,
             "DKIM record published and matches.",
             None,
         ),
-        Ok(records) if records.is_empty() => RecordCheck::new(
+        DkimRecordState::Missing => RecordCheck::new(
             CheckStatus::Fail,
             "DKIM record not found at the selector. Publish the record shown above.",
             None,
         ),
-        Ok(records) => RecordCheck::new(
+        DkimRecordState::Mismatch => RecordCheck::new(
             CheckStatus::Fail,
             "A record exists at the selector but doesn't match our key.",
             records.into_iter().next(),
+        ),
+        DkimRecordState::Conflict => RecordCheck::new(
+            CheckStatus::Fail,
+            "More than one record is published at the selector, so receivers can't check DKIM. Keep only the record shown above.",
+            Some(records.join(" | ")),
         ),
     }
 }
@@ -265,5 +275,15 @@ mod tests {
         let mismatch = classify_dkim(Ok(vec!["v=DKIM1; k=rsa; p=OTHER".into()]), key);
         assert!(matches!(mismatch.status, CheckStatus::Fail));
         assert!(mismatch.value.is_some());
+
+        let conflict = classify_dkim(
+            Ok(vec![
+                "v=DKIM1; k=rsa; p=OTHER".into(),
+                format!("v=DKIM1; k=rsa; p={key}"),
+            ]),
+            key,
+        );
+        assert!(matches!(conflict.status, CheckStatus::Fail));
+        assert!(conflict.summary.contains("More than one record"));
     }
 }

@@ -39,6 +39,19 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         "/admin/email/outbound/test",
         web::post().to(crate::handlers::workspace_email::test_send),
     )
+    // One-click DNS setup at the domain's provider (Domain Connect)
+    .route(
+        "/admin/email/outbound/domain-connect",
+        web::get().to(crate::handlers::workspace_email_domain_connect::get_status),
+    )
+    .route(
+        "/admin/email/outbound/domain-connect",
+        web::post().to(crate::handlers::workspace_email_domain_connect::start),
+    )
+    .route(
+        "/admin/email/outbound/domain-connect/return",
+        web::post().to(crate::handlers::workspace_email_domain_connect::finish),
+    )
     // The workspace's own SMTP server
     .route(
         "/admin/email/outbound/relay",

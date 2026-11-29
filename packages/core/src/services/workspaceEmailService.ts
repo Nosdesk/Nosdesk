@@ -97,6 +97,45 @@ export interface EmailAuthReport {
   mx: RecordCheck;
 }
 
+/** A Nosdesk Domain Connect template. */
+export type DomainConnectService = 'email-dkim' | 'email-dmarc';
+
+/** Whether the sending domain's DNS provider can add our records in one click. */
+export interface DomainConnectStatus {
+  available: boolean;
+  reason:
+    | 'unconfigured'
+    | 'no_domain'
+    | 'domain_not_proven'
+    | 'no_provider'
+    | 'lookup_failed'
+    | null;
+  provider: { id: string; name: string } | null;
+  /** `blocked`: another record sits at the DKIM name; replace it by hand. */
+  dkim: { supported: boolean; blocked: boolean };
+  /** `needed`: the domain has no DMARC record yet. */
+  dmarc: { supported: boolean; needed: boolean };
+}
+
+export interface DomainConnectStart {
+  apply_url: string;
+  provider: { id: string; name: string };
+}
+
+/** What DNS holds at a record name: exactly ours, nothing, another, or several. */
+export type RecordState = 'match' | 'missing' | 'mismatch' | 'conflict';
+
+/** What happened after the DNS provider sent the admin back. */
+export interface DomainConnectReturn {
+  service: DomainConnectService;
+  /** The provider's error code, e.g. `access_denied` when cancelled. */
+  error: string | null;
+  /** DKIM only: the verify result. */
+  verification_status: string | null;
+  /** What DNS now holds: the DKIM record, or the DMARC policy count. */
+  record_state: RecordState | null;
+}
+
 /// Admin API for how a workspace sends: the server default, a verified
 /// domain, or its own SMTP server. Mirrors `/admin/email/outbound`.
 export default {
@@ -146,8 +185,11 @@ export default {
     return response.data;
   },
 
-  async verify(): Promise<{ verification_status: string }> {
-    const response = await apiClient.post<{ verification_status: string }>(
+  async verify(): Promise<{ verification_status: string; record_state?: RecordState }> {
+    const response = await apiClient.post<{
+      verification_status: string;
+      record_state?: RecordState;
+    }>(
       '/admin/email/outbound/verify',
       {},
     );
@@ -156,6 +198,34 @@ export default {
 
   async dnsCheck(): Promise<EmailAuthReport> {
     const response = await apiClient.get<EmailAuthReport>('/admin/email/outbound/dns-check');
+    return response.data;
+  },
+
+  async domainConnectStatus(): Promise<DomainConnectStatus> {
+    const response = await apiClient.get<DomainConnectStatus>(
+      '/admin/email/outbound/domain-connect',
+    );
+    return response.data;
+  },
+
+  /** A signed URL at the DNS provider that adds `service`'s record. */
+  async domainConnectStart(service: DomainConnectService): Promise<DomainConnectStart> {
+    const response = await apiClient.post<DomainConnectStart>(
+      '/admin/email/outbound/domain-connect',
+      { service },
+    );
+    return response.data;
+  },
+
+  /** Report the provider's return; DKIM runs the verify. */
+  async domainConnectReturn(payload: {
+    state: string;
+    error?: string;
+  }): Promise<DomainConnectReturn> {
+    const response = await apiClient.post<DomainConnectReturn>(
+      '/admin/email/outbound/domain-connect/return',
+      payload,
+    );
     return response.data;
   },
 

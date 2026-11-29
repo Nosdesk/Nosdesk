@@ -58,6 +58,21 @@ fn is_domain(d: &str) -> bool {
         })
 }
 
+/// The organisational domain of `domain`: its registrable part under the
+/// Public Suffix List (`mail.acme.co.uk` is `acme.co.uk`), lowercased, or `None`
+/// for something that isn't a domain or is itself a public suffix.
+pub fn organisational_domain(domain: &str) -> Option<String> {
+    let trimmed = domain.trim();
+    let d = trimmed
+        .strip_suffix('.')
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    if !is_domain(&d) {
+        return None;
+    }
+    psl::domain_str(&d).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +166,28 @@ mod tests {
         let mut repeated = at_cap;
         repeated.push("d0.example".into());
         assert!(clean_domains(&repeated).is_ok());
+    }
+
+    #[test]
+    fn organisational_domain_follows_the_public_suffix_list() {
+        assert_eq!(
+            organisational_domain("acme.com").as_deref(),
+            Some("acme.com")
+        );
+        assert_eq!(
+            organisational_domain("Mail.Acme.com.").as_deref(),
+            Some("acme.com")
+        );
+        assert_eq!(
+            organisational_domain("a.b.acme.co.uk").as_deref(),
+            Some("acme.co.uk")
+        );
+        assert_eq!(
+            organisational_domain("acme.example").as_deref(),
+            Some("acme.example")
+        );
+        assert_eq!(organisational_domain("co.uk"), None);
+        assert_eq!(organisational_domain("com"), None);
+        assert_eq!(organisational_domain("not a domain"), None);
     }
 }

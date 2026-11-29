@@ -12,6 +12,7 @@ pub mod dkim_verification;
 pub mod dns_diagnostics;
 pub mod docs_export;
 pub mod docs_markdown;
+pub mod domain_connect;
 pub mod email_logos;
 pub mod email_queue;
 pub mod email_verification;

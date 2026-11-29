@@ -5,7 +5,8 @@
  * only when the admin saves or presses the option's "use" button, and every
  * option keeps its settings when another is in use.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useFluent } from 'fluent-vue';
 import { useQuery, useQueryCache } from '@pinia/colada';
 import { RadioGroupItem, RadioGroupRoot } from 'reka-ui';
@@ -25,6 +26,9 @@ import workspaceEmailService, {
   type SendingMode,
 } from '@nosdesk/core/services/workspaceEmailService';
 import { errorStatus, extractErrorMessage } from '@/utils/errors';
+import { useToastStore } from '@nosdesk/core/stores/toast';
+import { outcome, readReturn, withoutReturn } from './domainConnect';
+import { useWorkspaceQueryCache } from '@/queries/workspaceQuery';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -86,6 +90,44 @@ function refresh() {
   testResult.value = null;
 }
 
+// Back from the DNS provider's one-click setup: report it (the server checks
+// the state and, for DKIM, runs the verify), then drop it from the URL. A
+// failed report keeps the state so the admin can try again.
+const route = useRoute();
+const router = useRouter();
+const toast = useToastStore();
+const workspaceCache = useWorkspaceQueryCache();
+const pendingReturn = ref<ReturnType<typeof readReturn>>(null);
+const returnError = ref('');
+const returning = ref(false);
+
+async function finishReturn() {
+  const back = pendingReturn.value;
+  if (!back || returning.value) return;
+  returning.value = true;
+  returnError.value = '';
+  try {
+    const { tone, key } = outcome(await workspaceEmailService.domainConnectReturn(back));
+    pendingReturn.value = null;
+    toast[tone](t(key));
+  } catch (e) {
+    returnError.value = extractErrorMessage(e, t('email-domain-connect-error-return'));
+  } finally {
+    returning.value = false;
+    refresh();
+    void workspaceCache.invalidateQueries({ key: ['domain-connect'] });
+  }
+}
+
+onMounted(() => {
+  const back = readReturn(route.query);
+  if (!back) return;
+  pendingReturn.value = back;
+  void router.replace({ query: withoutReturn(route.query) });
+  selected.value = 'verified_domain';
+  void finishReturn();
+});
+
 function onRelaySaved(saved: OutboundSettings) {
   queryCache.setQueryData(SETTINGS_KEY, saved);
   serverQuery.refetch();
@@ -121,6 +163,15 @@ async function sendTest() {
     </div>
 
     <AlertMessage v-if="loadError && !settings" type="error" :message="loadError" />
+
+    <div v-if="pendingReturn && returnError" class="flex flex-col gap-2">
+      <AlertMessage type="error" :message="returnError" />
+      <div class="flex">
+        <Button variant="secondary" size="sm" :loading="returning" @click="finishReturn">
+          {{ t('email-domain-connect-retry') }}
+        </Button>
+      </div>
+    </div>
 
     <RadioGroupRoot
       v-model="selected"
