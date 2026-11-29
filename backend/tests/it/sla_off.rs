@@ -37,6 +37,14 @@ use backend::sync::session::{run_in_workspace, with_actor_context};
 use crate::common;
 use crate::workspace_features::{bootstrap_meta, call_json, in_ws, seed, set, Fixture};
 
+/// The current time at Postgres's microsecond precision, so a timestamp a test
+/// writes compares equal to the one it reads back on platforms whose clock
+/// carries nanoseconds.
+fn now_us() -> chrono::NaiveDateTime {
+    use chrono::SubsecRound;
+    chrono::Utc::now().naive_utc().trunc_subsecs(6)
+}
+
 const REF: &str = "test:sla_off";
 
 /// A ticket made the way the app makes one, in the state named.
@@ -105,7 +113,7 @@ fn overdue_ticket(conn: &mut DbConnection, workspace_id: i32, hours_ago: i64) ->
             .filter(workflow_states::name.eq("In Progress"))
             .select(workflow_states::id)
             .first(c)?;
-        let past = chrono::Utc::now().naive_utc() - chrono::Duration::hours(hours_ago);
+        let past = now_us() - chrono::Duration::hours(hours_ago);
         let id: i32 = diesel::insert_into(tickets::table)
             .values(&NewTicket {
                 title: format!("Overdue {hours_ago}h"),
@@ -116,7 +124,7 @@ fn overdue_ticket(conn: &mut DbConnection, workspace_id: i32, hours_ago: i64) ->
             .get_result(c)?;
         diesel::update(tickets::table.find(id))
             .set((
-                tickets::created_at.eq(chrono::Utc::now().naive_utc() - chrono::Duration::days(30)),
+                tickets::created_at.eq(now_us() - chrono::Duration::days(30)),
                 tickets::sla_response_target_at.eq(Some(past)),
             ))
             .execute(c)?;
@@ -502,8 +510,8 @@ async fn turning_sla_on_for_one_ticket_times_it_from_then() {
         let id = ticket_in(&f, "In Progress", "Old laptop");
         // A month old, with what an old clock leaves: started, paused,
         // breached on both timers.
-        let month = chrono::Utc::now().naive_utc() - chrono::Duration::days(30);
-        let week = chrono::Utc::now().naive_utc() - chrono::Duration::days(7);
+        let month = now_us() - chrono::Duration::days(30);
+        let week = now_us() - chrono::Duration::days(7);
         in_ws(&f, |c| {
             use backend::schema::tickets;
             diesel::update(tickets::table.find(id))
@@ -527,7 +535,7 @@ async fn turning_sla_on_for_one_ticket_times_it_from_then() {
         );
 
         let on = turn_sla_on(&f, id);
-        let now = chrono::Utc::now().naive_utc();
+        let now = now_us();
         assert!(on
             .sla_timed_from
             .is_some_and(|t| now - t < chrono::Duration::minutes(5)));
@@ -565,8 +573,8 @@ async fn toggling_a_tickets_sla_keeps_earlier_breach_marks() {
     let ws = f.ws.workspace_id;
     common::sla_on(&mut f.pool.get().expect("conn"), ws);
     let id = ticket_in(&f, "In Progress", "Projector");
-    let month = chrono::Utc::now().naive_utc() - chrono::Duration::days(30);
-    let week = chrono::Utc::now().naive_utc() - chrono::Duration::days(7);
+    let month = now_us() - chrono::Duration::days(30);
+    let week = now_us() - chrono::Duration::days(7);
     in_ws(&f, |c| {
         use backend::schema::tickets;
         diesel::update(tickets::table.find(id))
@@ -640,7 +648,7 @@ async fn a_ticket_from_while_off_stays_untimed_and_is_never_a_breach_candidate()
 
     // A stale target left on the row, long past: the ticket is untimed, so
     // the sweep never takes it as a candidate. Nothing is stamped or written.
-    let past = chrono::Utc::now().naive_utc() - chrono::Duration::days(3);
+    let past = now_us() - chrono::Duration::days(3);
     in_ws(&f, |c| {
         use backend::schema::tickets;
         diesel::update(tickets::table.find(finished))
@@ -738,7 +746,7 @@ async fn a_breach_in_a_new_spell_is_stamped_and_told_once() {
     let ws = f.ws.workspace_id;
     common::sla_on(&mut f.pool.get().expect("conn"), ws);
     let id = ticket_in(&f, "In Progress", "Scanner jams");
-    let ago = |days: i64| chrono::Utc::now().naive_utc() - chrono::Duration::days(days);
+    let ago = |days: i64| now_us() - chrono::Duration::days(days);
     in_ws(&f, |c| {
         use backend::schema::{sla_policies, tickets};
         // Only the response timer comes due.
@@ -771,9 +779,7 @@ async fn a_breach_in_a_new_spell_is_stamped_and_told_once() {
             .set((
                 tickets::sla_timed_from.eq(Some(ago(10))),
                 tickets::sla_clock_started_at.eq(Some(ago(10))),
-                tickets::sla_response_target_at.eq(Some(
-                    chrono::Utc::now().naive_utc() - chrono::Duration::hours(1),
-                )),
+                tickets::sla_response_target_at.eq(Some(now_us() - chrono::Duration::hours(1))),
             ))
             .execute(c)
     });
@@ -842,7 +848,7 @@ async fn a_guest_ticket_confirmed_after_switch_on_is_timed_from_then() {
     let confirmed = in_ws(&f, |c| {
         backend::repository::tickets::get_ticket_by_id(c, guest)
     });
-    let now = chrono::Utc::now().naive_utc();
+    let now = now_us();
     assert!(
         confirmed
             .sla_timed_from
@@ -938,7 +944,7 @@ async fn untimed_stale_targets_never_crowd_out_a_real_breach() {
     // Someone turned SLA on for the late one ten days ago.
     in_ws(&f, |c| {
         use backend::schema::tickets;
-        let ten_days = chrono::Utc::now().naive_utc() - chrono::Duration::days(10);
+        let ten_days = now_us() - chrono::Duration::days(10);
         diesel::update(tickets::table.find(late))
             .set(tickets::sla_timed_from.eq(Some(ten_days)))
             .execute(c)
