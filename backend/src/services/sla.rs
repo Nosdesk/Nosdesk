@@ -1754,9 +1754,9 @@ mod tests {
             let mut counts = PolicyMatchCounts::default();
             counts.add_pill(Some(&pill));
             assert_eq!(
-                (counts.paused, counts.on_track, counts.total),
-                (0, 0, 1),
-                "{clock_start}"
+                (counts.paused, counts.on_track, counts.total, counts.matched),
+                (0, 0, 0, 1),
+                "{clock_start}: matched, not tracked"
             );
         }
     }
@@ -1874,9 +1874,9 @@ mod tests {
         let mut counts = PolicyMatchCounts::default();
         counts.add_pill(None);
         assert_eq!(
-            (counts.total, counts.on_track),
-            (1, 0),
-            "no pill counts toward the total only"
+            (counts.matched, counts.total, counts.on_track),
+            (1, 0, 0),
+            "no pill counts as matched only, not tracked"
         );
     }
 
