@@ -21,7 +21,7 @@ use backend::services::notifications::types::{
 use backend::sync::actor::ActorContext;
 use backend::sync::session::{run_in_workspace, with_actor_context};
 
-use crate::channel_backlog::{message, opened, Inbox};
+use crate::channel_backlog::{message, opened, years_ago, Inbox};
 use crate::common;
 
 const REF: &str = "test:triage";
@@ -269,6 +269,45 @@ async fn a_request_assigned_before_the_page_goes_out_pages_nobody() {
         },
     );
     assert!(paged(&inbox, &created(&inbox, ticket)).is_empty());
+}
+
+#[actix_web::test]
+async fn old_mail_a_newly_connected_inbox_brings_in_waits_untriaged_and_pages_nobody() {
+    let inbox = Inbox::new();
+    let agent = staff(&inbox, "Agent", "agent");
+    let old = opened(
+        inbox
+            .receive(
+                &message("Ada <ada@customer.example>", "Printer", "backlog-old"),
+                years_ago(),
+            )
+            .await,
+    );
+    let stored = inbox.ticket(old);
+    assert_eq!(stored.submitted_via.as_deref(), Some("email_backlog"));
+    assert_eq!(stored.origin_channel_id, Some(inbox.channel.id));
+    assert_eq!(stored.triage_state.as_deref(), Some("untriaged"));
+    assert!(
+        paged(&inbox, &created(&inbox, old)).is_empty(),
+        "the mailbox's history pages nobody"
+    );
+
+    // New mail on the same inbox is a request and pages the team.
+    let new = opened(
+        inbox
+            .receive(
+                &message("Bo <bo@customer.example>", "Laptop", "backlog-new"),
+                Utc::now(),
+            )
+            .await,
+    );
+    assert_eq!(
+        inbox.ticket(new).submitted_via.as_deref(),
+        Some("email_imap")
+    );
+    let mut expected = vec![inbox.ws.admin_uuid, agent];
+    expected.sort();
+    assert_eq!(paged(&inbox, &created(&inbox, new)), expected);
 }
 
 #[actix_web::test]
