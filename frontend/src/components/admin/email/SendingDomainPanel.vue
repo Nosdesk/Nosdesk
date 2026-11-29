@@ -4,7 +4,7 @@
  * a DKIM key for the From domain. Setting a domain up (again) makes a new key,
  * so a domain that is already set up is switched to, not re-entered.
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useFluent } from 'fluent-vue';
 import { useWorkspaceQuery } from '@/queries/workspaceQuery';
 import FormInput from '@/components/common/FormInput.vue';
@@ -68,6 +68,14 @@ const connectDmarc = computed(() => {
   const status = connectQuery.data.value;
   return !!provider.value && !!status?.dmarc.supported && status.dmarc.needed;
 });
+
+// A back/forward-cache restore (Back from the provider) brings the page back
+// as it was left, busy; free the buttons again.
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) busy.value = null;
+}
+onMounted(() => window.addEventListener('pageshow', onPageShow));
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow));
 
 // Same window: the provider sends the browser back to this page when done.
 // The button stays busy until the page goes, so a second click can't mint again.

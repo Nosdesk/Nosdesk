@@ -30,8 +30,8 @@ use crate::extractors::{TenantConn, WorkspaceContext};
 use crate::models::{Claims, WorkspaceRole};
 use crate::repository::{user_emails, workspace_email_settings as ws_settings};
 use crate::services::domain_connect::{
-    domain_proven, DkimTarget, DomainConnect, Service, StateContext, Status, Unavailable,
-    MINT_WINDOW_SECS,
+    domain_proven, DkimTarget, DomainConnect, MintVerdict, Service, StateContext, Status,
+    Unavailable, MINT_WINDOW_SECS,
 };
 use crate::utils::rbac;
 
@@ -157,11 +157,22 @@ pub async fn start(
             "DOMAIN_CONNECT_DOMAIN_NOT_PROVEN",
         ));
     }
-    if !dc.mint_allowed(ws.workspace_id, admin).await {
-        return Ok(too_many_requests(
-            "Too many DNS setup attempts. Try again later.",
-            MINT_WINDOW_SECS,
-        ));
+    match dc.mint_verdict(ws.workspace_id, admin).await {
+        MintVerdict::Allowed => {}
+        MintVerdict::Limited => {
+            return Ok(too_many_requests(
+                "Too many DNS setup attempts. Try again later.",
+                MINT_WINDOW_SECS,
+            ))
+        }
+        MintVerdict::Unavailable => {
+            return Ok(crate::errors::with_fields(
+                actix_web::http::StatusCode::SERVICE_UNAVAILABLE,
+                "DOMAIN_CONNECT_LIMIT_UNAVAILABLE",
+                "DNS setup can't be started right now. Try again shortly.",
+                json!({}),
+            ))
+        }
     }
 
     let found = match dc.discover(&sending.domain).await {
@@ -624,6 +635,19 @@ mod handler_tests {
         let (status, body) = call(&pool, dc, &admin, "POST", START, dkim()).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(body["code"], json!("RATE_LIMITED"));
+    }
+
+    #[actix_web::test]
+    async fn an_unreachable_limiter_answers_503_not_429() {
+        let pool = setup_test_pool();
+        let admin = seed(&pool, "admin", true, Address::Verified);
+        let dc = Arc::new(configured_with(
+            FixedDirectory::cloudflare_zone(DOMAIN),
+            Arc::new(MemoryLimiter::down()),
+        ));
+        let (status, body) = call(&pool, dc, &admin, "POST", START, dkim()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], json!("DOMAIN_CONNECT_LIMIT_UNAVAILABLE"));
     }
 
     #[actix_web::test]

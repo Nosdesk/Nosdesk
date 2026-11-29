@@ -210,28 +210,53 @@ fn dmarc_count(records: &[String]) -> usize {
         .count()
 }
 
-/// Rate limit for minting apply URLs.
+/// The rate limiter's store could not be reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimiterUnavailable;
+
+/// Counts for the mint rate limit, per key, over a window.
 #[async_trait]
 pub trait MintLimiter: Send + Sync {
-    /// Count one attempt under `key`; false once `max` is passed in the window.
-    async fn allow(&self, key: &str, max: u32, window_secs: u64) -> bool;
+    /// Attempts counted under `key` in the current window.
+    async fn count(&self, key: &str) -> Result<u32, LimiterUnavailable>;
+    /// Count one attempt under `key`, starting the window on the first.
+    async fn record(&self, key: &str, window_secs: u64) -> Result<(), LimiterUnavailable>;
 }
 
-/// The shared Redis limiter. Fails closed: minting is refused when the count
-/// can't be kept, since the manual record still works.
+/// Whether a mint may go ahead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MintVerdict {
+    Allowed,
+    /// The admin or the workspace is over its limit.
+    Limited,
+    /// The count can't be kept, so minting is refused (the manual record still
+    /// works).
+    Unavailable,
+}
+
+/// The shared Redis limiter.
 pub struct RedisMintLimiter;
 
 #[async_trait]
 impl MintLimiter for RedisMintLimiter {
-    async fn allow(&self, key: &str, max: u32, window_secs: u64) -> bool {
+    async fn count(&self, key: &str) -> Result<u32, LimiterUnavailable> {
         use crate::utils::rate_limit::{get_redis_url, RateLimiter};
-        match RateLimiter::check_rate_limit(&get_redis_url(), key, max, window_secs).await {
-            Ok(allowed) => allowed,
-            Err(e) => {
-                tracing::warn!(error = %e, "Domain Connect mint limit unavailable; refusing");
-                false
-            }
-        }
+        RateLimiter::get_attempt_count(&get_redis_url(), key)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Domain Connect mint limit unavailable");
+                LimiterUnavailable
+            })
+    }
+
+    async fn record(&self, key: &str, window_secs: u64) -> Result<(), LimiterUnavailable> {
+        use crate::utils::rate_limit::{get_redis_url, RateLimiter};
+        RateLimiter::increment_attempt(&get_redis_url(), key, window_secs)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Domain Connect mint limit unavailable");
+                LimiterUnavailable
+            })
     }
 }
 
@@ -316,24 +341,27 @@ impl DomainConnect {
         }))
     }
 
-    /// Count a mint for this admin and workspace; false when either is over
-    /// its limit.
-    pub async fn mint_allowed(&self, workspace_id: i32, admin: uuid::Uuid) -> bool {
-        self.limiter
-            .allow(
-                &format!("domain_connect_mint_admin:{admin}"),
-                MINTS_PER_ADMIN,
-                MINT_WINDOW_SECS,
-            )
-            .await
-            && self
-                .limiter
-                .allow(
-                    &format!("domain_connect_mint_ws:{workspace_id}"),
-                    MINTS_PER_WORKSPACE,
-                    MINT_WINDOW_SECS,
-                )
-                .await
+    /// Check the admin's and the workspace's limits, and count the mint
+    /// against both only when neither refuses, so a refusal spends nothing.
+    pub async fn mint_verdict(&self, workspace_id: i32, admin: uuid::Uuid) -> MintVerdict {
+        let admin_key = format!("domain_connect_mint_admin:{admin}");
+        let ws_key = format!("domain_connect_mint_ws:{workspace_id}");
+        let (admin_count, ws_count) =
+            tokio::join!(self.limiter.count(&admin_key), self.limiter.count(&ws_key));
+        let (Ok(admin_count), Ok(ws_count)) = (admin_count, ws_count) else {
+            return MintVerdict::Unavailable;
+        };
+        if admin_count >= MINTS_PER_ADMIN || ws_count >= MINTS_PER_WORKSPACE {
+            return MintVerdict::Limited;
+        }
+        let (a, w) = tokio::join!(
+            self.limiter.record(&admin_key, MINT_WINDOW_SECS),
+            self.limiter.record(&ws_key, MINT_WINDOW_SECS),
+        );
+        if a.is_err() || w.is_err() {
+            return MintVerdict::Unavailable;
+        }
+        MintVerdict::Allowed
     }
 
     /// True when a record other than ours sits at the selector name, so
@@ -600,19 +628,51 @@ pub(crate) mod test_support {
         }
     }
 
-    /// Counts in memory, per key.
+    /// Counts in memory, per key. `down` stands in for an unreachable store.
     #[derive(Default)]
     pub struct MemoryLimiter {
         pub counts: Mutex<HashMap<String, u32>>,
+        pub down: bool,
+    }
+
+    impl MemoryLimiter {
+        pub fn down() -> Self {
+            Self {
+                down: true,
+                ..Self::default()
+            }
+        }
+
+        pub fn get(&self, key: &str) -> u32 {
+            self.counts
+                .lock()
+                .expect("lock")
+                .get(key)
+                .copied()
+                .unwrap_or(0)
+        }
     }
 
     #[async_trait]
     impl MintLimiter for MemoryLimiter {
-        async fn allow(&self, key: &str, max: u32, _window_secs: u64) -> bool {
-            let mut counts = self.counts.lock().expect("lock");
-            let n = counts.entry(key.to_string()).or_insert(0);
-            *n += 1;
-            *n <= max
+        async fn count(&self, key: &str) -> Result<u32, LimiterUnavailable> {
+            if self.down {
+                return Err(LimiterUnavailable);
+            }
+            Ok(self.get(key))
+        }
+
+        async fn record(&self, key: &str, _window_secs: u64) -> Result<(), LimiterUnavailable> {
+            if self.down {
+                return Err(LimiterUnavailable);
+            }
+            *self
+                .counts
+                .lock()
+                .expect("lock")
+                .entry(key.to_string())
+                .or_insert(0) += 1;
+            Ok(())
         }
     }
 
@@ -886,20 +946,43 @@ mod tests {
         );
         let admin = Uuid::new_v4();
         for _ in 0..MINTS_PER_ADMIN {
-            assert!(dc.mint_allowed(1, admin).await);
+            assert_eq!(dc.mint_verdict(1, admin).await, MintVerdict::Allowed);
         }
-        assert!(!dc.mint_allowed(1, admin).await, "admin over the limit");
+        assert_eq!(dc.mint_verdict(1, admin).await, MintVerdict::Limited);
+        // A refusal spends nothing.
+        let ws_key = "domain_connect_mint_ws:1";
+        assert_eq!(limiter.get(ws_key), MINTS_PER_ADMIN);
 
         // Other admins share the workspace's budget.
         let mut allowed = MINTS_PER_ADMIN;
         for _ in 0..(MINTS_PER_WORKSPACE * 2) {
-            if dc.mint_allowed(1, Uuid::new_v4()).await {
+            if dc.mint_verdict(1, Uuid::new_v4()).await == MintVerdict::Allowed {
                 allowed += 1;
             }
         }
         assert_eq!(allowed, MINTS_PER_WORKSPACE);
-        // Another workspace is unaffected.
-        assert!(dc.mint_allowed(2, Uuid::new_v4()).await);
+        assert_eq!(limiter.get(ws_key), MINTS_PER_WORKSPACE);
+
+        // An admin refused by the workspace limit keeps their own count.
+        let fresh = Uuid::new_v4();
+        assert_eq!(dc.mint_verdict(1, fresh).await, MintVerdict::Limited);
+        assert_eq!(
+            limiter.get(&format!("domain_connect_mint_admin:{fresh}")),
+            0
+        );
+        assert_eq!(dc.mint_verdict(2, fresh).await, MintVerdict::Allowed);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_limiter_refuses_as_unavailable() {
+        let dc = configured_with(
+            FixedDirectory::cloudflare_zone("acme.example"),
+            Arc::new(MemoryLimiter::down()),
+        );
+        assert_eq!(
+            dc.mint_verdict(1, Uuid::new_v4()).await,
+            MintVerdict::Unavailable
+        );
     }
 
     #[tokio::test]
