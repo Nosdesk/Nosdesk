@@ -18,10 +18,6 @@
 //! through the outbox dispatcher and the registered in-app, push and email
 //! channels, and outbound mail through the queue worker to a local SMTP
 //! server that keeps the bytes. What comes back in is those bytes.
-//!
-//! A test that waits on a fix not yet on this branch is `#[ignore]`d with
-//! that fix's branch name, so it can be switched on when the fix merges:
-//! `cargo test --test it sole_trader_journey -- --ignored`.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -106,6 +102,26 @@ impl Sent {
             .find(|h| h.get_key_ref().eq_ignore_ascii_case("subject"))
             .map(|h| h.get_value())
             .unwrap_or_default()
+    }
+
+    /// Every decoded text part of the message, joined.
+    fn text(&self) -> String {
+        fn collect(part: &mailparse::ParsedMail<'_>, out: &mut String) {
+            if part.subparts.is_empty() {
+                if part.ctype.mimetype.starts_with("text/") {
+                    out.push_str(&part.get_body().unwrap_or_default());
+                    out.push('\n');
+                }
+            } else {
+                for sub in &part.subparts {
+                    collect(sub, out);
+                }
+            }
+        }
+        let parsed = mailparse::parse_mail(self.raw.as_bytes()).expect("parse sent mail");
+        let mut out = String::new();
+        collect(&parsed, &mut out);
+        out
     }
 
     /// The decoded `From` header.
@@ -499,6 +515,21 @@ impl Shop {
         .expect("notifications")
     }
 
+    /// The title and body of each notification `user` holds about `ticket`.
+    fn notification_text(&self, user: Uuid, ticket: i32) -> Vec<(String, Option<String>)> {
+        use backend::schema::notifications as n;
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            n::table
+                .filter(n::user_uuid.eq(user))
+                .filter(n::entity_type.eq("ticket"))
+                .filter(n::entity_id.eq(ticket))
+                .select((n::title, n::body))
+                .order(n::id)
+                .load(c)
+        })
+        .expect("notification text")
+    }
+
     /// Wait for a notification of `code` for `user` about `ticket`.
     async fn wait_for_notification(&self, user: Uuid, ticket: i32, code: &str) -> Held {
         for _ in 0..150 {
@@ -532,10 +563,16 @@ impl Shop {
     /// Wait for a push about `ticket` to reach the phone; the tokens it was
     /// sent to.
     async fn wait_for_push(&self, ticket: i32) -> Vec<String> {
+        self.wait_for_push_payload(ticket).await.0
+    }
+
+    /// Wait for a push about `ticket` to reach the phone; the tokens it was
+    /// sent to and what it said.
+    async fn wait_for_push_payload(&self, ticket: i32) -> (Vec<String>, PushPayload) {
         for _ in 0..150 {
             let pushed = self.phone.pushed.lock().expect("phone lock").clone();
-            if let Some((to, _)) = pushed.into_iter().find(|(_, p)| p.ticket_id == ticket) {
-                return to;
+            if let Some(found) = pushed.into_iter().find(|(_, p)| p.ticket_id == ticket) {
+                return found;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -726,9 +763,9 @@ async fn a_customers_mail_opens_an_unassigned_untriaged_ticket_the_owners_feed_c
 
 // ---------- 2. He is told a new ticket arrived ----------
 
-/// The harness itself: a notification type that exists today reaches the
-/// owner on all three channels, so the gated test below fails only for want
-/// of the staff new-ticket notification.
+/// The harness itself: a notification type that has long existed reaches
+/// the owner on all three channels, so the test below fails only for want of
+/// the staff new-request notification.
 #[actix_web::test]
 async fn an_automation_assigning_him_reaches_his_bell_his_phone_and_his_inbox() {
     let shop = Shop::new();
@@ -746,17 +783,15 @@ async fn an_automation_assigning_him_reaches_his_bell_his_phone_and_his_inbox() 
 }
 
 #[actix_web::test]
-#[ignore = "waits on fix/112-triage: a new request waiting for triage notifies the workspace's staff"]
 async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
     let shop = Shop::new();
     let ticket = opened(shop.arrives(&customer_mail("tap-3")).await);
 
     // Nobody assigned it and nobody else works here, so it is his to pick
-    // up. The type is the staff new-request notification fix/112-triage
-    // adds; any notification about the ticket counts, so the assertion
-    // holds whatever it is finally called.
+    // up: the staff new-request notification, and nothing else.
     let held = shop.wait_for_any_notification(ticket).await;
     assert_eq!(held.len(), 1, "one notification: {held:?}");
+    assert_eq!(held[0].code, "ticket_awaiting_triage", "{held:?}");
     assert_eq!(held[0].channels, ALL_CHANNELS, "{held:?}");
     let mail = shop.mail_to(OWNER, 0).await;
     assert!(mail.sender().contains(OURS), "From: {}", mail.sender());
@@ -766,7 +801,39 @@ async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
         subject.contains("Leaking tap") || subject.contains(&format!("#{number}")),
         "the subject names the request: {subject}"
     );
-    assert_eq!(shop.wait_for_push(ticket).await, ["daves-iphone"]);
+    let (to, pushed) = shop.wait_for_push_payload(ticket).await;
+    assert_eq!(to, ["daves-iphone"]);
+
+    // It says a new request came in. No shipped client shows these tickets
+    // under Triage, so none of it speaks of triage.
+    let text = shop.notification_text(shop.owner, ticket);
+    assert_eq!(text.len(), 1, "{text:?}");
+    let (title, body) = &text[0];
+    let said = [
+        subject.clone(),
+        mail.text(),
+        title.clone(),
+        body.clone().unwrap_or_default(),
+        pushed.title.clone(),
+        pushed.body.clone().unwrap_or_default(),
+    ];
+    assert!(subject.contains("New request"), "{subject}");
+    assert!(title.contains("New request"), "{title}");
+    assert!(
+        body.as_deref().is_some_and(|b| b.contains("came in")),
+        "{body:?}"
+    );
+    assert!(
+        mail.text().contains("came in"),
+        "the mail says so too: {}",
+        mail.text()
+    );
+    for line in &said {
+        assert!(
+            !line.to_lowercase().contains("triage"),
+            "no mention of triage: {line}"
+        );
+    }
     // The other workspace's staff hear nothing.
     assert!(shop
         .notifications(&shop.other, shop.other.admin_uuid, ticket)
@@ -776,7 +843,6 @@ async fn a_new_mail_ticket_tells_the_owner_in_app_by_push_and_by_email() {
 // ---------- 3. Our own mail, forwarded back, creates nothing ----------
 
 #[actix_web::test]
-#[ignore = "waits on fix/mail-loop-origin: our own notification mail forwarded back is held before anything is created"]
 async fn a_notification_forwarded_back_from_his_mailbox_creates_no_ticket_and_no_person() {
     let shop = Shop::new();
     let ticket = opened(shop.arrives(&customer_mail("tap-4")).await);
@@ -788,7 +854,11 @@ async fn a_notification_forwarded_back_from_his_mailbox_creates_no_ticket_and_no
     // His mailbox forwards it straight back into the channel.
     let before = shop.footprint();
     let outcome = shop.arrives(&forwarded(&sent.raw)).await;
-    assert_eq!(outcome, PipelineOutcome::SkippedLoop, "{}", sent.raw);
+    assert!(
+        matches!(outcome, PipelineOutcome::HeldOwnMail { .. }),
+        "{outcome:?}: {}",
+        sent.raw
+    );
     assert_eq!(shop.footprint(), before, "nothing was created");
     assert_eq!(shop.person_at(OURS), None, "no person for our own address");
 }
@@ -826,9 +896,7 @@ async fn status_mail_comes_back(shop: &Shop) -> (i32, Footprint, PipelineOutcome
     (ticket, before, outcome)
 }
 
-// On this branch the status mail comes back as a new ticket.
 #[actix_web::test]
-#[ignore = "waits on fix/mail-loop-origin: our own status mail coming back is held, so it opens no ticket, adds no reply or person and sends nothing more"]
 async fn a_status_changes_mail_forwarded_back_opens_no_new_ticket_and_sends_nothing() {
     let shop = Shop::new();
     let (ticket, before, outcome) = status_mail_comes_back(&shop).await;
@@ -837,7 +905,10 @@ async fn a_status_changes_mail_forwarded_back_opens_no_new_ticket_and_sends_noth
         "the status mail opened a ticket: {outcome:?}"
     );
     assert_eq!(shop.footprint().tickets, before.tickets, "no new ticket");
-    assert_eq!(outcome, PipelineOutcome::SkippedLoop);
+    assert!(
+        matches!(outcome, PipelineOutcome::HeldOwnMail { .. }),
+        "{outcome:?}"
+    );
     assert_eq!(shop.footprint(), before, "no reply and no person");
     assert_eq!(shop.person_at(OURS), None);
     let done = shop.done_state();
