@@ -1077,8 +1077,8 @@ async fn the_log_is_append_only_but_leaves_with_its_workspace() {
              gen_random_uuid()) RETURNING seq, at > now() - interval '1 minute' AS recent"
         )
     };
-    let mut next = 2;
-    for role in ["nosdesk_app", "nosdesk_admin"] {
+    // The call above wrote seq 1; these follow it.
+    for (next, role) in (2i64..).zip(["nosdesk_app", "nosdesk_admin"]) {
         let mut conn = w.pool.get().expect("conn");
         let pinned = |c: &mut backend::db::DbConnection| -> diesel::QueryResult<()> {
             diesel::sql_query(format!("SET LOCAL ROLE {role}")).execute(c)?;
@@ -1098,7 +1098,6 @@ async fn the_log_is_append_only_but_leaves_with_its_workspace() {
             .expect("insert");
         assert!(row.recent, "{role}: at is the database's time");
         assert_eq!(row.seq, next, "{role}: seq is the workspace's next");
-        next += 1;
         for (label, tool) in [
             ("Kyle\nNosdesk support", "tickets.list"),
             ("", "tickets.list"),
