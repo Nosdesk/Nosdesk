@@ -299,6 +299,34 @@ fn every_outbox_trigger_skips_import_writes() {
     }
 }
 
+/// The workspace's default policy, made strict (30 minutes to respond, an
+/// hour to resolve) and counting from creation; other policies stand aside.
+fn strict_default_policy(conn: &mut DbConnection, workspace_id: i32) {
+    diesel::sql_query("DELETE FROM sla_policies WHERE workspace_id = $1 AND NOT is_default")
+        .bind::<diesel::sql_types::Integer, _>(workspace_id)
+        .execute(conn)
+        .expect("others aside");
+    let updated = diesel::sql_query(
+        "UPDATE sla_policies SET target_response_minutes = 30, target_resolution_minutes = 60, \
+         no_sla = false, clock_start = 'created', priority_filter = NULL, \
+         category_id_filter = NULL, assignee_group_id_filter = NULL \
+         WHERE workspace_id = $1 AND is_default",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .execute(conn)
+    .expect("policy");
+    if updated == 0 {
+        diesel::sql_query(
+            "INSERT INTO sla_policies (name, target_response_minutes, target_resolution_minutes, \
+             is_default, workspace_id, no_sla, clock_start) \
+             VALUES ('Fast', 30, 60, true, $1, false, 'created')",
+        )
+        .bind::<diesel::sql_types::Integer, _>(workspace_id)
+        .execute(conn)
+        .expect("policy");
+    }
+}
+
 /// Switching SLA on for an old imported ticket starts its clock then: no
 /// instant breach and nothing for the breach sweep to tell. An ordinary
 /// ticket as old is past its target, the control.
@@ -310,31 +338,7 @@ async fn switching_sla_on_for_an_imported_ticket_starts_its_clock_then() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn).a;
-    // The workspace's default policy, made strict and counting from creation:
-    // other policies stand aside.
-    diesel::sql_query("DELETE FROM sla_policies WHERE workspace_id = $1 AND NOT is_default")
-        .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
-        .execute(&mut conn)
-        .expect("others aside");
-    let updated = diesel::sql_query(
-        "UPDATE sla_policies SET target_response_minutes = 30, target_resolution_minutes = 60, \
-         no_sla = false, clock_start = 'created', priority_filter = NULL, \
-         category_id_filter = NULL, assignee_group_id_filter = NULL \
-         WHERE workspace_id = $1 AND is_default",
-    )
-    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
-    .execute(&mut conn)
-    .expect("policy");
-    if updated == 0 {
-        diesel::sql_query(
-            "INSERT INTO sla_policies (name, target_response_minutes, target_resolution_minutes, \
-             is_default, workspace_id, no_sla, clock_start) \
-             VALUES ('Fast', 30, 60, true, $1, false, 'created')",
-        )
-        .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
-        .execute(&mut conn)
-        .expect("policy");
-    }
+    strict_default_policy(&mut conn, ws.workspace_id);
     let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
     let open = |c: &mut DbConnection, via: Option<&str>| -> i32 {
         let state = backend::repository::workflow_states::first_in_category(
@@ -432,4 +436,97 @@ async fn switching_sla_on_for_an_imported_ticket_starts_its_clock_then() {
     };
     assert!(!breached(imported), "nothing for the sweep to tell");
     assert!(breached(ordinary), "the control is breached");
+}
+
+/// Switching an imported ticket's SLA off and on again never clears a
+/// breach marked in an earlier spell: the mark stays for reports, while the
+/// timers count the new spell from when it began and read no mark from
+/// before it.
+#[actix_web::test]
+async fn toggling_sla_keeps_an_earlier_breach_and_times_the_new_spell_afresh() {
+    use backend::schema::tickets as columns;
+    crate::common::ensure_test_keyring();
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let mut conn = pool.get().expect("conn");
+    let ws = crate::common::seed_two_workspaces(&mut conn).a;
+    strict_default_policy(&mut conn, ws.workspace_id);
+    let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
+    let ticket = with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
+        let state =
+            workflow_states::first_in_category(c, backend::models::WorkflowStateCategory::Active)
+                .expect("active state");
+        Ok(tickets::create_ticket(
+            c,
+            NewTicket {
+                title: "Old".into(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(ws.member_uuid),
+                submitted_via: Some(backend::models::CSV_IMPORT.to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("ticket")
+        .id)
+    })
+    .expect("ticket");
+    let set_sla = |c: &mut DbConnection, sla: &str| {
+        with_actor_context::<_, tickets::TicketWriteError>(c, &actor, |c| {
+            tickets::update_ticket_partial(
+                c,
+                ticket,
+                TicketUpdate {
+                    sla_override: Some(sla.to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+        })
+        .expect("switch")
+    };
+
+    // A first spell that breached, as the sweep marks it.
+    set_sla(&mut conn, "auto");
+    diesel::sql_query(
+        "UPDATE tickets SET sla_clock_started_at = now() - interval '3 hours', \
+         sla_response_breached_at = now() - interval '2 hours', \
+         sla_resolution_breached_at = now() - interval '2 hours' WHERE id = $1",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ticket)
+    .execute(&mut conn)
+    .expect("first spell");
+    let marks = |c: &mut DbConnection| {
+        columns::table
+            .find(ticket)
+            .select((
+                columns::sla_response_breached_at,
+                columns::sla_resolution_breached_at,
+            ))
+            .first::<(Option<chrono::NaiveDateTime>, Option<chrono::NaiveDateTime>)>(c)
+            .expect("marks")
+    };
+    let first = marks(&mut conn);
+    assert!(first.0.is_some() && first.1.is_some());
+
+    set_sla(&mut conn, "none");
+    assert_eq!(marks(&mut conn), first, "switching off keeps them");
+    let again = set_sla(&mut conn, "auto");
+    assert_eq!(marks(&mut conn), first, "switching on again keeps them");
+    let started = again.sla_clock_started_at.expect("the new spell started");
+    assert!(
+        started > first.1.expect("mark"),
+        "the new spell began after"
+    );
+
+    // The timers count the new spell: not breached, targets ahead.
+    let pill = backend::services::sla::pill_json_for_ticket(&mut conn, &again);
+    for timer in ["response", "resolution"] {
+        assert_eq!(pill[timer]["breached"], false, "{timer}: {pill}");
+    }
+    let target: Option<chrono::NaiveDateTime> = columns::table
+        .find(ticket)
+        .select(columns::sla_resolution_target_at)
+        .first(&mut conn)
+        .expect("target");
+    assert!(target.expect("a target") > chrono::Utc::now().naive_utc());
 }

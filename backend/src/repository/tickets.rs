@@ -1013,7 +1013,9 @@ pub fn update_ticket_partial(
             .get_result(conn)?;
         // An imported ticket's SLA switched on counts from now: measured from
         // its original creation it would breach the moment it was turned on,
-        // and the breach sweep would tell people about history.
+        // and the breach sweep would tell people about history. A breach
+        // marked in an earlier spell of SLA stays for reports; the timers
+        // read only marks since this one began (`services::sla::timed_from`).
         let result = if locked.sla_override == "none"
             && result.sla_override != "none"
             && result.is_imported()
@@ -1023,8 +1025,6 @@ pub fn update_ticket_partial(
                 .set((
                     tickets::sla_clock_started_at.eq(Some(chrono::Utc::now().naive_utc())),
                     tickets::sla_paused_at.eq(none),
-                    tickets::sla_response_breached_at.eq(none),
-                    tickets::sla_resolution_breached_at.eq(none),
                 ))
                 .get_result(conn)?
         } else {

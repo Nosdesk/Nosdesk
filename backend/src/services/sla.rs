@@ -530,10 +530,13 @@ pub fn compute_pill(
     let utc = |t: NaiveDateTime| DateTime::<Utc>::from_naive_utc_and_offset(t, Utc);
     // Imported history's clock starts when someone switched its SLA on
     // (`repository::tickets::update_ticket_partial`), not at its original
-    // creation, whatever the policy counts from.
-    let created_utc = match (ticket.is_imported(), ticket.sla_clock_started_at) {
-        (true, Some(started)) => utc(started),
-        _ => utc(ticket.created_at),
+    // creation, whatever the policy counts from; a breach marked before
+    // then isn't this spell's.
+    let timed_from = timed_from(ticket);
+    let created_utc = utc(timed_from.unwrap_or(ticket.created_at));
+    let current = |mark: Option<NaiveDateTime>| {
+        mark.filter(|m| timed_from.is_none_or(|from| *m >= from))
+            .map(utc)
     };
 
     // Resolve the effective anchor (where the clock counts from) and what the
@@ -577,7 +580,7 @@ pub fn compute_pill(
                 anchor,
                 TimerEvents {
                     met_at: ticket.first_response_at.map(utc),
-                    breached_at: ticket.sla_response_breached_at.map(utc),
+                    breached_at: current(ticket.sla_response_breached_at),
                 },
                 effective_clock,
                 calendar,
@@ -595,7 +598,7 @@ pub fn compute_pill(
                 anchor,
                 TimerEvents {
                     met_at: None,
-                    breached_at: ticket.sla_resolution_breached_at.map(utc),
+                    breached_at: current(ticket.sla_resolution_breached_at),
                 },
                 effective_clock,
                 calendar,
@@ -730,7 +733,7 @@ fn recompute_and_stamp(
     if let Err(e) = write_sla_stamp(
         conn,
         ticket.id,
-        &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()),
+        &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping(&ticket),
     ) {
         tracing::warn!(ticket_id = ticket.id, error = %e, "stamping SLA targets failed");
     }
@@ -991,7 +994,7 @@ pub fn restamp_open_tickets(
         changed |= write_sla_stamp(
             conn,
             ticket.id,
-            &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()),
+            &SlaStamp::from_pill(pill.as_ref(), clock, Utc::now()).keeping(&ticket),
         )?;
         if changed {
             moved += 1;
@@ -1025,6 +1028,17 @@ fn emit_sla_updated(
         },
     )?;
     Ok(())
+}
+
+/// When an imported ticket's SLA was switched on: its timers count from
+/// then, and a breach marked before then belongs to an earlier spell of
+/// SLA. That mark stays on the ticket for reports, but no reading of the
+/// timers sees it and no recompute clears it. `None` for any other ticket.
+pub fn timed_from(ticket: &Ticket) -> Option<NaiveDateTime> {
+    ticket
+        .is_imported()
+        .then_some(ticket.sla_clock_started_at)
+        .flatten()
 }
 
 /// Load every input the engine needs for one ticket and run
@@ -1078,9 +1092,19 @@ struct SlaStamp {
     /// keeps the breaches it earned.
     response_breach_before: Option<NaiveDateTime>,
     resolution_breach_before: Option<NaiveDateTime>,
+    /// A stored breach earlier than this is an earlier spell's
+    /// ([`timed_from`]) and stays whatever the targets do.
+    kept_before: Option<NaiveDateTime>,
 }
 
 impl SlaStamp {
+    fn keeping(self, ticket: &Ticket) -> Self {
+        Self {
+            kept_before: timed_from(ticket),
+            ..self
+        }
+    }
+
     fn from_pill(pill: Option<&SlaPill>, clock: StateClock, now: DateTime<Utc>) -> Self {
         let (response_target, resolution_target) =
             pill.map(targets_from_pill).unwrap_or((None, None));
@@ -1095,6 +1119,7 @@ impl SlaStamp {
             resolution_target,
             response_breach_before: breach_before(pill.and_then(|p| p.response.as_ref())),
             resolution_breach_before: breach_before(pill.and_then(|p| p.resolution.as_ref())),
+            kept_before: None,
         }
     }
 }
@@ -1122,9 +1147,15 @@ fn write_sla_stamp(
         ))
         .execute(conn)?
         > 0;
+    // An earlier spell's breach is never cleared; no breach predates the
+    // epoch, so it is the floor for every other ticket.
+    let kept = stamp
+        .kept_before
+        .unwrap_or(DateTime::<Utc>::UNIX_EPOCH.naive_utc());
     if let Some(target) = stamp.response_breach_before {
         changed |= diesel::update(tickets::table.find(ticket_id))
             .filter(tickets::sla_response_breached_at.lt(target))
+            .filter(tickets::sla_response_breached_at.ge(kept))
             .set(tickets::sla_response_breached_at.eq(None::<NaiveDateTime>))
             .execute(conn)?
             > 0;
@@ -1132,6 +1163,7 @@ fn write_sla_stamp(
     if let Some(target) = stamp.resolution_breach_before {
         changed |= diesel::update(tickets::table.find(ticket_id))
             .filter(tickets::sla_resolution_breached_at.lt(target))
+            .filter(tickets::sla_resolution_breached_at.ge(kept))
             .set(tickets::sla_resolution_breached_at.eq(None::<NaiveDateTime>))
             .execute(conn)?
             > 0;
