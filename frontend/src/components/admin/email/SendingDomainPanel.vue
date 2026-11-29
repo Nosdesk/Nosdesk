@@ -6,6 +6,7 @@
  */
 import { computed, ref } from 'vue';
 import { useFluent } from 'fluent-vue';
+import { useWorkspaceQuery } from '@/queries/workspaceQuery';
 import FormInput from '@/components/common/FormInput.vue';
 import Button from '@/components/common/Button.vue';
 import IconButton from '@/components/common/IconButton.vue';
@@ -15,6 +16,7 @@ import AlertMessage from '@/components/common/AlertMessage.vue';
 import ConfirmModal from '@/components/common/ConfirmModal.vue';
 import DnsHealth from './DnsHealth.vue';
 import workspaceEmailService, {
+  type DomainConnectService,
   type OutboundSettings,
 } from '@nosdesk/core/services/workspaceEmailService';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
@@ -42,7 +44,34 @@ const redo = ref(false);
 const showForm = computed(() => !hasDomain.value || redo.value);
 
 const error = ref('');
-const busy = ref<'setup' | 'verify' | 'use' | 'remove' | null>(null);
+const busy = ref<'setup' | 'verify' | 'use' | 'remove' | DomainConnectService | null>(null);
+
+// One-click setup at the domain's DNS provider (Domain Connect), when the
+// server can sign requests and the provider has enabled our templates.
+const connectQuery = useWorkspaceQuery({
+  key: () => ['domain-connect', props.settings.sending_domain ?? ''],
+  query: () => workspaceEmailService.domainConnectStatus(),
+  enabled: () => hasDomain.value,
+});
+const provider = computed(() => connectQuery.data.value?.provider?.name ?? '');
+const connectDkim = computed(
+  () => !verified.value && !!provider.value && !!connectQuery.data.value?.dkim.supported,
+);
+const connectDmarc = computed(() => {
+  const status = connectQuery.data.value;
+  return !!provider.value && !!status?.dmarc.supported && status.dmarc.needed;
+});
+
+// Same window: the provider sends the browser back to this page when done.
+const connect = (service: DomainConnectService) =>
+  run(
+    service,
+    async () => {
+      const { apply_url } = await workspaceEmailService.domainConnectStart(service);
+      window.location.assign(apply_url);
+    },
+    'email-domain-connect-error-start',
+  );
 
 async function run(kind: NonNullable<typeof busy.value>, fn: () => Promise<void>, fallbackKey: string) {
   error.value = '';
@@ -172,8 +201,21 @@ async function copy(text: string) {
         {{ t('email-domain-pending-fallback-note') }}
       </p>
 
+      <div v-if="connectDkim" class="flex flex-col gap-3">
+        <p class="text-sm text-secondary">
+          {{ fluent.$t('email-domain-connect-intro', { provider }) }}
+        </p>
+        <div class="flex">
+          <Button :loading="busy === 'email-dkim'" @click="connect('email-dkim')">
+            {{ fluent.$t('email-domain-connect-button', { provider }) }}
+          </Button>
+        </div>
+      </div>
+
       <div v-if="record" class="flex flex-col gap-3">
-        <p class="text-sm text-secondary">{{ t('email-domain-record-instructions') }}</p>
+        <p class="text-sm text-secondary">
+          {{ connectDkim ? t('email-domain-connect-manual') : t('email-domain-record-instructions') }}
+        </p>
         <div class="flex flex-col gap-1">
           <span class="text-xs text-tertiary">{{ t('email-domain-record-name-label') }}</span>
           <div class="flex items-center gap-2">
@@ -209,6 +251,21 @@ async function copy(text: string) {
         <Button variant="ghost-danger" :loading="busy === 'remove'" @click="confirmingRemove = true">
           {{ t('email-domain-remove-button') }}
         </Button>
+      </div>
+
+      <div v-if="connectDmarc" class="flex flex-col gap-3 border-t border-default pt-4">
+        <p class="text-sm text-secondary">
+          {{ fluent.$t('email-domain-connect-dmarc-intro', { provider }) }}
+        </p>
+        <div class="flex">
+          <Button
+            variant="secondary"
+            :loading="busy === 'email-dmarc'"
+            @click="connect('email-dmarc')"
+          >
+            {{ fluent.$t('email-domain-connect-dmarc-button', { provider }) }}
+          </Button>
+        </div>
       </div>
 
       <DnsHealth v-if="active" :description="t('email-domain-dns-description')" />

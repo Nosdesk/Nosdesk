@@ -5,7 +5,8 @@
  * only when the admin saves or presses the option's "use" button, and every
  * option keeps its settings when another is in use.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useFluent } from 'fluent-vue';
 import { useQuery, useQueryCache } from '@pinia/colada';
 import { RadioGroupItem, RadioGroupRoot } from 'reka-ui';
@@ -25,6 +26,9 @@ import workspaceEmailService, {
   type SendingMode,
 } from '@nosdesk/core/services/workspaceEmailService';
 import { errorStatus, extractErrorMessage } from '@/utils/errors';
+import { useToastStore } from '@nosdesk/core/stores/toast';
+import { outcome, readReturn, withoutReturn } from './domainConnect';
+import { useWorkspaceQueryCache } from '@/queries/workspaceQuery';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -85,6 +89,28 @@ function refresh() {
   serverQuery.refetch();
   testResult.value = null;
 }
+
+// Back from the DNS provider's one-click setup: report it (the server checks
+// the state and, for DKIM, runs the verify), then drop it from the URL.
+const route = useRoute();
+const router = useRouter();
+const toast = useToastStore();
+const workspaceCache = useWorkspaceQueryCache();
+onMounted(async () => {
+  const back = readReturn(route.query);
+  if (!back) return;
+  void router.replace({ query: withoutReturn(route.query) });
+  selected.value = 'verified_domain';
+  try {
+    const { tone, key } = outcome(await workspaceEmailService.domainConnectReturn(back));
+    toast[tone](t(key));
+  } catch (e) {
+    toast.error(extractErrorMessage(e, t('email-domain-connect-error-return')));
+  } finally {
+    refresh();
+    void workspaceCache.invalidateQueries({ key: ['domain-connect'] });
+  }
+});
 
 function onRelaySaved(saved: OutboundSettings) {
   queryCache.setQueryData(SETTINGS_KEY, saved);

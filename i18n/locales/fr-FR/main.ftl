@@ -1653,6 +1653,19 @@ email-domain-pending-fallback-note = Tant que le domaine n'est pas vérifié, le
 email-domain-error-from-moved = L'adresse d'expédition n'est plus sur ce domaine. Configurez à nouveau le domaine pour envoyer depuis celui-ci.
 email-domain-remove-confirm-title = Supprimer le domaine d'envoi ?
 email-domain-remove-confirm-message = Sa clé DKIM est supprimée et l'espace de travail revient au réglage du serveur. Reconfigurer le domaine nécessitera un nouvel enregistrement DNS.
+# MACHINE TRANSLATION, pending native review
+email-domain-connect-intro = { $provider } héberge le DNS de ce domaine et peut ajouter l'enregistrement pour vous.
+email-domain-connect-button = Connecter { $provider }
+email-domain-connect-manual = Ou ajoutez l'enregistrement vous-même :
+email-domain-connect-dmarc-intro = Ce domaine n'a pas d'enregistrement DMARC. { $provider } peut en ajouter un qui surveille seulement (p=none), sans rien rejeter.
+email-domain-connect-dmarc-button = Ajouter DMARC avec { $provider }
+email-domain-connect-verified = L'enregistrement a été ajouté et votre domaine d'envoi est vérifié.
+email-domain-connect-pending = L'enregistrement a été ajouté. La vérification peut prendre quelques minutes pendant la mise à jour du DNS ; vérifiez de nouveau sous peu.
+email-domain-connect-dmarc-added = L'enregistrement DMARC a été ajouté. La santé DNS l'affichera après la mise à jour du DNS.
+email-domain-connect-cancelled = La configuration DNS a été annulée. Vous pouvez ajouter l'enregistrement vous-même.
+email-domain-connect-failed = Votre fournisseur DNS n'a pas pu ajouter l'enregistrement. Vous pouvez l'ajouter vous-même.
+email-domain-connect-error-start = Impossible de démarrer la configuration DNS.
+email-domain-connect-error-return = Impossible de terminer la configuration DNS.
 email-relay-provider-label = Fournisseur
 email-relay-preset-other = Autre
 email-relay-preset-m365-help = La boîte aux lettres doit avoir SMTP AUTH activé. Microsoft désactive par défaut la connexion SMTP par mot de passe à partir de fin 2026 : vérifiez que votre tenant l'autorise encore.

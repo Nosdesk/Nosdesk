@@ -1649,6 +1649,19 @@ email-domain-pending-fallback-note = Totdat het domein is geverifieerd, wordt e-
 email-domain-error-from-moved = Het afzenderadres staat niet meer op dit domein. Stel het domein opnieuw in om ervan te verzenden.
 email-domain-remove-confirm-title = Verzenddomein verwijderen?
 email-domain-remove-confirm-message = De DKIM-sleutel wordt verwijderd en de werkruimte gaat terug naar de serverstandaard. Het domein opnieuw instellen vereist een nieuw DNS-record.
+# MACHINE TRANSLATION, pending native review
+email-domain-connect-intro = { $provider } host de DNS van dit domein en kan het record voor u toevoegen.
+email-domain-connect-button = { $provider } koppelen
+email-domain-connect-manual = Of voeg het record zelf toe:
+email-domain-connect-dmarc-intro = Dit domein heeft geen DMARC-record. { $provider } kan er een toevoegen dat alleen controleert (p=none), zodat niets wordt geweigerd.
+email-domain-connect-dmarc-button = DMARC toevoegen met { $provider }
+email-domain-connect-verified = Het record is toegevoegd en uw verzenddomein is geverifieerd.
+email-domain-connect-pending = Het record is toegevoegd. Verificatie kan enkele minuten duren terwijl de DNS wordt bijgewerkt; controleer het straks opnieuw.
+email-domain-connect-dmarc-added = Het DMARC-record is toegevoegd. DNS-gezondheid toont het zodra de DNS is bijgewerkt.
+email-domain-connect-cancelled = De DNS-instelling is geannuleerd. U kunt het record zelf toevoegen.
+email-domain-connect-failed = Uw DNS-provider kon het record niet toevoegen. U kunt het zelf toevoegen.
+email-domain-connect-error-start = Kan de DNS-instelling niet starten.
+email-domain-connect-error-return = Kan de DNS-instelling niet voltooien.
 email-relay-provider-label = Provider
 email-relay-preset-other = Anders
 email-relay-preset-m365-help = De mailbox moet SMTP AUTH ingeschakeld hebben. Microsoft schakelt aanmelden met wachtwoord voor SMTP vanaf eind 2026 standaard uit, dus controleer of je tenant het nog toestaat.
