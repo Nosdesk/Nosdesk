@@ -164,6 +164,7 @@ function toAssetCacheRow(asset: import('@nosdesk/core/types/asset').Asset): Reco
     unit: asset.unit ?? null,
     external_sync_source: asset.external_sync_source ?? null,
     low_stock_threshold: asset.low_stock_threshold ?? null,
+    purchase_cost: asset.purchase_cost ?? null,
   }
 }
 

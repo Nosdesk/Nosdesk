@@ -23,6 +23,27 @@ use diesel::result::Error as DieselError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// How many days the audit log keeps rows when `AUDIT_LOG_RETENTION_DAYS`
+/// doesn't say.
+pub const DEFAULT_RETENTION_DAYS: i32 = 540;
+
+/// How many days the audit log keeps rows: `AUDIT_LOG_RETENTION_DAYS`, else
+/// [`DEFAULT_RETENTION_DAYS`]. Partitions are dropped whole, so rows a little
+/// older can still be there; readers that promise the window bound by
+/// [`horizon`].
+pub fn retention_days() -> i32 {
+    std::env::var("AUDIT_LOG_RETENTION_DAYS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|d: &i32| *d > 0)
+        .unwrap_or(DEFAULT_RETENTION_DAYS)
+}
+
+/// The oldest moment the audit log keeps rows from, as of now.
+pub fn horizon() -> DateTime<Utc> {
+    Utc::now() - chrono::Duration::days(i64::from(retention_days()))
+}
+
 /// Filter set accepted by [`list`]. All fields are optional; combining
 /// `table_name` + `pk_text` is the single most common shape (e.g. the
 /// per-ticket "view history" call).

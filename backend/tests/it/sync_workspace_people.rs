@@ -549,6 +549,8 @@ fn a_purge_reaches_each_workspace_with_its_own_changes() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             })
             .returning(backend::schema::assets::id)
             .get_result(c)?;

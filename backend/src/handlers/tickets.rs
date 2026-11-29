@@ -602,18 +602,12 @@ pub async fn get_ticket(mut tc: TenantConn, access: TicketAccess) -> impl Respon
     // and load" race, which we still want to surface as 404.
     // TicketAccess proves the ticket is reachable; internal notes on it are a
     // separate question, so resolve the audience from the same caller.
-    let audience = crate::repository::ticket_visibility::CommentAudience::from_auth(&auth);
-    let complete_ticket = match tc.run(|conn| {
-        let mut ticket = repository::get_complete_ticket(conn, ticket_id, audience)?;
-        if crate::handlers::assets::assets_hidden_from(conn, &auth) {
-            ticket.devices.clear();
-        }
-        crate::handlers::assets::strip_staff_asset_fields(conn, &mut ticket.devices, &auth);
-        Ok(ticket)
-    }) {
-        Ok(ticket) => ticket,
-        Err(_) => return errors::not_found_msg("Ticket not found"),
-    };
+    let reader = crate::repository::ticket_visibility::TicketReader::from_auth(&auth);
+    let complete_ticket =
+        match tc.run(|conn| repository::get_complete_ticket(conn, ticket_id, reader)) {
+            Ok(ticket) => ticket,
+            Err(_) => return errors::not_found_msg("Ticket not found"),
+        };
 
     // Record the view, best-effort (don't fail the request if it
     // errors). Runs under TenantConn so user_ticket_views' workspace
@@ -947,6 +941,7 @@ pub async fn import_tickets_from_json_string(
 /// arrive together get the same ticket.
 pub async fn create_empty_ticket(
     mut tc: TenantConn,
+    auth: AuthContext,
     search_service: web::Data<Arc<SearchService>>,
     req: HttpRequest,
 ) -> impl Responder {
@@ -988,16 +983,10 @@ pub async fn create_empty_ticket(
     } else {
         HttpResponse::Ok()
     };
-    // A blank ticket has no comments, so the audience filters nothing. Stated
-    // explicitly rather than defaulted, because the argument exists precisely
-    // so nobody has to guess.
-    match tc.run(|conn| {
-        repository::get_complete_ticket(
-            conn,
-            ticket.id,
-            crate::repository::ticket_visibility::CommentAudience::system(),
-        )
-    }) {
+    // A blank ticket can still hold assets an agent linked to it, so it is
+    // read as the caller reads it.
+    let reader = crate::repository::ticket_visibility::TicketReader::from_auth(&auth);
+    match tc.run(|conn| repository::get_complete_ticket(conn, ticket.id, reader)) {
         Ok(complete_ticket) => response.json(complete_ticket),
         Err(_) => response.json(ticket), // Fallback to just the ticket if getting complete ticket fails
     }
@@ -1162,16 +1151,11 @@ pub async fn update_ticket_partial(
     // Answer with the complete ticket as it now stands.
     let updated_ticket = tc
         .run(|conn| {
-            let mut ticket = repository::get_complete_ticket(
+            repository::get_complete_ticket(
                 conn,
                 ticket_id,
-                crate::repository::ticket_visibility::CommentAudience::from_auth(&auth),
-            )?;
-            if crate::handlers::assets::assets_hidden_from(conn, &auth) {
-                ticket.devices.clear();
-            }
-            crate::handlers::assets::strip_staff_asset_fields(conn, &mut ticket.devices, &auth);
-            Ok(ticket)
+                crate::repository::ticket_visibility::TicketReader::from_auth(&auth),
+            )
         })
         .map_err(|_| ApiError::Internal("Failed to fetch updated ticket".into()))?;
     Ok(HttpResponse::Ok().json(updated_ticket))
@@ -1709,7 +1693,7 @@ mod tests {
         let fetched = crate::repository::get_complete_ticket(
             &mut conn,
             ticket.id,
-            crate::repository::ticket_visibility::CommentAudience::system(),
+            crate::repository::ticket_visibility::TicketReader::Staff,
         )
         .expect("Should fetch ticket");
 
@@ -1834,7 +1818,7 @@ mod tests {
         let fetched = crate::repository::get_complete_ticket(
             &mut conn,
             ticket.id,
-            crate::repository::ticket_visibility::CommentAudience::system(),
+            crate::repository::ticket_visibility::TicketReader::Staff,
         )
         .expect("Should fetch ticket");
 

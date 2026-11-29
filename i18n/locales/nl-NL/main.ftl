@@ -5474,6 +5474,10 @@ import-field-assets-low-stock-threshold = Drempel lage voorraad
 # MT: pending native review (nl-NL)
 import-field-assets-purchase-date = Aankoopdatum
 # MT: pending native review (nl-NL)
+import-field-assets-purchase-cost = Aankoopprijs
+# MT: pending native review (nl-NL)
+import-field-assets-purchase-currency = Valuta van aankoop
+# MT: pending native review (nl-NL)
 import-field-assets-primary-user = Primaire gebruiker
 # MT: pending native review (nl-NL)
 import-field-assets-manufacturer = Fabrikant
@@ -12754,6 +12758,48 @@ asset-timeline-expected-back = Terug verwacht op { $date }
 # MT: pending native review (nl-NL)
 asset-timeline-fact = { $label }: { $value }
 # MT: pending native review (nl-NL)
+asset-timeline-field-asset_tag = Inventarisnummer
+# MT: pending native review (nl-NL)
+asset-timeline-field-change = { $label }: { $before } → { $after }
+# MT: pending native review (nl-NL)
+asset-timeline-field-changed = { $fields } gewijzigd
+# MT: pending native review (nl-NL)
+asset-timeline-field-changed-more = { $fields } en { $count } meer gewijzigd
+# MT: pending native review (nl-NL)
+asset-timeline-field-external_sync_source = Gesynchroniseerd vanuit
+# MT: pending native review (nl-NL)
+asset-timeline-field-horizon = Veldwijzigingen van vóór { $date } worden niet bewaard.
+# MT: pending native review (nl-NL)
+asset-timeline-field-kind = Type
+# MT: pending native review (nl-NL)
+asset-timeline-field-location = Locatie
+# MT: pending native review (nl-NL)
+asset-timeline-field-low_stock_threshold = Drempel voor lage voorraad
+# MT: pending native review (nl-NL)
+asset-timeline-field-managed_by_user_uuid = Beheerd door
+# MT: pending native review (nl-NL)
+asset-timeline-field-manufacturer = Fabrikant
+# MT: pending native review (nl-NL)
+asset-timeline-field-model = Model
+# MT: pending native review (nl-NL)
+asset-timeline-field-name = Naam
+# MT: pending native review (nl-NL)
+asset-timeline-field-none = geen
+# MT: pending native review (nl-NL)
+asset-timeline-field-notes = Notities
+# MT: pending native review (nl-NL)
+asset-timeline-field-primary_user_uuid = Primaire gebruiker
+# MT: pending native review (nl-NL)
+asset-timeline-field-purchase_cost = Aankoopprijs
+# MT: pending native review (nl-NL)
+asset-timeline-field-purchase_date = Aankoopdatum
+# MT: pending native review (nl-NL)
+asset-timeline-field-removed = Verwijderd
+# MT: pending native review (nl-NL)
+asset-timeline-field-serial_number = Serienummer
+# MT: pending native review (nl-NL)
+asset-timeline-field-unit = Eenheid
+# MT: pending native review (nl-NL)
 asset-timeline-files = { $count ->
     [one] { $count } bestand
    *[other] { $count } bestanden
@@ -12762,6 +12808,8 @@ asset-timeline-files = { $count ->
 asset-timeline-filter-all = Alles
 # MT: pending native review (nl-NL)
 asset-timeline-filter-aria = Tonen: { $value }
+# MT: pending native review (nl-NL)
+asset-timeline-filter-changes = Veldwijzigingen
 # MT: pending native review (nl-NL)
 asset-timeline-filter-label = Tonen
 # MT: pending native review (nl-NL)

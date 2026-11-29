@@ -1761,3 +1761,45 @@ async fn named_asset_statuses_land_on_their_new_ids() {
         new_vendor
     );
 }
+
+/// An asset's purchase cost rides the archive as the asset's own columns,
+/// in its own currency, and an asset without one stays without.
+#[actix_web::test]
+async fn an_assets_purchase_cost_rides_the_archive() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(6);
+    fresh_workspace_ids(&mut pool.get().expect("conn"));
+    let seed = import_workspaces(&pool).a;
+    let ws = seed.workspace_id;
+    let mut conn = pool.get().expect("conn");
+    exec(
+        &mut conn,
+        "INSERT INTO assets (workspace_id, name, quantity, purchase_cost_minor, purchase_cost_currency) \
+         VALUES ($1, 'Costed SSDs', 50, 8000, 'NZD'), ($1, 'Uncosted dock', NULL, NULL, NULL)",
+        ws,
+    );
+    drop(conn);
+
+    let archive = export(&pool, &seed, ws).await;
+    let contents = read_archive(&archive, Some(PASSWORD)).expect("read the archive");
+    let target = fresh_target(&pool);
+    let (applied, _) = import(&pool, &contents, &target).await;
+    assert!(
+        applied.report.refusals.is_empty(),
+        "{:?}",
+        applied.report.refusals
+    );
+    let cost_of = |name: &str| {
+        text(
+            &pool,
+            &format!(
+                "SELECT coalesce(purchase_cost_minor::text || ' ' || purchase_cost_currency, 'none') \
+                 AS value FROM assets WHERE workspace_id = $1 AND name = '{name}'"
+            ),
+            target.id,
+        )
+    };
+    // One unit's cost on a stock-tracked asset, as it was: nothing scaled.
+    assert_eq!(cost_of("Costed SSDs").as_deref(), Some("8000 NZD"));
+    assert_eq!(cost_of("Uncosted dock").as_deref(), Some("none"));
+}

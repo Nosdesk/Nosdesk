@@ -85,7 +85,7 @@ pub fn columns(
 
     let mut columns = Vec::with_capacity(headers.len());
     for id in headers {
-        let Some(field) = fields.iter().find(|f| &f.id == id) else {
+        let Some(field) = super::types::field_for_header(&fields, id) else {
             columns.push(TemplateColumn {
                 id: id.clone(),
                 label: id.clone(),

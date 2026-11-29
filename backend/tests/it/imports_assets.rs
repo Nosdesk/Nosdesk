@@ -561,8 +561,12 @@ fn a_synced_asset_takes_no_column_from_the_file() {
             .load(&mut *conn)
             .expect("load assets")
     };
-    let csv = backend::services::imports::assets::write_assets_csv(&exported, &Default::default())
-        .expect("export");
+    let csv = backend::services::imports::assets::write_assets_csv(
+        &exported,
+        &Default::default(),
+        &backend::services::imports::assets::cost_headers(&[]),
+    )
+    .expect("export");
     let file = tempfile::NamedTempFile::new().expect("temp csv");
     std::fs::write(file.path(), csv).expect("write csv");
     let reimport = csv_parser::parse_file(file.path()).expect("parse");
@@ -687,8 +691,12 @@ fn an_export_imports_back_through_the_formula_guard() {
             .load(&mut *conn)
             .expect("load asset")
     };
-    let csv = backend::services::imports::assets::write_assets_csv(&exported, &Default::default())
-        .expect("export");
+    let csv = backend::services::imports::assets::write_assets_csv(
+        &exported,
+        &Default::default(),
+        &backend::services::imports::assets::cost_headers(&[]),
+    )
+    .expect("export");
     let text = String::from_utf8(csv).expect("utf-8");
     assert!(text.contains("'=SUM(A1)"), "{text}");
 
@@ -1204,7 +1212,7 @@ async fn import_routes_refuse_a_non_admin() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         String::from_utf8_lossy(&body),
-        "\u{FEFF}name,kind,asset_tag,serial_number,status,manufacturer,model,location,primary_user,purchase_date,groups,notes,quantity,unit,low_stock_threshold\n"
+        "\u{FEFF}name,kind,asset_tag,serial_number,status,manufacturer,model,location,primary_user,purchase_date,purchase_cost,purchase_currency,groups,notes,quantity,unit,low_stock_threshold\n"
     );
 }
 

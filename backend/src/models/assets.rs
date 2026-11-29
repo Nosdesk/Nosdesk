@@ -3,8 +3,12 @@ use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// An asset row. It serializes as [`AssetWire`]: the purchase cost as one
+/// `{ amount, currency, amount_minor }` object, as the API, sync and export
+/// give it, never as its two columns.
 #[derive(Debug, Clone, Serialize, Deserialize, Identifiable, Queryable)]
 #[diesel(table_name = crate::schema::assets)]
+#[serde(into = "AssetWire")]
 pub struct Asset {
     pub id: i32,
     pub name: String,
@@ -70,6 +74,79 @@ pub struct Asset {
     /// id. NULL is the plain category. Written with `status`, by the
     /// lifecycle moves only.
     pub status_id: Option<i32>,
+    /// What was paid for the asset, in minor units of
+    /// `purchase_cost_currency`; on a stock-tracked asset (`quantity` set)
+    /// the cost of one unit. Staff only: `services::assets::projection`
+    /// keeps it from anyone else. Set and cleared with its currency.
+    pub purchase_cost_minor: Option<i64>,
+    /// The ISO 4217 code of `purchase_cost_minor`.
+    pub purchase_cost_currency: Option<String>,
+}
+
+/// An [`Asset`] as it is written to JSON wherever a row is embedded (a
+/// ticket's, a group's or a profile's devices, a loan's asset, the JSON
+/// export): its columns, with the purchase cost pair as one object, null
+/// when it has none or the viewer doesn't get it.
+#[derive(Debug, Serialize)]
+pub struct AssetWire {
+    pub id: i32,
+    pub name: String,
+    pub serial_number: Option<String>,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub location: Option<String>,
+    pub created_at: NaiveDateTime,
+    pub updated_at: NaiveDateTime,
+    pub created_by: Option<Uuid>,
+    pub notes: Option<String>,
+    pub primary_user_uuid: Option<Uuid>,
+    pub purchase_date: Option<NaiveDate>,
+    pub asset_tag: Option<String>,
+    pub kind: String,
+    pub attributes: serde_json::Value,
+    pub quantity: Option<bigdecimal::BigDecimal>,
+    pub unit: Option<String>,
+    pub external_sync_source: Option<String>,
+    pub low_stock_threshold: Option<bigdecimal::BigDecimal>,
+    pub workspace_id: i32,
+    pub status: String,
+    pub model_id: Option<i32>,
+    pub managed_by_user_uuid: Option<Uuid>,
+    pub status_id: Option<i32>,
+    pub purchase_cost: serde_json::Value,
+}
+
+impl From<Asset> for AssetWire {
+    fn from(a: Asset) -> Self {
+        let purchase_cost = crate::services::assets::purchase_cost::json_of(&a);
+        Self {
+            id: a.id,
+            name: a.name,
+            serial_number: a.serial_number,
+            manufacturer: a.manufacturer,
+            model: a.model,
+            location: a.location,
+            created_at: a.created_at,
+            updated_at: a.updated_at,
+            created_by: a.created_by,
+            notes: a.notes,
+            primary_user_uuid: a.primary_user_uuid,
+            purchase_date: a.purchase_date,
+            asset_tag: a.asset_tag,
+            kind: a.kind,
+            attributes: a.attributes,
+            quantity: a.quantity,
+            unit: a.unit,
+            external_sync_source: a.external_sync_source,
+            low_stock_threshold: a.low_stock_threshold,
+            workspace_id: a.workspace_id,
+            status: a.status,
+            model_id: a.model_id,
+            managed_by_user_uuid: a.managed_by_user_uuid,
+            status_id: a.status_id,
+            purchase_cost,
+        }
+    }
 }
 
 /// The fixed asset status categories. Stored as snake_case strings in
@@ -196,6 +273,13 @@ pub struct NewAsset {
     /// Set by the server from the signed-in user, never from a request body.
     #[serde(skip)]
     pub created_by: Option<Uuid>,
+    /// The purchase cost in minor units and its code, both or neither. Read
+    /// from a body's `purchase_cost` (`services::assets::purchase_cost`),
+    /// never as raw columns.
+    #[serde(skip)]
+    pub purchase_cost_minor: Option<i64>,
+    #[serde(skip)]
+    pub purchase_cost_currency: Option<String>,
 }
 
 /// Partial update for an asset. Outer `Option` = "leave unchanged"; for the
@@ -235,6 +319,13 @@ pub struct AssetUpdate {
     /// Link to a catalog model. `Some(Some(id))` stamps a model,
     /// `Some(None)` clears it, `None` leaves it unchanged.
     pub model_id: Option<Option<i32>>,
+    /// The purchase cost in minor units and its code, written together:
+    /// both `Some(Some(_))` to set, both `Some(None)` to clear. Read from a
+    /// body's `purchase_cost`, never as raw columns.
+    #[serde(skip)]
+    pub purchase_cost_minor: Option<Option<i64>>,
+    #[serde(skip)]
+    pub purchase_cost_currency: Option<Option<String>>,
 }
 
 /// Runtime-extensible asset-kind registry. `slug` is the value

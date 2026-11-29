@@ -865,7 +865,7 @@ async fn the_template_lists_a_kinds_attributes() {
     assert_eq!(
         text,
         "\u{FEFF}name,kind,asset_tag,serial_number,status,manufacturer,model,location,primary_user,\
-         purchase_date,groups,notes,quantity,unit,low_stock_threshold,\
+         purchase_date,purchase_cost,purchase_currency,groups,notes,quantity,unit,low_stock_threshold,\
          rego,fuel,odometer,attr:location,serviced,insured,'@tare,condition\n"
     );
 

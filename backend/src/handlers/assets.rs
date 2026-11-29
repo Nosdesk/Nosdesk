@@ -15,7 +15,7 @@ use crate::repository;
 use crate::repository::groups as groups_repo;
 use crate::services::assets::projection::{self, VisibleAttributes};
 use crate::services::assets::{
-    model_stamp, validate_for_kind, AssetValidationError, SYNC_OWNED_ATTRIBUTE_KEYS,
+    model_stamp, purchase_cost, validate_for_kind, AssetValidationError, SYNC_OWNED_ATTRIBUTE_KEYS,
 };
 use crate::services::imports::assets::{
     self as imports_assets, build_history_rows, write_assets_csv, write_history_csv,
@@ -501,6 +501,10 @@ pub struct AssetResponse {
     pub created_at: String,
     pub updated_at: String,
     pub purchase_date: Option<String>,
+    /// What was paid, `{ amount, currency, amount_minor }`; on a
+    /// stock-tracked asset the cost of one unit. Staff only: left out for
+    /// anyone else (see `assets_for_viewer`).
+    pub purchase_cost: Option<serde_json::Value>,
     pub asset_tag: Option<String>,
     pub quantity: Option<String>,
     pub unit: Option<String>,
@@ -572,6 +576,7 @@ impl AssetResponse {
         // doesn't depend on a particular Microsoft Graph field.
         let is_editable = device.external_sync_source.is_none();
         let model_id = device.model_id;
+        let purchase_cost = purchase_cost::of_asset(&device).map(|c| c.to_json());
 
         Self {
             id: device.id,
@@ -602,6 +607,7 @@ impl AssetResponse {
             purchase_date: device
                 .purchase_date
                 .map(|d| d.format("%Y-%m-%d").to_string()),
+            purchase_cost,
             asset_tag: device.asset_tag,
             quantity: device.quantity.as_ref().map(|q| q.to_string()),
             unit: device.unit,
@@ -1100,10 +1106,17 @@ pub async fn export_assets(
         Some("timeline") => ExportScope::Timeline,
         _ => ExportScope::Snapshot,
     };
-    let sources = match crate::handlers::asset_timeline::parse_sources(query.sources.as_deref()) {
+    let mut sources = match crate::handlers::asset_timeline::parse_sources(query.sources.as_deref())
+    {
         Ok(s) => s,
         Err(message) => return errors::bad_request(message),
     };
+    // Field changes are the audit log's: the export carries them only when
+    // `sources` names them.
+    if query.sources.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        sources.remove(&repository::asset_timeline::Source::Field);
+    }
+    let reads_audit = crate::handlers::asset_timeline::reads_audit(&req);
     if let Err(message) = crate::handlers::asset_timeline::check_window(query.from, query.to) {
         return errors::bad_request(message);
     }
@@ -1158,7 +1171,35 @@ pub async fn export_assets(
                 let filter = crate::handlers::asset_timeline::filter_for(
                     sources, &types, query.from, query.to,
                 );
-                let mut entries = timeline_entries(conn, &auth, &ids, &filter, ticket_details)?;
+                // Field changes are the audit log's, as many as were
+                // written: past the cap, the export asks for a narrower
+                // window rather than reading them all.
+                if reads_audit
+                    && filter
+                        .sources
+                        .contains(&repository::asset_timeline::Source::Field)
+                {
+                    let only_fields = repository::asset_timeline::TimelineFilter {
+                        sources: std::collections::HashSet::from([
+                            repository::asset_timeline::Source::Field,
+                        ]),
+                        ..filter.clone()
+                    };
+                    let viewer = crate::handlers::asset_timeline::viewer(&auth, true);
+                    let probe = repository::asset_timeline::page(
+                        conn,
+                        &ids,
+                        &viewer,
+                        &only_fields,
+                        None,
+                        Some(FIELD_EXPORT_CAP),
+                    )?;
+                    if probe.next.is_some() {
+                        return Ok((rows, ExportExtra::TooManyFieldChanges, String::new()));
+                    }
+                }
+                let mut entries =
+                    timeline_entries(conn, &auth, &ids, &filter, ticket_details, reads_audit)?;
                 // By asset, as the records export is, each asset's newest
                 // first: a sort that keeps the timeline's order within one.
                 entries.sort_by_key(|e| e.key.asset_id);
@@ -1187,7 +1228,13 @@ pub async fn export_assets(
         crate::handlers::asset_lifecycle::strip_staff_lifecycle_fields(events, &auth);
     }
 
+    if matches!(extra, ExportExtra::TooManyFieldChanges) {
+        return errors::bad_request(format!(
+            "More than {FIELD_EXPORT_CAP} field changes fall in this export; narrow it with from and to"
+        ));
+    }
     let kind = match &extra {
+        ExportExtra::TooManyFieldChanges => "asset-timeline",
         ExportExtra::None => "assets",
         ExportExtra::History(_) => "asset-history",
         ExportExtra::Records { .. } => "asset-records",
@@ -1210,8 +1257,19 @@ pub async fn export_assets(
     let by_id: HashMap<i32, &Asset> = rows.iter().map(|a| (a.id, a)).collect();
     let json = format == "json";
     let built: Result<Vec<u8>, String> = match extra {
+        // Answered as a refusal above.
+        ExportExtra::TooManyFieldChanges => Err("too many field changes".to_string()),
         ExportExtra::None if json => serde_json::to_vec(&rows).map_err(|e| e.to_string()),
-        ExportExtra::None => write_assets_csv(&rows, &status_labels).map_err(|e| e.to_string()),
+        ExportExtra::None => {
+            let cost_headers = match tc.run(imports_assets::workspace_cost_headers) {
+                Ok(headers) => headers,
+                Err(e) => {
+                    error!(error = ?e, "Database error exporting assets");
+                    return errors::internal("Failed to export assets");
+                }
+            };
+            write_assets_csv(&rows, &status_labels, &cost_headers).map_err(|e| e.to_string())
+        }
         ExportExtra::History(events) if json => {
             serde_json::to_vec(&build_history_rows(&rows, &events)).map_err(|e| e.to_string())
         }
@@ -1304,7 +1362,14 @@ enum ExportExtra {
         lookups: RecordLookups,
     },
     Timeline(Vec<crate::handlers::asset_timeline::Projected>),
+    /// The timeline export named field changes and there are more than
+    /// [`FIELD_EXPORT_CAP`] of them in its window.
+    TooManyFieldChanges,
 }
+
+/// The most field changes a timeline export carries; past it the export
+/// asks for a narrower `from` and `to`.
+const FIELD_EXPORT_CAP: i64 = 10_000;
 
 /// The records of `asset_ids` and what their cells name. Records are staff
 /// only: anyone else gets the template's columns and no rows, the same
@@ -1395,8 +1460,9 @@ fn timeline_entries(
     asset_ids: &[i32],
     filter: &repository::asset_timeline::TimelineFilter,
     ticket_details: bool,
+    reads_audit: bool,
 ) -> Result<Vec<crate::handlers::asset_timeline::Projected>, Error> {
-    let viewer = crate::handlers::asset_timeline::viewer(auth);
+    let viewer = crate::handlers::asset_timeline::viewer(auth, reads_audit);
     let page = repository::asset_timeline::page(conn, asset_ids, &viewer, filter, None, None)?;
     crate::handlers::asset_timeline::project(conn, auth, page.entries, ticket_details)
 }
@@ -1415,12 +1481,15 @@ pub async fn record_card(
     let result = tc.run(|conn| {
         require_assets_visible(conn, &auth)?;
         let asset = repository::get_device_by_id(conn, asset_id)?;
+        // The card is the asset's history, not its audit trail: no field
+        // changes.
         let entries = timeline_entries(
             conn,
             &auth,
             &[asset_id],
             &repository::asset_timeline::TimelineFilter::default(),
             ticket_details,
+            false,
         )?;
         let labels: HashMap<i32, String> = repository::asset_statuses::list(conn, true)?
             .into_iter()
@@ -1723,6 +1792,32 @@ pub struct CreateAssetBody {
     /// A named status to start in, inside `status` when both are given.
     #[serde(default)]
     pub status_id: Option<i32>,
+    /// What was paid, `{ amount, currency? }`; the workspace currency when
+    /// the code is left out. On a stock-tracked asset, one unit's cost.
+    #[serde(default)]
+    pub purchase_cost: Option<serde_json::Value>,
+}
+
+/// `PUT /assets/{id}`: the fields to change, and the purchase cost, which
+/// `null` clears.
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateAssetBody {
+    #[serde(flatten)]
+    pub update: AssetUpdate,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub purchase_cost: Option<Option<serde_json::Value>>,
+}
+
+/// A body's purchase cost in minor units, its code filled from the
+/// workspace currency, or the 400 that says why it isn't one.
+fn read_purchase_cost(
+    tc: &mut TenantConn,
+    value: &serde_json::Value,
+) -> Result<purchase_cost::PurchaseCost, Box<HttpResponse>> {
+    let currency = tc
+        .run(repository::site_settings::workspace_currency)
+        .map_err(|_| Box::new(errors::internal("Failed to read the workspace currency")))?;
+    purchase_cost::read(value, currency.as_deref()).map_err(|e| Box::new(errors::bad_request(e)))
 }
 
 /// Create a new device (technician or admin only). A status other than the
@@ -1744,7 +1839,17 @@ pub async fn create_device(
         asset: mut new_device,
         status,
         status_id,
+        purchase_cost,
     } = body.into_inner();
+    if let Some(value) = purchase_cost.filter(|v| !v.is_null()) {
+        match read_purchase_cost(&mut tc, &value) {
+            Ok(cost) => {
+                new_device.purchase_cost_minor = Some(cost.minor);
+                new_device.purchase_cost_currency = Some(cost.currency);
+            }
+            Err(refused) => return *refused,
+        }
+    }
     let status = match status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None => None,
         Some(raw) => match crate::models::AssetStatus::from_str_opt(raw) {
@@ -1872,6 +1977,8 @@ pub async fn create_empty_device(
         external_sync_source: None,
         low_stock_threshold: None,
         created_by: None,
+        purchase_cost_minor: None,
+        purchase_cost_currency: None,
     };
 
     let result = tc.run(|conn| {
@@ -1928,10 +2035,14 @@ pub async fn update_device(
     mut tc: TenantConn,
     auth: AuthContext,
     path: web::Path<i32>,
-    device_update: web::Json<AssetUpdate>,
+    device_update: web::Json<UpdateAssetBody>,
     search_service: web::Data<Arc<SearchService>>,
 ) -> impl Responder {
     let device_id = path.into_inner();
+    let UpdateAssetBody {
+        update: device_update,
+        purchase_cost,
+    } = device_update.into_inner();
 
     // Check role - only technicians and admins can update devices
     if !auth.can_handle_tickets() {
@@ -1962,7 +2073,7 @@ pub async fn update_device(
     // attributes only, rebuilt from the existing row with just the
     // non-sync keys overlaid.
     let mut update_data = if existing_device.external_sync_source.is_some() {
-        let incoming = device_update.into_inner();
+        let incoming = device_update;
         AssetUpdate {
             attributes: Some(overlay_user_attributes(
                 &existing_device.attributes,
@@ -1974,8 +2085,25 @@ pub async fn update_device(
             ..Default::default()
         }
     } else {
-        device_update.into_inner()
+        device_update
     };
+
+    // The purchase cost is Nosdesk's own, never the sync's, so it is
+    // settable on a synced asset too. The pair is written together.
+    match purchase_cost {
+        None => {}
+        Some(None) => {
+            update_data.purchase_cost_minor = Some(None);
+            update_data.purchase_cost_currency = Some(None);
+        }
+        Some(Some(value)) => match read_purchase_cost(&mut tc, &value) {
+            Ok(cost) => {
+                update_data.purchase_cost_minor = Some(Some(cost.minor));
+                update_data.purchase_cost_currency = Some(Some(cost.currency));
+            }
+            Err(refused) => return *refused,
+        },
+    }
 
     // The asset's user and manager are this workspace's people.
     for (new, old) in [

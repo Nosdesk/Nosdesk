@@ -79,6 +79,8 @@ fn seed(db: &common::TestDb) -> Fixture {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )?
         .id;
@@ -753,6 +755,8 @@ async fn loan_usage_and_stock_count_notes_stay_with_staff() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )?
         .id;
@@ -1239,6 +1243,8 @@ async fn staff_only_attributes_reach_staff_only() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
     })
@@ -1279,6 +1285,8 @@ async fn staff_only_attributes_reach_staff_only() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
     })
@@ -1330,6 +1338,8 @@ async fn a_requesters_warranty_filter_and_sort_work_with_the_built_in_kinds() {
                 external_sync_source: None,
                 low_stock_threshold: None,
                 created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
             },
         )
         .map(|a| a.id)
@@ -1350,6 +1360,144 @@ async fn a_requesters_warranty_filter_and_sort_work_with_the_built_in_kinds() {
             ids(&sorted["data"]),
             vec![other as i64, f.asset as i64],
             "{who}: sort"
+        );
+    }
+}
+
+/// The purchase cost is staff only: a requester in a workspace that shows
+/// them its assets never gets it, on a route, embedded in a ticket or a
+/// profile, in the export, or through the sync snapshot, delta or stream.
+#[actix_web::test]
+async fn the_purchase_cost_reaches_staff_only() {
+    common::ensure_test_keyring();
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::assets::update_device(
+            c,
+            f.asset,
+            AssetUpdate {
+                purchase_cost_minor: Some(Some(199_995)),
+                purchase_cost_currency: Some(Some("AUD".to_string())),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("set the purchase cost");
+    let cost = json!({ "amount": "1999.95", "currency": "AUD", "amount_minor": 199_995 });
+
+    // The sync rows about the asset, as each surface gives them.
+    let asset_rows = |rows: &[Value]| -> Vec<Value> {
+        rows.iter()
+            .filter(|r| r.get("aggregate").or_else(|| r.get("__model__")) == Some(&json!("asset")))
+            .map(|r| r.get("data").unwrap_or(r).clone())
+            .filter(|d| d.get("name").is_some())
+            .collect()
+    };
+
+    for (viewer, who, staff) in [(f.member, "member", false), (f.agent, "agent", true)] {
+        let one = get_json(&f, viewer, &format!("/api/assets/{}", f.asset)).await;
+        let page = get_json(&f, viewer, "/api/assets/paginated").await;
+        let all = get_json(&f, viewer, "/api/assets").await;
+        for (route, asset) in [
+            ("GET /assets/:id", &one),
+            ("paginated", &page["data"][0]),
+            ("/assets", &all[0]),
+        ] {
+            if staff {
+                assert_eq!(asset["purchase_cost"], cost, "{who}: {route}");
+            } else {
+                assert!(
+                    asset.get("purchase_cost").is_none(),
+                    "{who}: {route}: {asset}"
+                );
+            }
+        }
+        // Embedded rows carry the columns, blank for a requester.
+        let ticket = get_json(&f, viewer, &format!("/api/tickets/{}", f.ticket)).await;
+        let profile = get_json(
+            &f,
+            viewer,
+            &format!("/api/users/{}/profile?include=devices", f.member),
+        )
+        .await;
+        for (route, asset) in [
+            ("ticket", &ticket["devices"][0]),
+            ("profile", &profile["devices"][0]),
+        ] {
+            // One wire shape: the cost as REST, sync and export give it.
+            let want = if staff { cost.clone() } else { Value::Null };
+            assert_eq!(asset["purchase_cost"], want, "{who}: {route}: {asset}");
+            assert!(asset.get("purchase_cost_minor").is_none(), "{who}: {route}");
+        }
+        for format in ["json", "csv"] {
+            let (status, export) = call(
+                &f,
+                viewer,
+                Method::GET,
+                &format!("/api/assets/export?format={format}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{who}: export {format}");
+            let carries = export.contains("199995") || export.contains("1999.95");
+            assert_eq!(carries, staff, "{who}: export {format}: {export}");
+            assert!(!export.contains("purchase_cost_minor"), "{who}: {format}");
+        }
+        let csv = call(
+            &f,
+            viewer,
+            Method::GET,
+            "/api/assets/export?format=csv",
+            None,
+        )
+        .await
+        .1;
+        assert!(
+            csv.lines()
+                .next()
+                .is_some_and(|h| h.ends_with("status_label,purchase_cost,purchase_currency")),
+            "{who}: the columns stay, blank for a requester: {csv}"
+        );
+
+        let want = if staff { cost.clone() } else { Value::Null };
+        let (_, rows) = bootstrap(&f, viewer).await;
+        let snapshot = asset_rows(&rows);
+        assert!(!snapshot.is_empty(), "{who}: bootstrap has the asset");
+        for row in &snapshot {
+            assert_eq!(
+                row.get("purchase_cost").cloned().unwrap_or(Value::Null),
+                want,
+                "{who}: bootstrap"
+            );
+        }
+        let (actions, _) = delta(&f, viewer).await;
+        let seen = asset_rows(&actions);
+        assert_eq!(
+            seen.last()
+                .and_then(|r| r.get("purchase_cost"))
+                .cloned()
+                .unwrap_or(Value::Null),
+            want,
+            "{who}: delta"
+        );
+        assert!(
+            staff || seen.iter().all(|r| r.get("purchase_cost").is_none()),
+            "{who}: delta"
+        );
+        let streamed = asset_rows(&stream_rows(&f, viewer).await);
+        assert_eq!(
+            streamed
+                .last()
+                .and_then(|r| r.get("purchase_cost"))
+                .cloned()
+                .unwrap_or(Value::Null),
+            want,
+            "{who}: live stream"
+        );
+        assert!(
+            staff || streamed.iter().all(|r| r.get("purchase_cost").is_none()),
+            "{who}: live stream"
         );
     }
 }

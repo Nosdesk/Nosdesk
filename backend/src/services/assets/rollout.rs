@@ -102,6 +102,8 @@ mod tests {
             external_sync_source: None,
             low_stock_threshold: None,
             created_by: None,
+            purchase_cost_minor: None,
+            purchase_cost_currency: None,
         }
     }
 

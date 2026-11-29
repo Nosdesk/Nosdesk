@@ -66,6 +66,38 @@ pub enum CommentAudience {
     PublicOnly,
 }
 
+/// Who a complete ticket is assembled for
+/// ([`get_complete_ticket`](crate::repository::tickets::get_complete_ticket)):
+/// the comments they read, and what of the ticket's assets reaches them. A
+/// required argument, so no caller can return the ticket's raw asset rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketReader {
+    /// Staff (agent tier and above): every comment and every asset field.
+    Staff,
+    /// Anyone else: public comments, and the ticket's assets as the asset
+    /// routes give them (`services::assets::projection::requester_rows`).
+    Requester,
+}
+
+impl TicketReader {
+    /// The reader a request's caller is.
+    pub fn from_auth(auth: &AuthContext) -> Self {
+        if auth.can_handle_tickets() {
+            Self::Staff
+        } else {
+            Self::Requester
+        }
+    }
+
+    /// The comments this reader sees.
+    pub fn audience(self) -> CommentAudience {
+        match self {
+            Self::Staff => CommentAudience::All,
+            Self::Requester => CommentAudience::PublicOnly,
+        }
+    }
+}
+
 impl CommentAudience {
     /// The audience a request's caller belongs to.
     pub fn from_auth(auth: &AuthContext) -> Self {

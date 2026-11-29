@@ -5484,6 +5484,10 @@ import-field-assets-low-stock-threshold = Seuil de stock bas
 # MT: pending native review (fr-FR)
 import-field-assets-purchase-date = Date d'achat
 # MT: pending native review (fr-FR)
+import-field-assets-purchase-cost = Coût d'achat
+# MT: pending native review (fr-FR)
+import-field-assets-purchase-currency = Devise d'achat
+# MT: pending native review (fr-FR)
 import-field-assets-primary-user = Utilisateur principal
 # MT: pending native review (fr-FR)
 import-field-assets-manufacturer = Fabricant
@@ -12763,6 +12767,48 @@ asset-timeline-expected-back = Retour prévu le { $date }
 # MT: pending native review (fr-FR)
 asset-timeline-fact = { $label } : { $value }
 # MT: pending native review (fr-FR)
+asset-timeline-field-asset_tag = Étiquette d'inventaire
+# MT: pending native review (fr-FR)
+asset-timeline-field-change = { $label } : { $before } → { $after }
+# MT: pending native review (fr-FR)
+asset-timeline-field-changed = { $fields } modifié
+# MT: pending native review (fr-FR)
+asset-timeline-field-changed-more = { $fields } et { $count } autres modifiés
+# MT: pending native review (fr-FR)
+asset-timeline-field-external_sync_source = Synchronisé depuis
+# MT: pending native review (fr-FR)
+asset-timeline-field-horizon = Les modifications de champs antérieures au { $date } ne sont pas conservées.
+# MT: pending native review (fr-FR)
+asset-timeline-field-kind = Type
+# MT: pending native review (fr-FR)
+asset-timeline-field-location = Emplacement
+# MT: pending native review (fr-FR)
+asset-timeline-field-low_stock_threshold = Seuil de stock bas
+# MT: pending native review (fr-FR)
+asset-timeline-field-managed_by_user_uuid = Géré par
+# MT: pending native review (fr-FR)
+asset-timeline-field-manufacturer = Fabricant
+# MT: pending native review (fr-FR)
+asset-timeline-field-model = Modèle
+# MT: pending native review (fr-FR)
+asset-timeline-field-name = Nom
+# MT: pending native review (fr-FR)
+asset-timeline-field-none = aucun
+# MT: pending native review (fr-FR)
+asset-timeline-field-notes = Notes
+# MT: pending native review (fr-FR)
+asset-timeline-field-primary_user_uuid = Utilisateur principal
+# MT: pending native review (fr-FR)
+asset-timeline-field-purchase_cost = Coût d'achat
+# MT: pending native review (fr-FR)
+asset-timeline-field-purchase_date = Date d'achat
+# MT: pending native review (fr-FR)
+asset-timeline-field-removed = Supprimé
+# MT: pending native review (fr-FR)
+asset-timeline-field-serial_number = Numéro de série
+# MT: pending native review (fr-FR)
+asset-timeline-field-unit = Unité
+# MT: pending native review (fr-FR)
 asset-timeline-files = { $count ->
     [one] { $count } fichier
    *[other] { $count } fichiers
@@ -12771,6 +12817,8 @@ asset-timeline-files = { $count ->
 asset-timeline-filter-all = Tout
 # MT: pending native review (fr-FR)
 asset-timeline-filter-aria = Afficher : { $value }
+# MT: pending native review (fr-FR)
+asset-timeline-filter-changes = Modifications de champs
 # MT: pending native review (fr-FR)
 asset-timeline-filter-label = Afficher
 # MT: pending native review (fr-FR)

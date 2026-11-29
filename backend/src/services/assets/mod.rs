@@ -6,9 +6,11 @@
 //! guards) belong alongside.
 
 pub mod bucketing;
+pub mod field_history;
 pub mod kinds;
 pub mod model_stamp;
 pub mod projection;
+pub mod purchase_cost;
 pub mod record_catalogue;
 pub mod rollout;
 pub mod status_rules;

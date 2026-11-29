@@ -12,7 +12,9 @@
 //!   (staff only);
 //! - `loan`: a loan's start and, once back, its return;
 //! - `ticket`: tickets linked to the asset that the viewer can see;
-//! - `marker`: the purchase date and when the asset was added.
+//! - `marker`: the purchase date and when the asset was added;
+//! - `field`: changes to the asset's own fields, read from `audit_log`
+//!   (workspace admins only, as far back as the audit log keeps rows).
 //!
 //! The order is total: the day (a timestamp's day in the workspace's
 //! timezone), timed entries before date-only ones of the same day, the time,
@@ -27,19 +29,20 @@ use chrono_tz::Tz;
 use diesel::dsl::sql;
 use diesel::pg::Pg;
 use diesel::prelude::*;
-use diesel::sql_types::{Bool, Date, Integer, Timestamptz};
+use diesel::sql_types::{BigInt, Bool, Date, Timestamptz};
 use diesel::QueryResult;
 
 use crate::db::DbConnection;
 use crate::models::{
-    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetRecord, WorkflowStateCategory,
+    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetRecord, AuditLogRow, WorkflowStateCategory,
 };
 use crate::repository::asset_records::workspace_timezone;
 use crate::repository::ticket_visibility::{visible_tickets_query, VisibilityContext};
 use crate::schema::{
-    asset_disposals, asset_lifecycle_events, asset_loans, asset_records, assets, ticket_assets,
-    tickets, workflow_states,
+    asset_disposals, asset_lifecycle_events, asset_loans, asset_records, assets, audit_log,
+    ticket_assets, tickets, workflow_states,
 };
+use crate::services::assets::field_history::{self, AssetName, FieldEntry, KindSchemas};
 use crate::utils::locale::day_start;
 
 /// How far back a chain of replacements is followed.
@@ -70,16 +73,19 @@ pub enum Source {
     Loan,
     Ticket,
     Marker,
+    /// Changes to the asset's own fields, from the audit log.
+    Field,
 }
 
 impl Source {
-    pub const ALL: [Source; 6] = [
+    pub const ALL: [Source; 7] = [
         Source::Status,
         Source::Record,
         Source::Replacement,
         Source::Loan,
         Source::Ticket,
         Source::Marker,
+        Source::Field,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -90,6 +96,7 @@ impl Source {
             Source::Loan => "loan",
             Source::Ticket => "ticket",
             Source::Marker => "marker",
+            Source::Field => "field",
         }
     }
 
@@ -100,6 +107,12 @@ impl Source {
     /// Sources only staff see.
     pub fn staff_only(self) -> bool {
         matches!(self, Source::Record | Source::Replacement)
+    }
+
+    /// Sources only a viewer who reads the audit log sees: workspace admins
+    /// whose credential may read it.
+    pub fn audit_only(self) -> bool {
+        self == Source::Field
     }
 }
 
@@ -118,6 +131,9 @@ pub enum Rank {
     Replaces = 5,
     Record = 6,
     Status = 7,
+    /// A change to the asset's fields. Appended, so cursors written before
+    /// it read the same.
+    Field = 8,
 }
 
 impl Rank {
@@ -131,6 +147,7 @@ impl Rank {
             5 => Rank::Replaces,
             6 => Rank::Record,
             7 => Rank::Status,
+            8 => Rank::Field,
             _ => return None,
         })
     }
@@ -147,7 +164,8 @@ pub struct EntryKey {
     /// happened.
     pub recorded_at: DateTime<Utc>,
     pub rank: Rank,
-    pub id: i32,
+    /// The source row's id: an `audit_log` id is a bigint.
+    pub id: i64,
     /// The asset whose timeline holds the entry: a ticket linked to two
     /// assets of a chain is an entry on each.
     pub asset_id: i32,
@@ -271,6 +289,8 @@ pub enum EntryData {
     LoanReturned(AssetLoan),
     Ticket(TimelineTicket),
     Marker(Marker),
+    /// One write to the asset's fields: what it changed, field by field.
+    Field(FieldEntry),
 }
 
 impl EntryData {
@@ -282,6 +302,7 @@ impl EntryData {
             EntryData::LoanOut(_) | EntryData::LoanReturned(_) => Source::Loan,
             EntryData::Ticket(_) => Source::Ticket,
             EntryData::Marker(_) => Source::Marker,
+            EntryData::Field(_) => Source::Field,
         }
     }
 }
@@ -297,6 +318,9 @@ pub struct Entry {
 pub struct Viewer {
     /// Staff see records and replacements, and every field of the rest.
     pub staff: bool,
+    /// Workspace admins whose credential reads the audit log see the field
+    /// source.
+    pub fields: bool,
     /// Which tickets they can see.
     pub tickets: VisibilityContext,
 }
@@ -381,7 +405,11 @@ pub fn page(
         fetch: limit.map(|l| l.max(1) + 1),
         tz,
     };
-    let wants = |s: Source| filter.sources.contains(&s) && (viewer.staff || !s.staff_only());
+    let wants = |s: Source| {
+        filter.sources.contains(&s)
+            && (viewer.staff || !s.staff_only())
+            && (viewer.fields || !s.audit_only())
+    };
 
     let mut entries: Vec<Entry> = Vec::new();
     let mut more = false;
@@ -409,6 +437,9 @@ pub fn page(
     if wants(Source::Marker) {
         add(read.markers(conn)?);
     }
+    if wants(Source::Field) {
+        add(read.fields(conn)?);
+    }
 
     // A source's query admits the cursor's own ties; drop them here.
     if let Some(after) = after {
@@ -428,6 +459,7 @@ pub fn page(
     }
 
     attach_status_details(conn, &mut entries, viewer)?;
+    attach_field_names(conn, &mut entries)?;
     Ok(Page { entries, next })
 }
 
@@ -490,7 +522,7 @@ type Cond<QS> = Box<dyn BoxableExpression<QS, Pg, SqlType = Bool>>;
 enum Val {
     Day(NaiveDate),
     At(DateTime<Utc>),
-    Id(i32),
+    Id(i64),
 }
 
 /// `column op value`, the value bound. `column` and `op` are fixed text.
@@ -499,7 +531,7 @@ fn cmp<QS: 'static>(column: &'static str, op: &'static str, value: Val) -> Cond<
     match value {
         Val::Day(day) => Box::new(sql::<Bool>(&head).bind::<Date, _>(day)),
         Val::At(at) => Box::new(sql::<Bool>(&head).bind::<Timestamptz, _>(at)),
-        Val::Id(id) => Box::new(sql::<Bool>(&head).bind::<Integer, _>(id)),
+        Val::Id(id) => Box::new(sql::<Bool>(&head).bind::<BigInt, _>(id)),
     }
 }
 
@@ -671,7 +703,7 @@ impl Read<'_> {
                     at: Some(event.occurred_at),
                     recorded_at: event.occurred_at,
                     rank: Rank::Status,
-                    id: event.id,
+                    id: i64::from(event.id),
                     asset_id: event.asset_id,
                 },
                 data: EntryData::Status {
@@ -727,7 +759,7 @@ impl Read<'_> {
             at: record.occurred_at,
             recorded_at: record.recorded_at,
             rank,
-            id: record.id,
+            id: i64::from(record.id),
             asset_id,
         }
     }
@@ -839,7 +871,7 @@ impl Read<'_> {
                     at: Some(loan.loaned_at),
                     recorded_at: loan.created_at,
                     rank: Rank::LoanOut,
-                    id: loan.id,
+                    id: i64::from(loan.id),
                     asset_id: loan.asset_id,
                 },
                 data: EntryData::LoanOut(loan),
@@ -883,7 +915,7 @@ impl Read<'_> {
                         at: Some(returned_at),
                         recorded_at: returned_at,
                         rank: Rank::LoanReturned,
-                        id: loan.id,
+                        id: i64::from(loan.id),
                         asset_id: loan.asset_id,
                     },
                     data: EntryData::LoanReturned(loan),
@@ -967,7 +999,7 @@ impl Read<'_> {
                         at: Some(*created_at),
                         recorded_at: *created_at,
                         rank: Rank::Ticket,
-                        id: *id,
+                        id: i64::from(*id),
                         asset_id,
                     },
                     data: EntryData::Ticket(TimelineTicket {
@@ -1026,6 +1058,201 @@ impl Read<'_> {
         });
         Ok((entries, false))
     }
+
+    /// Updates of the assets' own fields, from `audit_log`, as far back as
+    /// it keeps rows ([`audit_log::horizon`]). A write that changed only a
+    /// timestamp, the status or the stock on hand, or only the sync's
+    /// `last_sync_time`, is left out by the query, so a page never fills
+    /// with a device sync's rewrites. Each row reads through the
+    /// `(table_name, pk_text, occurred_at)` index, as the per-entity audit
+    /// read does.
+    ///
+    /// [`audit_log::horizon`]: crate::repository::audit_log::horizon
+    fn fields(&self, conn: &mut DbConnection) -> QueryResult<(Vec<Entry>, bool)> {
+        const AT: &str = "audit_log.occurred_at";
+        const ID: &str = "audit_log.id";
+        let pks: Vec<String> = self.asset_ids.iter().map(i32::to_string).collect();
+        let shown = field_history::shown_columns()
+            .iter()
+            .filter(|c| **c != "attributes")
+            .map(|c| format!("'{c}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let noise: Vec<String> = field_history::SYNC_NOISE_KEYS
+            .iter()
+            .map(|k| format!(" - '{k}'"))
+            .collect();
+        let noise = noise.concat();
+        // A shown column other than the attributes changed, or the
+        // attributes did beyond the sync's own keys. The column names are
+        // this module's constants, never input.
+        let changed = format!(
+            "(audit_log.changed_cols && ARRAY[{shown}]::text[] \
+             OR ('attributes' = ANY(audit_log.changed_cols) \
+             AND ((audit_log.before_jsonb -> 'attributes'){noise}) \
+             IS DISTINCT FROM ((audit_log.after_jsonb -> 'attributes'){noise})))"
+        );
+        let mut query = audit_log::table
+            .filter(audit_log::table_name.eq("assets"))
+            .filter(audit_log::pk_text.eq_any(&pks))
+            .filter(audit_log::op.eq("U"))
+            .filter(audit_log::occurred_at.ge(crate::repository::audit_log::horizon()))
+            .filter(self.window(AT))
+            .filter(sql::<Bool>(&changed))
+            .into_boxed();
+        if let Some(c) = self.after {
+            query = query.filter(timed_after(AT, AT, ID, Rank::Field, c, self.tz, false));
+        }
+        query = query.order((audit_log::occurred_at.desc(), audit_log::id.desc()));
+        if let Some(fetch) = self.fetch {
+            query = query.limit(fetch);
+        }
+        let rows: Vec<AuditLogRow> = query.load(conn)?;
+        // Before any row is dropped below: the page's length says whether
+        // the source has more.
+        let more = self.more(rows.len());
+        let kinds = KindSchemas::from_kinds(&crate::repository::asset_kinds::list_kinds(conn)?);
+        let entries = rows
+            .into_iter()
+            .filter_map(|row| {
+                let asset_id: i32 = row.pk_text.parse().ok()?;
+                let before = row.before_jsonb.as_ref()?;
+                let after = row.after_jsonb.as_ref()?;
+                let changes = field_history::changes(before, after, &kinds);
+                if changes.is_empty() {
+                    return None;
+                }
+                let kind = after
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                Some(Entry {
+                    key: EntryKey {
+                        day: self.day_of(row.occurred_at),
+                        at: Some(row.occurred_at),
+                        recorded_at: row.occurred_at,
+                        rank: Rank::Field,
+                        id: row.id,
+                        asset_id,
+                    },
+                    data: EntryData::Field(FieldEntry {
+                        kind,
+                        changes,
+                        names: Default::default(),
+                        actor_uuid: row.actor_uuid,
+                    }),
+                })
+            })
+            .collect();
+        Ok((entries, more))
+    }
+}
+
+/// Name the people, assets, groups and kinds the field entries refer to,
+/// each read once for the page. A reference to something gone names
+/// nothing, which reads as removed.
+fn attach_field_names(conn: &mut DbConnection, entries: &mut [Entry]) -> QueryResult<()> {
+    let mut wanted = field_history::References::default();
+    for entry in entries.iter() {
+        if let EntryData::Field(field) = &entry.data {
+            let refs = field.references();
+            wanted.users.extend(refs.users);
+            wanted.assets.extend(refs.assets);
+            wanted.groups.extend(refs.groups);
+            wanted.kinds.extend(refs.kinds);
+        }
+    }
+    if wanted.users.is_empty()
+        && wanted.assets.is_empty()
+        && wanted.groups.is_empty()
+        && wanted.kinds.is_empty()
+    {
+        return Ok(());
+    }
+    use crate::schema::{asset_kinds, groups, users};
+    let users: HashMap<uuid::Uuid, String> = if wanted.users.is_empty() {
+        HashMap::new()
+    } else {
+        let candidates: Vec<uuid::Uuid> = wanted.users.into_iter().collect();
+        // Only the workspace's people are named, as the asset routes name
+        // them.
+        let pinned: Option<i32> =
+            diesel::select(crate::repository::pinned_workspace().nullable()).get_result(conn)?;
+        let people = match pinned {
+            Some(ws) => crate::repository::directory::people_among(conn, ws, &candidates)?,
+            None => HashSet::new(),
+        };
+        let people: Vec<uuid::Uuid> = people.into_iter().collect();
+        users::table
+            .filter(users::uuid.eq_any(&people))
+            .select((users::uuid, users::name))
+            .load(conn)?
+            .into_iter()
+            .collect()
+    };
+    let assets: HashMap<i32, AssetName> = if wanted.assets.is_empty() {
+        HashMap::new()
+    } else {
+        let ids: Vec<i32> = wanted.assets.into_iter().collect();
+        assets::table
+            .filter(assets::id.eq_any(&ids))
+            .select((assets::id, assets::name, assets::asset_tag))
+            .load::<(i32, String, Option<String>)>(conn)?
+            .into_iter()
+            .map(|(id, name, asset_tag)| (id, AssetName { name, asset_tag }))
+            .collect()
+    };
+    let groups: HashMap<i32, String> = if wanted.groups.is_empty() {
+        HashMap::new()
+    } else {
+        let ids: Vec<i32> = wanted.groups.into_iter().collect();
+        groups::table
+            .filter(groups::id.eq_any(&ids))
+            .select((groups::id, groups::name))
+            .load(conn)?
+            .into_iter()
+            .collect()
+    };
+    let kinds: HashMap<String, String> = if wanted.kinds.is_empty() {
+        HashMap::new()
+    } else {
+        let slugs: Vec<String> = wanted.kinds.into_iter().collect();
+        asset_kinds::table
+            .filter(asset_kinds::slug.eq_any(&slugs))
+            .select((asset_kinds::slug, asset_kinds::label))
+            .load(conn)?
+            .into_iter()
+            .collect()
+    };
+    for entry in entries.iter_mut() {
+        let EntryData::Field(field) = &mut entry.data else {
+            continue;
+        };
+        let refs = field.references();
+        let names = &mut field.names;
+        names.users = refs
+            .users
+            .iter()
+            .filter_map(|u| users.get(u).map(|n| (*u, n.clone())))
+            .collect();
+        names.assets = refs
+            .assets
+            .iter()
+            .filter_map(|a| assets.get(a).map(|n| (*a, n.clone())))
+            .collect();
+        names.groups = refs
+            .groups
+            .iter()
+            .filter_map(|g| groups.get(g).map(|n| (*g, n.clone())))
+            .collect();
+        names.kinds = refs
+            .kinds
+            .iter()
+            .filter_map(|k| kinds.get(k).map(|n| (k.clone(), n.clone())))
+            .collect();
+    }
+    Ok(())
 }
 
 /// Whether `event` disposed of its asset: a move into `disposed`, not a
@@ -1112,7 +1339,7 @@ mod tests {
             at: at.map(|a| a.parse().unwrap()),
             recorded_at: "2026-01-01T00:00:00Z".parse().unwrap(),
             rank,
-            id,
+            id: i64::from(id),
             asset_id: 7,
         }
     }

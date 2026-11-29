@@ -5339,6 +5339,8 @@ async fn process_entra_device(
             external_sync_source: Some("entra".to_string()),
             low_stock_threshold: None,
             created_by: None,
+            purchase_cost_minor: None,
+            purchase_cost_currency: None,
         };
 
         asset_repo::create_device(conn, new_device)?;

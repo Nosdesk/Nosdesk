@@ -1174,6 +1174,22 @@ pub struct FieldSpec {
     /// it, so a blank cell (mapped) reads apart from no column at all.
     #[serde(skip)]
     pub only_when_mapped: bool,
+    /// The plain header a file writes for a field whose id is namespaced
+    /// (`purchase_cost` for `asset:purchase_cost`). It names the field only
+    /// when no field has it as its id: [`field_for_header`].
+    #[serde(skip)]
+    pub header: Option<String>,
+}
+
+/// The field a file's header names: the field with that id, else the one
+/// whose plain header it is. So `purchase_cost` is the workspace's attribute
+/// of that key when one exists, and the asset's own purchase cost
+/// otherwise. Header matching and the template both read headers here.
+pub fn field_for_header<'a>(fields: &'a [FieldSpec], header: &str) -> Option<&'a FieldSpec> {
+    fields
+        .iter()
+        .find(|f| f.id == header)
+        .or_else(|| fields.iter().find(|f| f.header.as_deref() == Some(header)))
 }
 
 impl FieldSpec {
@@ -1204,6 +1220,7 @@ impl FieldSpec {
             format: None,
             required_for: None,
             only_when_mapped: false,
+            header: None,
         }
     }
 
@@ -1220,6 +1237,19 @@ impl FieldSpec {
     /// Carried in the importer's rows only when a column is mapped to it.
     pub fn only_when_mapped(mut self) -> Self {
         self.only_when_mapped = true;
+        self
+    }
+
+    /// The plain header a file writes for a namespaced id.
+    pub fn with_header(mut self, header: &str) -> Self {
+        self.header = Some(header.to_string());
+        self
+    }
+
+    /// A catalogue key other than the one the id spells, for an id the
+    /// catalogue can't name (one with a namespace).
+    pub fn with_label_key(mut self, key: &str) -> Self {
+        self.label_key = Some(key.to_string());
         self
     }
 }
