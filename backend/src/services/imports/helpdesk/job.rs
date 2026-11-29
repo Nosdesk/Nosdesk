@@ -263,6 +263,15 @@ impl WizardOptions {
     }
 }
 
+/// Why a bundle file couldn't be read: the bound it reached, else as
+/// [`unreadable`].
+fn bundle_error(e: std::io::Error) -> Refused {
+    match bundle::bound_of(&e) {
+        Some(b) => Refused::new("helpdesk_bundle_too_large", b.to_string()),
+        None => unreadable(e),
+    }
+}
+
 /// Why a file couldn't be read, for the admin: the detail goes to the log,
 /// never a path or an internal error.
 fn unreadable(e: impl std::fmt::Display) -> Refused {
@@ -286,15 +295,19 @@ pub async fn materialize(
     cancel: &CancellationToken,
 ) -> Result<Bundle, Refused> {
     let dir = workdir::dir(workspace_id, job_id);
+    // Every read of the bundle stops at the job's record bound.
+    let record_bytes = source.limits().max_record_bytes;
     if dir.join(bundle::MANIFEST).is_file() {
-        let found = Bundle::open(&dir);
+        let found = Bundle::open(&dir).with_record_bytes(record_bytes);
         if found.read_manifest().is_ok() {
             return Ok(found);
         }
     }
     let partial = workdir::partial(workspace_id, job_id).map_err(unreadable)?;
     let result = async {
-        let built = Bundle::create(&partial).map_err(unreadable)?;
+        let built = Bundle::create(&partial)
+            .map_err(unreadable)?
+            .with_record_bytes(record_bytes);
         // The survey reads the upload where it was spooled; a later step
         // fetches it back from storage.
         let fetched;
@@ -321,7 +334,7 @@ pub async fn materialize(
                 .map_err(unreadable)??;
         fill(source, &zip, &built, bounds, reservation.bytes(), cancel).await?;
         drop(reservation);
-        built.read_manifest().map_err(unreadable)?;
+        built.read_manifest().map_err(bundle_error)?;
         workdir::secure(&partial).map_err(unreadable)?;
         Ok::<_, Refused>(())
     }
@@ -341,7 +354,7 @@ pub async fn materialize(
             return Err(unreadable(e));
         }
     }
-    Ok(Bundle::open(&dir))
+    Ok(Bundle::open(&dir).with_record_bytes(record_bytes))
 }
 
 /// Reserve the disk unpacking the zip needs, or refuse: what its headers

@@ -114,6 +114,19 @@ pub struct Mapping {
     pub types: BTreeMap<String, Option<i32>>,
 }
 
+impl LoadError {
+    /// What the admin is told when the run stopped at one of the import's
+    /// bounds, whether the loader refused or a bundle read stopped
+    /// ([`bundle::BundleBound`]); `None` for any other failure.
+    pub fn refusal(&self) -> Option<String> {
+        match self {
+            LoadError::Refused(why) => Some(why.clone()),
+            LoadError::Bundle(e) => bundle::bound_of(e).map(ToString::to_string),
+            _ => None,
+        }
+    }
+}
+
 impl LoadOptions {
     fn actor_context(&self) -> ActorContext {
         ActorContext::import(self.job_id).with_workspace(self.workspace_id)
@@ -761,6 +774,7 @@ fn address_sharers(
     bundle: &Bundle,
     mentioned: &HashSet<String>,
     persons: &[bundle::Person],
+    bounds: &super::limits::JobLimits,
 ) -> Result<Vec<bundle::Person>, LoadError> {
     let addresses: HashSet<String> = persons
         .iter()
@@ -779,6 +793,13 @@ fn address_sharers(
                     p.name = p.name.replace('\0', "");
                     p.email = p.email.map(|e| e.replace('\0', ""));
                     out.push(p);
+                    // Held beside the people the tickets name, so bounded
+                    // with them.
+                    if (out.len() + persons.len()) as u64 > bounds.max_people {
+                        return Err(LoadError::Refused(
+                            super::limits::too_many_people(bounds.max_people).message,
+                        ));
+                    }
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {}
@@ -1014,11 +1035,11 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
         plan.gone_people = gone;
         plan.inputs = m.inputs.clone();
         plan.fill = m.fill.clone();
-        let organizations = b.organizations()?;
+        let organizations = b.organizations(&o.limits)?;
         plan.people_detail = people_detail(&persons, &organizations, found.mentioned.len());
         plan.people_detail.sharing = sharing_note(conn, &raised, &persons, &organizations)?;
 
-        let sharers = address_sharers(&b, &found.mentioned, &persons)?;
+        let sharers = address_sharers(&b, &found.mentioned, &persons, &o.limits)?;
         let persons_for_refusal: Vec<bundle::Person> = persons
             .iter()
             .filter(|p| p.role.is_staff())
@@ -1301,7 +1322,7 @@ fn prepare(bundle: &Bundle, bounds: &super::limits::JobLimits) -> Result<Prepare
         .filter(|p| p.role.is_staff())
         .cloned()
         .collect();
-    let sharers = address_sharers(bundle, &found.mentioned, &persons)?;
+    let sharers = address_sharers(bundle, &found.mentioned, &persons, bounds)?;
     Ok(Prepared {
         manifest,
         found,
@@ -2996,6 +3017,7 @@ mod tests {
             upload_cap: 1 << 30,
             max_people,
             max_tickets,
+            max_record_bytes: 1 << 20,
         };
         let mut read = 0;
         let refused = scan(&b, &bounds(10, 1000), |_| read += 1).unwrap_err();

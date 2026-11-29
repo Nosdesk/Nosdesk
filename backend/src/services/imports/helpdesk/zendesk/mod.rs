@@ -249,6 +249,13 @@ impl ZendeskSource {
 
     /// Read exports under a job's bounds, unpacking at most
     /// `archive_total` bytes (what the job reserved).
+    /// The bounds this source holds people and organisations under.
+    fn bounds(&self) -> crate::services::imports::helpdesk::limits::JobLimits {
+        self.limits
+            .map(|(bounds, _)| bounds)
+            .unwrap_or_else(crate::services::imports::helpdesk::limits::JobLimits::configured)
+    }
+
     pub fn with_limits(
         mut self,
         bounds: crate::services::imports::helpdesk::limits::JobLimits,
@@ -778,7 +785,7 @@ impl ZendeskSource {
         // requests it always made, so the note names those by id.
         let labels = Labels {
             organizations: bundle
-                .organizations()?
+                .organizations(&self.bounds())?
                 .into_iter()
                 .filter(|o| !o.deleted)
                 .filter_map(|o| Some((o.source_id.parse().ok()?, o.name)))
@@ -1036,10 +1043,8 @@ fn written_ticket_ids(bundle: &Bundle, len: u64) -> Result<HashSet<String>, Sour
     if len == 0 {
         return Ok(HashSet::new());
     }
-    let path = bundle.root().join(bundle::TICKETS);
-    let file = std::fs::File::open(path)?;
     let mut ids = HashSet::new();
-    for line in std::io::BufRead::lines(std::io::BufReader::new(file)) {
+    for line in bundle.ticket_lines()? {
         let line = line?;
         if line.trim().is_empty() {
             continue;

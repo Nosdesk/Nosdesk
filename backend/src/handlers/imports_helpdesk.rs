@@ -88,6 +88,11 @@ pub struct MaxPeople(pub u64);
 #[derive(Debug, Clone, Copy)]
 pub struct MaxTickets(pub u64);
 
+/// The record bound, when an app sets one other than the configured one
+/// (the tests, to send a record past it).
+#[derive(Debug, Clone, Copy)]
+pub struct MaxRecordBytes(pub u64);
+
 /// A slot for a memory-heavy step (survey, check or run) from the app's
 /// slots (the tests' own) or the process's, or the refusal naming why
 /// there is none.
@@ -113,8 +118,10 @@ const FAILED_HERE: &str =
 
 /// A load failure as the admin reads it.
 fn public_error(id: Uuid, e: &loader::LoadError) -> String {
+    if let Some(why) = e.refusal() {
+        return why;
+    }
     match e {
-        loader::LoadError::Refused(why) => why.clone(),
         loader::LoadError::Cancelled => job::CANCELLED.to_string(),
         other => {
             error!(id = %id, error = %other, "a helpdesk import step failed");
@@ -427,6 +434,9 @@ pub async fn upload(
             max_tickets: req
                 .app_data::<web::Data<MaxTickets>>()
                 .map_or_else(limits::max_tickets, |m| m.0),
+            max_record_bytes: req
+                .app_data::<web::Data<MaxRecordBytes>>()
+                .map_or_else(limits::max_record_bytes, |m| m.0),
         }),
     };
     let user = auth.user_uuid;

@@ -48,6 +48,7 @@ struct Hooks {
     cap: Option<u64>,
     max_people: Option<u64>,
     max_tickets: Option<u64>,
+    max_record_bytes: Option<u64>,
     slots: Option<backend::services::imports::helpdesk::limits::StepSlots>,
 }
 
@@ -62,6 +63,7 @@ async fn call_limited(
         cap,
         max_people,
         max_tickets,
+        max_record_bytes,
         slots,
     } = hooks;
     use actix_web::dev::Service;
@@ -123,6 +125,12 @@ async fn call_limited(
                     .unwrap_or_else(backend::services::imports::helpdesk::limits::max_tickets),
             ),
         ))
+        .app_data(web::Data::new(
+            backend::handlers::imports_helpdesk::MaxRecordBytes(
+                max_record_bytes
+                    .unwrap_or_else(backend::services::imports::helpdesk::limits::max_record_bytes),
+            ),
+        ))
         .app_data(web::Data::new(slots.unwrap_or_else(|| {
             // Each test its own, so one test's held slots never refuse
             // another's steps.
@@ -160,10 +168,24 @@ async fn admin(
 
 /// The bundle directory, zipped as a folder the way `zip -r` makes it.
 fn bundle_zip() -> Vec<u8> {
+    bundle_zip_with(|_| {})
+}
+
+/// [`bundle_zip`], with the bundle's files changed by `tweak` first.
+fn bundle_zip_with(tweak: impl FnOnce(&std::path::Path)) -> Vec<u8> {
     let dir = tempfile::tempdir().expect("dir");
     let bundle = write_bundle(dir.path(), &tickets());
+    tweak(bundle.root());
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for name in ["manifest.json", "people.jsonl", "tickets.jsonl"] {
+    for name in [
+        "manifest.json",
+        "people.jsonl",
+        "tickets.jsonl",
+        "organizations.jsonl",
+    ] {
+        if !bundle.root().join(name).exists() {
+            continue;
+        }
         w.start_file(
             format!("export/{name}"),
             zip::write::SimpleFileOptions::default(),
@@ -1770,4 +1792,86 @@ async fn an_overtaken_step_leaves_the_later_steps_copy_and_files_alone() {
     )
     .await;
     assert_eq!(job["status"], "dry_run_done", "{job}");
+}
+
+/// A bundle upload is read only through the bounded reader: a line past
+/// the record bound, a manifest past it, or more organisations than an
+/// import holds stop the survey with the reason, before more is held.
+#[actix_web::test]
+async fn records_manifests_and_organisations_past_their_bounds_stop_the_survey() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let small = |max_people| Hooks {
+        max_record_bytes: Some(4096),
+        max_people,
+        ..Default::default()
+    };
+    let append = |path: std::path::PathBuf, bytes: &[u8]| {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("open")
+            .write_all(bytes)
+            .expect("append");
+    };
+
+    // Within the bounds, the same bundle reads.
+    let id = {
+        let (status, job, _) = call_limited(
+            &pool,
+            ws,
+            ws.admin_uuid,
+            upload_request("source=bundle", &bundle_zip()),
+            small(None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+        job["id"].as_str().expect("id").to_string()
+    };
+    assert_eq!(
+        wait_out_of(&pool, ws, &id, "checking").await["status"],
+        "parsed"
+    );
+
+    // One ticket line of 64 KiB.
+    let long_line = bundle_zip_with(|root| {
+        let mut line = br#"{"source_id":""#.to_vec();
+        line.extend(std::iter::repeat_n(b'x', 64 * 1024));
+        line.extend_from_slice(b"\"}\n");
+        append(root.join("tickets.jsonl"), &line);
+    });
+    let message = survey_fails_with(&pool, ws, "source=bundle", &long_line, small(None)).await;
+    assert!(
+        message.contains("tickets.jsonl is longer than 4096 bytes"),
+        "{message}"
+    );
+
+    // A manifest of 64 KiB.
+    let long_manifest = bundle_zip_with(|root| {
+        let path = root.join("manifest.json");
+        let mut m: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("manifest")).expect("json");
+        m["notes"] = serde_json::json!(["n".repeat(64 * 1024)]);
+        std::fs::write(&path, serde_json::to_vec(&m).expect("json")).expect("write");
+    });
+    let message = survey_fails_with(&pool, ws, "source=bundle", &long_manifest, small(None)).await;
+    assert!(
+        message.contains("manifest.json is longer than 4096 bytes"),
+        "{message}"
+    );
+
+    // More organisations than people and organisations an import holds.
+    let many_orgs = bundle_zip_with(|root| {
+        let lines: String = (0..50)
+            .map(|i| format!("{{\"source_id\":\"o{i}\",\"name\":\"Org {i}\"}}\n"))
+            .collect();
+        std::fs::write(root.join("organizations.jsonl"), lines).expect("orgs");
+    });
+    let message = survey_fails_with(&pool, ws, "source=bundle", &many_orgs, small(Some(20))).await;
+    assert!(
+        message.contains("more than 20 people and organisations"),
+        "{message}"
+    );
 }

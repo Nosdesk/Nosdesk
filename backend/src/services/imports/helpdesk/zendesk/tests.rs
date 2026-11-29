@@ -1687,7 +1687,13 @@ async fn two_zips_merge_and_the_later_record_wins() {
     let cara = &people_of(&bundle)["3"];
     assert_eq!(cara.name, "Cara New");
     assert_eq!(cara.organization.as_deref(), Some("Acme"));
-    assert_eq!(bundle.organizations().expect("orgs").len(), 1);
+    assert_eq!(
+        bundle
+            .organizations(&crate::services::imports::helpdesk::limits::JobLimits::configured())
+            .expect("orgs")
+            .len(),
+        1
+    );
     assert_eq!(manifest.person_detail, bundle::PERSON_DETAIL);
     let inputs = manifest.inputs.expect("inputs");
     assert_eq!(inputs.names(), vec!["tickets.zip", "users.zip"]);
@@ -1991,7 +1997,9 @@ async fn group_and_brand_names_or_ids() {
     assert_eq!(s.api.requests("/api/v2/groups.json").len(), 1);
     assert_eq!(s.api.requests("/api/v2/brands.json").len(), 1);
     no_incremental(&s.api);
-    let orgs = bundle.organizations().expect("orgs");
+    let orgs = bundle
+        .organizations(&crate::services::imports::helpdesk::limits::JobLimits::configured())
+        .expect("orgs");
     assert!(orgs[0].shared_tickets);
 
     // Without one: the ids.
@@ -2330,6 +2338,7 @@ async fn an_export_stops_at_the_ticket_and_people_bounds_as_it_reads() {
                     upload_cap: 1 << 30,
                     max_people,
                     max_tickets,
+                    max_record_bytes: 1 << 20,
                 },
                 1 << 30,
             )

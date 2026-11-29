@@ -171,6 +171,10 @@ pub struct JobLimits {
     /// bound.
     #[serde(default = "max_tickets")]
     pub max_tickets: u64,
+    /// The longest record (a JSONL line, or a JSON document such as the
+    /// manifest) any read of the job's bundle or export takes.
+    #[serde(default = "max_record_bytes")]
+    pub max_record_bytes: u64,
 }
 
 impl JobLimits {
@@ -179,6 +183,7 @@ impl JobLimits {
             upload_cap: configured_upload_cap(),
             max_people: max_people(),
             max_tickets: max_tickets(),
+            max_record_bytes: max_record_bytes(),
         }
     }
 
@@ -416,6 +421,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({"upload_cap": 1, "max_people": 2}))
                 .expect("a job from before the ticket bound");
         assert_eq!(old.max_tickets, max_tickets());
+        assert_eq!(old.max_record_bytes, max_record_bytes());
     }
 
     #[test]

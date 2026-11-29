@@ -92,6 +92,8 @@ impl ZendeskSource {
             Some((bounds, total)) => {
                 lim.archive_cap = bounds.upload_cap;
                 lim.archive_total = total;
+                lim.line = bounds.max_record_bytes;
+                lim.document = bounds.max_record_bytes.saturating_mul(2);
                 bounds
             }
             None => crate::services::imports::helpdesk::limits::JobLimits::configured(),
