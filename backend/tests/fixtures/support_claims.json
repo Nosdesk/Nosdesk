@@ -1,0 +1,37 @@
+{
+  "support": {
+    "iss": "https://api.nosdesk.com/",
+    "sub": "control-plane",
+    "scope": "platform:support",
+    "iat": 1764400000,
+    "exp": 1764400060,
+    "act": {
+      "operator": "0191f1a0-0000-7000-8000-000000000001",
+      "operator_label": "Kyle, Nosdesk support",
+      "session": "0191f1a0-0000-7000-8000-000000000002",
+      "request_id": "0191f1a0-0000-7000-8000-000000000003",
+      "channel": "console"
+    },
+    "sup": {
+      "grant": "0191f1a0-0000-7000-8000-000000000004",
+      "origin": "granted",
+      "scope": "view",
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "reason": "Tickets from email are not showing"
+    }
+  },
+  "ops": {
+    "iss": "https://api.nosdesk.com/",
+    "sub": "control-plane",
+    "scope": "platform:ops",
+    "iat": 1764400000,
+    "exp": 1764400060,
+    "act": {
+      "operator": "0191f1a0-0000-7000-8000-000000000001",
+      "operator_label": "Kyle, Nosdesk support",
+      "session": null,
+      "request_id": "0191f1a0-0000-7000-8000-000000000006",
+      "channel": "console"
+    }
+  }
+}

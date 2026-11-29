@@ -7,19 +7,21 @@ mod platform_auth;
 mod platform_conn;
 mod scoped_storage;
 mod session_only;
+pub mod support_auth;
 mod sync_context;
 mod tenant_conn;
 mod ticket_access;
 pub mod workspace_context;
 
 pub use auth_context::AuthContext;
-pub use platform_auth::{platform_auth_middleware, PlatformAuth};
+pub use platform_auth::{platform_auth_middleware, ActClaim, PlatformAuth, SupClaim};
 #[allow(unused_imports)]
 pub use platform_conn::PlatformConn;
 pub use scoped_storage::ScopedStorage;
 pub use session_only::{
     is_api_token, is_token_made_for_someone_else, refuse_api_token, SessionOnly, SESSION_ONLY,
 };
+pub use support_auth::{OpsContext, SupportContext};
 pub use sync_context::SyncContext;
 #[allow(unused_imports)]
 pub use tenant_conn::TenantConn;
@@ -90,5 +92,11 @@ mod envelope_tests {
         check(&PC::PoolError("x".into()), internal, "INTERNAL_ERROR").await;
         check(&P::NotHosted, missing, "RESOURCE_NOT_FOUND").await;
         check(&P::Unauthorized, unauth, "AUTH_REQUIRED").await;
+        check(
+            &P::Forbidden,
+            StatusCode::FORBIDDEN,
+            "PLATFORM_SCOPE_FORBIDDEN",
+        )
+        .await;
     }
 }

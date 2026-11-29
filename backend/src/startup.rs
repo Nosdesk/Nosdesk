@@ -1119,6 +1119,11 @@ pub fn configure_app(
                     .wrap(actix_web::middleware::from_fn(crate::middleware::idempotency_middleware))
                     .wrap(actix_web::middleware::from_fn(crate::extractors::platform_auth_middleware))
                     .configure(crate::handlers::internal_workspaces::config)
+                    // Nosdesk support under a customer grant, operator
+                    // aggregates, and the customer's access log. The
+                    // platform middleware sorts each by surface; the
+                    // support gate wraps every support route.
+                    .configure(crate::handlers::internal_support::config)
             )
 
             // === PLUGIN SANDBOX (unauthenticated; token-gated) ===
