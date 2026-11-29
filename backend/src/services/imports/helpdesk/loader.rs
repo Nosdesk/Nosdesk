@@ -1616,7 +1616,7 @@ pub async fn sample(
                 let ticket = crate::repository::tickets::get_complete_ticket(
                     conn,
                     id,
-                    crate::repository::ticket_visibility::CommentAudience::All,
+                    crate::repository::ticket_visibility::TicketReader::Staff,
                 )
                 .map_err(|e| LoadError::Refused(e.to_string()))?;
                 let mut value =
