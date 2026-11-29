@@ -540,3 +540,28 @@ pub fn forget_ticket(
     .bind::<diesel::sql_types::Integer, _>(ticket_id)
     .execute(conn)
 }
+
+// sync-audit-only: read-only
+/// The accounts job `job_id` brought its source's people across as, in
+/// `workspace_id`: those it created, seated or matched. The placeholder
+/// author is no one's account.
+pub fn people_of_job(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    job_id: Uuid,
+) -> QueryResult<Vec<Uuid>> {
+    let targets: Vec<String> = import_source_ids::table
+        .filter(import_source_ids::workspace_id.eq(workspace_id))
+        .filter(import_source_ids::job_id.eq(job_id))
+        .filter(import_source_ids::entity.eq(Entity::Person.as_str()))
+        .filter(import_source_ids::source_id.ne(PLACEHOLDER_PERSON))
+        .select(import_source_ids::target_id)
+        .load(conn)?;
+    let mut out: Vec<Uuid> = targets
+        .iter()
+        .filter_map(|t| Uuid::parse_str(t).ok())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}

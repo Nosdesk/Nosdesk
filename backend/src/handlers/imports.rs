@@ -2906,9 +2906,9 @@ pub async fn send_invites(
             Err(diesel::result::Error::NotFound) => return Ok(InviteCheck::NotFound),
             Err(e) => return Err(e),
         };
-        if job.job_type != ImportType::Users.as_str() {
+        if !sign_in::invites_people(&job) {
             return Ok(InviteCheck::Refused(errors::bad_request_with_code(
-                "Only a users import sends invites.",
+                "Only a users or helpdesk import sends invites.",
                 "import_invites_users_only",
             )));
         }
@@ -2930,8 +2930,9 @@ pub async fn send_invites(
                 "import_invites_email_off",
             )));
         }
+        let invitees = sign_in::invitees(conn, &job)?;
         let people: Vec<sign_in::Waiting> =
-            sign_in::waiting(conn, &sign_in::created_people(&job))?
+            sign_in::waiting(conn, &invitees)?
                 .into_iter()
                 .filter(|w| !w.invited)
                 .collect();

@@ -83,6 +83,38 @@ pub fn created_people(job: &ImportJob) -> Vec<Uuid> {
         .unwrap_or_default()
 }
 
+/// Whether a job's import is one that invites people: a users import
+/// invites the people it created, a helpdesk import the staff it seated or
+/// named.
+pub fn invites_people(job: &ImportJob) -> bool {
+    job.job_type == "users" || job.job_type == crate::services::imports::helpdesk::job::JOB_TYPE
+}
+
+/// The people a committed import invites, by id: for a users import the
+/// people it created; for a helpdesk import the accounts it brought its
+/// source's people across as that hold a staff seat here (agents it created,
+/// staff it matched or mapped), never requesters. Read in the job's
+/// workspace. The one place either import's invitees are chosen.
+pub fn invitees(
+    conn: &mut DbConnection,
+    job: &ImportJob,
+) -> Result<Vec<Uuid>, diesel::result::Error> {
+    if job.job_type != crate::services::imports::helpdesk::job::JOB_TYPE {
+        return Ok(created_people(job));
+    }
+    let people =
+        crate::repository::import_source_ids::people_of_job(conn, job.workspace_id, job.id)?;
+    let mut staff = Vec::new();
+    for user in people {
+        let role =
+            crate::repository::workspaces::get_membership_role(conn, job.workspace_id, user)?;
+        if matches!(role.as_deref(), Some("owner" | "admin" | "agent")) {
+            staff.push(user);
+        }
+    }
+    Ok(staff)
+}
+
 /// One person who can't sign in yet.
 #[derive(Debug, Clone)]
 pub struct Waiting {
@@ -141,13 +173,13 @@ pub fn email_ready() -> bool {
         .unwrap_or(false)
 }
 
-/// Done's sign-in line for a committed users import, or `None` when there
-/// is nobody to tell about.
+/// Done's sign-in line for a committed users or helpdesk import, or `None`
+/// when there is nobody to tell about.
 pub fn status(
     conn: &mut DbConnection,
     job: &ImportJob,
 ) -> Result<Option<SignInStatus>, diesel::result::Error> {
-    if job.job_type != "users" || job.status != "done" {
+    if !invites_people(job) || job.status != "done" {
         return Ok(None);
     }
     let local = crate::middleware::workspace_context::local_credentials_permitted();
@@ -159,7 +191,8 @@ pub fn status(
     let Some((method, provider)) = method(local, provider) else {
         return Ok(None);
     };
-    let waiting = waiting(conn, &created_people(job))?;
+    let invitees = invitees(conn, job)?;
+    let waiting = waiting(conn, &invitees)?;
     if waiting.is_empty() {
         return Ok(None);
     }

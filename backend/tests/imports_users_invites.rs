@@ -209,3 +209,106 @@ async fn send_invites_mails_each_person_who_cannot_sign_in_once() {
     let (_, after) = call(&pool, &ws, TestRequest::get().uri(&uri)).await;
     assert_eq!(after["sign_in"]["invited"], 2, "{after}");
 }
+
+/// A helpdesk import invites the staff it seated or named and nobody else:
+/// not the requesters it brought, not staff who can already sign in.
+#[actix_web::test]
+async fn send_invites_on_a_helpdesk_import_reaches_its_staff_only() {
+    email_set_up();
+    common::ensure_test_keyring();
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
+    let mut conn = pool.get().expect("conn");
+    let job = Uuid::now_v7();
+
+    // Who the import brought: an agent it created, a staff member it mapped
+    // who already has a password, and a requester.
+    let person = |conn: &mut common::TestPooledConn, name: &str, email: &str, role: &str| -> Uuid {
+        let user = common::insert_plain_user(conn, name);
+        common::seat(conn, ws.workspace_id, user, role);
+        diesel::sql_query(
+            "INSERT INTO user_emails (user_uuid, email, is_primary, is_verified) \
+             VALUES ($1, $2, true, false)",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(user)
+        .bind::<diesel::sql_types::Text, _>(email)
+        .execute(conn)
+        .expect("email");
+        diesel::sql_query(
+            "INSERT INTO import_source_ids (workspace_id, source, source_scope, entity, source_id, target_id, job_id) \
+             VALUES ($1, 'zendesk', 'acme', 'person', $2, $3, $4)",
+        )
+        .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+        .bind::<diesel::sql_types::Text, _>(email)
+        .bind::<diesel::sql_types::Text, _>(user.to_string())
+        .bind::<diesel::sql_types::Uuid, _>(job)
+        .execute(conn)
+        .expect("mapped");
+        user
+    };
+    person(&mut conn, "Alex Agent", "alex@acme.test", "agent");
+    let mapped = person(&mut conn, "Sam Staff", "sam@acme.test", "admin");
+    person(
+        &mut conn,
+        "Robin Requester",
+        "robin@customer.test",
+        "requester",
+    );
+    diesel::sql_query(
+        "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, password_hash) \
+         VALUES ($1, 'local', $1::text, 'x')",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(mapped)
+    .execute(&mut conn)
+    .expect("sam's password");
+    let pin = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
+    with_actor_context::<_, diesel::result::Error>(&mut conn, &pin, |c| {
+        backend::repository::imports::create(
+            c,
+            NewImportJob {
+                id: job,
+                job_type: "helpdesk".to_string(),
+                filename: "Zendesk (acme)".to_string(),
+                file_path: String::new(),
+                created_by: Some(ws.admin_uuid),
+                upload_of: None,
+                restore_of: None,
+            },
+        )?;
+        backend::repository::imports::update(
+            c,
+            job,
+            ImportJobUpdate {
+                status: Some("done".to_string()),
+                completed_at: Some(Some(chrono::Utc::now())),
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    })
+    .expect("helpdesk job");
+
+    let (_, before) = call(
+        &pool,
+        &ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{job}")),
+    )
+    .await;
+    assert_eq!(before["sign_in"]["pending"], 1, "{before}");
+
+    let (status, body) = call(
+        &pool,
+        &ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{job}/invites")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["sent"], 1, "{body}");
+    assert_eq!(invitations_to(&mut conn, "alex@acme.test"), 1);
+    assert_eq!(queued_to(&mut conn, "alex@acme.test"), 1);
+    for nobody in ["sam@acme.test", "robin@customer.test"] {
+        assert_eq!(invitations_to(&mut conn, nobody), 0, "{nobody}");
+        assert_eq!(queued_to(&mut conn, nobody), 0, "{nobody}");
+    }
+}
