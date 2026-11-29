@@ -298,3 +298,121 @@ fn every_outbox_trigger_skips_import_writes() {
         );
     }
 }
+
+/// Switching SLA on for an old imported ticket starts its clock then: no
+/// instant breach and nothing for the breach sweep to tell. An ordinary
+/// ticket as old is past its target, the control.
+#[actix_web::test]
+async fn switching_sla_on_for_an_imported_ticket_starts_its_clock_then() {
+    use backend::schema::tickets as columns;
+    crate::common::ensure_test_keyring();
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let mut conn = pool.get().expect("conn");
+    let ws = crate::common::seed_two_workspaces(&mut conn).a;
+    diesel::sql_query(
+        "INSERT INTO sla_policies (name, target_response_minutes, target_resolution_minutes, \
+         is_default, workspace_id, no_sla, clock_start) \
+         VALUES ('Fast', 30, 60, true, $1, false, 'created')",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+    .execute(&mut conn)
+    .expect("policy");
+    let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
+    let open = |c: &mut DbConnection, via: Option<&str>| -> i32 {
+        let state = backend::repository::workflow_states::first_in_category(
+            c,
+            backend::models::WorkflowStateCategory::Active,
+        )
+        .expect("active state");
+        let t = tickets::create_ticket(
+            c,
+            NewTicket {
+                title: "Old".into(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(ws.member_uuid),
+                submitted_via: via.map(str::to_string),
+                ..Default::default()
+            },
+        )
+        .expect("ticket");
+        t.id
+    };
+    let (imported, ordinary) =
+        with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
+            Ok((open(c, Some(backend::models::CSV_IMPORT)), open(c, None)))
+        })
+        .expect("tickets");
+    // A year old, both.
+    diesel::sql_query(
+        "UPDATE tickets SET created_at = now() - interval '365 days' WHERE id = ANY($1)",
+    )
+    .bind::<diesel::sql_types::Array<diesel::sql_types::Integer>, _>(vec![imported, ordinary])
+    .execute(&mut conn)
+    .expect("backdate");
+
+    let switched = with_actor_context::<_, tickets::TicketWriteError>(&mut conn, &actor, |c| {
+        tickets::update_ticket_partial(
+            c,
+            imported,
+            TicketUpdate {
+                sla_override: Some("auto".into()),
+                ..Default::default()
+            },
+            None,
+        )
+    })
+    .expect("switch on");
+    let started = switched.sla_clock_started_at.expect("the clock started");
+    assert!(chrono::Utc::now().naive_utc() - started < chrono::Duration::minutes(5));
+    // Recompute the ordinary one under the policy too.
+    with_actor_context::<_, tickets::TicketWriteError>(&mut conn, &actor, |c| {
+        tickets::update_ticket_partial(
+            c,
+            ordinary,
+            TicketUpdate {
+                priority: Some(backend::models::TicketPriority::High),
+                ..Default::default()
+            },
+            None,
+        )
+    })
+    .expect("touch ordinary");
+
+    let target = |c: &mut DbConnection, id: i32| -> Option<chrono::NaiveDateTime> {
+        columns::table
+            .find(id)
+            .select(columns::sla_resolution_target_at)
+            .first(c)
+            .expect("target")
+    };
+    let now = chrono::Utc::now().naive_utc();
+    assert!(
+        target(&mut conn, imported).expect("a target") > now,
+        "counts from now"
+    );
+    assert!(
+        target(&mut conn, ordinary).expect("a target") < now,
+        "the control breached"
+    );
+    drop(conn);
+
+    let notifications =
+        std::sync::Arc::new(backend::services::notifications::NotificationService::new(
+            pool.clone(),
+            std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+        ));
+    backend::services::scheduled_jobs::detect_sla_breaches(pool.clone(), notifications)
+        .await
+        .expect("sweep");
+    let breached = |id: i32| -> bool {
+        columns::table
+            .find(id)
+            .select(columns::sla_resolution_breached_at)
+            .first::<Option<chrono::NaiveDateTime>>(&mut pool.get().expect("conn"))
+            .expect("breached")
+            .is_some()
+    };
+    assert!(!breached(imported), "nothing for the sweep to tell");
+    assert!(breached(ordinary), "the control is breached");
+}

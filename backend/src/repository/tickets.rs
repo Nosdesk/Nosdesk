@@ -1011,6 +1011,25 @@ pub fn update_ticket_partial(
         let result: Ticket = diesel::update(tickets::table.find(ticket_id))
             .set(&ticket_update)
             .get_result(conn)?;
+        // An imported ticket's SLA switched on counts from now: measured from
+        // its original creation it would breach the moment it was turned on,
+        // and the breach sweep would tell people about history.
+        let result = if locked.sla_override == "none"
+            && result.sla_override != "none"
+            && result.is_imported()
+        {
+            let none: Option<chrono::NaiveDateTime> = None;
+            diesel::update(tickets::table.find(ticket_id))
+                .set((
+                    tickets::sla_clock_started_at.eq(Some(chrono::Utc::now().naive_utc())),
+                    tickets::sla_paused_at.eq(none),
+                    tickets::sla_response_breached_at.eq(none),
+                    tickets::sla_resolution_breached_at.eq(none),
+                ))
+                .get_result(conn)?
+        } else {
+            result
+        };
         let groups = groups::for_ticket(conn, &result)?;
         // Pick the most-specific event_type that matches what changed.
         // The full updated row goes in `data` regardless so consumers

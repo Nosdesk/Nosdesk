@@ -528,7 +528,13 @@ pub fn compute_pill(
     }
 
     let utc = |t: NaiveDateTime| DateTime::<Utc>::from_naive_utc_and_offset(t, Utc);
-    let created_utc = utc(ticket.created_at);
+    // Imported history's clock starts when someone switched its SLA on
+    // (`repository::tickets::update_ticket_partial`), not at its original
+    // creation, whatever the policy counts from.
+    let created_utc = match (ticket.is_imported(), ticket.sla_clock_started_at) {
+        (true, Some(started)) => utc(started),
+        _ => utc(ticket.created_at),
+    };
 
     // Resolve the effective anchor (where the clock counts from) and what the
     // clock is doing now, per the policy's clock-start mode. This is the P2 fix
