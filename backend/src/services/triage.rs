@@ -96,26 +96,8 @@ pub fn ticket_is_awaiting(conn: &mut DbConnection, ticket: &Ticket) -> QueryResu
         ticket.triage_state.as_deref(),
         category,
         ticket.approval_state.as_deref(),
-        approvals_held(conn)?,
+        crate::repository::ticket_approvals::holds_waiting_requests(conn)?,
     ))
-}
-
-/// Whether the pinned workspace holds requests waiting for approval out of
-/// the queues (the bootstrap's `approvals_held`).
-fn approvals_held(conn: &mut DbConnection) -> QueryResult<bool> {
-    use crate::schema::{site_settings, ticket_categories};
-    let approvals: bool = diesel::select(diesel::dsl::exists(
-        ticket_categories::table.filter(ticket_categories::approval_required.eq(true)),
-    ))
-    .get_result(conn)?;
-    if !approvals {
-        return Ok(false);
-    }
-    Ok(site_settings::table
-        .select(site_settings::approval_waiting_display)
-        .first::<String>(conn)
-        .optional()?
-        .is_some_and(|d| d == "held"))
 }
 
 /// Whether a new request pages the team: it opened awaiting triage, nobody

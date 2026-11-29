@@ -57,12 +57,10 @@ pub fn capability_flags(
     ))
     .get_result(conn)
     .unwrap_or(false);
-    let approvals_held = approvals_enabled
-        && crate::schema::site_settings::table
-            .select(crate::schema::site_settings::approval_waiting_display)
-            .first::<String>(conn)
-            .map(|d| d == "held")
-            .unwrap_or(false);
+    // The server's one definition, so the client holds back what routing,
+    // rules, the SLA counts and the triage page hold back.
+    let approvals_held =
+        crate::repository::ticket_approvals::holds_waiting_requests(conn).unwrap_or(false);
     // A failed read shows a requester no assets.
     let assets_visible = viewer.sees_all()
         || crate::repository::assets::requester_asset_visibility(conn)
