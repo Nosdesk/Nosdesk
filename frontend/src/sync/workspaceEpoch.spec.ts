@@ -73,6 +73,8 @@ const server = vi.hoisted(() => ({
   /** Rows each bootstrap returns, in order; the last one repeats. */
   snapshots: [] as Array<Array<Record<string, unknown>>>,
   bootstraps: 0,
+  /** How many of the next bootstraps fail. */
+  failBootstraps: 0,
   delta: {} as Record<string, unknown>,
 }))
 
@@ -88,6 +90,10 @@ vi.mock('@/sync/stores/tickets', () => ({ apiTicketToSync: (t: unknown) => t }))
 vi.mock('@/services/authFetch', () => ({
   authFetch: vi.fn(async (url: string) => {
     if (url.startsWith('/sync/bootstrap')) {
+      if (server.failBootstraps > 0) {
+        server.failBootstraps -= 1
+        return new Response(null, { status: 503 })
+      }
       const rows = server.snapshots[Math.min(server.bootstraps, server.snapshots.length - 1)]
       server.bootstraps += 1
       const lines = [
@@ -115,7 +121,7 @@ vi.mock('@/services/authFetch', () => ({
   }),
 }))
 
-const { hydrate, subscribe, pullDelta, tearDown } = await import('./lifecycle')
+const { hydrate, subscribe, pullDelta, tearDown, syncLoadState } = await import('./lifecycle')
 const { authFetch } = await import('@/services/authFetch')
 
 const DB = 'test:u1:h:acme'
@@ -138,6 +144,7 @@ beforeEach(() => {
   purgeAllCollabDocs.mockClear()
   server.snapshots = [[{ id: 1, title: 'Before the import' }]]
   server.bootstraps = 0
+  server.failBootstraps = 0
   server.delta = emptyDelta()
   session.gone = false
 })
@@ -231,6 +238,19 @@ describe('while running', () => {
     await pullDelta()
     expect(fake.wipes).toEqual([])
     expect(purgeAllCollabDocs).not.toHaveBeenCalled()
+  })
+
+  it('reads failed when the snapshot after the wipe does not complete', async () => {
+    await running('e1')
+    expect(syncLoadState(GROUP)).toBe('ready')
+    server.failBootstraps = 1
+    server.delta = emptyDelta({ workspace_epoch: 'e2' })
+
+    await pullDelta()
+
+    expect(fake.wipes).toEqual([DB])
+    expect(pool.has('ticket', 1)).toBe(false)
+    expect(syncLoadState(GROUP), 'the wipe emptied it and nothing loaded it').toBe('failed')
   })
 
   it('learns of the first replacement from a delta', async () => {

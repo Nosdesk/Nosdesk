@@ -29,9 +29,12 @@ const fake = vi.hoisted(() => {
   const drop = (keys: Array<[string, string]>) => {
     for (const [a, id] of keys) rows.delete(`${a}:${id}`)
   }
+  /** How many of the next cache writes reject (a quota, a closed database). */
+  const failing = { puts: 0 }
   return {
     dbs,
     rows,
+    failing,
     idb: {
       CACHE_GENERATION: 2,
       open: async (user: string, schema: string, slug: string | null) => ({
@@ -42,6 +45,10 @@ const fake = vi.hoisted(() => {
         dbs.delete(name)
       },
       putModels: async (_h: unknown, put: Row[]) => {
+        if (failing.puts > 0) {
+          failing.puts--
+          throw new Error('cache write rejected')
+        }
         for (const r of put) rows.set(`${r.aggregate}:${r.id}`, r)
       },
       loadModels: async () => [...rows.values()],
@@ -248,6 +255,7 @@ beforeEach(() => {
   fake.dbs.clear()
   fake.dbs.set(DB, new Map<string, unknown>([['schema_hash', 'h']]))
   fake.rows.clear()
+  fake.failing.puts = 0
   server.horizon = 10
   server.rows = { [WORKSPACE]: new Map([[1, { id: 1, title: 'Ticket 1', status: 'open' }]]) }
   server.events = []
@@ -478,6 +486,19 @@ describe('a group load state', () => {
     const retrying = retrySyncLoad()
     await vi.waitFor(() => expect(syncLoadState(WORKSPACE)).not.toBe('failed'))
     await retrying
+    await vi.waitFor(() => expect(syncLoadState(WORKSPACE)).toBe('ready'))
+    expect(pool.has('ticket', 1)).toBe(true)
+  })
+
+  it('reads failed, not loading for good, when the snapshot read throws, and the poll takes it again', async () => {
+    await hydrate('u1', 'h', '', 'acme', '')
+    fake.failing.puts = 1
+    await subscribe(WORKSPACE)
+    expect(syncLoadState(WORKSPACE)).toBe('failed')
+
+    server.requests = []
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(bootstraps().length, 'the poll takes the owed snapshot again').toBeGreaterThan(0)
     await vi.waitFor(() => expect(syncLoadState(WORKSPACE)).toBe('ready'))
     expect(pool.has('ticket', 1)).toBe(true)
   })
