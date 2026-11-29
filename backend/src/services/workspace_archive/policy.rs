@@ -251,11 +251,6 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("notifications", Merge),
     t("email_suppressions", Merge),
     t("search_query_log", Merge),
-    // Nosdesk support's access log is the customer's record, kept for the
-    // workspace's life and in its export (support-access.md decision 13).
-    // It moves with the workspace: a log left behind would mean the move
-    // lost the record of who looked. Insert-only, so a load only adds rows.
-    t("support_access_log", Move),
     // Never carried.
     Table {
         name: "api_tokens",
@@ -291,6 +286,11 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("csp_reports", Never),
     // Not workspace content.
     t("audit_log", Excluded),
+    // Nosdesk support's access log: the platform's security record of who
+    // looked, insert-only. An export doesn't carry it, an import neither
+    // loads nor clears it, a reset keeps it, and the untouched check doesn't
+    // count it. A workspace hard delete still removes it (cascade).
+    t("support_access_log", Excluded),
     t("sync_actions", Excluded),
     t("workspace_export_jobs", Excluded),
     t("workspace_import_jobs", Excluded),

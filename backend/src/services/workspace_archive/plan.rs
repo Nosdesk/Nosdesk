@@ -3271,13 +3271,6 @@ mod tests {
             ("rule_applications", "correlation_id"),
             ("rule_applications", "originating_event_id"),
             ("site_settings", "approval_skip_by"),
-            // Control-plane ids: the grant, the operator's session, the
-            // operator (a CP account, never a product user) and the CP
-            // request. They move as written.
-            ("support_access_log", "cp_operator_id"),
-            ("support_access_log", "cp_request_id"),
-            ("support_access_log", "grant_id"),
-            ("support_access_log", "session_id"),
             ("workspace_identity_providers", "teams_app_id"),
         ];
         run(|c| {

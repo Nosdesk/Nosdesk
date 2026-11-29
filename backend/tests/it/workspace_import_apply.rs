@@ -848,3 +848,95 @@ async fn an_applied_imports_tickets_are_searchable() {
         from_source
     );
 }
+
+/// Write `n` support access log rows in `workspace_id`, as the support gate
+/// does (the database stamps their time and number).
+fn log_support_calls(pool: &TestPool, workspace_id: i32, n: usize) {
+    let mut conn = pool.get().expect("conn");
+    conn.transaction::<_, diesel::result::Error, _>(|c| {
+        diesel::sql_query("SELECT set_config('app.workspace_id', $1, true)")
+            .bind::<Text, _>(workspace_id.to_string())
+            .execute(c)?;
+        for _ in 0..n {
+            diesel::sql_query(
+                "INSERT INTO support_access_log (grant_id, origin, cp_operator_id, \
+                 operator_label, channel, class, tool, target_kind, reason, cp_request_id) \
+                 VALUES (gen_random_uuid(), 'granted', gen_random_uuid(), \
+                 'Kyle, Nosdesk support', 'console', 'read', 'tickets.list', 'ticket', \
+                 'Tickets from email are not showing', gen_random_uuid())",
+            )
+            .execute(c)?;
+        }
+        Ok(())
+    })
+    .expect("log support calls");
+}
+
+/// Nosdesk support's access log is the platform's security record, not
+/// workspace content: an export doesn't carry it, the untouched check
+/// doesn't count it, an import neither loads nor clears it, and a reset
+/// keeps it.
+#[actix_web::test]
+async fn the_support_access_log_stays_out_of_export_import_and_reset() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let src = source(&pool).await;
+    log_support_calls(&pool, src.seed.workspace_id, 2);
+    let (status, body) = call_admin_route(
+        &pool,
+        &src.seed,
+        http_test::TestRequest::post()
+            .uri(&format!(
+                "/api/admin/workspaces/{}/export",
+                src.seed.workspace_id
+            ))
+            .set_json(serde_json::json!({ "password": PASSWORD })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let contents = read_archive(&body, Some(PASSWORD)).expect("read");
+    assert!(
+        !contents.tables.contains_key("support_access_log"),
+        "the export leaves the log out"
+    );
+
+    let target = provision_hosted(&pool);
+    log_support_calls(&pool, target.id, 3);
+    let held = apply::held_files(test_storage(), target.id)
+        .await
+        .expect("list");
+    assert_eq!(
+        untouched(&pool, target.id, &held),
+        Vec::<Found>::new(),
+        "the log doesn't make a workspace touched"
+    );
+
+    import_into(&pool, &contents, &hosted_target(&target)).expect("imports");
+    assert_eq!(count_in(&pool, "tickets", target.id), 1);
+    assert_eq!(
+        count_in(&pool, "support_access_log", target.id),
+        3,
+        "the import neither carries the source's log nor clears the target's"
+    );
+
+    let mut conn = pool.get().expect("conn");
+    let reset = with_actor_bypass_context(&mut conn, &ActorContext::system(REF), |c| {
+        apply::reset(c, target.id, DeploymentMode::Hosted, Some(target.owner))
+    })
+    .expect("resets");
+    drop(conn);
+    assert!(
+        !reset.cleared.iter().any(|f| f.what == "support_access_log"),
+        "{:?}",
+        reset.cleared
+    );
+    assert_eq!(
+        count_in(&pool, "support_access_log", target.id),
+        3,
+        "a reset keeps it"
+    );
+    assert_eq!(
+        count_in(&pool, "support_access_log", src.seed.workspace_id),
+        2
+    );
+}

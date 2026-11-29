@@ -1775,6 +1775,7 @@ diesel::table! {
     support_access_log (id) {
         id -> Int8,
         workspace_id -> Int4,
+        seq -> Int8,
         at -> Timestamptz,
         grant_id -> Uuid,
         session_id -> Nullable<Uuid>,
@@ -1791,10 +1792,12 @@ diesel::table! {
         tool -> Varchar,
         #[max_length = 32]
         target_kind -> Varchar,
-        target_id -> Nullable<Text>,
+        #[max_length = 128]
+        target_id -> Nullable<Varchar>,
         page_size -> Nullable<Int4>,
         text_included -> Bool,
-        reason -> Text,
+        #[max_length = 500]
+        reason -> Varchar,
         cp_request_id -> Uuid,
     }
 }
