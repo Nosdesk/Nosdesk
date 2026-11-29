@@ -340,13 +340,18 @@ fn in_ws<T>(
 }
 
 fn verified_email(db: &TestDb, user: uuid::Uuid, email: &str) {
+    address(db, user, email, true, true);
+}
+
+/// A row of `user`'s for `email`, primary and verified as given.
+fn address(db: &TestDb, user: uuid::Uuid, email: &str, is_primary: bool, is_verified: bool) {
     diesel::insert_into(backend::schema::user_emails::table)
         .values(&NewUserEmail {
             user_uuid: user,
             email: email.into(),
             email_type: "personal".into(),
-            is_primary: true,
-            is_verified: true,
+            is_primary,
+            is_verified,
             source: None,
         })
         .execute(&mut db.conn())
@@ -716,6 +721,62 @@ async fn a_rewritten_from_never_claims_a_staff_identity_even_with_a_dmarc_pass()
     );
     assert_eq!(held(desk.receive(&named).await), HoldReason::ClaimsAccount);
     assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn a_rewrite_naming_a_privileged_accounts_unverified_primary_is_held_as_the_resolver_would_match_it(
+) {
+    // An agent of the other workspace, whose primary address isn't verified:
+    // the requester resolver hands that address to the account, so naming it
+    // in a forwarder's header claims the account.
+    let desk = Desk::new();
+    let agent = common::insert_plain_user(&mut desk.db.conn(), "Elsewhere Agent");
+    address(&desk.db, agent, "agent@elsewhere.example", true, false);
+    common::seat(&mut desk.db.conn(), desk.other.workspace_id, agent, "agent");
+    let before = desk.footprint();
+    let raw = customer_message(
+        &format!("Support <{OURS}>"),
+        "forged-elsewhere-agent",
+        &format!(
+            "{}X-Original-From: agent@elsewhere.example\r\n",
+            dmarc("pass")
+        ),
+    );
+    assert_eq!(held(desk.receive(&raw).await), HoldReason::ClaimsAccount);
+    assert_eq!(desk.footprint(), before);
+}
+
+#[actix_web::test]
+async fn a_staff_members_unverified_secondary_speaks_for_nobody() {
+    // Anyone can add an unverified secondary to their own account: on a
+    // staff member it neither shields a rewritten sender as staff nor makes
+    // our sending address their mailbox.
+    let desk = Desk::new();
+    address(
+        &desk.db,
+        desk.ws.admin_uuid,
+        "alias@customer.example",
+        false,
+        false,
+    );
+    address(&desk.db, desk.ws.admin_uuid, OURS, false, false);
+
+    let rewrite = customer_message(
+        &format!("'Alias' via Support <{OURS}>"),
+        "alias-rewrite",
+        "X-Original-From: alias@customer.example\r\n",
+    );
+    let ticket = opened(desk.receive(&rewrite).await);
+    assert_ne!(
+        desk.requester(ticket),
+        Some(desk.ws.admin_uuid),
+        "the admin isn't the requester by an address they never proved"
+    );
+
+    // Mail From our address, unmarked, is ours: the admin's unverified row
+    // for it doesn't make it a person's mailbox.
+    let unmarked = customer_message(&format!("Support <{OURS}>"), "ours-unmarked", "");
+    assert_eq!(held(desk.receive(&unmarked).await), HoldReason::OwnAddress);
 }
 
 #[actix_web::test]

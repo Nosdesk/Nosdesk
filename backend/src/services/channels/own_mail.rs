@@ -113,8 +113,9 @@ pub enum Screen {
 /// queue worker would send from now (the workspace's own identity when it can
 /// send, else the managed or env one), its managed address on hosted, and the
 /// instance identity (the From of platform mail about the workspace). An
-/// address a staff member of the workspace holds as their own is left out: it
-/// is a person's mailbox, and their mail must not be held by its `From`.
+/// address a staff member of the workspace holds as their own (primary or
+/// verified) is left out: it is a person's mailbox, and their mail must not be
+/// held by its `From`.
 ///
 /// `resolver` is the pipeline's; without one the process-wide resolver is used,
 /// so a missing handle never turns the check off in a running server.
@@ -164,10 +165,16 @@ pub fn sending_addresses(
     Ok(ours)
 }
 
-/// The accounts holding `email`, in any case.
+/// The accounts `email` is an address of, in any case: holders whose row for
+/// it is their primary or verified. Anyone can add an unverified secondary to
+/// their own account, so such a row speaks for nobody: it neither makes an
+/// address a staff member's mailbox nor shields a sender as a staff member.
 fn holders(conn: &mut DbConnection, email: &str) -> QueryResult<Vec<User>> {
     let mut users = Vec::new();
-    for row in crate::repository::user_emails::holders_of(conn, email)? {
+    for row in crate::repository::user_emails::holders_of(conn, email)?
+        .into_iter()
+        .filter(|row| row.is_primary || row.is_verified)
+    {
         users.push(crate::repository::users::get_user_by_uuid(
             &row.user_uuid,
             conn,
@@ -179,13 +186,13 @@ fn holders(conn: &mut DbConnection, email: &str) -> QueryResult<Vec<User>> {
 /// INTERIM(our addresses, address-ownership §3.10): a local trust rule of the
 /// kind address ownership is meant to centralise.
 ///
-/// Whether `email` names an identity worth claiming: a verified address, or
-/// one a staff member of the workspace (or a platform admin) holds.
+/// Whether `email` names an identity worth claiming: one the requester
+/// resolver behind it would hand an existing account
+/// (`user_helpers::find_verified_user_by_email`: a verified holder, or a
+/// privileged account's primary), or one a staff member of the workspace (or
+/// a platform admin) holds as primary or verified.
 fn names_an_account(conn: &mut DbConnection, workspace_id: i32, email: &str) -> QueryResult<bool> {
-    if crate::repository::user_emails::holders_of(conn, email)?
-        .iter()
-        .any(|row| row.is_verified)
-    {
+    if crate::repository::user_helpers::find_verified_user_by_email(email, conn)?.is_some() {
         return Ok(true);
     }
     Ok(holders(conn, email)?.iter().any(|u| {
