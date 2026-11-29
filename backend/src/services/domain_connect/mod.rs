@@ -304,7 +304,7 @@ impl DomainConnect {
         };
         if !discovery::is_onboarded(&provider) {
             tracing::info!(
-                provider = %provider.provider_id,
+                provider_id = %provider.provider_id,
                 "Domain Connect provider is not onboarded"
             );
             return Ok(None);

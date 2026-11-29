@@ -220,7 +220,7 @@ pub async fn reverify_all(pool: &Pool) -> Result<ReverifyStats, VerifyError> {
                 stats.reverted += 1;
                 tracing::warn!(
                     workspace_id,
-                    record = ?c.record,
+                    outcome = ?c.record,
                     "DKIM domain re-verification failed: the selector no longer holds exactly \
                      our record; reverted to pending, sends now use the platform fallback identity"
                 );
