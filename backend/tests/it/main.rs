@@ -254,6 +254,7 @@ mod sla_policy_priority;
 mod sole_trader_journey;
 mod sse_workspace_binding;
 mod step_up_confirm;
+mod support_access_self_hosted;
 mod sync_audiences;
 mod sync_bootstrap_workspace_scope;
 mod sync_emit_lint;

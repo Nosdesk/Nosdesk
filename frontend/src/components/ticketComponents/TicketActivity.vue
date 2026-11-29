@@ -465,6 +465,17 @@ interface ActorDisplay {
   userUuid: string | null
 }
 
+/**
+ * The label for an actor that isn't a person: the system, a plugin, or
+ * Nosdesk support acting under the workspace's grant. Support is never
+ * shown as a person or a raw kind string.
+ */
+function nonPersonActorName(kind: string): string {
+  if (kind === 'system') return t('ticket-activity-actor-system')
+  if (kind === 'operator') return t('ticket-activity-actor-support')
+  return kind
+}
+
 function actorFor(ev: TicketActivityEvent): ActorDisplay {
   const cv = readCreatedVia(ev)
   if (cv && (cv.from_name || cv.from_email)) {
@@ -495,7 +506,7 @@ function actorFor(ev: TicketActivityEvent): ActorDisplay {
     }
   }
   return {
-    name: ev.actor_kind === 'system' ? t('ticket-activity-actor-system') : ev.actor_kind,
+    name: nonPersonActorName(ev.actor_kind),
     title: ev.actor_ref ?? ev.actor_kind,
     kind: 'system',
     userUuid: null,

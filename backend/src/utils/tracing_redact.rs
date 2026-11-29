@@ -198,6 +198,15 @@ const ALLOWED_FIELDS: &[&str] = &[
     "elapsed_ms",
     "error",
     "error_kind",
+    // Nosdesk support calls (support_auth): the control plane's operator id
+    // and request id (uuids, never a product user), the support tool, the
+    // gate's refusal reason and an operator claim's name. All are ids or
+    // fixed vocabulary set in code.
+    "operator",
+    "request_id",
+    "tool",
+    "refusal",
+    "claim",
     // CSRF origin refusals: the browser-supplied Origin and the request Host,
     // which is exactly what an operator needs to fix a FRONTEND_URL or proxy
     // Host mismatch. Bounded (an origin is scheme://authority), not PII.

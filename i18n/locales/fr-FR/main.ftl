@@ -878,6 +878,8 @@ admin-audit-op-created = Créé
 admin-audit-op-updated = Mis à jour
 admin-audit-op-deleted = Supprimé
 admin-audit-actor-system = Système
+# MT: pending native review
+admin-audit-actor-support = Support Nosdesk
 # machine, à relire par un locuteur natif
 admin-audit-actor-token = Jeton d'API
 # machine, à relire par un locuteur natif
@@ -6807,6 +6809,8 @@ ticket-activity-show-more = Afficher { $count } de plus
 ticket-activity-show-less = Afficher moins
 ticket-activity-actor-someone = Quelqu'un
 ticket-activity-actor-system = Système
+# MT: pending native review
+ticket-activity-actor-support = Support Nosdesk
 ticket-activity-actor-sender = Expéditeur
 ticket-activity-actor-email-aria = Expéditeur de l'e-mail
 ticket-activity-actor-portal-aria = Soumission via le portail public

@@ -1,0 +1,134 @@
+{
+  "_note": "Shared verbatim with the other repo (Nosdesk backend/tests/fixtures and nosdesk-com apps/api/tests/fixtures). support and ops are the token claims; responses are the product's answers, by shape. Change both copies together.",
+  "support": {
+    "iss": "https://api.nosdesk.com/",
+    "sub": "control-plane",
+    "scope": "platform:support",
+    "iat": 1764400000,
+    "exp": 1764400060,
+    "act": {
+      "operator": "0191f1a0-0000-7000-8000-000000000001",
+      "operator_label": "Kyle, Nosdesk support",
+      "session": "0191f1a0-0000-7000-8000-000000000002",
+      "request_id": "0191f1a0-0000-7000-8000-000000000003",
+      "channel": "console"
+    },
+    "sup": {
+      "grant": "0191f1a0-0000-7000-8000-000000000004",
+      "origin": "granted",
+      "scope": "view",
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "reason": "Tickets from email are not showing"
+    }
+  },
+  "ops": {
+    "iss": "https://api.nosdesk.com/",
+    "sub": "control-plane",
+    "scope": "platform:ops",
+    "iat": 1764400000,
+    "exp": 1764400060,
+    "act": {
+      "operator": "0191f1a0-0000-7000-8000-000000000001",
+      "operator_label": "Kyle, Nosdesk support",
+      "session": null,
+      "request_id": "0191f1a0-0000-7000-8000-000000000006",
+      "channel": "console"
+    },
+    "ops": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005"
+    }
+  },
+  "responses": {
+    "tickets": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "page": 1,
+      "per_page": 50,
+      "total": 1,
+      "tickets": [
+        {
+          "number": 79,
+          "state_category": "backlog",
+          "priority": "medium",
+          "assignee_uuid": null,
+          "requester_uuid": "0191f1a0-0000-7000-8000-000000000010",
+          "submitted_via": "email",
+          "created_at": "2026-11-28T09:00:00Z",
+          "updated_at": "2026-11-28T09:30:00Z",
+          "closed_at": null,
+          "spam_suspected": false
+        }
+      ]
+    },
+    "people": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "page": 1,
+      "per_page": 50,
+      "total": 1,
+      "people": [
+        {
+          "user_uuid": "0191f1a0-0000-7000-8000-000000000010",
+          "role": "member",
+          "email_masked": "c***@onthego.plumbing",
+          "invited_at": "2026-11-01T00:00:00Z",
+          "accepted_at": "2026-11-01T00:00:00Z",
+          "removed_at": null
+        }
+      ]
+    },
+    "channels": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "channels": [
+        {
+          "id": 12,
+          "kind": "email_imap",
+          "enabled": true,
+          "last_polled_at": "2026-11-28T09:59:00Z",
+          "last_received_at": "2026-11-28T09:41:00Z"
+        }
+      ]
+    },
+    "ops_setup": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "slug": "onthegoplumbing",
+      "members_by_role": {
+        "owner": 1,
+        "member": 3
+      },
+      "removed_members": 0,
+      "tickets_by_state_category": {
+        "backlog": 4,
+        "done": 10
+      },
+      "channels_by_kind": {
+        "email_imap": {
+          "enabled": 1,
+          "disabled": 0
+        }
+      },
+      "rules": 2,
+      "email_suppressions": 0
+    },
+    "support_access_log": {
+      "workspace_uuid": "0191f1a0-0000-7000-8000-000000000005",
+      "entries": [
+        {
+          "seq": 1,
+          "at": "2026-11-28T10:00:00Z",
+          "grant_id": "0191f1a0-0000-7000-8000-000000000004",
+          "session_id": "0191f1a0-0000-7000-8000-000000000002",
+          "origin": "granted",
+          "operator_label": "Kyle, Nosdesk support",
+          "channel": "console",
+          "class": "read",
+          "tool": "tickets.list",
+          "target_kind": "ticket",
+          "target_id": null,
+          "page_size": 50,
+          "text_included": false,
+          "reason": "Tickets from email are not showing"
+        }
+      ],
+      "next_before": null
+    }
+  }
+}

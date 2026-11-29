@@ -31,6 +31,7 @@ mod hosted_workspace_app_name;
 mod hosted_workspace_billing;
 mod hosted_workspace_import_gate;
 mod imports_users_hosted;
+mod internal_support_access;
 mod internal_workspace_activation;
 mod internal_workspace_provisioning;
 mod internal_workspaces_create;

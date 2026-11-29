@@ -33,45 +33,21 @@ use std::sync::Arc;
 /// scope in main.rs (paths are scope-relative; the scope keeps its
 /// platform-auth + idempotency wraps).
 pub fn config(cfg: &mut actix_web::web::ServiceConfig) {
-    use actix_web::web;
-    cfg.route("/workspaces/create", web::post().to(create_workspace))
-        .route(
-            "/workspaces/{slug}/upsert_projected_user",
-            web::post().to(upsert_projected_user),
-        )
-        .route(
-            "/workspaces/{slug}/seat_limit",
-            web::post().to(set_seat_limit),
-        )
-        .route("/workspaces/{slug}/billing", web::post().to(set_billing))
-        .route(
-            "/workspaces/{slug}/members/set_role",
-            web::post().to(set_member_role),
-        )
-        .route(
-            "/workspaces/{slug}/members/revoke_sessions",
-            web::post().to(revoke_member_sessions),
-        )
-        .route(
-            "/workspaces/{slug}/custom-domain",
-            web::patch().to(set_custom_domain),
-        )
-        .route(
-            "/workspaces/{slug}/provisioning",
-            web::get().to(workspace_provisioning),
-        )
-        .route(
-            "/workspaces/{slug}/activation",
-            web::get().to(workspace_activation),
-        )
-        .route(
-            "/workspaces/{slug}/restore",
-            web::post().to(restore_workspace),
-        )
-        .route(
-            "/workspaces/{slug}",
-            web::delete().to(deprovision_workspace),
-        );
+    routes(cfg);
+}
+
+crate::handlers::internal_routes::internal_routes! {
+    post "/workspaces/create" => create_workspace,
+    post "/workspaces/{slug}/upsert_projected_user" => upsert_projected_user,
+    post "/workspaces/{slug}/seat_limit" => set_seat_limit,
+    post "/workspaces/{slug}/billing" => set_billing,
+    post "/workspaces/{slug}/members/set_role" => set_member_role,
+    post "/workspaces/{slug}/members/revoke_sessions" => revoke_member_sessions,
+    patch "/workspaces/{slug}/custom-domain" => set_custom_domain,
+    get "/workspaces/{slug}/provisioning" => workspace_provisioning,
+    get "/workspaces/{slug}/activation" => workspace_activation,
+    post "/workspaces/{slug}/restore" => restore_workspace,
+    delete "/workspaces/{slug}" => deprovision_workspace,
 }
 
 /// Header name the idempotency middleware looks for. Duplicated as a

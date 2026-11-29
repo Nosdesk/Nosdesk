@@ -32,6 +32,11 @@ pub enum ActorKind {
     User,
     System,
     Plugin,
+    /// Nosdesk support acting under a customer's grant, brokered by the
+    /// control plane (docs/plans/support-access.md §3). Never a person in
+    /// the workspace: `uuid` stays `None`, and the grant id is the
+    /// reference and the correlation id. Shown as "Nosdesk support".
+    Operator,
 }
 
 impl ActorKind {
@@ -40,6 +45,7 @@ impl ActorKind {
             Self::User => "user",
             Self::System => "system",
             Self::Plugin => "plugin",
+            Self::Operator => "operator",
         }
     }
 }
@@ -114,6 +120,22 @@ impl ActorContext {
         }
     }
 
+    /// Construct an actor context for Nosdesk support under a grant, pinned
+    /// to the grant's workspace. No uuid: the operator holds no user row
+    /// here, and a control-plane id must never sit in a column that means a
+    /// product user. The grant id is the correlation id, so every row it
+    /// touches joins back to the grant and to the access log.
+    pub fn operator(grant: Uuid, workspace_id: i32) -> Self {
+        Self {
+            kind: ActorKind::Operator,
+            uuid: None,
+            reference: Some(format!("support:{grant}")),
+            correlation_id: Some(grant),
+            client_tx_id: None,
+            workspace_id: Some(workspace_id),
+        }
+    }
+
     /// System actor pinned to the bootstrap workspace. Use for any
     /// code that runs outside an authenticated request but writes to
     /// audited tables: admin_setup, env-var seed, default content
@@ -160,6 +182,20 @@ mod tests {
         assert_eq!(actor.uuid, None);
         assert_eq!(actor.reference.as_deref(), Some("admin_setup"));
         assert_eq!(actor.workspace_id, Some(BOOTSTRAP_WORKSPACE_ID));
+    }
+
+    #[test]
+    fn operator_carries_no_uuid_and_correlates_to_the_grant() {
+        let grant = Uuid::now_v7();
+        let actor = ActorContext::operator(grant, 9);
+        assert_eq!(actor.kind, ActorKind::Operator);
+        assert_eq!(actor.kind.as_str(), "operator");
+        assert_eq!(actor.uuid, None);
+        assert_eq!(actor.reference, Some(format!("support:{grant}")));
+        assert_eq!(actor.correlation_id, Some(grant));
+        assert_eq!(actor.workspace_id, Some(9));
+        // Fits sync_actions.actor_kind varchar(16).
+        assert!(actor.kind.as_str().len() <= 16);
     }
 
     #[test]

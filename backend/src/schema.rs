@@ -1772,6 +1772,37 @@ diesel::table! {
 }
 
 diesel::table! {
+    support_access_log (id) {
+        id -> Int8,
+        workspace_id -> Int4,
+        seq -> Int8,
+        at -> Timestamptz,
+        grant_id -> Uuid,
+        session_id -> Nullable<Uuid>,
+        #[max_length = 16]
+        origin -> Varchar,
+        cp_operator_id -> Uuid,
+        #[max_length = 128]
+        operator_label -> Varchar,
+        #[max_length = 16]
+        channel -> Varchar,
+        #[max_length = 16]
+        class -> Varchar,
+        #[max_length = 64]
+        tool -> Varchar,
+        #[max_length = 32]
+        target_kind -> Varchar,
+        #[max_length = 128]
+        target_id -> Nullable<Varchar>,
+        page_size -> Nullable<Int4>,
+        text_included -> Bool,
+        #[max_length = 500]
+        reason -> Varchar,
+        cp_request_id -> Uuid,
+    }
+}
+
+diesel::table! {
     use diesel::sql_types::*;
     use super::sql_types::SyncAggregate;
     use super::sql_types::SyncOp;
@@ -2764,6 +2795,7 @@ diesel::joinable!(site_settings -> users (updated_by));
 diesel::joinable!(site_settings -> workspaces (workspace_id));
 diesel::joinable!(sla_policies -> users (created_by));
 diesel::joinable!(sla_policies -> workspaces (workspace_id));
+diesel::joinable!(support_access_log -> workspaces (workspace_id));
 diesel::joinable!(sync_actions -> workspaces (workspace_id));
 diesel::joinable!(sync_actions_default -> workspaces (workspace_id));
 diesel::joinable!(sync_delta_tokens -> workspaces (workspace_id));
@@ -2916,6 +2948,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     security_events,
     site_settings,
     sla_policies,
+    support_access_log,
     sync_actions,
     sync_actions_default,
     sync_delta_tokens,

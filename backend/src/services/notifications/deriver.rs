@@ -349,13 +349,10 @@ fn acknowledgement_from_template(
 }
 
 /// The notification actor for a row. A human actor is looked up for their
-/// display name; system and plugin actors carry none.
+/// display name; system, plugin and support actors carry none. Nosdesk
+/// support is named as such, never as a person.
 fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor {
-    let kind = match row.actor_kind.as_str() {
-        "system" => ActorKind::System,
-        "plugin" => ActorKind::Plugin,
-        _ => ActorKind::User,
-    };
+    let kind = actor_kind_of(&row.actor_kind);
     if kind == ActorKind::User {
         if let Some(uuid) = row.actor_uuid {
             if let Ok(user) = crate::repository::get_user_by_uuid(&uuid, conn) {
@@ -370,11 +367,7 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
     }
     NotificationActor {
         uuid: row.actor_uuid.unwrap_or_else(Uuid::nil),
-        name: match kind {
-            ActorKind::Plugin => "Plugin",
-            _ => "System",
-        }
-        .to_string(),
+        name: non_person_actor_name(kind).to_string(),
         avatar_thumb: None,
         kind,
     }
@@ -423,6 +416,26 @@ fn awaiting_triage(
             .from_sync_action(row.sync_id)
         })
         .collect())
+}
+
+/// The actor kind a `sync_actions.actor_kind` string names. Anything
+/// unrecognised reads as a person, as rows from before the column did.
+fn actor_kind_of(raw: &str) -> ActorKind {
+    match raw {
+        "system" => ActorKind::System,
+        "plugin" => ActorKind::Plugin,
+        "operator" => ActorKind::Operator,
+        _ => ActorKind::User,
+    }
+}
+
+/// The display name for an actor that isn't looked up as a person.
+fn non_person_actor_name(kind: ActorKind) -> &'static str {
+    match kind {
+        ActorKind::Plugin => "Plugin",
+        ActorKind::Operator => "Nosdesk support",
+        ActorKind::System | ActorKind::User => "System",
+    }
 }
 
 /// Staff of `workspace_id` among `candidates`: platform admins, or members
@@ -891,6 +904,18 @@ mod tests {
 
     fn u(s: &str) -> Uuid {
         Uuid::parse_str(s).unwrap()
+    }
+
+    #[test]
+    fn an_operator_row_is_nosdesk_support_never_a_person() {
+        assert_eq!(actor_kind_of("operator"), ActorKind::Operator);
+        assert_eq!(
+            non_person_actor_name(ActorKind::Operator),
+            "Nosdesk support"
+        );
+        assert_eq!(actor_kind_of("system"), ActorKind::System);
+        assert_eq!(actor_kind_of("plugin"), ActorKind::Plugin);
+        assert_eq!(actor_kind_of("user"), ActorKind::User);
     }
 
     fn row(event_type: &str, data: Value, actor: Option<&str>) -> SyncActionRow {

@@ -286,6 +286,11 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("csp_reports", Never),
     // Not workspace content.
     t("audit_log", Excluded),
+    // Nosdesk support's access log: the platform's security record of who
+    // looked, insert-only. An export doesn't carry it, an import neither
+    // loads nor clears it, a reset keeps it, and the untouched check doesn't
+    // count it. A workspace hard delete still removes it (cascade).
+    t("support_access_log", Excluded),
     t("sync_actions", Excluded),
     t("workspace_export_jobs", Excluded),
     t("workspace_import_jobs", Excluded),

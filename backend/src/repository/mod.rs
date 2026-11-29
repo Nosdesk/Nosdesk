@@ -61,6 +61,7 @@ pub mod search_query_log;
 pub mod search_reindex;
 pub mod sla;
 pub mod sla_admin;
+pub mod support_access;
 pub mod sync_history;
 pub mod tags;
 pub mod ticket_approvals;

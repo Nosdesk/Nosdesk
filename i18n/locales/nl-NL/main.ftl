@@ -874,6 +874,8 @@ admin-audit-op-created = Aangemaakt
 admin-audit-op-updated = Bijgewerkt
 admin-audit-op-deleted = Verwijderd
 admin-audit-actor-system = Systeem
+# MT: pending native review
+admin-audit-actor-support = Nosdesk-support
 # machine, na te kijken door moedertaalspreker
 admin-audit-actor-token = API-token
 # machine, na te kijken door moedertaalspreker
@@ -6797,6 +6799,8 @@ ticket-activity-show-more = Toon { $count } meer
 ticket-activity-show-less = Toon minder
 ticket-activity-actor-someone = Iemand
 ticket-activity-actor-system = Systeem
+# MT: pending native review
+ticket-activity-actor-support = Nosdesk-support
 ticket-activity-actor-sender = Afzender
 ticket-activity-actor-email-aria = Afzender van e-mail
 ticket-activity-actor-portal-aria = Inzending via openbaar portaal
