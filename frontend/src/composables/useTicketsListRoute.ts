@@ -96,7 +96,7 @@ export function useTicketsListRoute(filters: ChipStateSource): TicketsListRoute 
   let pendingTo: string | null = null
   let writeOwed = false
   const settled = (to: { fullPath: string }) => {
-    if (to.fullPath !== pendingTo) return
+    if (to.fullPath !== pendingTo) return // route-path-compare: two navigations' own fullPaths, both carrying the slug
     pendingTo = null
     if (writeOwed) {
       writeOwed = false
