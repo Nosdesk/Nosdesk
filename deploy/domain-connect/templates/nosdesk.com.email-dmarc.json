@@ -1,0 +1,22 @@
+{
+    "providerId": "nosdesk.com",
+    "providerName": "Nosdesk",
+    "serviceId": "email-dmarc",
+    "serviceName": "Email sending (DMARC)",
+    "version": 1,
+    "logoUrl": "https://nosdesk.com/favicon.svg",
+    "description": "Adds a monitoring-only DMARC policy (p=none) for a domain that has none, so receivers can evaluate the domain's DKIM-signed mail.",
+    "syncPubKeyDomain": "domainconnect.nosdesk.com",
+    "syncRedirectDomain": "app.nosdesk.com",
+    "records": [
+        {
+            "type": "TXT",
+            "essential": "OnApply",
+            "host": "_dmarc",
+            "ttl": 3600,
+            "data": "v=DMARC1; p=none;",
+            "txtConflictMatchingMode": "Prefix",
+            "txtConflictMatchingPrefix": "v=DMARC1"
+        }
+    ]
+}
