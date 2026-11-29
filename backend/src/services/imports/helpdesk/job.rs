@@ -274,7 +274,7 @@ pub fn discard_work_dir(workspace_id: i32, job_id: Uuid) {
     let dir = work_dir(workspace_id, job_id);
     if let Err(e) = std::fs::remove_dir_all(&dir) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(dir = %dir.display(), error = %e, "couldn't delete a helpdesk bundle");
+            tracing::warn!(id = %job_id, error = %e, "couldn't delete a helpdesk bundle");
         }
     }
 }

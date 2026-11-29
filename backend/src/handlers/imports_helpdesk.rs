@@ -360,7 +360,7 @@ pub async fn upload(
             return errors::internal("failed to start import");
         }
     };
-    info!(id = %job_id, size = source.size, input = ?source.input, "helpdesk import uploaded");
+    info!(id = %job_id, byte_count = source.size, kind = ?source.input, "helpdesk import uploaded");
     spawn_survey(step, source);
     respond_started(&mut tc, job)
 }
@@ -1015,7 +1015,7 @@ pub async fn remove_import(
     });
     match result {
         Ok(Ok((job, removed))) => {
-            info!(id = %id, deleted = removed.deleted, kept = removed.kept.len(), "removed a helpdesk import");
+            info!(id = %id, count = removed.deleted, total = removed.deleted + removed.kept.len() as u64, "removed a helpdesk import");
             for (ticket, deleted) in removed.cleanup {
                 crate::repository::tickets::spawn_delete_cleanup(
                     deleted,
