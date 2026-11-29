@@ -11,8 +11,9 @@ into the Domain Connect Templates repository:
    - nosdesk.com / email-dkim: <GITHUB_LINK_TO_nosdesk.com.email-dkim.json>
    - nosdesk.com / email-dmarc: <GITHUB_LINK_TO_nosdesk.com.email-dmarc.json>
 
-   email-dkim adds one TXT record at `nosdesk._domainkey` holding the customer's
-   DKIM public key (about 410 characters, 2048-bit RSA). email-dmarc adds
+   email-dkim adds one TXT record at `%selector%._domainkey` holding the customer's
+   DKIM public key (about 410 characters, 2048-bit RSA). Each key has its own
+   selector, and we don't offer it when another record already sits at that name. email-dmarc adds
    `v=DMARC1; p=none;` at `_dmarc`. We only offer email-dmarc after our own DNS
    check finds no DMARC record, since conflict matching isn't applied on Cloudflare.
 

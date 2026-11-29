@@ -6,13 +6,13 @@
     "version": 1,
     "logoUrl": "https://nosdesk.com/favicon.svg",
     "description": "Publishes the DKIM public key Nosdesk signs this domain's outgoing helpdesk mail with.",
-    "variableDescription": "dkim: the base64 RSA public key (the p= value) generated for this sending domain",
+    "variableDescription": "selector: the DKIM selector for this key, such as nd-1a2b3c4d. dkim: the base64 RSA public key (the p= value) generated for this sending domain",
     "syncPubKeyDomain": "domainconnect.nosdesk.com",
     "syncRedirectDomain": "app.nosdesk.com",
     "records": [
         {
             "type": "TXT",
-            "host": "nosdesk._domainkey",
+            "host": "%selector%._domainkey",
             "ttl": 3600,
             "data": "v=DKIM1; k=rsa; p=%dkim%",
             "txtConflictMatchingMode": "All"

@@ -4,18 +4,24 @@
 
 Nosdesk is a helpdesk that sends ticket mail from the customer's own domain. Each
 customer domain gets its own 2048-bit RSA DKIM key, and the customer publishes the
-public half as one TXT record at `nosdesk._domainkey.<domain>`.
+public half as one TXT record at `<selector>._domainkey.<domain>`. Each key has its
+own selector (`nd-` and 8 hex digits of the key's hash), so a new key never lands on
+a name an older key's record still holds.
 
-- `nosdesk.com.email-dkim.json` publishes that TXT record. The value is
-  `v=DKIM1; k=rsa; p=%dkim%`, about 410 characters with a 2048-bit key.
+- `nosdesk.com.email-dkim.json` publishes that TXT record at
+  `%selector%._domainkey`. The value is `v=DKIM1; k=rsa; p=%dkim%`, about 410
+  characters with a 2048-bit key. Nosdesk doesn't offer it when another record
+  already sits at that name.
 - `nosdesk.com.email-dmarc.json` adds a monitoring-only `v=DMARC1; p=none;` record
   at `_dmarc`. Nosdesk offers it only after its own DNS check finds no DMARC record
-  on the domain (or, for a subdomain, on its zone), so it never sits beside or
-  replaces an existing policy.
+  at the domain, any parent up to its organisational domain, or the organisational
+  domain, so it never sits beside or below an existing policy.
 
 Both templates work at the apex and on a subdomain through the `host` parameter.
 Requests are signed (`syncPubKeyDomain` is `domainconnect.nosdesk.com`, key
-`_dcpubkeyv1`), and the synchronous flow returns to `app.nosdesk.com`.
+`_dcpubkeyv1`), and the synchronous flow returns to `app.nosdesk.com`. Nosdesk
+signs an apply request only for an admin holding a verified address at the
+domain or its organisational domain.
 
 ## Type of change
 
@@ -42,7 +48,7 @@ files. With `-cloudflare` the only findings are the expected info notes
 - [x] No TXT record contains SPF content
 - [x] `txtConflictMatchingMode` is set on every TXT record that must be unique (DKIM selector: `All`; DMARC: `Prefix` with `v=DMARC1`)
 - [x] No bare variable as a full TXT record value (DKIM uses the fixed prefix `v=DKIM1; k=rsa; p=`)
-- [x] No bare variable as the full `host` label (the selector `nosdesk._domainkey` is fixed)
+- [x] No bare variable as the full `host` label (the selector variable sits under the fixed `._domainkey`, as in the guidelines' `%dkimkey%._domainkey` example)
 - [x] No variable in `host` to create a subdomain (subdomains go through the `host` parameter)
 - [x] `%host%` does not appear in any `host` attribute
 - [x] `essential` is set to `OnApply` on the DMARC record, which the domain owner may later tighten
@@ -51,7 +57,9 @@ files. With `-cloudflare` the only findings are the expected info notes
 
 <!-- Generate each link in the Online Editor: load the template, Check template,
 fill in domain/host and variables, Test apply template, then Copy Markdown and
-paste the link here. Use the test key below for %dkim%. -->
+paste the link here. Use the test values below for %selector% and %dkim%. -->
+
+Test value for `selector`: `nd-1a2b3c4d`
 
 Test value for `dkim` (a throwaway 2048-bit SPKI public key, 392 characters):
 
@@ -68,7 +76,7 @@ Expected results:
 
 | Template | domain / host | Record |
 |---|---|---|
-| email-dkim | example.com / (none) | TXT `nosdesk._domainkey` = `v=DKIM1; k=rsa; p=MIIB...AQAB` |
-| email-dkim | example.com / mail | TXT `nosdesk._domainkey.mail` = same value |
+| email-dkim | example.com / (none) | TXT `nd-1a2b3c4d._domainkey` = `v=DKIM1; k=rsa; p=MIIB...AQAB` |
+| email-dkim | example.com / mail | TXT `nd-1a2b3c4d._domainkey.mail` = same value |
 | email-dmarc | example.com / (none) | TXT `_dmarc` = `v=DMARC1; p=none;` |
 | email-dmarc | example.com / mail | TXT `_dmarc.mail` = `v=DMARC1; p=none;` |
