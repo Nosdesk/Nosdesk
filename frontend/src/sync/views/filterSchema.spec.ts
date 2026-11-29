@@ -8,7 +8,8 @@ import {
   DASHBOARD_BUILTIN_VIEWS,
   resolveDashboardViewFilter,
 } from '@nosdesk/core/sync/views/builtinViews'
-import { CHIP_KEYS, PRIORITY_CHIP_VALUES, SLA_CHIP_VALUES } from '@nosdesk/core/sync/views/chips'
+import { CHIP_KEYS, PRIORITY_CHIP_VALUES } from '@nosdesk/core/sync/views/chips'
+import { SLA_BUCKETS } from '@nosdesk/core/sync/views/slaBucket'
 import type { CardData, FilterState } from '@nosdesk/core/sync/views/types'
 import type { SyncTicket } from '@/sync/stores/tickets'
 import { toCardData } from './cardData'
@@ -47,7 +48,7 @@ describe('the saved-filter schema', () => {
     expect([...FILTER_SCHEMA.base_views]).toEqual(BUILTIN_VIEWS.map((v) => v.id))
     expect(Object.keys(FILTER_SCHEMA.chips)).toEqual([...CHIP_KEYS])
     expect(FILTER_SCHEMA.chips.priority).toEqual([...PRIORITY_CHIP_VALUES])
-    expect(FILTER_SCHEMA.chips.sla).toEqual([...SLA_CHIP_VALUES])
+    expect(FILTER_SCHEMA.chips.sla).toEqual([...SLA_BUCKETS])
   })
 
   it('holds every built-in filter, so none is refused or shown as unsupported', () => {
