@@ -310,14 +310,31 @@ async fn switching_sla_on_for_an_imported_ticket_starts_its_clock_then() {
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let ws = crate::common::seed_two_workspaces(&mut conn).a;
-    diesel::sql_query(
-        "INSERT INTO sla_policies (name, target_response_minutes, target_resolution_minutes, \
-         is_default, workspace_id, no_sla, clock_start) \
-         VALUES ('Fast', 30, 60, true, $1, false, 'created')",
+    // The workspace's default policy, made strict and counting from creation:
+    // other policies stand aside.
+    diesel::sql_query("DELETE FROM sla_policies WHERE workspace_id = $1 AND NOT is_default")
+        .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+        .execute(&mut conn)
+        .expect("others aside");
+    let updated = diesel::sql_query(
+        "UPDATE sla_policies SET target_response_minutes = 30, target_resolution_minutes = 60, \
+         no_sla = false, clock_start = 'created', priority_filter = NULL, \
+         category_id_filter = NULL, assignee_group_id_filter = NULL \
+         WHERE workspace_id = $1 AND is_default",
     )
     .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
     .execute(&mut conn)
     .expect("policy");
+    if updated == 0 {
+        diesel::sql_query(
+            "INSERT INTO sla_policies (name, target_response_minutes, target_resolution_minutes, \
+             is_default, workspace_id, no_sla, clock_start) \
+             VALUES ('Fast', 30, 60, true, $1, false, 'created')",
+        )
+        .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+        .execute(&mut conn)
+        .expect("policy");
+    }
     let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
     let open = |c: &mut DbConnection, via: Option<&str>| -> i32 {
         let state = backend::repository::workflow_states::first_in_category(

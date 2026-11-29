@@ -253,7 +253,7 @@ async fn send_invites_on_a_helpdesk_import_reaches_its_staff_only() {
         &mut conn,
         "Robin Requester",
         "robin@customer.test",
-        "requester",
+        "member",
     );
     diesel::sql_query(
         "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, password_hash) \
