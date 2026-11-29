@@ -10,9 +10,7 @@
  * all must hold (status A and priority high).
  */
 import type { TicketPriority } from '../../constants/ticketOptions'
-
-export const SLA_CHIP_VALUES = ['breached', 'at-risk', 'on-track', 'paused', 'none'] as const
-export type SlaChip = (typeof SLA_CHIP_VALUES)[number]
+import { SLA_BUCKETS, type SlaBucket } from './slaBucket'
 
 export const PRIORITY_CHIP_VALUES: readonly TicketPriority[] = ['urgent', 'high', 'medium', 'low', 'none']
 
@@ -26,7 +24,8 @@ export interface ChipState {
   assignee: string[]
   /** Requester uuids. */
   requester: string[]
-  sla: SlaChip[]
+  /** SLA buckets, spelled as `SLA_BUCKETS` spells them. */
+  sla: SlaBucket[]
   cycle: number[]
 }
 
@@ -83,7 +82,7 @@ export function normaliseChips(raw: unknown): ChipState {
     priority: oneOf(r.priority, PRIORITY_CHIP_VALUES),
     assignee: strings(r.assignee),
     requester: strings(r.requester).filter((v) => v !== ''),
-    sla: oneOf(r.sla, SLA_CHIP_VALUES),
+    sla: oneOf(r.sla, SLA_BUCKETS),
     cycle: ints(r.cycle),
   }
 }

@@ -26,7 +26,7 @@
     "priority": ["urgent", "high", "medium", "low", "none"],
     "assignee": "strings",
     "requester": "strings",
-    "sla": ["breached", "at-risk", "on-track", "paused", "none"],
+    "sla": ["breached", "at-risk", "paused", "on-track", "none"],
     "cycle": "integers"
   },
   "duration_pattern": "^[1-9][0-9]{0,4}[mhdw]$",
