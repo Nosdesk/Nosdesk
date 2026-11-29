@@ -3,15 +3,27 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
+type LoadState = 'idle' | 'loading' | 'ready' | 'reconnecting' | 'failed'
 const lifecycle = vi.hoisted(() => ({
   subscribe: vi.fn(async () => {}),
-  caughtUp: { value: false },
+  retrySyncLoad: vi.fn(async () => {}),
+  load: { value: 'loading' as LoadState },
+  groups: [] as Array<string | null | undefined>,
 }))
 vi.mock('@/sync/lifecycle', async () => {
-  const { ref } = await import('vue')
-  const r = ref(false)
-  lifecycle.caughtUp = r
-  return { subscribe: lifecycle.subscribe, caughtUp: r }
+  const { computed, ref, toValue } = await import('vue')
+  const r = ref<LoadState>('loading')
+  lifecycle.load = r
+  return {
+    subscribe: lifecycle.subscribe,
+    retrySyncLoad: lifecycle.retrySyncLoad,
+    // One load state for every group; the group asked for is recorded.
+    useSyncLoadState: (group: unknown) =>
+      computed(() => {
+        lifecycle.groups.push(toValue(group as () => string | null))
+        return r.value
+      }),
+  }
 })
 const workspaceId = ref<number | null>(7)
 vi.mock('@/stores/myWorkspaces', () => ({
@@ -39,7 +51,9 @@ function mountIt() {
 beforeEach(() => {
   setActivePinia(createPinia())
   lifecycle.subscribe.mockClear()
-  lifecycle.caughtUp.value = false
+  lifecycle.retrySyncLoad.mockClear()
+  lifecycle.load.value = 'loading'
+  lifecycle.groups = []
 })
 
 // `ready` clears loading states whatever happened; `populated` says the
@@ -58,9 +72,22 @@ describe('useWorkspaceGroupSubscription', () => {
     const { w, out } = mountIt()
     await flushPromises()
     expect(out.populated.value).toBe(false)
-    lifecycle.caughtUp.value = true
+    lifecycle.load.value = 'ready'
     await nextTick()
     expect(out.populated.value).toBe(true)
+    expect(lifecycle.groups.at(-1)).toBe('workspace:7')
+    w.unmount()
+  })
+
+  it('stays populated while a reconnect catches the group up', async () => {
+    lifecycle.load.value = 'ready'
+    const { w, out } = mountIt()
+    await flushPromises()
+    expect(out.populated.value).toBe(true)
+    lifecycle.load.value = 'reconnecting'
+    await nextTick()
+    expect(out.populated.value).toBe(true)
+    expect(out.failed.value).toBe(false)
     w.unmount()
   })
 
@@ -75,32 +102,33 @@ describe('useWorkspaceGroupSubscription', () => {
     w.unmount()
   })
 
-  it('reports a rejected subscribe as failed, until the pool catches up', async () => {
-    lifecycle.subscribe.mockImplementationOnce(async () => {
-      throw new Error('offline')
-    })
+  it('reports a group whose snapshot failed as failed, until a retry loads it', async () => {
     const { w, out } = mountIt()
     await flushPromises()
+    lifecycle.load.value = 'failed'
+    await nextTick()
     expect(out.failed.value).toBe(true)
-    lifecycle.caughtUp.value = true
+    expect(out.populated.value).toBe(false)
+    out.retry()
+    expect(lifecycle.retrySyncLoad).toHaveBeenCalledTimes(1)
+    lifecycle.load.value = 'ready'
     await nextTick()
     expect(out.failed.value).toBe(false)
+    expect(out.populated.value).toBe(true)
     w.unmount()
   })
 
-  it('clears a failure when the kept-alive view moves to another workspace', async () => {
-    lifecycle.subscribe.mockImplementationOnce(async () => {
-      throw new Error('offline')
-    })
+  it('reads the load state of the workspace it moves to', async () => {
     const { w, out } = mountIt()
     await flushPromises()
-    expect(out.failed.value).toBe(true)
     workspaceId.value = 8
     await flushPromises()
-    expect(lifecycle.subscribe).toHaveBeenLastCalledWith('workspace:8')
-    expect(out.failed.value).toBe(false)
-    expect(out.populated.value).toBe(false)
+    void out.failed.value
+    const moved = lifecycle.groups.at(-1)
     workspaceId.value = 7
+    await flushPromises()
+    expect(lifecycle.subscribe).toHaveBeenCalledWith('workspace:8')
+    expect(moved).toBe('workspace:8')
     w.unmount()
   })
 
@@ -126,7 +154,7 @@ describe('useWorkspaceGroupSubscription', () => {
     await flushPromises()
     expect(second.out.ready.value).toBe(false)
     expect(second.out.failed.value).toBe(false)
-    lifecycle.caughtUp.value = true
+    lifecycle.load.value = 'ready'
     finish()
     await flushPromises()
     expect(second.out.ready.value).toBe(true)
@@ -169,12 +197,11 @@ describe('useWorkspaceGroupSubscription', () => {
     await flushPromises()
     expect(after).toHaveBeenCalledWith(7)
     expect(out.ready.value).toBe(true)
-    expect(out.failed.value).toBe(true)
     w.unmount()
   })
 
-  it('is populated once the pool is caught up', async () => {
-    lifecycle.caughtUp.value = true
+  it('is populated once the group is brought current', async () => {
+    lifecycle.load.value = 'ready'
     const { w, out } = mountIt()
     await flushPromises()
     expect(out.ready.value).toBe(true)
