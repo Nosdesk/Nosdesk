@@ -70,6 +70,6 @@ describe('the Triage nav count', () => {
   })
 
   it('leads to the Triage view', () => {
-    expect(TRIAGE_VIEW_PATH).toBe('/tickets?view=triage')
+    expect(TRIAGE_VIEW_PATH).toEqual({ path: '/tickets', query: { view: 'triage' } })
   })
 })
