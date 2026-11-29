@@ -12,6 +12,7 @@
 //! - `POST /admin/import/{id}/helpdesk/run`
 //! - `GET /admin/import/{id}/helpdesk/report`
 //! - `GET|POST /admin/import/{id}/helpdesk/remove`
+//! - `POST /admin/import/{id}/helpdesk/cancel`
 
 // Every helper here answers with the response that refuses the step, as the
 // other import handlers' do; boxing it would buy nothing on this path.
@@ -32,11 +33,10 @@ use crate::extractors::{AuthContext, ScopedStorage, TenantConn};
 use crate::handlers::imports::{job_response, refused_response, stored_filename};
 use crate::models::{ImportJob, ImportJobUpdate, NewImportJob};
 use crate::repository::imports as repo;
-use crate::services::imports::documentation::background::Heartbeat;
 use crate::services::imports::helpdesk::job::{
     self, Input, JobSource, MappingChoices, PeopleChoices, WizardOptions, JOB_TYPE,
 };
-use crate::services::imports::helpdesk::{loader, remove};
+use crate::services::imports::helpdesk::{limits, loader, remove, workdir};
 use crate::services::imports::refusal::Refused;
 use crate::services::search::SearchService;
 use crate::services::upload_intake::spool;
@@ -65,6 +65,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         )
         .route("/admin/import/{id}/helpdesk/run", web::post().to(run))
         .route("/admin/import/{id}/helpdesk/report", web::get().to(report))
+        .route("/admin/import/{id}/helpdesk/cancel", web::post().to(cancel))
         .service(
             web::resource("/admin/import/{id}/helpdesk/remove")
                 .route(web::get().to(removal_preview))
@@ -75,7 +76,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 /// The upload cap, when an app sets one other than the configured one (the
 /// tests, to send a file past it).
 #[derive(Debug, Clone, Copy)]
-pub struct UploadCap(pub Option<u64>);
+pub struct UploadCap(pub u64);
 
 fn not_found(id: Uuid) -> HttpResponse {
     errors::not_found_msg(format!("import job {id} not found"))
@@ -83,6 +84,23 @@ fn not_found(id: Uuid) -> HttpResponse {
 
 fn conflict(message: impl Into<String>) -> HttpResponse {
     errors::conflict(message.into())
+}
+
+/// What the admin is told when a step fails on the server's side: the
+/// detail goes to the log, never an internal error or a path.
+const FAILED_HERE: &str =
+    "The import stopped on the server. Run it again; nothing is written twice.";
+
+/// A load failure as the admin reads it.
+fn public_error(id: Uuid, e: &loader::LoadError) -> String {
+    match e {
+        loader::LoadError::Refused(why) => why.clone(),
+        loader::LoadError::Cancelled => job::CANCELLED.to_string(),
+        other => {
+            error!(id = %id, error = %other, "a helpdesk import step failed");
+            FAILED_HERE.to_string()
+        }
+    }
 }
 
 /// What a background step needs, captured from the request that started it.
@@ -128,12 +146,17 @@ impl Step {
         }
     }
 
-    async fn update(&self, update: ImportJobUpdate) -> Result<(), diesel::result::Error> {
+    /// Record how the step that left the job in `status` ended, unless
+    /// something (a cancel, a stall recovery) moved the job on since.
+    async fn finish(&self, status: &'static str, update: ImportJobUpdate) {
         let id = self.job_id;
-        crate::services::imports::documentation::background::db(&self.tc, move |conn| {
-            repo::update(conn, id, update).map(|_| ())
+        let done = crate::services::imports::documentation::background::db(&self.tc, move |conn| {
+            repo::update_if_status(conn, id, status, update).map(|_| ())
         })
-        .await
+        .await;
+        if let Err(e) = done {
+            error!(id = %id, error = ?e, "failed to record a helpdesk import step");
+        }
     }
 
     async fn put_json(&self, key: &str, value: &serde_json::Value) {
@@ -141,6 +164,10 @@ impl Step {
         if let Err(e) = self.scoped.put_file(&bytes, key, "application/json").await {
             warn!(id = %self.job_id, error = ?e, "couldn't store a helpdesk import file");
         }
+    }
+
+    fn discard_copy(&self) {
+        workdir::discard(self.workspace_id, self.job_id);
     }
 }
 
@@ -205,6 +232,10 @@ struct UploadQuery {
     again: Option<Uuid>,
 }
 
+fn busy() -> HttpResponse {
+    conflict(job::NotStarted::Busy(Uuid::nil()).message(&[]))
+}
+
 /// `POST /admin/import?type=helpdesk`, from `handlers::imports::upload` once
 /// it has checked the caller is an admin.
 pub async fn upload(
@@ -220,26 +251,22 @@ pub async fn upload(
             return errors::bad_request("say what the file is: source=bundle or source=zendesk")
         }
     };
-    if query.source == Input::Zendesk
-        && query
-            .subdomain
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
-    {
-        return errors::bad_request(
-            "a Zendesk export needs its subdomain (acme for acme.zendesk.com)",
-        );
-    }
-    if let Some(sub) = query
-        .subdomain
-        .as_deref()
-        .filter(|_| query.source == Input::Zendesk)
-    {
-        use crate::services::imports::helpdesk::zendesk::ZendeskSource;
-        if let Err(e) = ZendeskSource::for_export(sub) {
-            return errors::bad_request(e.to_string());
+    // The account as the source names it, stored as Zendesk spells it.
+    let subdomain = match (query.source, query.subdomain.as_deref()) {
+        (Input::Zendesk, Some(sub)) if !sub.trim().is_empty() => {
+            use crate::services::imports::helpdesk::source::HelpdeskSource;
+            match crate::services::imports::helpdesk::zendesk::ZendeskSource::for_export(sub) {
+                Ok(z) => Some(z.scope()),
+                Err(_) => return errors::bad_request("That isn't a Zendesk subdomain."),
+            }
         }
-    }
+        (Input::Zendesk, _) => {
+            return errors::bad_request(
+                "a Zendesk export needs its subdomain (acme for acme.zendesk.com)",
+            )
+        }
+        (Input::Bundle, _) => None,
+    };
     if let Some(again) = query.again {
         if let Err(resp) = load(&mut tc, again) {
             return resp;
@@ -250,10 +277,21 @@ pub async fn upload(
         Ok(s) => s,
         Err(resp) => return resp,
     };
+    // Refused before the file is read when another step is running; asked
+    // again, under the lock, when the job starts.
+    let ws = step.workspace_id;
+    match tc.run(|conn| repo::running_helpdesk_job(conn, ws, job_id)) {
+        Ok(None) => {}
+        Ok(Some(_)) => return busy(),
+        Err(e) => {
+            error!(error = ?e, "failed to read running helpdesk imports");
+            return errors::internal("failed to start import");
+        }
+    }
 
     let cap = req
         .app_data::<web::Data<UploadCap>>()
-        .map_or_else(job::configured_upload_cap, |c| c.0);
+        .map_or_else(limits::configured_upload_cap, |c| c.0);
     let mut field = match payload.try_next().await {
         Ok(Some(field)) => field,
         _ => {
@@ -263,7 +301,7 @@ pub async fn upload(
             ))
         }
     };
-    let spooled = match spool::spool_field(&mut field, cap.unwrap_or(u64::MAX), None).await {
+    let spooled = match spool::spool_field(&mut field, cap, None).await {
         Ok(s) => s,
         Err(e) => return refused_response(e.into()),
     };
@@ -308,13 +346,12 @@ pub async fn upload(
     let source = JobSource {
         kind: JOB_TYPE.to_string(),
         input: query.source,
-        subdomain: query.subdomain.map(|s| s.trim().to_lowercase()),
+        subdomain,
         filename: stored_filename(&filename),
         size: spooled.size,
         again_of: query.again,
         survey: None,
     };
-    drop(spooled);
     let user = auth.user_uuid;
     let options = match query.again {
         // Again: the same choices as last time, to start from.
@@ -337,41 +374,56 @@ pub async fn upload(
                 restore_of: None,
             },
         )?;
-        repo::update(
+        let started = job::begin_step(
             conn,
             job_id,
+            &["parsed"],
+            "checking",
             ImportJobUpdate {
-                status: Some("checking".to_string()),
                 source: Some(serde_json::to_value(&source).ok()),
                 options: Some(serde_json::to_value(&options).ok()),
                 ..Default::default()
             },
-        )
+        )?;
+        match started {
+            Ok(job) => Ok(Some(job)),
+            // Another step started meanwhile: no job is left behind.
+            Err(_) => Err(diesel::result::Error::RollbackTransaction),
+        }
     });
     let job = match created {
-        Ok(job) => job,
+        Ok(Some(job)) => job,
+        Ok(None) | Err(diesel::result::Error::RollbackTransaction) => {
+            discard_upload(&storage, job_id).await;
+            return busy();
+        }
         Err(e) => {
             error!(error = ?e, "failed to start a helpdesk import");
-            if let Err(e) =
-                crate::services::imports::files::remove_job_files(storage.0.as_ref(), job_id).await
-            {
-                warn!(error = ?e, "failed to remove an upload");
-            }
+            discard_upload(&storage, job_id).await;
             return errors::internal("failed to start import");
         }
     };
     info!(id = %job_id, byte_count = source.size, kind = ?source.input, "helpdesk import uploaded");
-    spawn_survey(step, source);
+    spawn_survey(step, source, spooled);
     respond_started(&mut tc, job)
 }
 
+async fn discard_upload(storage: &ScopedStorage, job_id: Uuid) {
+    if let Err(e) =
+        crate::services::imports::files::remove_job_files(storage.0.as_ref(), job_id).await
+    {
+        warn!(error = ?e, "failed to remove an upload");
+    }
+}
+
 /// Read the bundle and plan it under the default choices: what the survey
-/// shows. Runs in the background.
-fn spawn_survey(step: Step, source: JobSource) {
+/// shows. Runs in the background, from the upload as it was spooled.
+fn spawn_survey(step: Step, source: JobSource, spooled: spool::Spooled) {
     tokio::spawn(async move {
-        let heartbeat = Heartbeat::start(step.tc.clone(), step.job_id, "checking", None);
-        let result = survey_bundle(&step, &source).await;
-        drop(heartbeat);
+        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "checking");
+        let result = survey_bundle(&step, &source, spooled.path(), beat.token()).await;
+        drop(beat);
+        drop(spooled);
         let update = match result {
             Ok(view) => {
                 let mut source = source;
@@ -383,26 +435,40 @@ fn spawn_survey(step: Step, source: JobSource) {
                     ..Default::default()
                 }
             }
-            Err(message) => ImportJobUpdate {
-                status: Some("failed".to_string()),
-                error_message: Some(Some(message)),
-                ..Default::default()
-            },
+            Err(message) => {
+                step.discard_copy();
+                ImportJobUpdate {
+                    status: Some("failed".to_string()),
+                    error_message: Some(Some(message)),
+                    ..Default::default()
+                }
+            }
         };
-        if let Err(e) = step.update(update).await {
-            error!(id = %step.job_id, error = ?e, "failed to record a helpdesk survey");
-        }
+        step.finish("checking", update).await;
     });
 }
 
-async fn survey_bundle(step: &Step, source: &JobSource) -> Result<serde_json::Value, String> {
-    let bundle = job::materialize(step.scoped.clone(), step.workspace_id, step.job_id, source)
-        .await
-        .map_err(|r| r.message)?;
-    let opts = WizardOptions::default().load_options(step.job_id, step.workspace_id, step.actor);
+async fn survey_bundle(
+    step: &Step,
+    source: &JobSource,
+    upload: &std::path::Path,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<serde_json::Value, String> {
+    let bundle = job::materialize(
+        step.scoped.clone(),
+        step.workspace_id,
+        step.job_id,
+        source,
+        Some(upload),
+        &cancel,
+    )
+    .await
+    .map_err(|r| r.message)?;
+    let opts =
+        WizardOptions::default().load_options(step.job_id, step.workspace_id, step.actor, cancel);
     let plan = loader::plan(&step.pool, &bundle, &opts)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| public_error(step.job_id, &e))?;
     Ok(job::plan_view(&plan))
 }
 
@@ -625,39 +691,20 @@ pub async fn put_mapping(
     save_options(&mut tc, id, |o| o.with_mapping(mapping)).await
 }
 
-/// Move the job from one of `from` to `to` under its row lock, or say why
-/// it can't.
-fn advance(
+/// Start a step on job `id` (`job::begin_step`), or the response that says
+/// why it can't.
+fn begin(
     tc: &mut TenantConn,
     id: Uuid,
     from: &[&str],
     to: &str,
     also: ImportJobUpdate,
 ) -> Result<ImportJob, HttpResponse> {
-    let moved = tc.run(|conn| {
-        let job = repo::get_for_update(conn, id)?;
-        if !from.contains(&job.status.as_str()) {
-            return Ok(Err(job.status));
-        }
-        let job = repo::update(
-            conn,
-            id,
-            ImportJobUpdate {
-                status: Some(to.to_string()),
-                error_message: Some(None),
-                ..also
-            },
-        )?;
-        Ok(Ok(job))
-    });
-    match moved {
+    match tc.run(|conn| job::begin_step(conn, id, from, to, also)) {
         Ok(Ok(job)) => Ok(job),
-        Ok(Err(status)) => Err(conflict(format!(
-            "The import is {status}; this step needs it to be {}.",
-            from.join(" or ")
-        ))),
+        Ok(Err(why)) => Err(conflict(why.message(from))),
         Err(e) => {
-            error!(id = %id, error = ?e, "failed to move a helpdesk import on");
+            error!(id = %id, error = ?e, "failed to start a helpdesk import step");
             Err(errors::internal("failed to start the step"))
         }
     }
@@ -690,7 +737,7 @@ pub async fn check(
         Ok(s) => s,
         Err(resp) => return resp,
     };
-    let job = match advance(
+    let job = match begin(
         &mut tc,
         id,
         &["parsed", "dry_run_done", "failed"],
@@ -702,9 +749,9 @@ pub async fn check(
     };
     let options = WizardOptions::of(&job);
     tokio::spawn(async move {
-        let heartbeat = Heartbeat::start(step.tc.clone(), step.job_id, "checking", None);
-        let result = check_bundle(&step, &source, &options).await;
-        drop(heartbeat);
+        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "checking");
+        let result = check_bundle(&step, &source, &options, beat.token()).await;
+        drop(beat);
         let update = match result {
             Ok(plan) => ImportJobUpdate {
                 status: Some("dry_run_done".to_string()),
@@ -712,15 +759,16 @@ pub async fn check(
                 error_message: Some(None),
                 ..Default::default()
             },
-            Err(message) => ImportJobUpdate {
-                status: Some("parsed".to_string()),
-                error_message: Some(Some(message)),
-                ..Default::default()
-            },
+            Err(message) => {
+                step.discard_copy();
+                ImportJobUpdate {
+                    status: Some("parsed".to_string()),
+                    error_message: Some(Some(message)),
+                    ..Default::default()
+                }
+            }
         };
-        if let Err(e) = step.update(update).await {
-            error!(id = %step.job_id, error = ?e, "failed to record a helpdesk check");
-        }
+        step.finish("checking", update).await;
     });
     respond_started(&mut tc, job)
 }
@@ -729,17 +777,25 @@ async fn check_bundle(
     step: &Step,
     source: &JobSource,
     options: &WizardOptions,
+    cancel: tokio_util::sync::CancellationToken,
 ) -> Result<serde_json::Value, String> {
-    let bundle = job::materialize(step.scoped.clone(), step.workspace_id, step.job_id, source)
-        .await
-        .map_err(|r| r.message)?;
-    let opts = options.load_options(step.job_id, step.workspace_id, step.actor);
+    let bundle = job::materialize(
+        step.scoped.clone(),
+        step.workspace_id,
+        step.job_id,
+        source,
+        None,
+        &cancel,
+    )
+    .await
+    .map_err(|r| r.message)?;
+    let opts = options.load_options(step.job_id, step.workspace_id, step.actor, cancel);
     let plan = loader::plan(&step.pool, &bundle, &opts)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| public_error(step.job_id, &e))?;
     let samples = loader::sample(&step.pool, &bundle, &opts, job::SAMPLE_TICKETS)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| public_error(step.job_id, &e))?;
     step.put_json(
         &job::samples_key(step.job_id),
         &serde_json::Value::Array(samples),
@@ -817,7 +873,7 @@ pub async fn run(
         Ok(s) => s,
         Err(resp) => return resp,
     };
-    let job = match advance(
+    let job = match begin(
         &mut tc,
         id,
         &["dry_run_done", "failed"],
@@ -829,9 +885,9 @@ pub async fn run(
     };
     let options = WizardOptions::of(&job);
     tokio::spawn(async move {
-        let heartbeat = Heartbeat::start(step.tc.clone(), step.job_id, "committing", None);
-        let report = run_bundle(&step, &source, &options).await;
-        drop(heartbeat);
+        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "committing");
+        let report = run_bundle(&step, &source, &options, beat.token()).await;
+        drop(beat);
         finish_run(&step, plan, report).await;
         // Whatever landed is searchable, even after a failure.
         let ws = step.workspace_id;
@@ -847,36 +903,66 @@ pub async fn run(
     respond_started(&mut tc, job)
 }
 
+type RunResult = Result<loader::LoadReport, (Box<loader::LoadReport>, String)>;
+
 async fn run_bundle(
     step: &Step,
     source: &JobSource,
     options: &WizardOptions,
-) -> Result<loader::LoadReport, (Box<loader::LoadReport>, String)> {
-    let bundle = job::materialize(step.scoped.clone(), step.workspace_id, step.job_id, source)
-        .await
-        .map_err(|r| (Box::default(), r.message))?;
-    let opts = options.load_options(step.job_id, step.workspace_id, step.actor);
+    cancel: tokio_util::sync::CancellationToken,
+) -> RunResult {
+    let bundle = job::materialize(
+        step.scoped.clone(),
+        step.workspace_id,
+        step.job_id,
+        source,
+        None,
+        &cancel,
+    )
+    .await
+    .map_err(|r| (Box::default(), r.message))?;
+    // An export's files are fetched now that the admin has confirmed the
+    // import, within the import's budget.
+    if source.input == Input::Zendesk {
+        let cap = limits::configured_upload_cap();
+        let zd = job::zendesk_source(source).map_err(|r| (Box::default(), r.message))?;
+        let zd = zd
+            .fetching_files()
+            .with_file_budget(limits::file_budget(cap));
+        if let Err(e) = zd.retry_missing_files(&bundle, cancel.clone()).await {
+            let e = match e {
+                crate::services::imports::helpdesk::source::SourceError::Cancelled => {
+                    loader::LoadError::Cancelled
+                }
+                other => loader::LoadError::Refused({
+                    warn!(id = %step.job_id, error = %other, "a Zendesk import's files couldn't be fetched");
+                    "The export's files couldn't be fetched. Run the import again to try them again."
+                        .to_string()
+                }),
+            };
+            return Err((Box::default(), public_error(step.job_id, &e)));
+        }
+    }
+    let opts = options.load_options(step.job_id, step.workspace_id, step.actor, cancel);
     loader::load(&step.pool, step.base.clone(), &bundle, &opts, &|_| {})
         .await
-        .map_err(|f| (f.report, f.error.to_string()))
+        .map_err(|f| {
+            let message = public_error(step.job_id, &f.error);
+            (f.report, message)
+        })
 }
 
 /// Record how the run ended: the report beside the job, the plan kept on
-/// it, and the status the loader set (or `failed`, when it refused before
-/// opening the job).
-async fn finish_run(
-    step: &Step,
-    plan: serde_json::Value,
-    result: Result<loader::LoadReport, (Box<loader::LoadReport>, String)>,
-) {
+/// it, `done` or `failed`. The unpacked copy goes either way (the stored
+/// upload rebuilds it for a run again), and the upload goes once the
+/// import is done.
+async fn finish_run(step: &Step, plan: serde_json::Value, result: RunResult) {
     let (report, error) = match &result {
         Ok(r) => (r, None),
         Err((r, e)) => (r.as_ref(), Some(e.as_str())),
     };
     let view = job::report_view(report, error);
     step.put_json(&report_key(step.job_id), &view).await;
-    let id = step.job_id;
-    let error = error.map(str::to_string);
     let counts = serde_json::json!({
         "tickets_written": report.tickets_written,
         "tickets_updated": report.tickets_updated,
@@ -886,28 +972,25 @@ async fn finish_run(
         "attachments_written": report.attachments_written,
         "people": report.people,
     });
-    let recorded = crate::services::imports::documentation::background::db(&step.tc, move |conn| {
-        let job = repo::get_for_update(conn, id)?;
-        let failed = error.is_some();
-        repo::update(
-            conn,
-            id,
-            ImportJobUpdate {
-                status: Some(if failed { "failed" } else { "done" }.to_string()),
-                summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
-                error_message: Some(error),
-                completed_at: job.completed_at.is_none().then(|| Some(chrono::Utc::now())),
-                ..Default::default()
-            },
-        )
-        .map(|_| ())
-    })
+    step.finish(
+        "committing",
+        ImportJobUpdate {
+            status: Some(if error.is_some() { "failed" } else { "done" }.to_string()),
+            summary: Some(Some(serde_json::json!({ "plan": plan, "report": counts }))),
+            error_message: Some(error.map(str::to_string)),
+            completed_at: Some(Some(chrono::Utc::now())),
+            records_committed: Some(Some(
+                i32::try_from(report.tickets_written).unwrap_or(i32::MAX),
+            )),
+            ..Default::default()
+        },
+    )
     .await;
-    if let Err(e) = recorded {
-        error!(id = %id, error = ?e, "failed to record a helpdesk import run");
-    }
+    step.discard_copy();
     if result.is_ok() {
-        job::discard_work_dir(step.workspace_id, step.job_id);
+        if let Err(e) = step.scoped.delete_file(&job::upload_key(step.job_id)).await {
+            warn!(id = %step.job_id, error = ?e, "couldn't delete a finished import's upload");
+        }
     }
 }
 
@@ -981,55 +1064,181 @@ pub async fn removal_preview(
     }
 }
 
-/// `POST .../helpdesk/remove`: delete the import's untouched tickets, once.
+/// Tickets one removal batch deletes, each batch one transaction.
+const REMOVE_BATCH: i64 = 100;
+
+/// `POST .../helpdesk/remove`: delete the import's untouched tickets, once,
+/// in the background and in batches (`removing`, then back to the job's
+/// `done` with `remove_result`). Refused while another helpdesk step in
+/// the workspace runs, such as an import again of the same tickets.
 pub async fn remove_import(
     mut tc: TenantConn,
     auth: AuthContext,
     storage: ScopedStorage,
     search: web::Data<Arc<SearchService>>,
     path: web::Path<Uuid>,
+    req: HttpRequest,
 ) -> HttpResponse {
     if let Some(r) = admin_only(&auth) {
         return r;
     }
     let id = path.into_inner();
-    if let Err(resp) = load(&mut tc, id) {
-        return resp;
+    let (job, _) = match load(&mut tc, id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Some(why) = remove::refusal(&job, chrono::Utc::now()) {
+        return conflict(why);
     }
+    let step = match Step::of(&req, &tc, &storage, &auth, id) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    // Back to the status it had once the removal finishes.
+    let back: &'static str = if job.status == "failed" {
+        "failed"
+    } else {
+        "done"
+    };
+    let job = match begin(
+        &mut tc,
+        id,
+        &["done", "failed"],
+        "removing",
+        ImportJobUpdate {
+            remove_result: Some(Some(serde_json::json!({ "deleted": 0, "running": true }))),
+            ..Default::default()
+        },
+    ) {
+        Ok(job) => job,
+        Err(resp) => return resp,
+    };
+    let search = search.get_ref().clone();
     let user = auth.user_uuid;
-    let result = tc.run(|conn| {
-        if !repo::try_lock_job(conn, id)? {
-            return Ok(Err(conflict("The import is busy; try again.")));
-        }
-        let job = repo::get_for_update(conn, id)?;
-        if let Some(why) = remove::refusal(&job, chrono::Utc::now()) {
-            return Ok(Err(conflict(why)));
-        }
-        let ws = job.workspace_id;
-        let removed =
-            crate::sync::session::as_import(conn, id, |conn| remove::remove(conn, ws, id))?;
-        let value = serde_json::to_value(&removed)
-            .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?;
-        let job = repo::record_removal(conn, id, user, value)?;
-        Ok(Ok((job, removed)))
-    });
-    match result {
-        Ok(Ok((job, removed))) => {
-            info!(id = %id, count = removed.deleted, total = removed.deleted + removed.kept.len() as u64, "removed a helpdesk import");
-            for (ticket, deleted) in removed.cleanup {
+    tokio::spawn(async move {
+        let beat = job::StepBeat::start(step.tc.clone(), step.job_id, "removing");
+        let token = beat.token();
+        let mut total = remove::Removed::default();
+        let mut after = 0;
+        let mut failed = None;
+        loop {
+            if token.is_cancelled() {
+                failed = Some(job::CANCELLED.to_string());
+                break;
+            }
+            let (ws, id) = (step.workspace_id, step.job_id);
+            let batch =
+                crate::services::imports::documentation::background::db(&step.tc, move |c| {
+                    // Undoing an import is as quiet as the import was.
+                    crate::sync::session::as_import(c, id, |c| {
+                        remove::remove_batch(c, ws, id, after, REMOVE_BATCH)
+                    })
+                })
+                .await;
+            let batch = match batch {
+                Ok(b) => b,
+                Err(e) => {
+                    error!(id = %step.job_id, error = ?e, "a helpdesk import removal batch failed");
+                    failed = Some(FAILED_HERE.to_string());
+                    break;
+                }
+            };
+            for (ticket, deleted) in batch.removed.cleanup {
                 crate::repository::tickets::spawn_delete_cleanup(
                     deleted,
                     ticket,
-                    storage.get(),
-                    Some(search.get_ref()),
+                    step.scoped.clone(),
+                    Some(&search),
                 );
             }
-            respond(&mut tc, job)
+            total.deleted += batch.removed.deleted;
+            total
+                .deleted_ticket_ids
+                .extend(batch.removed.deleted_ticket_ids);
+            total.kept.extend(batch.removed.kept);
+            let Some(next) = batch.last_number else {
+                break;
+            };
+            after = next;
+            step.finish(
+                "removing",
+                ImportJobUpdate {
+                    status: Some("removing".to_string()),
+                    remove_result: Some(Some(serde_json::json!({
+                        "deleted": total.deleted, "running": true,
+                    }))),
+                    ..Default::default()
+                },
+            )
+            .await;
         }
-        Ok(Err(resp)) => resp,
+        drop(beat);
+        let value = serde_json::to_value(&total).unwrap_or_default();
+        let (id, error) = (step.job_id, failed);
+        let finished =
+            crate::services::imports::documentation::background::db(&step.tc, move |c| {
+                let Some(_) = repo::update_if_status(
+                    c,
+                    id,
+                    "removing",
+                    ImportJobUpdate {
+                        status: Some(back.to_string()),
+                        error_message: Some(error.clone()),
+                        ..Default::default()
+                    },
+                )?
+                else {
+                    return Ok(());
+                };
+                // A removal that stopped part way is recorded as it went, and
+                // can be run again for the rest.
+                if error.is_none() {
+                    repo::record_removal(c, id, user, value)?;
+                } else {
+                    repo::update(
+                        c,
+                        id,
+                        ImportJobUpdate {
+                            remove_result: Some(Some(value)),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(e) = finished {
+            error!(id = %step.job_id, error = ?e, "failed to record a helpdesk import removal");
+        }
+        info!(id = %step.job_id, count = total.deleted, total = total.deleted + total.kept.len() as u64, "removed a helpdesk import");
+    });
+    respond_started(&mut tc, job)
+}
+
+/// `POST .../helpdesk/cancel`: stop the job's running step. The step stops
+/// at its next ticket, file or batch; the job says what it left.
+pub async fn cancel(mut tc: TenantConn, auth: AuthContext, path: web::Path<Uuid>) -> HttpResponse {
+    if let Some(r) = admin_only(&auth) {
+        return r;
+    }
+    let id = path.into_inner();
+    let (job, _) = match load(&mut tc, id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match tc.run(|conn| job::cancel(conn, id)) {
+        Ok(Some(cancelled)) => {
+            job::cancel_running(id);
+            if cancelled.status != "done" {
+                workdir::discard(job.workspace_id, id);
+            }
+            info!(id = %id, status = %cancelled.status, "helpdesk import step cancelled");
+            respond(&mut tc, cancelled)
+        }
+        Ok(None) => conflict("Nothing is running on this import."),
         Err(e) => {
-            error!(id = %id, error = ?e, "failed to remove a helpdesk import");
-            errors::internal("failed to remove the import")
+            error!(id = %id, error = ?e, "failed to cancel a helpdesk import step");
+            errors::internal("failed to cancel")
         }
     }
 }

@@ -136,7 +136,14 @@ pub fn list_reached_map(conn: &mut DbConnection, limit: i64) -> QueryResult<Vec<
     use diesel::sql_types::{Integer, Nullable, Text};
     j::import_jobs
         .filter(j::source.is_not_null())
-        .filter(j::status.eq_any(["parsed", "checking", "dry_run_done", "committing", "done"]))
+        .filter(j::status.eq_any([
+            "parsed",
+            "checking",
+            "dry_run_done",
+            "committing",
+            "removing",
+            "done",
+        ]))
         .order((j::created_at.desc(), j::id.desc()))
         .limit(limit)
         .select((
@@ -610,4 +617,75 @@ pub fn stalled_documentation_jobs(
         .limit(limit)
         .select((j::workspace_id, j::id))
         .load(conn)
+}
+
+/// [`update`], only while the job is still in `status`: a background step
+/// records how it ended only if nothing (a cancel, a stall recovery) moved
+/// the job on meanwhile. `None` when it had.
+// sync-audit-only: workspace config row, see create
+pub fn update_if_status(
+    conn: &mut DbConnection,
+    id: Uuid,
+    status: &str,
+    mut patch: ImportJobUpdate,
+) -> QueryResult<Option<ImportJob>> {
+    use crate::schema::import_jobs;
+    patch.updated_at = Some(chrono::Utc::now());
+    diesel::update(
+        import_jobs::table
+            .find(id)
+            .filter(import_jobs::status.eq(status)),
+    )
+    .set(&patch)
+    .returning(ImportJob::as_returning())
+    .get_result(conn)
+    .optional()
+}
+
+/// The statuses of a helpdesk import step that is running.
+pub const HELPDESK_RUNNING: [&str; 3] = ["checking", "committing", "removing"];
+
+// sync-audit-only: takes a lock and writes nothing
+/// Hold, until the transaction ends, the lock that makes starting a helpdesk
+/// import step in `workspace_id` one at a time, so the check for another
+/// running step and the start of this one can't interleave with another's.
+pub fn lock_helpdesk_steps(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<()> {
+    diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind::<diesel::sql_types::Text, _>(format!("helpdesk-import-step:{workspace_id}"))
+        .execute(conn)
+        .map(|_| ())
+}
+
+// sync-audit-only: read-only
+/// A helpdesk import in `workspace_id`, other than `except`, whose step is
+/// running.
+pub fn running_helpdesk_job(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    except: Uuid,
+) -> QueryResult<Option<Uuid>> {
+    use crate::schema::import_jobs::dsl as j;
+    j::import_jobs
+        .filter(j::workspace_id.eq(workspace_id))
+        .filter(j::job_type.eq("helpdesk"))
+        .filter(j::status.eq_any(HELPDESK_RUNNING))
+        .filter(j::id.ne(except))
+        .select(j::id)
+        .first(conn)
+        .optional()
+}
+
+// sync-audit-only: read-only
+/// Each of `ids` that is a job, with its status and when it last moved. Run
+/// on a bypass connection, it reads every workspace's.
+pub fn job_states(
+    conn: &mut DbConnection,
+    ids: &[Uuid],
+) -> QueryResult<std::collections::HashMap<Uuid, (String, chrono::DateTime<chrono::Utc>)>> {
+    use crate::schema::import_jobs::dsl as j;
+    let rows: Vec<(Uuid, String, chrono::DateTime<chrono::Utc>)> = j::import_jobs
+        .filter(j::id.eq_any(ids))
+        .select((j::id, j::status, j::updated_at))
+        .load(conn)?;
+    Ok(rows.into_iter().map(|(id, s, at)| (id, (s, at))).collect())
 }

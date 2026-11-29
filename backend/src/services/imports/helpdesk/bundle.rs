@@ -737,7 +737,7 @@ impl TicketsRewrite {
 
 /// Creates `path` (and any missing parents) as owner-only directories, or
 /// makes an existing one owner-only. Refuses a link.
-fn private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

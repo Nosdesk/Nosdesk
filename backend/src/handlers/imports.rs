@@ -1846,6 +1846,10 @@ pub async fn delete_job(
         return errors::forbidden("Import requires workspace admin");
     }
     let id = path.into_inner();
+    // A helpdesk import's running step is cancelled first, whether the job
+    // then goes or stays as the record of what it wrote, and its unpacked
+    // copy goes either way.
+    let mut helpdesk_workspace = None;
     let result = tc.run(|conn| {
         if !repo::try_lock_job(conn, id)? {
             return Ok(DeleteOutcome::Conflict(COMMIT_RUNNING.to_string()));
@@ -1855,6 +1859,10 @@ pub async fn delete_job(
             Err(diesel::result::Error::NotFound) => return Ok(DeleteOutcome::NotFound),
             Err(e) => return Err(e),
         };
+        if job.job_type == crate::services::imports::helpdesk::job::JOB_TYPE {
+            crate::services::imports::helpdesk::job::cancel(conn, id)?;
+            helpdesk_workspace = Some(job.workspace_id);
+        }
         if job.status == "done" || job.records_committed.is_some() || job.record_ids.is_some() {
             return Ok(DeleteOutcome::Conflict(
                 "this import has been committed; only an import nothing was imported from can be deleted"
@@ -1865,6 +1873,10 @@ pub async fn delete_job(
         Ok(DeleteOutcome::Deleted)
     });
 
+    if let (Ok(_), Some(ws)) = (&result, helpdesk_workspace) {
+        crate::services::imports::helpdesk::job::cancel_running(id);
+        crate::services::imports::helpdesk::workdir::discard(ws, id);
+    }
     match result {
         Ok(DeleteOutcome::Deleted) => {
             // The row is gone, so nothing reads the files again; one left

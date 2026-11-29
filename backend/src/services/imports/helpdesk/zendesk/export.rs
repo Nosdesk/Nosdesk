@@ -48,6 +48,7 @@ use crate::services::imports::helpdesk::bundle::{
 };
 use crate::services::imports::helpdesk::people;
 use crate::services::imports::helpdesk::source::{FetchProgress, SourceError};
+use crate::services::uploaded_archive::SafeArchive;
 
 /// How much the reader takes at once.
 #[derive(Debug, Clone, Copy)]
@@ -61,8 +62,8 @@ struct Limits {
 }
 
 const LIMITS: Limits = Limits {
-    line: 64 * 1024 * 1024,
-    document: 256 * 1024 * 1024,
+    line: 16 * 1024 * 1024,
+    document: 32 * 1024 * 1024,
 };
 /// Tickets written between checkpoints of tickets.jsonl.
 const CHECKPOINT_EVERY: u64 = 100;
@@ -541,10 +542,6 @@ fn description_comment(
     })
 }
 
-fn zip_error(e: zip::result::ZipError) -> SourceError {
-    SourceError::Protocol(format!("export zip: {e}"))
-}
-
 /// What a pass over the zip met besides the records it handed on.
 #[derive(Debug, Default, Clone, Copy)]
 struct Tally {
@@ -577,25 +574,33 @@ fn each_record(
     limits: Limits,
     mut visit: impl FnMut(Kind, Value) -> bool,
 ) -> Result<Tally, SourceError> {
+    use std::io::{Seek, SeekFrom};
+    // Opened under the helpdesk import's limits (entries, sizes, ratio, safe
+    // names), and read one entry at a time through a private temporary
+    // copy, so memory stays at one record whatever the export holds.
+    let cap = crate::services::imports::helpdesk::limits::configured_upload_cap();
     let file = std::fs::File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file).map_err(zip_error)?;
+    let mut archive = SafeArchive::open(
+        file,
+        &crate::services::imports::helpdesk::limits::archive_options(cap),
+    )
+    .map_err(archive_error)?;
+    let names: Vec<String> = archive.entries().iter().map(|e| e.key.clone()).collect();
     let mut tally = Tally::default();
-    for i in 0..archive.len() {
-        let (is_dir, name, hint) = {
-            let entry = archive.by_index(i).map_err(zip_error)?;
-            let name = entry.name().map(|n| n.into_owned()).unwrap_or_default();
-            (entry.is_dir(), name.clone(), kind_from_name(&name))
-        };
-        if is_dir {
-            continue;
-        }
+    for name in names {
+        let hint = kind_from_name(&name);
+        let mut copy = tempfile::tempfile()?;
+        archive
+            .copy_to(&name, u64::MAX, &mut copy)
+            .map_err(archive_error)?;
+        copy.seek(SeekFrom::Start(0))?;
         // A line that parses as JSON isn't a record: a pretty-printed
         // document read line by line yields scalars (`2`, `"vip"`). Only a
         // record of a known kind counts as something read.
         let readable = |t: &Tally| t.recognised;
         let at_start = readable(&tally);
         let mut overlong = false;
-        let mut reader = BufReader::new(archive.by_index(i).map_err(zip_error)?);
+        let mut reader = BufReader::new(&copy);
         match read_lines(
             &mut reader,
             true,
@@ -633,10 +638,12 @@ fn each_record(
                         continue;
                     }
                 }
+                drop(doc);
                 // Not one document either: line by line after all, the bad
                 // first line counted as such.
                 drop(reader);
-                let mut lines = BufReader::new(archive.by_index(i).map_err(zip_error)?);
+                copy.seek(SeekFrom::Start(0))?;
+                let mut lines = BufReader::new(&copy);
                 if let Lines::Stopped = read_lines(
                     &mut lines,
                     false,
@@ -658,6 +665,10 @@ fn each_record(
         }
     }
     Ok(tally)
+}
+
+fn archive_error(e: crate::services::uploaded_archive::ArchiveError) -> SourceError {
+    SourceError::Protocol(format!("the export can't be opened: {}", e.code()))
 }
 
 fn too_big(entry: &str, limit: u64) -> SourceError {

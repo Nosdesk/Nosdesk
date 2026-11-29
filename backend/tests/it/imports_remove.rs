@@ -1314,3 +1314,33 @@ async fn previous_values_import_back_as_updates() {
     let rows = crate::imports_attributes::rows(&pool, &ws, &restore).await;
     assert!(rows.iter().all(|r| r["outcome"] == "update"), "{rows:?}");
 }
+
+/// Removing imported assets is as quiet as importing them: the deletes reach
+/// the sync feed under the job's import reference and no outbox.
+#[actix_web::test]
+async fn removing_imported_assets_is_as_quiet_as_importing_them() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = import_workspace(&pool);
+    let id = import(&pool, &ws, &["QUIET-1", "QUIET-2"]).await;
+    let (status, body) = remove(&pool, &ws, &id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deletes = count(
+        &pool,
+        &format!(
+            "SELECT count(*) AS n FROM sync_actions \
+             WHERE actor_ref = 'import:{id}' AND event_type LIKE 'asset.deleted%'"
+        ),
+    );
+    assert!(deletes > 0, "the removal's deletes are on the feed");
+    for outbox in ["notification_outbox", "rule_event_outbox", "webhook_outbox"] {
+        let n = count(
+            &pool,
+            &format!(
+                "SELECT count(*) AS n FROM {outbox} o JOIN sync_actions s ON s.sync_id = o.sync_id \
+                 WHERE s.actor_ref = 'import:{id}'"
+            ),
+        );
+        assert_eq!(n, 0, "{outbox} took the removal's rows");
+    }
+}

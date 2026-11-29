@@ -222,6 +222,14 @@ pub fn scheduled_jobs(
         Duration::from_secs(24 * 60 * 60),
         move || jobs::prune_webhook_deliveries(p.clone()),
     ));
+    // Hourly, and once soon after start: helpdesk import copies whose job
+    // ended, went or sat idle, and partial copies a dead step left.
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "helpdesk_import_copies.sweep",
+        Duration::from_secs(60 * 60),
+        move || jobs::sweep_helpdesk_import_copies(p.clone()),
+    ));
     // Daily: import history past its 30-day window keeps counts, options,
     // mapping and record ids; the file and per-row detail go.
     let p = pool.clone();

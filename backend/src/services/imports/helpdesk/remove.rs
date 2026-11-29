@@ -2,10 +2,11 @@
 //! across that nobody has touched since, once, within 30 days of the run.
 //!
 //! A ticket is untouched when its `updated_at` is no later than the import's
-//! last write and its activity since holds nothing but import writes
-//! (`repository::import_source_ids::untouched`, the rule a rerun uses to
-//! decide whether it may bring a ticket up to date), and nothing was merged
-//! into it or it into another. A touched ticket is kept and listed with why.
+//! last write and its activity since holds nothing but this source's import
+//! writes (`repository::import_source_ids::untouched`, the rule a rerun uses
+//! to decide whether it may bring a ticket up to date), nothing was merged
+//! into it or it into another, and it is in no project or cycle and linked
+//! to no asset or other ticket. A touched ticket is kept and listed with why.
 //! Each one is checked again under its row lock before it goes.
 //!
 //! Removing forgets the ticket's mappings (its own, its replies', its
@@ -13,8 +14,10 @@
 //! import created or seated stay: an account may have signed in, been
 //! mentioned or been given a seat by hand since, and the report lists them.
 //!
-//! Run it as the import (`sync::session::as_import`): nobody was told the
-//! tickets arrived, so nobody is told they went.
+//! It runs in the background in batches ([`remove_batch`]), each one
+//! transaction, so a large import never holds one long transaction. Run each
+//! as the import (`sync::session::as_import`): nobody was told the tickets
+//! arrived, so nobody is told they went.
 
 use chrono::{DateTime, Utc};
 use diesel::QueryResult;
@@ -33,6 +36,9 @@ pub enum KeptReason {
     ChangedHere,
     /// It was merged into another ticket, or another into it.
     Merged,
+    /// It was put in a project or a cycle, or linked to an asset or another
+    /// ticket.
+    Linked,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,8 +71,8 @@ pub fn refusal(job: &ImportJob, now: DateTime<Utc>) -> Option<&'static str> {
     if job.removed_at.is_some() {
         return Some("This import was removed already.");
     }
-    if job.status == "committing" {
-        return Some("The import is still running.");
+    if crate::repository::imports::HELPDESK_RUNNING.contains(&job.status.as_str()) {
+        return Some("A step of this import is still running.");
     }
     let Some(completed) = job.completed_at else {
         return Some("Nothing has been imported yet.");
@@ -80,7 +86,7 @@ pub fn refusal(job: &ImportJob, now: DateTime<Utc>) -> Option<&'static str> {
 /// What [`remove`] would do now.
 pub fn plan(conn: &mut DbConnection, workspace_id: i32, job_id: Uuid) -> QueryResult<RemovalPlan> {
     let mut out = RemovalPlan::default();
-    for t in idmap::tickets_of_job(conn, workspace_id, job_id)? {
+    for t in idmap::tickets_of_job(conn, workspace_id, job_id, i32::MIN, i64::MAX)? {
         match kept_reason(&t) {
             Some(reason) => out.kept.push(Kept {
                 ticket_id: t.ticket_id,
@@ -96,6 +102,8 @@ pub fn plan(conn: &mut DbConnection, workspace_id: i32, job_id: Uuid) -> QueryRe
 fn kept_reason(t: &idmap::JobTicket) -> Option<KeptReason> {
     if t.merged {
         Some(KeptReason::Merged)
+    } else if t.linked {
+        Some(KeptReason::Linked)
     } else if !t.untouched {
         Some(KeptReason::ChangedHere)
     } else {
@@ -103,10 +111,27 @@ fn kept_reason(t: &idmap::JobTicket) -> Option<KeptReason> {
     }
 }
 
-/// Delete the job's untouched tickets, in the caller's transaction.
-pub fn remove(conn: &mut DbConnection, workspace_id: i32, job_id: Uuid) -> QueryResult<Removed> {
+/// One batch of a removal: what it did, and the number it stopped at, or
+/// `None` when no ticket of the job was left past the cursor.
+pub struct Batch {
+    pub removed: Removed,
+    pub last_number: Option<i32>,
+}
+
+/// Delete the untouched ones of the next `limit` tickets of the job numbered
+/// after `after`, in the caller's transaction (run it as the import, see the
+/// module). The caller carries on from `last_number`.
+pub fn remove_batch(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    job_id: Uuid,
+    after: i32,
+    limit: i64,
+) -> QueryResult<Batch> {
+    let tickets = idmap::tickets_of_job(conn, workspace_id, job_id, after, limit)?;
+    let last_number = tickets.last().map(|t| t.number);
     let mut out = Removed::default();
-    for t in idmap::tickets_of_job(conn, workspace_id, job_id)? {
+    for t in tickets {
         if let Some(reason) = kept_reason(&t) {
             out.kept.push(Kept {
                 ticket_id: t.ticket_id,
@@ -139,5 +164,8 @@ pub fn remove(conn: &mut DbConnection, workspace_id: i32, job_id: Uuid) -> Query
         out.deleted += 1;
         out.deleted_ticket_ids.push(t.ticket_id);
     }
-    Ok(out)
+    Ok(Batch {
+        removed: out,
+        last_number,
+    })
 }

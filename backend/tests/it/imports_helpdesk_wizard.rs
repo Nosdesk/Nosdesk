@@ -12,6 +12,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Integer, Text};
 use uuid::Uuid;
 
+use backend::sync::actor::ActorContext;
 use backend::sync::session::run_in_workspace;
 
 use crate::common::{TestDb, TestPool, WorkspaceSeed};
@@ -72,7 +73,9 @@ async fn call(
         .app_data(web::Data::new(search))
         .app_data(web::Data::new(STORAGE.with(|s| s.clone())))
         .app_data(web::Data::new(
-            backend::handlers::imports_helpdesk::UploadCap(cap),
+            backend::handlers::imports_helpdesk::UploadCap(cap.unwrap_or_else(
+                backend::services::imports::helpdesk::limits::configured_upload_cap,
+            )),
         ));
     let app = http_test::init_service(
         app.wrap_fn(move |req, srv| {
@@ -318,7 +321,19 @@ async fn an_admin_steps_through_upload_check_run_remove_and_import_again() {
     assert_eq!(status, StatusCode::CONFLICT);
 
     // Check: the plan and samples rendered as the ticket API returns them,
-    // and nothing kept.
+    // and nothing kept: no account, seat, tag, placeholder or mapping.
+    let snapshot = || {
+        [
+            "SELECT count(*) AS n FROM users WHERE $1 = $1",
+            "SELECT count(*) AS n FROM workspace_members WHERE $1 = $1",
+            "SELECT count(*) AS n FROM tags WHERE $1 = $1",
+            "SELECT count(*) AS n FROM user_emails WHERE $1 = $1",
+            "SELECT count(*) AS n FROM import_source_ids WHERE $1 = $1",
+            "SELECT count(*) AS n FROM tickets WHERE $1 = $1",
+        ]
+        .map(|sql| count(&pool, sql, ""))
+    };
+    let before_check = snapshot();
     let (status, job) = admin(
         &pool,
         ws,
@@ -360,6 +375,7 @@ async fn an_admin_steps_through_upload_check_run_remove_and_import_again() {
         samples[0]
     );
     assert!(tickets_in(&pool, ws).is_empty(), "the check keeps nothing");
+    assert_eq!(snapshot(), before_check, "the samples rolled back whole");
     let reference = format!("import:{id}");
     assert_eq!(
         count(
@@ -378,7 +394,12 @@ async fn an_admin_steps_through_upload_check_run_remove_and_import_again() {
         0
     );
 
-    // Run.
+    // Run. Everything written from here to the report is the import's.
+    let newest = count(
+        &pool,
+        "SELECT COALESCE(max(sync_id), 0) AS n FROM sync_actions WHERE $1 = $1",
+        "",
+    );
     let (status, job) = admin(
         &pool,
         ws,
@@ -398,6 +419,48 @@ async fn an_admin_steps_through_upload_check_run_remove_and_import_again() {
     assert_eq!(status, StatusCode::OK, "{report}");
     assert_eq!(report["tickets_written"], 2);
     assert!(report["text"].as_str().is_some_and(|t| !t.is_empty()));
+
+    // Quiet by what the rows are about, not only by who wrote them: no
+    // outbox took a row of the run's, whichever ticket or person it names.
+    let written = count(
+        &pool,
+        &format!("SELECT count(*) AS n FROM sync_actions WHERE sync_id > {newest} AND $1 = $1"),
+        "",
+    );
+    assert!(written > 0);
+    for outbox in ["notification_outbox", "rule_event_outbox", "webhook_outbox"] {
+        let n = count(
+            &pool,
+            &format!(
+                "SELECT count(*) AS n FROM {outbox} o JOIN sync_actions s ON s.sync_id = o.sync_id \
+                 WHERE s.sync_id > {newest} AND $1 = $1"
+            ),
+            "",
+        );
+        assert_eq!(n, 0, "{outbox} took a row of the run");
+    }
+    // The copy and the upload go once the import is done.
+    let job_id: Uuid = id.parse().expect("id");
+    assert!(
+        !backend::services::imports::helpdesk::workdir::dir(ws.workspace_id, job_id).exists(),
+        "the unpacked copy is gone"
+    );
+    let scoped = backend::utils::storage::WorkspaceScopedStorage::new(
+        STORAGE.with(|s| s.clone()),
+        ws.workspace_id,
+    );
+    {
+        use backend::utils::storage::Storage;
+        assert!(
+            scoped
+                .get_file(&backend::services::imports::helpdesk::job::upload_key(
+                    job_id
+                ))
+                .await
+                .is_err(),
+            "the upload is gone"
+        );
+    }
 
     let landed = tickets_in(&pool, ws);
     assert_eq!(landed.len(), 2, "{landed:?}");
@@ -477,14 +540,38 @@ async fn an_admin_steps_through_upload_check_run_remove_and_import_again() {
         "{preview}"
     );
     assert_eq!(preview["kept"][0]["reason"], "changed_here", "{preview}");
+    let before_remove = count(
+        &pool,
+        "SELECT COALESCE(max(sync_id), 0) AS n FROM sync_actions WHERE $1 = $1",
+        "",
+    );
     let (status, job) = admin(
         &pool,
         ws,
         TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/remove")),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    assert_eq!(job["status"], "removing", "{job}");
+    let job = wait_out_of(&pool, ws, &id, "removing").await;
+    assert_eq!(job["status"], "done", "{job}");
     assert_eq!(job["remove_result"]["deleted"], 1, "{job}");
+    assert_eq!(
+        job["remove_result"]["kept"][0]["reason"], "changed_here",
+        "{job}"
+    );
+    // The removal is quiet too.
+    for outbox in ["notification_outbox", "rule_event_outbox", "webhook_outbox"] {
+        let n = count(
+            &pool,
+            &format!(
+                "SELECT count(*) AS n FROM {outbox} o JOIN sync_actions s ON s.sync_id = o.sync_id \
+                 WHERE s.sync_id > {before_remove} AND s.event_type = 'ticket.deleted' AND $1 = $1"
+            ),
+            "",
+        );
+        assert_eq!(n, 0, "{outbox} took the removal's rows");
+    }
     let left = tickets_in(&pool, ws);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, vpn.id);
@@ -568,4 +655,470 @@ async fn an_upload_past_the_cap_or_not_a_bundle_is_refused_with_no_job() {
             .is_some_and(|m| m.contains("manifest")),
         "{job}"
     );
+}
+
+/// Upload a bundle of `tickets`, check and run it, and answer the finished
+/// job's id.
+async fn imported_bundle(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    tickets: &[backend::services::imports::helpdesk::bundle::Ticket],
+) -> String {
+    let dir = tempfile::tempdir().expect("dir");
+    let bundle = write_bundle(dir.path(), tickets);
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["manifest.json", "people.jsonl", "tickets.jsonl"] {
+        w.start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("entry");
+        w.write_all(&std::fs::read(bundle.root().join(name)).expect("read"))
+            .expect("write");
+    }
+    let zip = w.finish().expect("zip").into_inner();
+    let (status, job) = admin(pool, ws, upload_request("source=bundle", &zip)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let id = job["id"].as_str().expect("id").to_string();
+    assert_eq!(
+        wait_out_of(pool, ws, &id, "checking").await["status"],
+        "parsed"
+    );
+    checked_and_run(pool, ws, &id).await;
+    id
+}
+
+async fn checked_and_run(pool: &TestPool, ws: &WorkspaceSeed, id: &str) {
+    let (status, job) = admin(
+        pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = wait_out_of(pool, ws, id, "checking").await;
+    assert_eq!(job["status"], "dry_run_done", "{job}");
+    let (status, job) = admin(
+        pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/run")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = wait_out_of(pool, ws, id, "committing").await;
+    assert_eq!(job["status"], "done", "{job}");
+}
+
+fn exec(pool: &TestPool, sql: &str) {
+    diesel::sql_query(sql)
+        .execute(&mut pool.get().expect("conn"))
+        .expect(sql);
+}
+
+/// Every wizard route is a workspace admin's, and a job of another
+/// workspace is not found.
+#[actix_web::test]
+async fn every_route_is_admin_only_and_scoped_to_its_workspace() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let seeded = import_workspaces(&pool);
+    let (a, b) = (&seeded.a, &seeded.b);
+    let id = uploaded(&pool, a, "source=bundle").await;
+    let routes: Vec<TestRequest> = vec![
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/survey")),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/people")),
+        TestRequest::put()
+            .uri(&format!("/api/admin/import/{id}/helpdesk/people"))
+            .set_json(serde_json::json!({})),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/mapping")),
+        TestRequest::put()
+            .uri(&format!("/api/admin/import/{id}/helpdesk/mapping"))
+            .set_json(serde_json::json!({})),
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/check")),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/plan")),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/samples")),
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/run")),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/report")),
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/remove")),
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/remove")),
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+    ];
+    for req in routes {
+        let (status, body, _) = call(&pool, a, a.member_uuid, req, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    for uri in [
+        format!("/api/admin/import/{id}/helpdesk/survey"),
+        format!("/api/admin/import/{id}/helpdesk/mapping"),
+        format!("/api/admin/import/{id}/helpdesk/remove"),
+    ] {
+        let (status, body, _) =
+            call(&pool, b, b.admin_uuid, TestRequest::get().uri(&uri), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+    }
+    let (status, _, _) = call(
+        &pool,
+        b,
+        b.admin_uuid,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// What someone did here after the import keeps a ticket from removal:
+/// a reply, a project, a linked asset, a merge.
+#[actix_web::test]
+async fn removal_keeps_tickets_touched_here() {
+    use backend::services::imports::helpdesk::bundle::Ticket;
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let mut more: Vec<Ticket> = tickets();
+    for (n, id) in [(103, "103"), (104, "104"), (105, "105")] {
+        let mut t = more[1].clone();
+        t.source_id = id.into();
+        t.number = Some(n);
+        for (i, c) in t.comments.iter_mut().enumerate() {
+            c.source_id = format!("{id}-c{i}");
+        }
+        more.push(t);
+    }
+    let id = imported_bundle(&pool, ws, &more).await;
+    let landed = tickets_in(&pool, ws);
+    assert_eq!(landed.len(), 5, "{landed:?}");
+    let (t1, t2, t3, t4, t5) = (
+        landed[0].id,
+        landed[1].id,
+        landed[2].id,
+        landed[3].id,
+        landed[4].id,
+    );
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        let asset = crate::common::insert_stock_asset(c, "Laptop");
+        backend::repository::comments::create_comment(
+            c,
+            backend::models::NewComment {
+                content: "<p>Any news?</p>".into(),
+                ticket_id: t1,
+                user_uuid: ws.admin_uuid,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let project = backend::repository::projects::create_project(
+            c,
+            backend::models::NewProject {
+                name: "Refresh".into(),
+                description: None,
+                status: backend::models::ProjectStatus::Active,
+                start_date: None,
+                end_date: None,
+            },
+            None,
+        )?;
+        backend::repository::projects::add_ticket_to_project(c, project.id, t2)?;
+        backend::repository::tickets::add_device_to_ticket(c, t3, asset)?;
+        Ok::<_, diesel::result::Error>(())
+    })
+    .expect("touch tickets");
+    {
+        let mut conn = pool.get().expect("conn");
+        let actor = ActorContext::user(ws.admin_uuid, None).with_workspace(ws.workspace_id);
+        backend::sync::session::with_actor_context::<_, diesel::result::Error>(
+            &mut conn,
+            &actor,
+            |c| {
+                backend::repository::ticket_merge::execute_merge(
+                    c,
+                    backend::repository::ticket_merge::MergeInput {
+                        destination_ticket_id: t5,
+                        source_ticket_ids: vec![t4],
+                        reason: None,
+                        notify_customer: false,
+                        expected_state: Vec::new(),
+                        marker_body: None,
+                    },
+                    &actor,
+                )
+                .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))?;
+                Ok(())
+            },
+        )
+        .expect("merge");
+    }
+    let (status, preview) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/remove")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["removable"], serde_json::json!([]), "{preview}");
+    let reasons: std::collections::BTreeMap<i64, String> = preview["kept"]
+        .as_array()
+        .expect("kept")
+        .iter()
+        .map(|k| {
+            (
+                k["ticket_id"].as_i64().unwrap(),
+                k["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons.get(&(t1 as i64)).map(String::as_str),
+        Some("changed_here"),
+        "{preview}"
+    );
+    for t in [t2, t3] {
+        assert_eq!(
+            reasons.get(&(t as i64)).map(String::as_str),
+            Some("linked"),
+            "{preview}"
+        );
+    }
+    for t in [t4, t5] {
+        assert_eq!(
+            reasons.get(&(t as i64)).map(String::as_str),
+            Some("merged"),
+            "{preview}"
+        );
+    }
+}
+
+/// A Zendesk export through the wizard: its subdomain stored as Zendesk
+/// spells it, nothing fetched at the survey, the run imports it, and a run
+/// that died part way is put back and carries on.
+#[actix_web::test]
+async fn a_zendesk_export_imports_through_the_wizard_and_resumes_after_a_stall() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file(
+        "export_2026_11_29_abc_1",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .expect("entry");
+    for line in [
+        serde_json::json!({"user": {"id": 2, "name": "Alex Agent", "email": "agent@acme.test", "role": "agent"}}),
+        serde_json::json!({"user": {"id": 3, "name": "Cara", "email": "cara@customer.test", "role": "end-user"}}),
+        serde_json::json!({"ticket": {
+            "id": 201, "subject": "Printer", "status": "solved", "requester_id": 3, "assignee_id": 2,
+            "created_at": "2023-05-01T09:00:00Z", "updated_at": "2023-05-02T09:00:00Z",
+            "comments": [
+                {"id": 2001, "author_id": 3, "public": true, "created_at": "2023-05-01T09:00:00Z",
+                 "html_body": "<p>It jams</p>",
+                 "attachments": [{"id": 5001, "file_name": "jam.txt", "size": 5,
+                                  "content_url": "http://files.invalid/5001"}]},
+                {"id": 2002, "author_id": 2, "public": true, "created_at": "2023-05-01T10:00:00Z",
+                 "html_body": "<p>Fixed</p>"}
+            ]
+        }}),
+    ] {
+        writeln!(w, "{line}").expect("line");
+    }
+    let zip = w.finish().expect("zip").into_inner();
+    let (status, job) = admin(
+        &pool,
+        ws,
+        upload_request("source=zendesk&subdomain=Acme.Zendesk.com", &zip),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let id = job["id"].as_str().expect("id").to_string();
+    let job = wait_out_of(&pool, ws, &id, "checking").await;
+    assert_eq!(job["status"], "parsed", "{job}");
+    assert_eq!(job["source"]["subdomain"], "acme", "{job}");
+    assert_eq!(job["source"]["survey"]["tickets"], 1, "{job}");
+    assert_eq!(job["source"]["survey"]["scope"], "acme", "{job}");
+
+    // The check, then a run that died: put back on the next read.
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    assert_eq!(
+        wait_out_of(&pool, ws, &id, "checking").await["status"],
+        "dry_run_done"
+    );
+    exec(
+        &pool,
+        &format!(
+            "UPDATE import_jobs SET status = 'committing', updated_at = now() - interval '10 minutes' \
+             WHERE id = '{id}'"
+        ),
+    );
+    let (_, job) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(job["status"], "failed", "{job}");
+    assert!(
+        job["error_message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Run it again")),
+        "{job}"
+    );
+
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/run")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    let job = wait_out_of(&pool, ws, &id, "committing").await;
+    assert_eq!(job["status"], "done", "{job}");
+    let landed = tickets_in(&pool, ws);
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(landed[0].title, "Printer");
+    let (_, report) = admin(
+        &pool,
+        ws,
+        TestRequest::get().uri(&format!("/api/admin/import/{id}/helpdesk/report")),
+    )
+    .await;
+    assert_eq!(report["tickets_written"], 1, "{report}");
+}
+
+/// A running step is cancelled: the job says so, the copy goes, and there is
+/// then nothing to cancel. One step at a time per workspace.
+#[actix_web::test]
+async fn a_running_step_is_cancelled_and_holds_the_workspace_while_it_runs() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+    let id = uploaded(&pool, ws, "source=bundle").await;
+    let second = uploaded(&pool, ws, "source=bundle").await;
+    let job_id: Uuid = id.parse().expect("id");
+    let dir = backend::services::imports::helpdesk::workdir::dir(ws.workspace_id, job_id);
+    assert!(dir.exists(), "the survey left its copy");
+
+    // As if a run were going: the other job can't start a step, nor can a
+    // new upload.
+    exec(
+        &pool,
+        &format!("UPDATE import_jobs SET status = 'committing' WHERE id = '{id}'"),
+    );
+    let (status, body) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{second}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = admin(&pool, ws, upload_request("source=bundle", &bundle_zip())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, job) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["status"], "failed", "{job}");
+    assert_eq!(job["error_message"], "Cancelled.", "{job}");
+    assert!(!dir.exists(), "the copy goes with the cancel");
+    let (status, _) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{id}/helpdesk/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "nothing left to cancel");
+
+    // The workspace is free again.
+    let (status, body) = admin(
+        &pool,
+        ws,
+        TestRequest::post().uri(&format!("/api/admin/import/{second}/helpdesk/check")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    wait_out_of(&pool, ws, &second, "checking").await;
+}
+
+/// The unpacked copy goes on every way a job ends or is abandoned: a failed
+/// survey, a delete, and the sweep for jobs gone, ended or idle and for
+/// partial copies a dead step left.
+#[actix_web::test]
+async fn the_unpacked_copy_goes_whenever_its_job_ends() {
+    use backend::services::imports::helpdesk::workdir;
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = &import_workspaces(&pool).a;
+
+    // A failed survey leaves no copy and no partial one.
+    let not_bundle = crate::imports_docs_flow::zip_of(&[("notes.txt", b"hello")]);
+    let (_, job) = admin(&pool, ws, upload_request("source=bundle", &not_bundle)).await;
+    let failed = job["id"].as_str().expect("id").to_string();
+    assert_eq!(
+        wait_out_of(&pool, ws, &failed, "checking").await["status"],
+        "failed"
+    );
+    let failed_id: Uuid = failed.parse().expect("id");
+    let parent = workdir::root().join(ws.workspace_id.to_string());
+    let leftovers = std::fs::read_dir(&parent)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&failed))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(leftovers, 0, "nothing of the failed survey is left");
+    assert!(!workdir::dir(ws.workspace_id, failed_id).exists());
+
+    // A delete takes the copy.
+    let id = uploaded(&pool, ws, "source=bundle").await;
+    let job_id: Uuid = id.parse().expect("id");
+    assert!(workdir::dir(ws.workspace_id, job_id).exists());
+    let (status, _) = admin(
+        &pool,
+        ws,
+        TestRequest::delete().uri(&format!("/api/admin/import/{id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        !workdir::dir(ws.workspace_id, job_id).exists(),
+        "the delete took the copy"
+    );
+
+    // The sweep, in a root of its own.
+    let root = tempfile::tempdir().expect("root");
+    let ws_dir = root.path().join(ws.workspace_id.to_string());
+    std::fs::create_dir_all(&ws_dir).expect("ws dir");
+    let gone = ws_dir.join(Uuid::now_v7().to_string());
+    std::fs::create_dir_all(&gone).expect("gone");
+    let kept_job = uploaded(&pool, ws, "source=bundle").await;
+    let kept = ws_dir.join(&kept_job);
+    std::fs::create_dir_all(&kept).expect("kept");
+    let idle_job = uploaded(&pool, ws, "source=bundle").await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE import_jobs SET updated_at = now() - interval '2 days' WHERE id = '{idle_job}'"
+        ),
+    );
+    let idle = ws_dir.join(&idle_job);
+    std::fs::create_dir_all(&idle).expect("idle");
+    let stale = ws_dir.join(format!("{kept_job}.0193.partial"));
+    std::fs::create_dir_all(&stale).expect("stale");
+    std::fs::File::open(&stale)
+        .expect("open")
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 3600))
+        .expect("age it");
+    let stray = root.path().join("not-a-workspace");
+    std::fs::write(&stray, b"x").expect("stray");
+
+    let removed = workdir::sweep_in(&pool, root.path()).expect("sweep");
+    assert_eq!(removed, 4, "gone, idle, stale partial and stray");
+    assert!(!gone.exists() && !idle.exists() && !stale.exists() && !stray.exists());
+    assert!(kept.exists(), "a job waiting on its admin keeps its copy");
 }

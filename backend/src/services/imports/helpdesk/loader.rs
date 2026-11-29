@@ -1304,17 +1304,16 @@ async fn open_job(
     let adopt = opts.adopt_job;
     db(pool, opts.actor_context(), move |conn| {
         use crate::models::{ImportJobUpdate, NewImportJob};
-        // The wizard's job is the run's record already: its options are the
-        // admin's choices and stay as they are.
+        // The wizard's job is the run's record already and its step owns
+        // the status: the run only says it has begun writing, and only while
+        // the step is still running (a cancel moves the job on).
         if adopt {
-            crate::repository::imports::update(
+            crate::repository::imports::update_if_status(
                 conn,
                 job,
+                "committing",
                 ImportJobUpdate {
-                    status: Some("committing".into()),
                     records_committed: Some(Some(0)),
-                    error_message: Some(None),
-                    completed_at: Some(None),
                     ..Default::default()
                 },
             )?;
@@ -1372,6 +1371,10 @@ async fn close_job(
     report: &LoadReport,
     error: Option<&LoadError>,
 ) -> Result<(), LoadError> {
+    // The wizard's step records how its run ended.
+    if opts.adopt_job {
+        return Ok(());
+    }
     let job = opts.job_id;
     let summary = serde_json::json!({
         "tickets_written": report.tickets_written,

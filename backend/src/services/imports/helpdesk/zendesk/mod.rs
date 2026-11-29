@@ -111,6 +111,12 @@ pub struct ZendeskSource {
     /// The fill's requests that failed on the network in a row; see
     /// [`fill::NETWORK_FAILURES_IN_A_ROW`].
     fill_network_failures: std::sync::atomic::AtomicU32,
+    /// Reading an export leaves attachments to fetch later
+    /// ([`Self::deferring_files`]).
+    defer_files: bool,
+    /// Bytes the attachment downloads may still take; unbounded when
+    /// `None` ([`Self::with_file_budget`]).
+    file_budget: Option<std::sync::atomic::AtomicU64>,
 }
 
 impl ZendeskSource {
@@ -216,6 +222,8 @@ impl ZendeskSource {
             ticket_page_size: TICKET_PAGE_SIZE,
             api_fill: true,
             fill_network_failures: std::sync::atomic::AtomicU32::new(0),
+            defer_files: false,
+            file_budget: None,
         }
     }
 
@@ -223,6 +231,35 @@ impl ZendeskSource {
     /// people, organizations, names, conversations or field titles.
     pub fn without_api_fill(mut self) -> Self {
         self.api_fill = false;
+        self
+    }
+
+    /// Reading an export records each attachment's link and downloads
+    /// nothing: the files are fetched by [`Self::retry_missing_files`] when
+    /// the import the admin confirmed runs, within its budget. So a survey
+    /// of an upload never reaches out.
+    pub fn deferring_files(mut self) -> Self {
+        self.defer_files = true;
+        self
+    }
+
+    /// Downloads attachments after all, for a source built
+    /// [`Self::deferring_files`]: the run that fetches what the read left.
+    pub fn fetching_files(mut self) -> Self {
+        self.defer_files = false;
+        self
+    }
+
+    /// Attachment downloads stop at `bytes` in all; past it a file is
+    /// listed as missing, not fetched.
+    pub fn with_file_budget(mut self, bytes: u64) -> Self {
+        self.file_budget = Some(std::sync::atomic::AtomicU64::new(bytes));
+        self
+    }
+
+    /// The attachments' per-file cap.
+    pub fn with_max_attachment_bytes(mut self, bytes: u64) -> Self {
+        self.max_attachment_bytes = bytes;
         self
     }
 
@@ -557,6 +594,22 @@ impl ZendeskSource {
         link: &str,
         cancel: &CancellationToken,
     ) -> Result<(), SourceError> {
+        use std::sync::atomic::Ordering;
+        if self.defer_files {
+            att.stored = false;
+            att.missing_reason = Some("fetched when the import runs".to_string());
+            att.retry = true;
+            return Ok(());
+        }
+        if let Some(left) = &self.file_budget {
+            let left = left.load(Ordering::Relaxed);
+            if left == 0 || att.size.is_some_and(|size| size > left) {
+                att.stored = false;
+                att.missing_reason = Some("over the import's budget for files".to_string());
+                att.retry = false;
+                return Ok(());
+            }
+        }
         let dest = bundle.file_path_to_write(&att.source_id)?;
         let outcome = self
             .http
@@ -571,6 +624,13 @@ impl ZendeskSource {
             .await?;
         match outcome {
             Ok(len) => {
+                // Downloads run one at a time, so nothing races this.
+                if let Some(left) = &self.file_budget {
+                    left.store(
+                        left.load(Ordering::Relaxed).saturating_sub(len),
+                        Ordering::Relaxed,
+                    );
+                }
                 att.size = Some(len);
                 att.stored = true;
                 att.missing_reason = None;

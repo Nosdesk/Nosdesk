@@ -190,12 +190,18 @@ where
         "app.actor_ref",
         &crate::sync::actor::import_reference(run),
     )?;
-    let out = f(conn)?;
-    set_config(
+    let out = f(conn);
+    // Put back on either outcome, so a caller that handles the error and
+    // writes on in the same transaction isn't marked as the import. After
+    // a database error the transaction may be aborted and refuse even
+    // this; the error the caller sees is then `f`'s.
+    let restored = set_config(
         conn,
         "app.actor_ref",
         previous.current_setting.as_deref().unwrap_or(""),
-    )?;
+    );
+    let out = out?;
+    restored?;
     Ok(out)
 }
 
