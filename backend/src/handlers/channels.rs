@@ -169,6 +169,11 @@ pub struct CreateChannelRequest {
     /// `POST /email/test` and set the password later.
     #[serde(default)]
     pub password: Option<String>,
+    /// The admin confirmed connecting a mailbox address one of the
+    /// workspace's people holds: it becomes the workspace's own, and the
+    /// person has no mail address here by it (design 3.10).
+    #[serde(default)]
+    pub take_over_address: bool,
 }
 
 /// Body of `PATCH /api/admin/channels/{id}`. All fields optional.
@@ -181,6 +186,9 @@ pub struct UpdateChannelRequest {
     /// `DELETE /api/admin/channels/{id}/credentials`, never via an
     /// empty string — that would silently nuke a working secret.
     pub password: Option<String>,
+    /// See `CreateChannelRequest::take_over_address`.
+    #[serde(default)]
+    pub take_over_address: bool,
 }
 
 /// Body of `POST /api/admin/channels/email/test`: the form as typed. A
@@ -294,6 +302,60 @@ pub async fn get_channel(
 }
 
 /// POST /api/admin/channels
+/// The mailbox address a channel receives at, when its config names one: an
+/// IMAP login that is an address. The workspace's own address (design 3.10).
+fn mailbox_address(provider: &str, config: &JsonValue) -> Option<String> {
+    if provider != "email_imap" {
+        return None;
+    }
+    config
+        .get("username")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|u| u.contains('@'))
+        .map(str::to_string)
+}
+
+/// The `ours` source a channel's address is recorded under.
+fn channel_source(channel_id: i32) -> String {
+    format!("channel:{channel_id}")
+}
+
+/// When one of the workspace's people holds `address` here and the admin
+/// hasn't confirmed, the answer that asks them to: connecting it makes it the
+/// workspace's own, and a staff member holding it stops getting the
+/// workspace's mail there.
+fn held_by_person(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    address: &str,
+    take_over: bool,
+) -> diesel::QueryResult<Option<HttpResponse>> {
+    if take_over {
+        return Ok(None);
+    }
+    let Some(crate::repository::addresses::Party::Person { user, .. }) =
+        crate::repository::addresses::resolve(conn, workspace_id, address)?
+    else {
+        return Ok(None);
+    };
+    let staff = crate::repository::workspaces::get_membership_role(conn, workspace_id, user.uuid)?
+        .is_some_and(|r| crate::repository::workspaces::admits_agent_surface(&r));
+    let message = if staff {
+        "A team member uses this address. Connecting it makes it the workspace's own address, \
+         and they will stop getting this workspace's mail there."
+    } else {
+        "A person in this workspace uses this address. Connecting it makes it the workspace's \
+         own address, and mail from it will be held as the workspace's own."
+    };
+    Ok(Some(crate::errors::with_fields(
+        actix_web::http::StatusCode::CONFLICT,
+        "address_held_by_person",
+        message,
+        json!({ "staff": staff }),
+    )))
+}
+
 pub async fn create_channel(
     mut tc: TenantConn,
     body: web::Json<CreateChannelRequest>,
@@ -317,39 +379,61 @@ pub async fn create_channel(
     let enabled = body.enabled;
     let config = body.config.clone();
     let password = body.password.clone();
+    let mailbox = mailbox_address(&provider, &config);
+    let take_over = body.take_over_address;
 
-    let result: diesel::QueryResult<(ChannelResponse, i32)> = tc.run(|conn| {
-        let channel = channels_repo::create(
-            conn,
-            NewChannel {
-                provider,
-                name,
-                enabled,
-                config,
-            },
-        )?;
-        if let Some(password) = password.as_deref() {
-            channels_repo::put_credential(
+    let result: diesel::QueryResult<Result<(ChannelResponse, i32), HttpResponse>> =
+        tc.run(|conn| {
+            // The workspace the connection's writes are pinned to.
+            let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? else {
+                return Ok(Err(bad_request("No workspace for this request")));
+            };
+            if let Some(address) = mailbox.as_deref() {
+                if let Some(ask) = held_by_person(conn, workspace_id, address, take_over)? {
+                    return Ok(Err(ask));
+                }
+            }
+            let channel = channels_repo::create(
                 conn,
-                channel.id,
-                CRED_TYPE_IMAP_PASSWORD,
-                password,
-                None,
-            )
-            .map_err(cred_to_diesel)?;
-        }
-        // Forwarding channels get a generated address minted in the same
-        // transaction, so the response already carries it.
-        if channel.provider == CHANNEL_PROVIDER_EMAIL_FORWARD {
-            inbound_addresses::create_for_channel(conn, channel.id)?;
-        }
-        let id = channel.id;
-        let response = ChannelResponse::build(channel, conn)?;
-        Ok((response, id))
-    });
+                NewChannel {
+                    provider,
+                    name,
+                    enabled,
+                    config,
+                },
+            )?;
+            if let Some(password) = password.as_deref() {
+                channels_repo::put_credential(
+                    conn,
+                    channel.id,
+                    CRED_TYPE_IMAP_PASSWORD,
+                    password,
+                    None,
+                )
+                .map_err(cred_to_diesel)?;
+            }
+            // Forwarding channels get a generated address minted in the same
+            // transaction, so the response already carries it.
+            if channel.provider == CHANNEL_PROVIDER_EMAIL_FORWARD {
+                inbound_addresses::create_for_channel(conn, channel.id)?;
+            }
+            let id = channel.id;
+            if let Some(address) = mailbox.as_deref() {
+                crate::repository::addresses::connect_ours(
+                    conn,
+                    workspace_id,
+                    address,
+                    &channel_source(id),
+                    true,
+                )?;
+            }
+            let response = ChannelResponse::build(channel, conn)?;
+            Ok(Ok((response, id)))
+        });
 
     match result {
-        Ok((response, channel_id)) => {
+        Ok(Err(ask)) => Ok(ask),
+        Ok(Ok((response, channel_id))) => {
             info!(channel_id, provider = %response.channel.provider, "channel created");
             // Ask the supervisor to spin up a worker. Upsert is
             // idempotent — if the channel is `enabled = false` (admin
@@ -404,8 +488,15 @@ pub async fn update_channel(
     let enabled = body.enabled;
     let config = body.config.clone();
     let password = body.password.clone();
+    let take_over = body.take_over_address;
 
     let result: diesel::QueryResult<UpdateOutcome> = tc.run(|conn| {
+        // The workspace the connection's writes are pinned to.
+        let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? else {
+            return Ok(UpdateOutcome::Validation(bad_request(
+                "No workspace for this request",
+            )));
+        };
         let existing = match channels_repo::find(conn, channel_id) {
             Ok(c) => c,
             Err(diesel::result::Error::NotFound) => return Ok(UpdateOutcome::NotFound),
@@ -414,6 +505,36 @@ pub async fn update_channel(
         if let Some(ref cfg) = config {
             if let Err(msg) = validate_config(&existing.provider, cfg) {
                 return Ok(UpdateOutcome::Validation(bad_request(msg)));
+            }
+            // A new mailbox address is connected as the workspace's own,
+            // asking first when one of its people holds it.
+            let before = mailbox_address(&existing.provider, &existing.config);
+            let after = mailbox_address(&existing.provider, cfg);
+            if after.is_some() && after != before {
+                if let Some(address) = after.as_deref() {
+                    if let Some(ask) = held_by_person(conn, workspace_id, address, take_over)? {
+                        return Ok(UpdateOutcome::Validation(ask));
+                    }
+                }
+            }
+            if after != before {
+                if let Some(address) = before.as_deref() {
+                    crate::repository::addresses::disconnect_ours(
+                        conn,
+                        workspace_id,
+                        address,
+                        &channel_source(channel_id),
+                    )?;
+                }
+                if let Some(address) = after.as_deref() {
+                    crate::repository::addresses::connect_ours(
+                        conn,
+                        workspace_id,
+                        address,
+                        &channel_source(channel_id),
+                        true,
+                    )?;
+                }
             }
         }
         let change = ChannelUpdate {
@@ -471,7 +592,22 @@ pub async fn delete_channel(
 ) -> Result<HttpResponse, ApiError> {
     require_workspace_role(&req, WorkspaceRole::Admin)?;
     let channel_id = path.into_inner();
-    let rows = match tc.run(|conn| channels_repo::delete(conn, channel_id)) {
+    let rows = match tc.run(|conn| {
+        if let Some(ws) = crate::sync::session::current_workspace_id(conn)? {
+            let address =
+                diesel::OptionalExtension::optional(channels_repo::find(conn, channel_id))?
+                    .and_then(|c| mailbox_address(&c.provider, &c.config));
+            if let Some(address) = address {
+                crate::repository::addresses::disconnect_ours(
+                    conn,
+                    ws,
+                    &address,
+                    &channel_source(channel_id),
+                )?;
+            }
+        }
+        channels_repo::delete(conn, channel_id)
+    }) {
         Ok(n) => n,
         Err(e) => {
             error!(error = %e, "failed to delete channel");
