@@ -184,25 +184,15 @@ fn seed_tickets(
     .expect("seed tickets")
 }
 
-/// A requester with a primary email, in no workspace's profile yet.
-fn requester(conn: &mut backend::db::DbConnection) -> Uuid {
-    use backend::models::NewUserEmail;
-    use backend::schema::user_emails;
-    use diesel::prelude::*;
-
-    let uuid = common::insert_plain_user(conn, "Pat Requester");
-    diesel::insert_into(user_emails::table)
-        .values(&NewUserEmail {
-            user_uuid: uuid,
-            email: "Pat@Acme.example".to_string(),
-            email_type: "personal".to_string(),
-            is_primary: true,
-            is_verified: true,
-            source: None,
-        })
-        .execute(conn)
-        .expect("requester email");
-    uuid
+/// A requester of `ws`: its contact, with its mail address there (design
+/// §3.1, §3.2), which `ticket.requester.email` reads.
+fn requester(conn: &mut backend::db::DbConnection, ws: &WorkspaceSeed) -> Uuid {
+    common::insert_contact(
+        conn,
+        ws.workspace_id,
+        "Pat Requester",
+        Some("Pat@Acme.example"),
+    )
 }
 
 /// A high-priority printer ticket in workspace B, which A's previews must
@@ -262,7 +252,7 @@ async fn saving_a_rule_previews_it_against_recent_tickets() {
     let mut conn = db.pool_with_size(2).get().expect("conn");
     let seeded = common::seed_two_workspaces(&mut conn);
     let (a, b) = (&seeded.a, &seeded.b);
-    let pat = requester(&mut conn);
+    let pat = requester(&mut conn, a);
     let t = seed_tickets(&mut conn, a, pat);
     seed_other_workspace(&mut conn, b);
     drop(conn);
@@ -403,7 +393,7 @@ async fn the_preview_endpoint_counts_matches_without_saving() {
     let mut conn = db.pool_with_size(2).get().expect("conn");
     let seeded = common::seed_two_workspaces(&mut conn);
     let a = &seeded.a;
-    let pat = requester(&mut conn);
+    let pat = requester(&mut conn, a);
     let t = seed_tickets(&mut conn, a, pat);
     drop(conn);
     let pool = db.runtime_pool(4);
@@ -466,7 +456,7 @@ async fn conditions_that_cannot_run_are_refused_at_save() {
     let mut conn = db.pool_with_size(2).get().expect("conn");
     let seeded = common::seed_two_workspaces(&mut conn);
     let (a, b) = (&seeded.a, &seeded.b);
-    let pat = requester(&mut conn);
+    let pat = requester(&mut conn, a);
     seed_tickets(&mut conn, a, pat);
     let b_category: i32 = {
         use backend::schema::ticket_categories;

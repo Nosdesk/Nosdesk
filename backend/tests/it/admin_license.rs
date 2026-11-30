@@ -33,6 +33,7 @@ fn mint_user(conn: &mut diesel::pg::PgConnection, name: &str, platform_role: &st
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some(platform_role.to_string()),
+            claim_reason: Some("fixture".to_string()),
         })
         .get_result(conn)
         .expect("insert user")

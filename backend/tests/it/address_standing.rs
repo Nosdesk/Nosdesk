@@ -264,28 +264,25 @@ fn vouch_writers_and_the_portal_proof_leave_standing_alone() {
     user_emails::mark_primary_proven(&mut conn, &staff).expect("portal proof");
     user_emails::mark_address_proven(&mut conn, &staff, "vouched@standing.test")
         .expect("portal proof of the address");
-    // Graph sync's address writer.
-    user_emails::add_multiple_emails(
+    // Graph sync writes the workspace's records, never an account's own
+    // addresses (design 3.3).
+    addresses::sync_directory_addresses(
         &mut conn,
-        &staff,
-        vec![
-            (
-                "vouched@standing.test".to_string(),
-                "work".to_string(),
-                true,
-                "microsoft".to_string(),
-            ),
-            (
-                "graph.alias@standing.test".to_string(),
-                "work".to_string(),
-                true,
-                "microsoft".to_string(),
-            ),
+        1,
+        staff,
+        &[
+            ("vouched@standing.test".to_string(), true),
+            ("graph.alias@standing.test".to_string(), true),
         ],
+        "microsoft",
     )
     .expect("graph addresses");
     let rows = user_emails::get_user_emails_by_uuid(&mut conn, &staff).expect("rows");
-    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.len(),
+        1,
+        "the directory added nothing of the account's own"
+    );
     for row in &rows {
         assert!(row.is_verified, "{}: the vouch is kept", row.email);
         assert_eq!(
@@ -327,9 +324,16 @@ fn vouch_writers_and_the_portal_proof_leave_standing_alone() {
     )
     .expect("resolve")
     .expect("signed in");
+    // The requester is the workspace's contact: the vouch is the
+    // workspace's record of the address, and nothing global (design §3.2,
+    // §3.3).
     let rows = user_emails::get_user_emails_by_uuid(&mut conn, &requester).expect("rows");
-    assert!(rows[0].is_verified, "the vouch is kept");
-    assert_eq!(rows[0].standing, "unverified");
+    assert!(rows.is_empty(), "no global address for a contact");
+    assert_eq!(
+        addresses::trust_in(&mut conn, 1, "sso.requester@standing.test").expect("trust"),
+        addresses::Trust::Vouched,
+        "the vouch is kept"
+    );
 
     // A directory's sign-in (LDAP, SCIM): a workspace-scoped identity.
     let directory = find_or_create_projected_user(
@@ -343,9 +347,14 @@ fn vouch_writers_and_the_portal_proof_leave_standing_alone() {
     )
     .expect("directory sign-in")
     .into_user();
+    // A requester the directory provisions is the workspace's contact, the
+    // vouch its record (design §3.2, §3.3).
     let rows = user_emails::get_user_emails_by_uuid(&mut conn, &directory.uuid).expect("rows");
-    assert!(rows[0].is_verified);
-    assert_eq!(rows[0].standing, "unverified");
+    assert!(rows.is_empty(), "no global address for a contact");
+    assert_eq!(
+        addresses::trust_in(&mut conn, 1, "ldap.person@standing.test").expect("trust"),
+        addresses::Trust::Vouched
+    );
 }
 
 fn projection(
@@ -411,10 +420,10 @@ fn projection_links_a_proven_holder_or_the_workspace_contact_and_outranks_held()
     assert_eq!(standing(&mut conn, "Held@Standing.test"), "unverified");
     assert_eq!(logged(&mut conn, "outranked", held), 1);
 
-    // Workspace 1's contact (a requester seated there alone, with no account
-    // reason) is promoted in place: linked, and its address proven.
-    let contact = person(&mut conn, "Contact", "member");
-    address(&mut conn, contact, "contact@standing.test", true);
+    // Workspace 1's contact for the address is promoted in place: linked, and
+    // its address proven (design 3.4 step 3).
+    let contact =
+        crate::common::insert_contact(&mut conn, 1, "Contact", Some("contact@standing.test"));
     let promoted = find_or_create_projected_user(
         &mut conn,
         projection(iss, "sub-contact", None, "contact@standing.test"),
@@ -425,37 +434,39 @@ fn projection_links_a_proven_holder_or_the_workspace_contact_and_outranks_held()
     assert_eq!(standing(&mut conn, "contact@standing.test"), "proven");
     assert_eq!(logged(&mut conn, "promoted_contact", contact), 1);
 
-    // Anyone else holding the exact text untrusted, or held, is out of reach:
-    // no link, and no account can be created beside the row, so the
-    // projection is refused and logged. A requester seated in another
-    // workspace too:
+    // Another account holding the exact text unverified is nobody's holder:
+    // the control plane's new account takes it beside that row (the exact
+    // UNIQUE(email) is gone). A held holder with a password at the exact text
+    // is outranked.
     let elsewhere_ws = crate::common::mint_workspace(&mut conn, "standing-elsewhere", "Elsewhere");
     let elsewhere = person(&mut conn, "Requester elsewhere", "member");
     seat(&mut conn, elsewhere_ws, elsewhere, "member");
     address(&mut conn, elsewhere, "elsewhere@standing.test", true);
-    // and a held holder with a password, at the exact text (the case variant
-    // above is the outrank case):
     let credentialed = person(&mut conn, "Credentialed", "member");
     address(&mut conn, credentialed, "credentialed@standing.test", true);
     set_password(&mut conn, credentialed, "credentialed@standing.test");
-    for (holder, email, standing_after) in [
-        (elsewhere, "elsewhere@standing.test", "unverified"),
-        (credentialed, "credentialed@standing.test", "held"),
+    for (holder, email) in [
+        (elsewhere, "elsewhere@standing.test"),
+        (credentialed, "credentialed@standing.test"),
     ] {
-        let refused = find_or_create_projected_user(
+        let created = find_or_create_projected_user(
             &mut conn,
             projection(iss, &format!("sub-{email}"), None, email),
+        )
+        .expect("project");
+        assert!(
+            created.is_created(),
+            "{email}: a new account, not the other holder"
         );
-        assert!(refused.is_err(), "{email}: not linked");
-        assert_eq!(standing(&mut conn, email), standing_after);
-        assert_eq!(logged(&mut conn, "blocked", holder), 1, "{email}");
+        assert_ne!(created.into_user().uuid, holder);
         let identities =
             user_auth_identities::get_user_identities(&holder, &mut conn).expect("ids");
         assert!(
-            identities.iter().all(|i| i.provider_type == "local"),
-            "{email}: no identity attached"
+            identities.iter().all(|i| i.provider_type != iss),
+            "{email}: no identity attached to the other holder"
         );
     }
+    assert_eq!(logged(&mut conn, "outranked", credentialed), 1);
 
     // The verified set the control plane sends is claimed too, and a held
     // holder of one of its addresses is outranked.
@@ -588,17 +599,27 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
         );
     }
 
-    // A passwordless requester reaches "forgot password", and the reset
-    // proves the address.
-    let passwordless = person(&mut conn, "Passwordless", "member");
-    address(&mut conn, passwordless, "first.time@standing.test", true);
-    let found = addresses::resolve_for_recovery(&mut conn, "First.Time@standing.test")
+    // A passwordless requester (a contact of workspace 1) reaches "forgot
+    // password" on the workspace's host, and the reset proves the address.
+    let passwordless = crate::common::insert_contact(
+        &mut conn,
+        1,
+        "Passwordless",
+        Some("first.time@standing.test"),
+    );
+    let found = addresses::resolve_for_recovery(&mut conn, Some(1), "First.Time@standing.test")
         .expect("resolve")
         .expect("found");
     assert_eq!(found.uuid, passwordless);
+    assert!(
+        addresses::resolve_for_recovery(&mut conn, None, "First.Time@standing.test")
+            .expect("resolve")
+            .is_none(),
+        "nobody's global holder: a contact is found only on its workspace's host"
+    );
     // Before the password the requester is no account, so the proof alone
-    // writes nothing; the password makes them one, and the proof then raises
-    // the address, as the reset does.
+    // writes nothing; the password makes them one in place, and the proof
+    // then raises the address, as the reset does.
     assert_eq!(
         addresses::claim(
             &mut conn,
@@ -609,11 +630,13 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
         .expect("claim"),
         Claim::NotAccount
     );
-    assert_eq!(
-        standing(&mut conn, "first.time@standing.test"),
-        "unverified"
-    );
-    set_password(&mut conn, passwordless, "first.time@standing.test");
+    conn.transaction::<_, diesel::result::Error, _>(|c| {
+        addresses::promote(c, passwordless, "credential")?;
+        set_password(c, passwordless, "first.time@standing.test");
+        addresses::claim(c, passwordless, "first.time@standing.test", How::Credential)?;
+        Ok(())
+    })
+    .expect("password");
     assert_eq!(standing(&mut conn, "first.time@standing.test"), "held");
     assert_eq!(
         addresses::claim(
@@ -633,19 +656,9 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
     )
     .is_some());
 
-    // An address no account holds, and one two accounts hold as their
-    // primary in different cases, reach nobody.
-    let twin_a = person(&mut conn, "Twin A", "member");
-    address(&mut conn, twin_a, "twin@standing.test", true);
-    let twin_b = person(&mut conn, "Twin B", "member");
-    address(&mut conn, twin_b, "TWIN@standing.test", true);
+    // An address no account holds reaches nobody.
     assert!(
-        addresses::resolve_for_recovery(&mut conn, "twin@standing.test")
-            .expect("resolve")
-            .is_none()
-    );
-    assert!(
-        addresses::resolve_for_recovery(&mut conn, "nobody@standing.test")
+        addresses::resolve_for_recovery(&mut conn, None, "nobody@standing.test")
             .expect("resolve")
             .is_none()
     );
@@ -658,8 +671,13 @@ fn staff_and_requesters_with_passwords_sign_in_and_reset() {
 fn address_claim_writes_nothing_for_someone_who_is_no_account() {
     let db = TestDb::new();
     let mut conn = db.conn();
-    let requester = person(&mut conn, "Requester", "member");
-    address(&mut conn, requester, "requester.only@standing.test", true);
+    // A contact: one workspace's person, whose address is the workspace's.
+    let requester = crate::common::insert_contact(
+        &mut conn,
+        1,
+        "Requester",
+        Some("requester.only@standing.test"),
+    );
     for how in [
         How::Credential,
         How::StaffSeat,
@@ -674,10 +692,12 @@ fn address_claim_writes_nothing_for_someone_who_is_no_account() {
             "{how:?}"
         );
     }
-    assert_eq!(
-        standing(&mut conn, "requester.only@standing.test"),
-        "unverified"
-    );
+    let own: i64 = diesel::sql_query("SELECT count(*) AS n FROM user_emails WHERE user_uuid = $1")
+        .bind::<diesel::sql_types::Uuid, _>(requester)
+        .get_result::<Count>(&mut conn)
+        .expect("own rows")
+        .n;
+    assert_eq!(own, 0, "a contact holds no address of its own");
     let rows: i64 =
         diesel::sql_query("SELECT count(*) AS n FROM address_claim_log WHERE claimant_uuid = $1")
             .bind::<diesel::sql_types::Uuid, _>(requester)

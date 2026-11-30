@@ -309,7 +309,8 @@ async fn source(pool: &TestPool) -> Source {
 
     let mut conn = pool.get().expect("conn");
     // People: the fixture's admin and member (no email: created on import),
-    // an agent and a requester with emails (mapped to their accounts).
+    // an agent with an email (mapped to their account), and a requester, the
+    // workspace's contact (design §3.2).
     let ana_uuid = add_person(
         &mut conn,
         ws,
@@ -317,12 +318,11 @@ async fn source(pool: &TestPool) -> Source {
         Some(&format!("ana-{tag}@example.com")),
         "agent",
     );
-    let rex_uuid = add_person(
+    let rex_uuid = crate::common::insert_contact(
         &mut conn,
         ws,
         "Rex Requester",
         Some(&format!("rex-{tag}@example.com")),
-        "member",
     );
     drop(conn);
     let admin = Person {
@@ -1178,9 +1178,11 @@ async fn a_workspace_exported_imported_and_exported_again_comes_back_the_same() 
         "channels, webhooks, plugins and outbound email arrive off"
     );
 
-    // People: those with an email map to their accounts, who keep their
-    // own avatar; the rest are created, with their avatar copied to keys of
-    // their own.
+    // People: an account with an email maps to it and keeps its own avatar;
+    // the rest are created, with their avatar copied to keys of their own. A
+    // requester maps through the target's records, then a trusted global
+    // holder, else becomes the target's contact (design §4 flow 5): the
+    // source's contact has no global address, so it is created.
     let person = |uuid: Uuid| {
         applied
             .report
@@ -1190,15 +1192,19 @@ async fn a_workspace_exported_imported_and_exported_again_comes_back_the_same() 
             .unwrap_or_else(|| panic!("{uuid} in the people map"))
             .clone()
     };
-    for p in [&src.ana, &src.rex] {
-        let mapped = person(p.uuid);
-        assert_eq!(
-            (mapped.outcome, mapped.target_uuid),
-            (Outcome::Mapped, p.uuid),
-            "{}",
-            p.name
-        );
-    }
+    let mapped = person(src.ana.uuid);
+    assert_eq!(
+        (mapped.outcome, mapped.target_uuid),
+        (Outcome::Mapped, src.ana.uuid),
+        "{}",
+        src.ana.name
+    );
+    let rex = person(src.rex.uuid);
+    assert_eq!(rex.outcome, Outcome::Created, "{}", src.rex.name);
+    assert_ne!(
+        rex.target_uuid, src.rex.uuid,
+        "the source keeps its contact"
+    );
     let ana_avatar = src.ana.avatar.clone().expect("Ana's avatar");
     assert_eq!(
         text(

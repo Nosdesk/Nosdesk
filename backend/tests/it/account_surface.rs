@@ -63,6 +63,8 @@ fn session(
             confirmed_at: confirmed.then(|| chrono::Utc::now().naive_utc()),
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id
@@ -255,6 +257,7 @@ async fn a_portal_sign_in_signs_out_its_other_sessions_once_confirmed() {
         ctx.workspace_uuid,
         &test::TestRequest::default().to_http_request(),
         &mut conn,
+        backend::models::ProvenBy::Account,
     )
     .expect("sign in");
     let confirmed = signed_in

@@ -388,17 +388,9 @@ async fn a_confirmed_address_is_proven_for_an_account_only() {
         ("proven".to_string(), true)
     );
 
-    // An admin-added address on a requester, clicked: verified as today, and
-    // no standing, since a requester is no account.
-    let requester = person(&pool, "Requester", "member", "req@flows.test", true);
-    address(&pool, requester, "req.added@flows.test", false);
-    let (raw, _) = verify_token(requester, "req.added@flows.test");
-    let (status, body) = post_public(&pool, "/verify", json!({ "token": raw })).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        standing(&pool, "req.added@flows.test"),
-        ("unverified".to_string(), true)
-    );
+    // A requester is a contact since 1b: its addresses are its workspace's
+    // records, which no email verification reaches (a proof in the workspace
+    // raises the workspace's trust instead; see contacts_and_workspace_records).
 
     // Another account holds it: neutral, the token spent, the refusal
     // logged, the row unverified.

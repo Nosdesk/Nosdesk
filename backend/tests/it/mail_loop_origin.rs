@@ -299,10 +299,23 @@ impl Desk {
     }
 
     fn user_by_email(&self, email: &str) -> Option<uuid::Uuid> {
+        let ws = self.ws.workspace_id;
         in_ws(&self.pool, &self.ws, |c| {
-            backend::repository::user_helpers::get_user_by_email(email, c).optional()
+            Ok(
+                backend::repository::addresses::resolve(c, ws, email)?
+                    .and_then(|p| p.into_person()),
+            )
         })
         .map(|u| u.uuid)
+    }
+
+    /// The person's home workspace: `Some` for a contact (design §3.2).
+    fn home_of(&self, user: uuid::Uuid) -> Option<i32> {
+        backend::schema::users::table
+            .find(user)
+            .select(backend::schema::users::home_workspace_id)
+            .first(&mut self.db.conn())
+            .expect("person")
     }
 
     fn requester(&self, ticket: i32) -> Option<uuid::Uuid> {
@@ -710,7 +723,13 @@ async fn a_rewritten_from_never_claims_a_staff_identity_even_with_a_dmarc_pass()
     );
     assert_eq!(held(desk.receive(&forged).await), HoldReason::ClaimsAccount);
 
-    // A verified account that isn't staff is just as worth claiming.
+    assert_eq!(desk.footprint(), before);
+
+    // A verified account that is nobody in this workspace claims nothing
+    // here: the workspace resolves the sender from its own records alone
+    // (design P2, §4 flow 6; the guard reads the workspace's people, §3.9,
+    // D8), so the rewrite is attributed to its own new contact for the
+    // address, never to the account.
     let named = customer_message(
         &format!("Support <{OURS}>"),
         "forged-vera",
@@ -719,21 +738,24 @@ async fn a_rewritten_from_never_claims_a_staff_identity_even_with_a_dmarc_pass()
             dmarc("pass")
         ),
     );
-    assert_eq!(held(desk.receive(&named).await), HoldReason::ClaimsAccount);
-    assert_eq!(desk.footprint(), before);
+    let ticket = opened(desk.receive(&named).await);
+    let requester = desk.requester(ticket).expect("requester");
+    assert_ne!(requester, vera);
+    assert_eq!(desk.home_of(requester), Some(desk.ws.workspace_id));
 }
 
 #[actix_web::test]
 async fn a_rewrite_naming_a_privileged_accounts_unverified_primary_is_held_as_the_resolver_would_match_it(
 ) {
-    // An agent of the other workspace, whose primary address isn't verified:
-    // the requester resolver hands that address to the account, so naming it
-    // in a forwarder's header claims the account.
+    // An agent of the other workspace, whose primary address isn't verified.
+    // This workspace resolves the address from its own records alone (design
+    // P2, §4 flow 6; the guard reads this workspace's people, §3.9, D8): the
+    // agent is nobody here, so the rewrite is this workspace's own new
+    // contact's and claims no account.
     let desk = Desk::new();
     let agent = common::insert_plain_user(&mut desk.db.conn(), "Elsewhere Agent");
     address(&desk.db, agent, "agent@elsewhere.example", true, false);
     common::seat(&mut desk.db.conn(), desk.other.workspace_id, agent, "agent");
-    let before = desk.footprint();
     let raw = customer_message(
         &format!("Support <{OURS}>"),
         "forged-elsewhere-agent",
@@ -742,8 +764,10 @@ async fn a_rewrite_naming_a_privileged_accounts_unverified_primary_is_held_as_th
             dmarc("pass")
         ),
     );
-    assert_eq!(held(desk.receive(&raw).await), HoldReason::ClaimsAccount);
-    assert_eq!(desk.footprint(), before);
+    let ticket = opened(desk.receive(&raw).await);
+    let requester = desk.requester(ticket).expect("requester");
+    assert_ne!(requester, agent);
+    assert_eq!(desk.home_of(requester), Some(desk.ws.workspace_id));
 }
 
 #[actix_web::test]
@@ -761,13 +785,13 @@ async fn a_staff_members_unverified_secondary_speaks_for_nobody() {
     );
     address(&desk.db, desk.ws.admin_uuid, OURS, false, false);
 
-    // In another case than the admin's row: a guest for the exact text of
-    // another account's row can't be stored beside it (the resolver keeps
-    // the case it came in for that).
+    // The exact text of the admin's row: the workspace resolves the sender
+    // from its own records, so another account's unverified row for the same
+    // text neither stands for the sender nor blocks a contact for them.
     let rewrite = customer_message(
         &format!("'Alias' via Support <{OURS}>"),
         "alias-rewrite",
-        "X-Original-From: Alias@Customer.example\r\n",
+        "X-Original-From: alias@customer.example\r\n",
     );
     let ticket = opened(desk.receive(&rewrite).await);
     assert_ne!(
@@ -780,6 +804,26 @@ async fn a_staff_members_unverified_secondary_speaks_for_nobody() {
     // for it doesn't make it a person's mailbox.
     let unmarked = customer_message(&format!("Support <{OURS}>"), "ours-unmarked", "");
     assert_eq!(held(desk.receive(&unmarked).await), HoldReason::OwnAddress);
+}
+
+#[actix_web::test]
+async fn a_sender_whose_exact_address_is_another_accounts_unverified_row_opens_a_request() {
+    // Before contacts, the requester resolver passed over an account's
+    // unverified secondary and then failed to store a guest for the same
+    // exact text (the exact UNIQUE(email)), losing the message. Inbound mail
+    // now resolves in the workspace alone: the stranger's row elsewhere is
+    // nobody here, and the sender becomes a contact.
+    let desk = Desk::new();
+    let stranger = common::insert_plain_user(&mut desk.db.conn(), "Stranger");
+    address(&desk.db, stranger, "own@stranger.example", true, false);
+    address(&desk.db, stranger, "dup@customer.example", false, false);
+    let raw = customer_message("Dee <dup@customer.example>", "exact-dup", "");
+    let ticket = opened(desk.receive(&raw).await);
+    let requester = desk.requester(ticket).expect("a requester");
+    assert_ne!(
+        requester, stranger,
+        "the other account's unverified row speaks for nobody"
+    );
 }
 
 #[actix_web::test]

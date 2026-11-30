@@ -85,6 +85,9 @@ async fn each_workspace_sends_its_own_digest_with_its_own_note() {
         ))
         .execute(&mut conn)
         .expect("insert email");
+    // A person of both workspaces: each mails them at their mail address
+    // there (design §3.1), the mirror of their own address their seat makes.
+    crate::common::seat(&mut conn, b, user, "member");
     let type_id: i32 = notification_types::table
         .select(notification_types::id)
         .order(notification_types::id)

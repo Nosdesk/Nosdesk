@@ -39,6 +39,7 @@ fn member_of(conn: &mut PgConnection, workspace: i32, name: &str, role: &str) ->
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: Some("fixture".to_string()),
         })
         .get_result(conn)
         .expect("insert user");

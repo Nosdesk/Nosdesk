@@ -549,6 +549,7 @@ async fn full_cycle_inbound_internal_outbound() {
                 mfa_secret_kek_id: None,
                 mfa_enabled: false,
                 platform_role: None,
+                claim_reason: Some("fixture".to_string()),
             })
             .returning(backend::schema::users::uuid)
             .get_result(&mut conn)

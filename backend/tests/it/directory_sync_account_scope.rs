@@ -1,16 +1,16 @@
 //! A workspace's directory sync speaks only for that workspace's people.
 //!
-//! Accounts are global and memberships are per workspace, so a directory one
-//! workspace syncs must not reach an account only another workspace holds:
-//! the Microsoft sync in B neither links, seats, renames, verifies nor strips
-//! the addresses of an account seated only in A, and gives it no sign-in
-//! identity; the LDAP provisioner in B doesn't link it either. For an account
-//! both hold, B's directory names the person in B and leaves the account's
-//! name alone. The address writers the Microsoft sync uses touch only their
-//! own rows, a directory group in B takes in no one only A holds, the
-//! portal's add-participant says nothing about the account an address
-//! reached, and `user.*` webhooks and other members' sync rows carry no
-//! platform role or dashboard layout. Requester sign-in through the
+//! A directory writes only its workspace's records (design §3.3) and decides
+//! from them alone (P2): an address the workspace doesn't know becomes its
+//! own contact, and nothing reaches an account another workspace holds (P1).
+//! An account the workspace maps the address to is linked with an identity
+//! scoped to that workspace (D6). For an account both hold, B's directory
+//! names the person in B and leaves the account's name alone. The address
+//! writers the Microsoft sync uses touch only their own rows, a directory
+//! group in B takes in no one only A holds, the portal's add-participant
+//! says nothing about the account an address reached, and `user.*` webhooks
+//! and other members' sync rows carry no platform role or dashboard layout.
+//! Requester sign-in through the
 //! workspace's own provider, and its help widget, take in no one on another
 //! workspace's team and no account with a platform role; the widget takes in
 //! no staff of its own either.
@@ -34,7 +34,6 @@ use backend::models::{
     NewTicket, NewUserAuthIdentity, NewUserEmail, SyncAggregate, UserAuthIdentity,
 };
 use backend::repository::user_auth_identities as identity_repo;
-use backend::repository::user_emails as emails_repo;
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
 use backend::schema::{
     sync_actions, user_auth_identities, user_emails, user_profiles, users, webhook_deliveries,
@@ -178,6 +177,8 @@ impl Fixture {
                     confirmed_at: None,
                     provider_amr: None,
                 },
+                backend::models::ProvenBy::Account,
+                None,
             )
         });
     }
@@ -222,6 +223,16 @@ impl Fixture {
         })
     }
 
+    /// The person's home workspace: `Some` for a contact (design §3.2).
+    fn home_of(&self, user: Uuid) -> Option<i32> {
+        self.read(|c| {
+            backend::schema::users::table
+                .find(user)
+                .select(backend::schema::users::home_workspace_id)
+                .first(c)
+        })
+    }
+
     fn identities(&self, user: Uuid) -> Vec<(String, Option<i32>)> {
         self.read(|c| {
             user_auth_identities::table
@@ -247,6 +258,31 @@ impl Fixture {
     }
 
     /// A Microsoft identity for `user`, as an earlier sync in A left it.
+    /// A Microsoft identity `workspace_id`'s Graph sync linked, scoped to
+    /// that workspace as the sync now writes it (design §3.3).
+    fn scoped_microsoft_identity(
+        &self,
+        workspace_id: i32,
+        user: Uuid,
+        person: &MicrosoftGraphUser,
+    ) {
+        self.as_graph_sync(workspace_id, |c| {
+            identity_repo::create_identity(
+                NewUserAuthIdentity {
+                    user_uuid: user,
+                    provider_type: "microsoft".to_string(),
+                    external_id: person.id.clone(),
+                    email: person.mail.clone(),
+                    metadata: None,
+                    password_hash: None,
+                    workspace_id: Some(workspace_id),
+                },
+                c,
+            )
+        })
+        .expect("identity");
+    }
+
     fn microsoft_identity(&self, user: Uuid, person: &MicrosoftGraphUser) -> UserAuthIdentity {
         self.as_graph_sync(self.a(), |c| {
             identity_repo::create_identity(
@@ -362,12 +398,11 @@ fn graph_sync_in_b_does_not_link_an_account_seated_only_in_a() {
     let person = directory_person("Renamed By B", &[&victim.primary, &victim.secondary]);
     let stats = fx.graph_sync(fx.b(), &person, None);
 
-    assert_eq!(stats.identities_linked + stats.new_users_created, 0);
-    assert!(
-        stats.errors.iter().any(|e| e.starts_with("Skipped")),
-        "the skip is listed for B's admin: {:?}",
-        stats.errors
-    );
+    // B knows neither address, so its directory makes B's own contact for
+    // them (design §3.2, §3.3: a directory writes its workspace's records),
+    // and nothing reaches the account in A (P1).
+    assert_eq!(stats.identities_linked, 0);
+    assert_eq!(stats.new_users_created, 1);
     assert_eq!(fx.name_of(victim.uuid), victim.name, "not renamed");
     assert_eq!(fx.seats(victim.uuid), vec![fx.a()], "not seated in B");
     assert!(fx.identities(victim.uuid).is_empty(), "no sign-in identity");
@@ -487,7 +522,10 @@ fn ldap_provisioning_in_b_does_not_link_an_account_seated_only_in_a() {
 
     let outcome = fx.ldap_provision(fx.b(), "dir-entry-1", &victim.primary, "Renamed By B");
 
-    assert!(outcome.is_err(), "the entry isn't provisioned: {outcome:?}");
+    // B's own contact for the address (design §3.2, §3.3, P1).
+    let made = outcome.expect("B's own person for the entry");
+    assert_ne!(made, victim.uuid);
+    assert_eq!(fx.home_of(made), Some(fx.b()));
     assert_eq!(fx.name_of(victim.uuid), victim.name, "not renamed");
     assert_eq!(fx.seats(victim.uuid), vec![fx.a()], "not seated in B");
     assert!(fx.identities(victim.uuid).is_empty(), "no ldap identity");
@@ -498,18 +536,17 @@ fn ldap_links_no_account_another_workspace_also_holds_and_names_one_already_link
     let fx = Fixture::new();
     let shared = fx.account("Shared Person", &[fx.a(), fx.b()]);
 
-    // A new entry with the shared person's address isn't linked: the
-    // identity would sign in as an account A holds too.
-    let outcome = fx.ldap_provision(fx.b(), "dir-entry-2", &shared.primary, "Name From B");
-    assert!(outcome.is_err(), "{outcome:?}");
-    assert!(fx.identities(shared.uuid).is_empty(), "no ldap identity");
-
-    // An entry linked before this rule re-projects into B's profile only.
-    fx.ldap_identity(fx.b(), shared.uuid, "dir-entry-2");
+    // B maps the address to the account (its seat there mirrors the
+    // account's own address), so B's directory links it, with an identity
+    // scoped to B (design D6, §3.3), however many workspaces hold it.
     let user = fx
         .ldap_provision(fx.b(), "dir-entry-2", &shared.primary, "Name From B")
-        .expect("re-projected");
+        .expect("linked");
     assert_eq!(user, shared.uuid);
+    assert_eq!(
+        fx.identities(shared.uuid),
+        [("ldap".to_string(), Some(fx.b()))]
+    );
     assert_eq!(
         fx.name_of(shared.uuid),
         shared.name,
@@ -548,22 +585,20 @@ fn ldap_signs_in_only_an_account_its_workspace_holds_alone() {
 }
 
 #[test]
-fn graph_sync_links_no_account_another_workspace_also_holds() {
+fn graph_sync_links_an_account_another_workspace_also_holds_with_an_identity_scoped_here() {
     let fx = Fixture::new();
     let shared = fx.account("Shared Person", &[fx.a(), fx.b()]);
     let person = directory_person("Name From B", &[&shared.primary]);
 
     let stats = fx.graph_sync(fx.b(), &person, None);
 
-    assert_eq!(stats.identities_linked, 0);
-    assert!(
-        stats.errors.iter().any(|e| e.starts_with("Skipped")),
-        "{:?}",
-        stats.errors
-    );
-    assert!(
-        fx.identities(shared.uuid).is_empty(),
-        "no microsoft identity"
+    // B maps the address to the account, so B's directory links it with an
+    // identity scoped to B (design D6, §3.3: Graph identities move to the
+    // integration's workspace).
+    assert_eq!(stats.identities_linked, 1);
+    assert_eq!(
+        fx.identities(shared.uuid),
+        [("microsoft".to_string(), Some(fx.b()))]
     );
 }
 
@@ -576,7 +611,11 @@ fn graph_sync_links_only_by_a_verified_address() {
 
     let stats = fx.graph_sync(fx.b(), &person, None);
 
-    assert_eq!(stats.identities_linked + stats.new_users_created, 0);
+    // The secondary is the account's own, never B's record (design §5, §6:
+    // B matches only what it recorded), so B's directory makes B's own
+    // contact for it and links nothing to the account.
+    assert_eq!(stats.identities_linked, 0);
+    assert_eq!(stats.new_users_created, 1);
     assert!(fx.identities(own.uuid).is_empty());
 }
 
@@ -666,7 +705,11 @@ fn ldap_links_only_through_a_verified_or_primary_address() {
 
     let outcome = fx.ldap_provision(fx.b(), "colleague-entry", &colleague_alias, "Colleague");
 
-    assert!(outcome.is_err(), "{outcome:?}");
+    // The impostor's own unverified address is nothing B recorded (design
+    // §5, §6), so the entry is B's own new contact.
+    let made = outcome.expect("B's own person for the entry");
+    assert_ne!(made, impostor.uuid);
+    assert_eq!(fx.home_of(made), Some(fx.b()));
     assert!(
         fx.identities(impostor.uuid).is_empty(),
         "no identity for the impostor"
@@ -700,12 +743,19 @@ fn an_address_two_accounts_hold_in_different_cases_links_neither() {
         Ok(())
     });
 
+    // Both rows are the accounts' own secondaries, which B never recorded
+    // (design §5, §6): B's directory makes B's own contact for the address,
+    // and the LDAP entry for it is that contact.
     let stats = fx.graph_sync(fx.b(), &directory_person("Who", &[&shared_address]), None);
-    assert_eq!(stats.identities_linked + stats.new_users_created, 0);
+    assert_eq!(stats.identities_linked, 0);
+    assert_eq!(stats.new_users_created, 1);
     assert!(fx.identities(first.uuid).is_empty() && fx.identities(second.uuid).is_empty());
 
-    let outcome = fx.ldap_provision(fx.b(), "who-entry", &shared_address, "Who");
-    assert!(outcome.is_err(), "{outcome:?}");
+    let made = fx
+        .ldap_provision(fx.b(), "who-entry", &shared_address, "Who")
+        .expect("B's own person for the entry");
+    assert!(made != first.uuid && made != second.uuid);
+    assert_eq!(fx.home_of(made), Some(fx.b()));
 }
 
 #[test]
@@ -732,9 +782,14 @@ fn the_photo_pass_takes_only_the_workspaces_own_people() {
     let own = fx.account("Own Person", &[fx.b()]);
     let shared = fx.account("Shared Person", &[fx.a(), fx.b()]);
     let in_a = fx.account("In A", &[fx.a()]);
-    for account in [&own, &shared, &in_a] {
-        fx.microsoft_identity(account.uuid, &directory_person("P", &[&account.primary]));
+    for account in [&own, &shared] {
+        fx.scoped_microsoft_identity(
+            fx.b(),
+            account.uuid,
+            &directory_person("P", &[&account.primary]),
+        );
     }
+    fx.scoped_microsoft_identity(fx.a(), in_a.uuid, &directory_person("P", &[&in_a.primary]));
 
     // The photo pass's own pooled connection.
     let candidates =
@@ -751,8 +806,8 @@ fn an_entra_removal_revokes_only_the_workspaces_own_people() {
     let shared = fx.account("Shared Person", &[fx.a(), fx.b()]);
     let own_person = directory_person("Own", &[&own.primary]);
     let shared_person = directory_person("Shared", &[&shared.primary]);
-    fx.microsoft_identity(own.uuid, &own_person);
-    fx.microsoft_identity(shared.uuid, &shared_person);
+    fx.scoped_microsoft_identity(fx.b(), own.uuid, &own_person);
+    fx.scoped_microsoft_identity(fx.b(), shared.uuid, &shared_person);
     for user in [own.uuid, shared.uuid] {
         fx.session(user);
     }
@@ -779,12 +834,12 @@ fn an_entra_removal_revokes_only_the_workspaces_own_people() {
 }
 
 #[test]
-fn requester_sso_signs_in_a_requester_from_elsewhere_but_no_staff_from_elsewhere() {
-    use backend::repository::requester_identities::{resolve, Assertion, IdentityKey, Refused};
+fn requester_sso_signs_in_whoever_its_workspace_maps_the_address_to_and_nobody_else() {
+    use backend::repository::requester_identities::{resolve, Assertion, IdentityKey};
     let fx = Fixture::new();
-    // A requester who wrote to both help desks, and an agent of A.
-    let requester = fx.account("Requester Both", &[fx.a(), fx.b()]);
-    let agent_in_a = fx.account("Agent In A", &[fx.b()]);
+    // An agent of A who never wrote to B, a platform admin who is a requester
+    // in B, and a requester of both.
+    let agent_in_a = fx.account("Agent In A", &[]);
     run_in_workspace(&fx.pool, REF, fx.a(), |c| {
         add_membership(
             c,
@@ -795,14 +850,13 @@ fn requester_sso_signs_in_a_requester_from_elsewhere_but_no_staff_from_elsewhere
         )
     })
     .expect("agent seat");
-    // Unverified primaries, so a verification flip would show.
+    let operator = fx.account("Operator", &[fx.b()]);
     fx.read(|c| {
-        diesel::update(user_emails::table.filter(
-            user_emails::email.eq_any(vec![requester.primary.clone(), agent_in_a.primary.clone()]),
-        ))
-        .set(user_emails::is_verified.eq(false))
-        .execute(c)
+        diesel::update(users::table.find(operator.uuid))
+            .set(users::platform_role.eq("platform_admin"))
+            .execute(c)
     });
+    let requester = fx.account("Requester Both", &[fx.a(), fx.b()]);
     let domains = vec!["victim.test".to_string()];
     let sign_in = |email: &str, sub: &str| {
         let keys = [IdentityKey {
@@ -825,191 +879,41 @@ fn requester_sso_signs_in_a_requester_from_elsewhere_but_no_staff_from_elsewhere
         })
         .expect("resolve")
     };
-    let primary_verified = |acct: &Account| {
-        fx.addresses(acct.uuid)
-            .iter()
-            .any(|(_, primary, verified, _)| *primary && *verified)
-    };
 
+    // B maps these to its people: they sign in, bound to B (D6).
     assert_eq!(
         sign_in(&requester.primary, "sub-requester"),
         Ok(requester.uuid)
     );
-    assert!(
-        !primary_verified(&requester),
-        "the global address isn't verified"
+    assert_eq!(
+        sign_in(&operator.primary, "sub-operator"),
+        Ok(operator.uuid)
     );
 
-    assert_eq!(
-        sign_in(&agent_in_a.primary, "sub-agent"),
-        Err(Refused::StaffElsewhere)
-    );
+    // A's agent is nobody in B: B makes its own contact for the address, and
+    // the agent's account is untouched.
+    let seats = fx.seats(agent_in_a.uuid);
+    let addresses = fx.addresses(agent_in_a.uuid);
+    let contact = sign_in(&agent_in_a.primary, "sub-agent").expect("a contact of B's");
+    assert_ne!(contact, agent_in_a.uuid);
     assert!(fx.identities(agent_in_a.uuid).is_empty(), "not linked");
-    assert!(!primary_verified(&agent_in_a));
-
-    // A key linked before the rule no longer signs in as A's agent.
-    fx.read(|c| {
-        identity_repo::create_identity(
-            NewUserAuthIdentity {
-                user_uuid: agent_in_a.uuid,
-                provider_type: "oidc:https://idp.example".to_string(),
-                external_id: "sub-agent-old".to_string(),
-                email: None,
-                metadata: None,
-                password_hash: None,
-                workspace_id: Some(fx.b()),
-            },
-            c,
-        )
-    });
-    assert_eq!(
-        sign_in(&agent_in_a.primary, "sub-agent-old"),
-        Err(Refused::StaffElsewhere)
-    );
+    assert_eq!(fx.seats(agent_in_a.uuid), seats);
+    assert_eq!(fx.addresses(agent_in_a.uuid), addresses);
 }
 
 #[test]
-fn requester_sso_never_signs_in_an_account_with_a_platform_role() {
-    use backend::repository::requester_identities::{resolve, Assertion, IdentityKey, Refused};
-    let fx = Fixture::new();
-    // An audit reviewer who is a requester in A, a platform admin with no seat
-    // anywhere, and a plain person. None is staff anywhere, so only the
-    // platform role can refuse them.
-    let reviewer = fx.account("Audit Reviewer", &[fx.a()]);
-    let operator = fx.account("Platform Admin", &[]);
-    let plain = fx.account("Plain Person", &[]);
-    for (acct, role) in [(&reviewer, "audit_reviewer"), (&operator, "platform_admin")] {
-        fx.read(|c| {
-            diesel::update(users::table.find(acct.uuid))
-                .set(users::platform_role.eq(role))
-                .execute(c)
-        });
-    }
-    // Unverified primaries, so a verification flip would show.
-    fx.read(|c| {
-        diesel::update(
-            user_emails::table.filter(user_emails::user_uuid.eq_any(vec![
-                reviewer.uuid,
-                operator.uuid,
-                plain.uuid,
-            ])),
-        )
-        .set(user_emails::is_verified.eq(false))
-        .execute(c)
-    });
-    let domains = vec!["victim.test".to_string()];
-    let provider = "oidc:https://idp.example";
-    let sign_in = |email: Option<&str>, sub: &str| {
-        let keys = [IdentityKey {
-            provider_type: provider.to_string(),
-            external_id: sub.to_string(),
-        }];
-        run_in_workspace(&fx.pool, REF, fx.b(), |c| {
-            resolve(
-                c,
-                fx.b(),
-                &domains,
-                &Assertion {
-                    keys: &keys,
-                    email,
-                    email_verified: Some(true),
-                    name: Some("Someone"),
-                    via: "test",
-                },
-            )
-        })
-        .expect("resolve")
-    };
-
-    for acct in [&reviewer, &operator] {
-        let seats = fx.seats(acct.uuid);
-        let addresses = fx.addresses(acct.uuid);
-
-        // By email at a listed domain.
-        assert_eq!(
-            sign_in(Some(&acct.primary), &format!("sub-{}", acct.uuid)),
-            Err(Refused::PlatformRole),
-            "{} by email",
-            acct.name
-        );
-        // By the account's other, unverified address at a listed domain.
-        assert_eq!(
-            sign_in(Some(&acct.secondary), &format!("sub-2nd-{}", acct.uuid)),
-            Err(Refused::PlatformRole),
-            "{} by secondary email",
-            acct.name
-        );
-        assert!(fx.identities(acct.uuid).is_empty(), "not linked");
-
-        // By a key linked to the account before the rule.
-        let old_sub = format!("sub-old-{}", acct.uuid);
-        fx.read(|c| {
-            identity_repo::create_identity(
-                NewUserAuthIdentity {
-                    user_uuid: acct.uuid,
-                    provider_type: provider.to_string(),
-                    external_id: old_sub.clone(),
-                    email: None,
-                    metadata: None,
-                    password_hash: None,
-                    workspace_id: Some(fx.b()),
-                },
-                c,
-            )
-        });
-        assert_eq!(
-            sign_in(None, &old_sub),
-            Err(Refused::PlatformRole),
-            "{} by linked key",
-            acct.name
-        );
-        assert_eq!(
-            sign_in(Some(&acct.primary), &old_sub),
-            Err(Refused::PlatformRole),
-            "{} by linked key and email",
-            acct.name
-        );
-
-        // Nothing written for the account: no further identity, no seat in B,
-        // the same addresses and verification, the same name.
-        assert_eq!(fx.identities(acct.uuid).len(), 1, "only the old link");
-        assert_eq!(fx.seats(acct.uuid), seats, "no seat in B");
-        assert_eq!(fx.addresses(acct.uuid), addresses);
-        assert_eq!(fx.name_of(acct.uuid), acct.name);
-    }
-
-    // A plain person still signs in, and again by the key it linked.
-    assert_eq!(sign_in(Some(&plain.primary), "sub-plain"), Ok(plain.uuid));
-    assert_eq!(fx.seats(plain.uuid), vec![fx.b()]);
-    assert_eq!(sign_in(None, "sub-plain"), Ok(plain.uuid));
-}
-
-#[test]
-fn the_widget_signs_in_no_staff_and_no_account_with_a_platform_role() {
+fn the_widget_signs_in_no_staff_here_and_reads_its_own_workspace_only() {
     use backend::repository::widget_visitors::{resolve, Refusal, Visitor};
     let fx = Fixture::new();
-    // B's widget. An audit reviewer who is a requester in A, a platform admin
-    // with no seat anywhere, an agent of A who wrote to B, an agent of B, and
-    // a plain requester of A.
-    let reviewer = fx.account("Widget Reviewer", &[fx.a()]);
-    let operator = fx.account("Widget Operator", &[]);
-    let agent_in_a = fx.account("Widget Agent In A", &[fx.b()]);
+    let agent_in_a = fx.account("Widget Agent In A", &[]);
     let agent_in_b = fx.account("Widget Agent In B", &[]);
-    let requester = fx.account("Widget Requester", &[fx.a()]);
-    for (acct, role) in [(&reviewer, "audit_reviewer"), (&operator, "platform_admin")] {
-        fx.read(|c| {
-            diesel::update(users::table.find(acct.uuid))
-                .set(users::platform_role.eq(role))
-                .execute(c)
-        });
-    }
     for (ws, acct) in [(fx.a(), &agent_in_a), (fx.b(), &agent_in_b)] {
         run_in_workspace(&fx.pool, REF, ws, |c| {
             add_membership(c, ws, acct.uuid, "agent", SeatWriteAuthority::ControlPlane)
         })
         .expect("agent seat");
     }
-    // The site says it verified every address: the strongest claim it makes.
+    let requester = fx.account("Widget Requester", &[fx.b()]);
     let visit = |sub: &str, email: &str| {
         run_in_workspace(&fx.pool, REF, fx.b(), |c| {
             resolve(
@@ -1026,69 +930,25 @@ fn the_widget_signs_in_no_staff_and_no_account_with_a_platform_role() {
         .expect("resolve")
     };
 
-    for (acct, email, case) in [
-        (
-            &operator,
-            &operator.secondary,
-            "a platform admin's secondary address",
-        ),
-        (
-            &reviewer,
-            &reviewer.secondary,
-            "an audit reviewer's secondary address",
-        ),
-        (
-            &reviewer,
-            &reviewer.primary,
-            "an audit reviewer's primary address",
-        ),
-        (
-            &agent_in_a,
-            &agent_in_a.secondary,
-            "another workspace's agent's secondary address",
-        ),
-        (
-            &agent_in_a,
-            &agent_in_a.primary,
-            "another workspace's agent's primary address",
-        ),
-        (
-            &agent_in_b,
-            &agent_in_b.primary,
-            "an agent here, by primary address",
-        ),
-        (
-            &agent_in_b,
-            &agent_in_b.secondary,
-            "an agent here, by secondary address",
-        ),
-    ] {
-        let seats = fx.seats(acct.uuid);
-        let addresses = fx.addresses(acct.uuid);
-        assert_eq!(
-            visit(&format!("site-{}", Uuid::new_v4()), email),
-            Err(Refusal::Staff),
-            "{case}"
-        );
-        assert!(fx.identities(acct.uuid).is_empty(), "{case}: not linked");
-        assert_eq!(fx.seats(acct.uuid), seats, "{case}: no seat");
-        assert_eq!(fx.addresses(acct.uuid), addresses, "{case}: addresses");
-    }
-
-    // A plain requester signs in by either address, and comes back by the
-    // site's id whatever the email says by then.
+    // B's own staff never sign in through its widget.
+    assert_eq!(
+        visit("site-agent-b", &agent_in_b.primary),
+        Err(Refusal::Staff)
+    );
+    // A's agent is nobody in B: a contact of B's for the address.
+    let contact = visit("site-agent-a", &agent_in_a.primary).expect("a contact");
+    assert_ne!(contact, agent_in_a.uuid);
+    assert!(fx.identities(agent_in_a.uuid).is_empty());
+    // B's requester signs in, and comes back by the site's id.
     assert_eq!(
         visit("site-requester", &requester.primary),
         Ok(requester.uuid)
     );
-    assert_eq!(fx.seats(requester.uuid), vec![fx.a(), fx.b()]);
     assert_eq!(
         visit("site-requester", "changed@elsewhere.test"),
         Ok(requester.uuid)
     );
-    let other = fx.account("Widget Requester Two", &[]);
-    assert_eq!(visit("site-other", &other.secondary), Ok(other.uuid));
-    // A new visitor gets a new requester.
+    // A new visitor gets a new contact, seated in B.
     let fresh = visit("site-fresh", "fresh-visitor@widget.test").expect("created");
     assert_eq!(fx.seats(fresh), vec![fx.b()]);
 }
@@ -1105,131 +965,44 @@ fn ldap_still_renames_an_account_only_its_workspace_holds() {
 }
 
 #[test]
-fn adding_addresses_leaves_another_accounts_row_alone() {
-    let fx = Fixture::new();
-    let other = fx.account("Other", &[fx.a()]);
-    let mine = fx.account("Mine", &[fx.b()]);
-    let before = fx.addresses(other.uuid);
-
-    let stored = fx.read(|c| {
-        emails_repo::add_multiple_emails(
-            c,
-            &mine.uuid,
-            vec![(
-                other.secondary.clone(),
-                "work".to_string(),
-                true,
-                "microsoft".to_string(),
-            )],
-        )
-    });
-
-    assert!(
-        stored.is_empty(),
-        "nothing returned for a row it doesn't own"
-    );
-    assert_eq!(
-        fx.addresses(other.uuid),
-        before,
-        "the other account's address stays unverified and theirs"
-    );
-}
-
-#[test]
-fn adding_addresses_matches_them_case_insensitively() {
+fn a_directorys_addresses_are_its_workspaces_records_only() {
     let fx = Fixture::new();
     let other = fx.account("Other", &[fx.a()]);
     let mine = fx.account("Mine", &[fx.b()]);
     let other_before = fx.addresses(other.uuid);
     let mine_before = fx.addresses(mine.uuid);
-
-    let stored = fx.read(|c| {
-        emails_repo::add_multiple_emails(
-            c,
-            &mine.uuid,
-            vec![
-                (
-                    other.primary.to_uppercase(),
-                    "work".to_string(),
-                    true,
-                    "microsoft".to_string(),
-                ),
-                (
-                    mine.secondary.to_uppercase(),
-                    "work".to_string(),
-                    true,
-                    "microsoft".to_string(),
-                ),
-            ],
-        )
-    });
-
-    assert_eq!(stored.len(), 1, "only their own address is refreshed");
-    assert_eq!(
-        fx.addresses(other.uuid),
-        other_before,
-        "no case variant added"
-    );
-    let mine_after = fx.addresses(mine.uuid);
-    assert_eq!(
-        mine_after.len(),
-        mine_before.len(),
-        "no duplicate in another case"
-    );
-    assert!(mine_after
-        .iter()
-        .any(|(email, _, verified, _)| *email == mine.secondary && *verified));
-
-    // Cleanup compares case-insensitively too.
     let synced = format!("Synced-{}@Victim.test", Uuid::new_v4().simple());
-    fx.read(|c| {
-        emails_repo::add_multiple_emails(
+    let b = fx.b();
+
+    // The directory lists another workspace's person's address, the
+    // person's own address in another case, and a new one.
+    let held = fx.read(|c| {
+        backend::repository::addresses::sync_directory_addresses(
             c,
-            &mine.uuid,
-            vec![(
-                synced.clone(),
-                "work".to_string(),
-                true,
-                "microsoft".to_string(),
-            )],
+            b,
+            mine.uuid,
+            &[
+                (other.primary.clone(), true),
+                (mine.secondary.to_uppercase(), true),
+                (synced.clone(), true),
+            ],
+            "microsoft",
         )
     });
-    let removed = fx.read(|c| {
-        emails_repo::cleanup_obsolete_emails(c, &mine.uuid, &[synced.to_uppercase()], "microsoft")
-    });
-    assert_eq!(removed, 0, "a listed address in another case stays");
-}
+    assert!(held >= 1, "the new address is the workspace's record");
+    // Nothing global changed, for either account.
+    assert_eq!(fx.addresses(other.uuid), other_before);
+    assert_eq!(fx.addresses(mine.uuid), mine_before);
+    // The workspace knows the synced address as this person's, vouched.
+    let trust = fx.read(|c| backend::repository::addresses::trust_in(c, b, &synced));
+    assert_eq!(trust, backend::repository::addresses::Trust::Vouched);
 
-#[test]
-fn cleanup_removes_only_the_addresses_its_source_added() {
-    let fx = Fixture::new();
-    let person = fx.account("Person", &[fx.b()]);
-    let synced = format!("synced-{}@victim.test", Uuid::new_v4().simple());
+    // Cleanup takes only the directory's own rows it no longer lists.
     fx.read(|c| {
-        diesel::insert_into(user_emails::table)
-            .values(&NewUserEmail {
-                user_uuid: person.uuid,
-                email: synced.clone(),
-                email_type: "work".to_string(),
-                is_primary: false,
-                is_verified: true,
-                source: Some("microsoft".to_string()),
-            })
-            .execute(c)
+        backend::repository::addresses::sync_directory_addresses(c, b, mine.uuid, &[], "microsoft")
     });
-
-    let removed =
-        fx.read(|c| emails_repo::cleanup_obsolete_emails(c, &person.uuid, &[], "microsoft"));
-
-    assert_eq!(removed, 1);
-    let left: Vec<String> = fx
-        .addresses(person.uuid)
-        .into_iter()
-        .map(|(email, ..)| email)
-        .collect();
-    let mut expected = vec![person.primary.clone(), person.secondary.clone()];
-    expected.sort();
-    assert_eq!(left, expected, "the hand-added address stays");
+    let after = fx.read(|c| backend::repository::addresses::resolve(c, b, &synced));
+    assert!(after.is_none(), "an address the directory dropped goes");
 }
 
 #[actix_web::test]
@@ -1329,7 +1102,10 @@ async fn add_participant_says_nothing_about_the_account_an_address_reached() {
         .find(|p| p["is_requester"] == false)
         .expect("the added person is on the request")
         .clone();
-    assert_eq!(added_person["email"], Value::Null);
+    // The added person is B's own contact for the address typed (design
+    // §3.2, P2), so the address shown is that one, and nothing of the
+    // account that also holds it.
+    assert_eq!(added_person["email"], json!(stranger.secondary));
 }
 
 #[test]
@@ -1463,9 +1239,12 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
 /// in another case. The owner's account decides, so the owner signs in. With
 /// no owner, the squatted address is refused cleanly rather than failing.
 #[test]
-fn requester_sso_decides_on_the_account_an_address_stands_for() {
-    use backend::repository::requester_identities::{resolve, Assertion, IdentityKey, Refused};
+fn requester_sso_decides_on_whom_its_workspace_maps_the_address_to() {
+    use backend::repository::requester_identities::{resolve, Assertion, IdentityKey};
     let fx = Fixture::new();
+    // An account another workspace knows holds the address only as its own
+    // unverified row: B knows nothing of it, so the address is a new contact
+    // of B's, whoever else holds its text.
     let squatter = fx.account("Agent Elsewhere", &[]);
     run_in_workspace(&fx.pool, REF, fx.a(), |c| {
         add_membership(
@@ -1477,56 +1256,41 @@ fn requester_sso_decides_on_the_account_an_address_stands_for() {
         )
     })
     .expect("agent seat");
-    let owner = fx.account("Address Owner", &[]);
     let tag = Uuid::new_v4().simple().to_string();
-    let owned = format!("owned-{tag}@victim.test");
     let squatted = format!("squatted-{tag}@victim.test");
     fx.read(|c| {
-        for (user, email, is_verified) in [
-            (squatter.uuid, owned.clone(), false),
-            (owner.uuid, owned.to_uppercase(), true),
-            (squatter.uuid, squatted.clone(), false),
-        ] {
-            diesel::insert_into(user_emails::table)
-                .values(&NewUserEmail {
-                    user_uuid: user,
-                    email,
-                    email_type: "work".to_string(),
-                    is_primary: false,
-                    is_verified,
-                    source: Some("manual".to_string()),
-                })
-                .execute(c)?;
-        }
-        Ok(())
+        diesel::insert_into(user_emails::table)
+            .values(&NewUserEmail {
+                user_uuid: squatter.uuid,
+                email: squatted.clone(),
+                email_type: "work".to_string(),
+                is_primary: false,
+                is_verified: false,
+                source: Some("manual".to_string()),
+            })
+            .execute(c)
     });
     let domains = vec!["victim.test".to_string()];
-    let sign_in = |email: &str, sub: &str| {
-        let keys = [IdentityKey {
-            provider_type: "oidc:https://idp.example".to_string(),
-            external_id: sub.to_string(),
-        }];
-        run_in_workspace(&fx.pool, REF, fx.b(), |c| {
-            resolve(
-                c,
-                fx.b(),
-                &domains,
-                &Assertion {
-                    keys: &keys,
-                    email: Some(email),
-                    email_verified: Some(true),
-                    name: Some("Someone"),
-                    via: "test",
-                },
-            )
-        })
-        .expect("resolve")
-    };
-
-    assert_eq!(sign_in(&owned, "sub-owner"), Ok(owner.uuid));
-    assert_eq!(
-        sign_in(&squatted, "sub-stranger"),
-        Err(Refused::StaffElsewhere)
-    );
+    let keys = [IdentityKey {
+        provider_type: "oidc:https://idp.example".to_string(),
+        external_id: "sub-stranger".to_string(),
+    }];
+    let signed_in = run_in_workspace(&fx.pool, REF, fx.b(), |c| {
+        resolve(
+            c,
+            fx.b(),
+            &domains,
+            &Assertion {
+                keys: &keys,
+                email: Some(&squatted),
+                email_verified: Some(true),
+                name: Some("Someone"),
+                via: "test",
+            },
+        )
+    })
+    .expect("resolve")
+    .expect("a contact of B's");
+    assert_ne!(signed_in, squatter.uuid);
     assert!(fx.identities(squatter.uuid).is_empty(), "not linked");
 }

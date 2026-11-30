@@ -205,19 +205,22 @@ impl Desk {
     }
 
     /// A non-member with `address` as their primary address.
+    /// A person of the workspace known only by `address`: its contact, as
+    /// the workspace makes one for an address it is given (design §3.2, P2:
+    /// the workspace resolves an address only from its own records).
+    /// Unseated, as a person only named on a ticket is until a test seats
+    /// them.
     fn outsider(&self, name: &str, address: &str) -> Uuid {
         let mut c = self.db.conn();
-        let person = common::insert_plain_user(&mut c, name);
-        diesel::insert_into(backend::schema::user_emails::table)
-            .values((
-                backend::schema::user_emails::user_uuid.eq(person),
-                backend::schema::user_emails::email.eq(address),
-                backend::schema::user_emails::email_type.eq("personal"),
-                backend::schema::user_emails::is_primary.eq(true),
-                backend::schema::user_emails::is_verified.eq(false),
-            ))
+        let person = common::insert_contact(&mut c, self.ws.workspace_id, name, Some(address));
+        diesel::sql_query("SELECT set_config('app.workspace_id', $1, false)")
+            .bind::<diesel::sql_types::Text, _>(self.ws.workspace_id.to_string())
             .execute(&mut c)
-            .expect("outsider address");
+            .expect("pin");
+        diesel::sql_query("DELETE FROM workspace_members WHERE user_uuid = $1")
+            .bind::<diesel::sql_types::Uuid, _>(person)
+            .execute(&mut c)
+            .expect("unseat");
         person
     }
 

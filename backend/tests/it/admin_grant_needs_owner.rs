@@ -30,18 +30,19 @@ fn staff_body(email: &str, role: &str) -> Value {
     })
 }
 
-/// The workspace role held by whoever has `email` as their primary address.
+/// The workspace role held by whoever the workspace maps `email` to (its
+/// record of the address, design §3.1: a contact's, or an account's mirror).
 fn role_of(pool: &common::TestPool, ws: i32, email: &str) -> Option<String> {
-    use backend::schema::user_emails;
+    use backend::schema::person_addresses as p;
     let mut conn = pool.get().expect("conn");
-    let user: Option<Uuid> = user_emails::table
-        .filter(user_emails::email.eq(email))
-        .filter(user_emails::is_primary.eq(true))
-        .select(user_emails::user_uuid)
+    let user: Option<Option<Uuid>> = p::table
+        .filter(p::workspace_id.eq(ws))
+        .filter(p::email_key.eq(email.to_lowercase()))
+        .select(p::user_uuid)
         .first(&mut *conn)
         .optional()
-        .expect("read email");
-    user.and_then(|u| member_role(&mut conn, ws, u))
+        .expect("read address");
+    user.flatten().and_then(|u| member_role(&mut conn, ws, u))
 }
 
 #[actix_web::test]

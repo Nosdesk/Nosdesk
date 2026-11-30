@@ -48,22 +48,14 @@ fn merge_notice_into(
     let db = common::TestDb::new();
     let pool = db.pool_with_size(2);
     let mut conn = pool.get().expect("conn");
-    // A customer, not staff: mail to the team always names the ticket.
-    let customer = common::insert_plain_user(&mut conn, "Customer");
+    // A customer, not staff: mail to the team always names the ticket. The
+    // workspace's contact, mailed at its address there (design §3.1, §3.2).
+    let customer = common::insert_contact(&mut conn, WS, "Customer", Some("customer@example.com"));
     let agent = common::insert_user(&mut conn, "Agent");
 
     let actor = ActorContext::user(agent.uuid, None).with_workspace(WS);
     with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
-        use backend::schema::{channels, user_emails};
-        diesel::insert_into(user_emails::table)
-            .values((
-                user_emails::user_uuid.eq(customer),
-                user_emails::email.eq("customer@example.com"),
-                user_emails::email_type.eq("personal"),
-                user_emails::is_primary.eq(true),
-                user_emails::is_verified.eq(true),
-            ))
-            .execute(c)?;
+        use backend::schema::channels;
         let channel: Channel = diesel::insert_into(channels::table)
             .values(&NewChannel {
                 provider: provider.into(),

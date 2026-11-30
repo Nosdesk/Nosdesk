@@ -19,29 +19,24 @@ async fn only_the_sign_in_pages_post_spends_the_link_and_proves_the_address() {
     let db = TestDb::new();
     let seeded = common::seed_two_workspaces(&mut db.pool_with_size(2).get().expect("conn"));
     let ws = seeded.a;
-    let person = ws.member_uuid;
     let mut c = db.conn();
-    diesel::insert_into(user_emails::table)
-        .values((
-            user_emails::user_uuid.eq(person),
-            user_emails::email.eq("member@example.com"),
-            user_emails::email_type.eq("personal"),
-            user_emails::is_primary.eq(true),
-            user_emails::is_verified.eq(false),
-        ))
-        .execute(&mut c)
-        .expect("address");
-    // The link went to a second address the account holds.
-    diesel::insert_into(user_emails::table)
-        .values((
-            user_emails::user_uuid.eq(person),
-            user_emails::email.eq("second@example.com"),
-            user_emails::email_type.eq("work"),
-            user_emails::is_primary.eq(false),
-            user_emails::is_verified.eq(false),
-        ))
-        .execute(&mut c)
-        .expect("second address");
+    // A requester of the workspace with two addresses there; the link went to
+    // the second, not their mail address (design §3.1: the workspace's
+    // records are a contact's addresses).
+    let person = common::insert_contact(
+        &mut c,
+        ws.workspace_id,
+        "Member",
+        Some("member@example.com"),
+    );
+    diesel::sql_query(
+        "INSERT INTO person_addresses (workspace_id, holder, user_uuid, email, kind) \
+         VALUES ($1, 'person', $2, 'second@example.com', 'typed')",
+    )
+    .bind::<diesel::sql_types::Integer, _>(ws.workspace_id)
+    .bind::<diesel::sql_types::Uuid, _>(person)
+    .execute(&mut c)
+    .expect("second address");
     let issued = ResetTokenUtils::create_reset_token(person, TokenType::PortalMagicLink);
     backend::repository::reset_tokens::create_reset_token(
         &mut c,
@@ -75,17 +70,18 @@ async fn only_the_sign_in_pages_post_spends_the_link_and_proves_the_address() {
             .first(c)
             .expect("token")
     };
-    let proven_at = |c: &mut backend::db::DbConnection,
-                     address: &str|
-     -> Option<chrono::DateTime<chrono::Utc>> {
-        user_emails::table
-            .filter(user_emails::user_uuid.eq(person))
-            .filter(user_emails::email.eq(address))
-            .select(user_emails::proven_at)
+    // A proof in the workspace raises its trust in the address and writes
+    // nothing global (design §3.4).
+    let trust_here = |c: &mut backend::db::DbConnection, address: &str| -> String {
+        use backend::schema::person_addresses as p;
+        p::table
+            .filter(p::workspace_id.eq(ws.workspace_id))
+            .filter(p::email_key.eq(address))
+            .select(p::trust)
             .first(c)
-            .expect("address")
+            .expect("the workspace's record")
     };
-    let proven = |c: &mut backend::db::DbConnection| proven_at(c, "second@example.com");
+    let proven = |c: &mut backend::db::DbConnection| trust_here(c, "second@example.com") != "none";
 
     // A scanner (or anyone) opening the link, twice.
     for _ in 0..2 {
@@ -113,7 +109,7 @@ async fn only_the_sign_in_pages_post_spends_the_link_and_proves_the_address() {
         );
     }
     assert!(!used(&mut c), "opening the link spends nothing");
-    assert_eq!(proven(&mut c), None, "and proves nothing");
+    assert!(!proven(&mut c), "and proves nothing");
 
     // The page's Continue.
     let continue_with = |token: &str| {
@@ -129,15 +125,18 @@ async fn only_the_sign_in_pages_post_spends_the_link_and_proves_the_address() {
         "a session"
     );
     assert!(used(&mut c));
-    assert!(
-        proven(&mut c).is_some(),
-        "the mailbox the link went to answered"
-    );
+    assert!(proven(&mut c), "the mailbox the link went to answered");
     assert_eq!(
-        proven_at(&mut c, "member@example.com"),
-        None,
-        "not the primary it wasn't sent to"
+        trust_here(&mut c, "member@example.com"),
+        "none",
+        "not the mail address it wasn't sent to"
     );
+    let global: i64 = user_emails::table
+        .filter(user_emails::user_uuid.eq(person))
+        .count()
+        .get_result(&mut c)
+        .expect("own rows");
+    assert_eq!(global, 0, "nothing global");
 
     let again = http_test::call_service(&app, continue_with(&issued.raw_token)).await;
     assert_eq!(again.status(), 400, "the link works once");

@@ -303,18 +303,15 @@ async fn hosted_import_seats_no_staff_and_writes_nothing_global() {
         .expect("load");
     assert_eq!(report.tickets_written, 3);
 
-    // One outcome each: Cara and Fran created as requesters, the admin at
-    // Zendesk an account without a seat, Bea's account seated here as a
-    // requester, Ezra's untouched with their replies on the placeholder.
+    // One outcome each: the admin at Zendesk without a seat, and the rest
+    // created as the workspace's own requesters. The workspace reads its own
+    // records alone (design P2, §3.2, §6 "the helpdesk oracle"), so Bea's and
+    // Ezra's accounts elsewhere are nobody here: their addresses are the
+    // workspace's new contacts, and the accounts are untouched.
     let outcomes: Vec<(&str, u64)> = report.people.iter().map(|(k, v)| (*k, *v)).collect();
     assert_eq!(
         outcomes,
-        vec![
-            ("address held elsewhere (placeholder)", 1),
-            ("former staff, no seat", 1),
-            ("requester, account from elsewhere", 1),
-            ("requester, created", 2),
-        ],
+        vec![("former staff, no seat", 1), ("requester, created", 4)],
         "{:?}",
         report.people
     );
@@ -322,19 +319,16 @@ async fn hosted_import_seats_no_staff_and_writes_nothing_global() {
         count(
             &mut conn,
             &format!(
-                "SELECT count(*) AS n FROM workspace_members m JOIN user_emails e \
-                 ON e.user_uuid = m.user_uuid WHERE e.email = 'alan@zendesk-staff.test' \
-                 AND m.workspace_id = {}",
+                "SELECT count(*) AS n FROM workspace_members m JOIN person_addresses e \
+                 ON e.user_uuid = m.user_uuid AND e.workspace_id = m.workspace_id \
+                 WHERE e.email = 'alan@zendesk-staff.test' AND m.workspace_id = {}",
                 a.workspace_id
             )
         ),
         0,
         "no staff seat"
     );
-    assert_eq!(
-        seat_in(&mut conn, a.workspace_id, bea).as_deref(),
-        Some("member")
-    );
+    assert_eq!(seat_in(&mut conn, a.workspace_id, bea), None);
     assert_eq!(seat_in(&mut conn, a.workspace_id, ezra), None);
 
     // Accounts from elsewhere: not renamed, not given an address.
@@ -349,30 +343,30 @@ async fn hosted_import_seats_no_staff_and_writes_nothing_global() {
             1
         );
     }
-    // Every address the import added is an unverified primary: Cara's,
-    // Fran's, Alan's and the placeholder author's undeliverable one.
+    // Nothing global: every address the import added is the workspace's
+    // record of its person, with no trust (design §3.2, §3.4).
     assert_eq!(
         count(&mut conn, "SELECT count(*) AS n FROM user_emails") - emails_before,
-        4
+        0
     );
-    #[derive(QueryableByName)]
-    struct Addr {
-        #[diesel(sql_type = Bool)]
-        is_primary: bool,
-        #[diesel(sql_type = Bool)]
-        is_verified: bool,
-    }
     for email in [
         "cara@customer.test",
         "fran@customer.test",
-        "alan@zendesk-staff.test",
+        "bea@customer.test",
+        "ezra@customer.test",
     ] {
-        let row =
-            diesel::sql_query("SELECT is_primary, is_verified FROM user_emails WHERE email = $1")
-                .bind::<Text, _>(email)
-                .get_result::<Addr>(&mut conn)
-                .expect("address");
-        assert!(row.is_primary && !row.is_verified, "{email}");
+        assert_eq!(
+            count(
+                &mut conn,
+                &format!(
+                    "SELECT count(*) AS n FROM person_addresses \
+                     WHERE workspace_id = {} AND email = '{email}' AND trust = 'none'",
+                    a.workspace_id
+                )
+            ),
+            1,
+            "{email}"
+        );
     }
     // Profiles and phones only in workspace A: none in B, where the
     // accounts from elsewhere have their seats, and none on Ezra's.
@@ -397,8 +391,10 @@ async fn hosted_import_seats_no_staff_and_writes_nothing_global() {
             "{table}"
         );
     }
-    // Cara's, Alan's and Bea's organization; Fran has none at Zendesk.
-    assert_eq!(report.profile.organizations, 3, "{:?}", report.profile);
+    // Cara's, Alan's, Bea's and Ezra's organization (Ezra's address is the
+    // workspace's own contact now, design §3.2, so their profile lands on
+    // it); Fran has none at Zendesk.
+    assert_eq!(report.profile.organizations, 4, "{:?}", report.profile);
     // No sign-in rule or sharing setting from the organization's domains.
     assert_eq!(
         count(

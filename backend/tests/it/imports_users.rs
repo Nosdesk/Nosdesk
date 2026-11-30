@@ -282,27 +282,69 @@ fn errors_of(summary: &ImportSummary) -> Vec<(usize, Option<&str>, &str)> {
         .collect()
 }
 
-/// A row naming an account that belongs only to another workspace is refused
-/// as the add-user API refuses it, and the account is left as it was.
+/// A staff row naming an address an account of another workspace holds
+/// (the D2 staff path, design §3.4, §3.8): an import has nobody to answer, so
+/// the seat is granted to A's own new account and the address stays the
+/// other account's trusted claim, the new one's left unverified and the
+/// refusal logged (`SeatWriteAuthority::Unattended`). The add-user API, with
+/// an admin waiting on it, refuses the same case as "address in use" (D2). A
+/// requester row is A's own new contact (P2, §3.2, §6 "the CSV oracle"). The
+/// account elsewhere is left as it was throughout.
 #[actix_web::test]
-async fn an_account_in_another_workspace_is_refused_like_add_user() {
+async fn an_address_held_elsewhere_stays_its_holders_for_imported_staff() {
+    use backend::schema::{address_claim_log as log, user_emails as ue};
     common::ensure_test_keyring();
     let db = TestDb::new();
     let pool = db.pool_with_size(4);
     let mut conn = pool.get().expect("conn");
     let seeded = common::seed_two_workspaces(&mut conn);
     let (a, b) = (&seeded.a, &seeded.b);
-    add_primary_email(&mut conn, b.member_uuid, "bee@example.com");
+    let held = |conn: &mut TestPooledConn, user: Uuid, email: &str| {
+        add_primary_email(conn, user, email);
+        backend::repository::addresses::claim(
+            conn,
+            user,
+            email,
+            backend::repository::addresses::How::Credential,
+        )
+        .expect("held");
+    };
+    held(&mut conn, b.member_uuid, "bee@example.com");
+    held(&mut conn, b.admin_uuid, "cee@example.com");
     let before = profile(&mut conn, b.member_uuid);
+    let standing = |conn: &mut TestPooledConn, user: Uuid| -> Vec<String> {
+        ue::table
+            .filter(ue::user_uuid.eq(user))
+            .select(ue::standing)
+            .load(&mut **conn)
+            .expect("standing")
+    };
+    // An owner of A, who may add admins.
+    common::seat(&mut conn, a.workspace_id, a.admin_uuid, "owner");
 
     let parsed = parse("email,name,role,pronouns\nBee@example.com,Renamed,admin,xe/xem\n");
     let (summary, committed) = import_into(&mut conn, a, a.admin_uuid, &parsed);
-    assert_eq!((summary.would_create, summary.would_update), (0, 0));
+    assert!(errors_of(&summary).is_empty(), "{:?}", errors_of(&summary));
+    assert_eq!(committed, 1);
+    let staff = common::person_for(&mut conn, a.workspace_id, "bee@example.com");
+    assert_ne!(staff, b.member_uuid, "A's own account");
     assert_eq!(
-        errors_of(&summary),
-        vec![(2, Some("email"), "User with this email already exists")]
+        member_role(&mut conn, a.workspace_id, staff).as_deref(),
+        Some("admin")
     );
-    assert_eq!(committed, 0);
+    assert_eq!(standing(&mut conn, staff), ["unverified"]);
+    assert_eq!(
+        standing(&mut conn, b.member_uuid),
+        ["held"],
+        "still its holder's"
+    );
+    let logged: i64 = log::table
+        .filter(log::claimant_uuid.eq(staff))
+        .filter(log::holder_uuid.eq(b.member_uuid))
+        .count()
+        .get_result(&mut *conn)
+        .expect("claim log");
+    assert!(logged > 0, "the refused claim is logged");
     assert_eq!(profile(&mut conn, b.member_uuid), before);
     assert_eq!(member_role(&mut conn, a.workspace_id, b.member_uuid), None);
     assert_eq!(
@@ -310,27 +352,34 @@ async fn an_account_in_another_workspace_is_refused_like_add_user() {
         Some("member")
     );
 
-    // The add-user API gives the same answer for the same address.
+    // The add-user API refuses a staff seat on an address another account
+    // holds, with someone there to tell (D2).
     let (status, body) = crate::add_requester::post_user(
         &pool,
         a,
         serde_json::json!({
-            "name": "Renamed",
-            "email": "bee@example.com",
-            "role": "user",
+            "name": "Cee",
+            "email": "cee@example.com",
+            "role": "admin",
             "send_invitation": false,
         }),
     )
     .await;
     assert_eq!(status, actix_web::http::StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body.to_string()
-            .contains("User with this email already exists"),
-        "{body}"
-    );
+    assert_eq!(standing(&mut conn, b.admin_uuid), ["held"]);
+
+    // As a requester the row is A's own new contact.
+    let parsed = parse("email,name,role,pronouns\nCee@example.com,Renamed,user,xe/xem\n");
+    let (summary, committed) = import_into(&mut conn, a, a.admin_uuid, &parsed);
+    assert_eq!((summary.would_create, summary.would_update), (1, 0));
+    assert!(errors_of(&summary).is_empty(), "{:?}", errors_of(&summary));
+    assert_eq!(committed, 1);
+    assert_eq!(member_role(&mut conn, a.workspace_id, b.admin_uuid), None);
+    assert_eq!(standing(&mut conn, b.admin_uuid), ["held"]);
 }
 
-/// A platform admin who isn't a member keeps their name and platform role.
+/// A platform admin who isn't a member keeps their name and platform role:
+/// the row is the workspace's own new person (design P2, §3.2, §6).
 #[test]
 fn a_platform_admin_outside_the_workspace_is_left_alone() {
     let db = TestDb::new();
@@ -341,11 +390,8 @@ fn a_platform_admin_outside_the_workspace_is_left_alone() {
 
     let parsed = parse("email,name,role,pronouns\noperator@example.com,Demoted,user,\n");
     let (summary, committed) = import_into(&mut conn, &a, a.admin_uuid, &parsed);
-    assert_eq!(
-        errors_of(&summary),
-        vec![(2, Some("email"), "User with this email already exists")]
-    );
-    assert_eq!(committed, 0);
+    assert!(errors_of(&summary).is_empty(), "{:?}", errors_of(&summary));
+    assert_eq!(committed, 1);
     let (name, platform_role, _) = profile(&mut conn, operator.uuid);
     assert_eq!(name, "Operator");
     assert_eq!(platform_role, "platform_admin");

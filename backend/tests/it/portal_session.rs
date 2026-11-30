@@ -64,6 +64,8 @@ fn portal_claims(
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id;
@@ -126,8 +128,14 @@ fn portal_session_establishment_and_gate() {
     {
         let mut conn = pool.get().expect("conn");
         let http_req = TestRequest::default().to_http_request();
-        let resp = establish_portal_session(&customer, acme.workspace_uuid, &http_req, &mut conn)
-            .expect("establishing a portal session succeeds");
+        let resp = establish_portal_session(
+            &customer,
+            acme.workspace_uuid,
+            &http_req,
+            &mut conn,
+            backend::models::ProvenBy::Account,
+        )
+        .expect("establishing a portal session succeeds");
         let names: Vec<String> = resp.cookies().map(|c| c.name().to_string()).collect();
         for expected in ["portal_access", "portal_refresh", "portal_csrf"] {
             assert!(
@@ -296,8 +304,14 @@ fn portal_refresh_tokens_are_not_agent_credentials() {
     {
         let mut conn = pool.get().expect("conn");
         let http_req = TestRequest::default().to_http_request();
-        establish_portal_session(&customer, workspace_uuid, &http_req, &mut conn)
-            .expect("establishing a portal session succeeds");
+        establish_portal_session(
+            &customer,
+            workspace_uuid,
+            &http_req,
+            &mut conn,
+            backend::models::ProvenBy::Account,
+        )
+        .expect("establishing a portal session succeeds");
     }
 
     let stored: Vec<String> = {
@@ -373,8 +387,14 @@ fn the_two_realms_mint_distinguishable_refresh_tokens() {
     {
         let mut conn = pool.get().expect("conn");
         let http_req = TestRequest::default().to_http_request();
-        establish_portal_session(&customer, workspace_uuid, &http_req, &mut conn)
-            .expect("portal session");
+        establish_portal_session(
+            &customer,
+            workspace_uuid,
+            &http_req,
+            &mut conn,
+            backend::models::ProvenBy::Account,
+        )
+        .expect("portal session");
     }
 
     let audiences: Vec<String> = {
@@ -441,8 +461,14 @@ fn a_portal_refresh_cookie_is_refused_at_another_tenants_origin() {
         let mut conn = pool.get().expect("conn");
         let home_uuid = context_of(&mut conn, home).workspace_uuid;
         let http_req = TestRequest::default().to_http_request();
-        let response = establish_portal_session(&customer, home_uuid, &http_req, &mut conn)
-            .expect("portal session");
+        let response = establish_portal_session(
+            &customer,
+            home_uuid,
+            &http_req,
+            &mut conn,
+            backend::models::ProvenBy::Account,
+        )
+        .expect("portal session");
         response
             .cookies()
             .find(|c| c.name() == PORTAL_REFRESH_TOKEN_COOKIE)
@@ -823,6 +849,7 @@ async fn the_sign_in_code_signs_in_once_and_dies_after_five_wrong_tries() {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: Some("fixture".to_string()),
         },
         backend::models::WorkspaceRole::Member,
         "customer@example.com".into(),
@@ -930,6 +957,7 @@ async fn sign_in_code_guesses_sent_at_once_get_five_tries_in_all() {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: Some("fixture".to_string()),
         },
         backend::models::WorkspaceRole::Member,
         "racer@example.com".into(),
@@ -1164,6 +1192,7 @@ async fn a_links_session_reaches_only_its_ticket() {
         ctx.workspace_uuid,
         &http_req,
         &mut conn,
+        backend::models::ProvenBy::Account,
     )
     .expect("sign in");
     let full_cookies = full
@@ -1230,6 +1259,8 @@ async fn signing_out_other_sessions_ends_a_links_session() {
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id;

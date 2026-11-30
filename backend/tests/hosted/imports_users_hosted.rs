@@ -105,7 +105,7 @@ fn staff_seats_and_audit_reviewers_are_refused_on_hosted() {
     .len();
     assert_eq!(committed, 1);
 
-    use backend::schema::{user_emails, users, workspace_members as wm};
+    use backend::schema::{person_addresses, user_emails, users, workspace_members as wm};
     let name: String = users::table
         .find(a.admin_uuid)
         .select(users::name)
@@ -120,15 +120,27 @@ fn staff_seats_and_audit_reviewers_are_refused_on_hosted() {
         .first(&mut conn)
         .expect("admin membership");
     assert_eq!(role, "admin");
-    let created: Vec<String> = user_emails::table
+    // The requester is the workspace's contact, its address the workspace's
+    // record (design §3.2); nothing global is written for anyone.
+    let created: Vec<String> = person_addresses::table
+        .filter(person_addresses::email.eq_any([
+            "agent@example.com",
+            "reviewer@example.com",
+            "requester@example.com",
+        ]))
+        .select(person_addresses::email)
+        .load(&mut conn)
+        .expect("created addresses");
+    let global: i64 = user_emails::table
         .filter(user_emails::email.eq_any([
             "agent@example.com",
             "reviewer@example.com",
             "requester@example.com",
         ]))
-        .select(user_emails::email)
-        .load(&mut conn)
-        .expect("created emails");
+        .count()
+        .get_result(&mut conn)
+        .expect("global addresses");
+    assert_eq!(global, 0);
     assert_eq!(created, vec!["requester@example.com".to_string()]);
 }
 

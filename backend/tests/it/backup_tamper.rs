@@ -77,6 +77,7 @@ fn restore_rejects_tampered_row_payload() {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some("platform_admin".to_string()),
+            claim_reason: Some("fixture".to_string()),
         })
         .execute(&mut *conn)
         .expect("seed Alice");

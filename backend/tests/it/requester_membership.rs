@@ -46,7 +46,7 @@ fn inbox_on_b() -> (Inbox, i32) {
 /// A guest of `ws`, as its guest form or mailbox provisions one.
 fn guest_of(pool: &TestPool, ws: i32, email: &str) -> uuid::Uuid {
     run_in_workspace(pool, REF, ws, |c| {
-        match find_or_create_guest_user(email, "Sam", c, None)? {
+        match find_or_create_guest_user(c, ws, email, "Sam", None)? {
             GuestUserResult::Created(u) => Ok(u.uuid),
             _ => panic!("expected a new guest"),
         }
@@ -181,10 +181,66 @@ fn is_member(inbox: &Inbox, user: uuid::Uuid) -> bool {
     )
 }
 
+/// The person `user` is B's own contact (design §3.2: a requester is a
+/// contact of one workspace), seated in B as a requester.
+fn bs_own_contact(inbox: &Inbox, user: uuid::Uuid) {
+    let person =
+        backend::repository::users::get_user_by_uuid(&user, &mut seed_conn(inbox)).expect("person");
+    assert!(person.is_contact(), "a contact");
+    assert_eq!(person.home_workspace_id, Some(inbox.ws.workspace_id));
+    assert_eq!(
+        role_in(&inbox.pool, inbox.ws.workspace_id, user).as_deref(),
+        Some("member")
+    );
+}
+
+/// A's contact `guest` is as A left it (design P1): no row in B, still a
+/// requester in A, and A's record of `email` still its mail address at
+/// `trust`.
+fn as_contact_untouched(inbox: &Inbox, a: i32, guest: uuid::Uuid, email: &str, trust: &str) {
+    use backend::schema::person_addresses as p;
+    assert_eq!(
+        rows_in(inbox, inbox.ws.workspace_id, guest),
+        0,
+        "no row in B"
+    );
+    assert_eq!(role_in(&inbox.pool, a, guest).as_deref(), Some("member"));
+    let rows: Vec<(i32, String, String, bool)> = p::table
+        .filter(p::user_uuid.eq(guest))
+        .select((p::workspace_id, p::email_key, p::trust, p::is_mail_address))
+        .load(&mut seed_conn(inbox))
+        .expect("A's records");
+    assert_eq!(
+        rows,
+        [(a, email.to_lowercase(), trust.to_string(), true)],
+        "only A's record, unchanged"
+    );
+}
+
+/// B's record of `email`: who it stands for there, and B's trust in it.
+fn bs_record(inbox: &Inbox, email: &str) -> (uuid::Uuid, String) {
+    use backend::schema::person_addresses as p;
+    let (user, trust): (Option<uuid::Uuid>, String) = p::table
+        .filter(p::workspace_id.eq(inbox.ws.workspace_id))
+        .filter(p::email_key.eq(email.to_lowercase()))
+        .select((p::user_uuid, p::trust))
+        .first(&mut seed_conn(inbox))
+        .expect("B's record");
+    (user.expect("a person"), trust)
+}
+
+// The tests below once had B reuse A's guest and seat it in B (#1180,
+// #1184). A requester is now a contact of one workspace (design §3.2), B
+// decides only from its own records (P2, §4 flow 1), and a W-local proof
+// signs in whoever W maps the address to (D6): B makes its own contact for
+// the address and A's is left as it was.
+
+/// Mail to B from an address A knows: B makes its own contact, whose "View
+/// request" link opens the request; A's contact is untouched.
+/// Design §3.2, §4 flow 1, D6.
 #[actix_web::test]
-async fn a_guest_of_another_workspace_who_mails_in_can_open_their_request() {
+async fn mail_from_an_address_another_workspace_knows_makes_bs_own_contact() {
     let (inbox, a) = inbox_on_b();
-    let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "sam@guest.example");
 
     let ticket_id = opened(
@@ -196,26 +252,33 @@ async fn a_guest_of_another_workspace_who_mails_in_can_open_their_request() {
             .await,
     );
     let ticket = inbox.ticket(ticket_id);
-    assert_eq!(ticket.requester_uuid, Some(guest), "the account is reused");
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
-    assert_eq!(role_in(&inbox.pool, a, guest).as_deref(), Some("member"));
-    // The gate the View request link, the magic link and the code share.
-    assert!(is_member(&inbox, guest));
+    let contact = ticket.requester_uuid.expect("a requester");
+    assert_ne!(contact, guest, "B's own contact, not A's");
+    bs_own_contact(&inbox, contact);
     assert_eq!(
-        view_request(&inbox, guest, ticket_id).await,
+        bs_record(&inbox, "sam@guest.example"),
+        (contact, "none".into())
+    );
+    as_contact_untouched(&inbox, a, guest, "sam@guest.example", "none");
+    // The gate the View request link, the magic link and the code share.
+    assert!(is_member(&inbox, contact));
+    assert_eq!(
+        view_request(&inbox, contact, ticket_id).await,
         ticket_path(ticket.number)
     );
 }
 
-/// Signing in from A verifies the address, so their next mail to B takes
-/// the verified-sender branch instead of the guest reuse.
+/// An address proven in A is proven in A only: B's contact for it starts
+/// with no trust, and A's proof stays A's. Design §3.2, §3.4, §4 flow 1, D6.
 #[actix_web::test]
-async fn a_requester_verified_in_another_workspace_who_mails_in_can_open_their_request() {
+async fn an_address_proven_in_another_workspace_is_unproven_in_b() {
     let (inbox, a) = inbox_on_b();
-    let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "verified@guest.example");
-    backend::repository::user_emails::mark_primary_verified(&mut seed_conn(&inbox), &guest)
-        .expect("verify");
+    let prover = run_in_workspace(&inbox.pool, REF, a, |c| {
+        backend::repository::addresses::prove_here(c, a, "verified@guest.example")
+    })
+    .expect("prove in A");
+    assert_eq!(prover.map(|u| u.uuid), Some(guest));
 
     let ticket_id = opened(
         inbox
@@ -226,20 +289,26 @@ async fn a_requester_verified_in_another_workspace_who_mails_in_can_open_their_r
             .await,
     );
     let ticket = inbox.ticket(ticket_id);
-    assert_eq!(ticket.requester_uuid, Some(guest));
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
+    let contact = ticket.requester_uuid.expect("a requester");
+    assert_ne!(contact, guest);
+    bs_own_contact(&inbox, contact);
     assert_eq!(
-        view_request(&inbox, guest, ticket_id).await,
+        bs_record(&inbox, "verified@guest.example"),
+        (contact, "none".into())
+    );
+    as_contact_untouched(&inbox, a, guest, "verified@guest.example", "proven_here");
+    assert_eq!(
+        view_request(&inbox, contact, ticket_id).await,
         ticket_path(ticket.number)
     );
 }
 
 /// A staff member forwarding a customer's mail makes the customer the
-/// requester, and the customer is seated.
+/// requester: B's own contact for the address, seated in B.
+/// Design §3.2, §4 flows 1 and 6, D6.
 #[actix_web::test]
-async fn a_forwarded_customer_from_another_workspace_is_seated() {
+async fn a_forwarded_customer_another_workspace_knows_is_bs_own_contact() {
     let (inbox, a) = inbox_on_b();
-    let b = inbox.ws.workspace_id;
     let customer = guest_of(&inbox.pool, a, "fwd@guest.example");
     verified_email(&inbox, inbox.ws.admin_uuid, "admin@b.example");
 
@@ -255,20 +324,21 @@ async fn a_forwarded_customer_from_another_workspace_is_seated() {
                My printer is on fire.\r\n";
     let ticket_id = opened(inbox.receive(raw, Utc::now()).await);
     let ticket = inbox.ticket(ticket_id);
-    assert_eq!(ticket.requester_uuid, Some(customer), "the customer");
-    assert_eq!(role_in(&inbox.pool, b, customer).as_deref(), Some("member"));
+    let contact = ticket.requester_uuid.expect("a requester");
+    assert_ne!(contact, customer);
+    bs_own_contact(&inbox, contact);
+    as_contact_untouched(&inbox, a, customer, "fwd@guest.example", "none");
     assert_eq!(
-        view_request(&inbox, customer, ticket_id).await,
+        view_request(&inbox, contact, ticket_id).await,
         ticket_path(ticket.number)
     );
 }
 
-/// A requester left without a seat (as the bug left them) who replies on
-/// their thread is seated by the reply.
+/// A reply on the thread is B's contact's, appended to its ticket; A's
+/// contact for the address takes no part. Design §3.2, §4 flows 1 and 6, D6.
 #[actix_web::test]
-async fn a_reply_on_an_existing_thread_seats_its_requester() {
+async fn a_reply_on_an_existing_thread_is_bs_own_contacts() {
     let (inbox, a) = inbox_on_b();
-    let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "reply@guest.example");
     let ticket_id = opened(
         inbox
@@ -278,8 +348,7 @@ async fn a_reply_on_an_existing_thread_seats_its_requester() {
             )
             .await,
     );
-    delete_rows(&inbox, guest, Some(b));
-    assert!(!is_member(&inbox, guest));
+    let contact = inbox.ticket(ticket_id).requester_uuid.expect("a requester");
 
     let reply = "From: Sam <reply@guest.example>\r\nTo: support@example.com\r\n\
                  Subject: Re: Printer\r\nMessage-ID: <thread-2@customer.example>\r\n\
@@ -291,32 +360,36 @@ async fn a_reply_on_an_existing_thread_seats_its_requester() {
         matches!(outcome, PipelineOutcome::ReplyAppended { ticket_id: t, .. } if t == ticket_id),
         "{outcome:?}"
     );
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
+    assert_eq!(inbox.ticket(ticket_id).requester_uuid, Some(contact));
+    assert_ne!(contact, guest);
+    bs_own_contact(&inbox, contact);
+    as_contact_untouched(&inbox, a, guest, "reply@guest.example", "none");
 }
 
-/// B's request form seats a guest of A, so the request's link signs them in.
+/// B's request form, given an address A knows, makes B's own contact, whose
+/// link opens the request. Design §3.2, §4 flows 1 and 6, D6.
 #[actix_web::test]
-async fn a_guest_of_another_workspace_who_uses_the_guest_form_can_open_their_request() {
+async fn the_guest_form_makes_bs_own_contact_for_an_address_another_workspace_knows() {
     let (inbox, a) = inbox_on_b();
-    let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "form@guest.example");
 
     let created = submit_form(&inbox, "Form@Guest.example", false);
-    assert_eq!(created.user.uuid, guest);
-    assert!(!created.is_new_guest);
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
+    assert_ne!(created.user.uuid, guest);
+    assert!(created.is_new_guest);
+    bs_own_contact(&inbox, created.user.uuid);
+    as_contact_untouched(&inbox, a, guest, "form@guest.example", "none");
     assert_eq!(
-        view_request(&inbox, guest, created.ticket.id).await,
+        view_request(&inbox, created.user.uuid, created.ticket.id).await,
         ticket_path(created.ticket.number)
     );
 }
 
-/// With confirmation required, B's request is held until the guest confirms,
-/// and confirming releases it in B, whichever workspace the account began in.
-/// The account is seated in B by the confirmation, not by the submission: an
-/// unproven address seats nobody.
+/// With confirmation required, a request to B from an address A knows is
+/// B's own contact's, held until it confirms, and confirming releases it in
+/// B and proves the address in B alone (W-local proof): A's contact and every
+/// global record are untouched. Design §3.2, §3.4, §4 flow 1, D6.
 #[actix_web::test]
-async fn a_guest_of_another_workspace_confirms_a_held_request() {
+async fn a_held_request_from_an_address_another_workspace_knows_is_confirmed_in_b() {
     use backend::schema::reset_tokens as rt;
     use backend::utils::reset_tokens::{ResetTokenUtils, TokenType};
 
@@ -325,17 +398,18 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
     let guest = guest_of(&inbox.pool, a, "held@guest.example");
 
     let created = submit_form(&inbox, "held@guest.example", true);
-    assert_eq!(created.user.uuid, guest);
+    let contact = created.user.uuid;
+    assert_ne!(contact, guest, "B's own contact, not A's");
+    assert!(created.is_new_guest);
     assert_eq!(
         created.ticket.verification_state.as_deref(),
         Some("pending")
     );
+    bs_own_contact(&inbox, contact);
     assert_eq!(
-        role_in(&inbox.pool, b, guest),
-        None,
-        "not seated before proof"
+        bs_record(&inbox, "held@guest.example"),
+        (contact, "none".into())
     );
-    assert_eq!(rows_in(&inbox, b, guest), 0);
 
     // The confirmation the form sends names B. (Mailing its link needs a
     // configured origin; the token is stored first either way.)
@@ -350,7 +424,7 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
         backend::handlers::users::send_guest_ticket_confirmation(
             c,
             &backend::utils::client_ip::RequestOrigin::of(&http),
-            guest,
+            contact,
             "held@guest.example",
             b,
             created.ticket.id,
@@ -359,7 +433,7 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
     })
     .expect("send confirmation");
     let metadata: Option<serde_json::Value> = rt::table
-        .filter(rt::user_uuid.eq(guest))
+        .filter(rt::user_uuid.eq(contact))
         .select(rt::metadata)
         .first(&mut seed_conn(&inbox))
         .expect("token");
@@ -375,11 +449,11 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
     let other = submit_form(&inbox, "held@guest.example", true);
 
     // Confirming with such a token releases the request in B, and only it.
-    let issued = ResetTokenUtils::create_reset_token(guest, TokenType::Invitation);
+    let issued = ResetTokenUtils::create_reset_token(contact, TokenType::Invitation);
     backend::repository::reset_tokens::create_reset_token(
         &mut seed_conn(&inbox),
         &issued.token_hash,
-        guest,
+        contact,
         TokenType::Invitation.as_str(),
         None,
         None,
@@ -416,9 +490,9 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
             .as_deref(),
         Some("verified")
     );
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
+    assert_eq!(role_in(&inbox.pool, b, contact).as_deref(), Some("member"));
     assert_eq!(
-        view_request(&inbox, guest, created.ticket.id).await,
+        view_request(&inbox, contact, created.ticket.id).await,
         ticket_path(created.ticket.number)
     );
     assert_eq!(
@@ -426,25 +500,27 @@ async fn a_guest_of_another_workspace_confirms_a_held_request() {
         Some("pending"),
         "the other held request stays held"
     );
-    // The confirmation POST proved the address it was mailed to.
-    let proven: Option<chrono::DateTime<Utc>> = backend::schema::user_emails::table
-        .filter(backend::schema::user_emails::user_uuid.eq(guest))
-        .filter(backend::schema::user_emails::email.eq("held@guest.example"))
-        .select(backend::schema::user_emails::proven_at)
-        .first(&mut seed_conn(&inbox))
-        .expect("address");
-    assert!(proven.is_some());
+    // The confirmation POST proved the address in B, and nowhere else.
+    assert_eq!(
+        bs_record(&inbox, "held@guest.example"),
+        (contact, "proven_here".into())
+    );
+    assert!(!address_verified(&inbox, contact), "nothing global");
+    as_contact_untouched(&inbox, a, guest, "held@guest.example", "none");
 }
 
 /// A confirmation minted before tokens named their tickets releases the
 /// request filed with it, and not one filed for the same address an hour
-/// earlier. It seats the account but proves no address.
+/// earlier. It proves no address. The requester is B's own contact for an
+/// address A knows. Design §3.2, §4 flow 1, D6.
 #[actix_web::test]
 async fn a_confirmation_from_before_tokens_named_tickets_releases_only_its_own() {
     let (inbox, a) = inbox_on_b();
     let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "older@guest.example");
     let earlier = submit_form(&inbox, "older@guest.example", true);
+    let contact = earlier.user.uuid;
+    assert_ne!(contact, guest, "B's own contact, not A's");
     let actor = ActorContext::system("test:backdate").with_workspace(b);
     with_actor_context::<_, diesel::result::Error>(&mut conn(&inbox.pool), &actor, |c| {
         diesel::sql_query("UPDATE tickets SET created_at = now() - interval '1 hour' WHERE id = $1")
@@ -457,7 +533,7 @@ async fn a_confirmation_from_before_tokens_named_tickets_releases_only_its_own()
     // As the form minted it then: no ticket_ids, no sent_to.
     let raw = invitation_token(
         &inbox,
-        guest,
+        contact,
         serde_json::json!({ "source": "guest_ticket_submission", "workspace_id": b }),
         Utc::now() + chrono::Duration::days(7),
     );
@@ -486,15 +562,16 @@ async fn a_confirmation_from_before_tokens_named_tickets_releases_only_its_own()
         Some("pending"),
         "the request filed an hour earlier stays held"
     );
-    // Seated, but no address proven: it went to whatever the form was given.
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
-    let proven: Vec<Option<chrono::DateTime<Utc>>> = backend::schema::user_emails::table
-        .filter(backend::schema::user_emails::user_uuid.eq(guest))
-        .select(backend::schema::user_emails::proven_at)
-        .load(&mut seed_conn(&inbox))
-        .expect("addresses");
-    assert!(proven.iter().all(Option::is_none), "{proven:?}");
-    assert!(!address_verified(&inbox, guest));
+    // B's contact, and no address proven: it went to whatever the form was
+    // given.
+    assert_eq!(created.user.uuid, contact);
+    bs_own_contact(&inbox, contact);
+    assert_eq!(
+        bs_record(&inbox, "older@guest.example"),
+        (contact, "none".into())
+    );
+    assert!(!address_verified(&inbox, contact));
+    as_contact_untouched(&inbox, a, guest, "older@guest.example", "none");
 }
 
 /// No seat anywhere: they may have been removed here before removal kept the
@@ -518,7 +595,8 @@ async fn a_requester_with_no_seat_anywhere_is_not_seated() {
     assert_eq!(rows_in(&inbox, b, former), 0, "not seated");
 }
 
-/// A deleted account is never seated.
+/// A deleted person of A is never seated in B: B knows nothing of them and
+/// makes its own contact for the address (design §3.2, P1, §4 flow 1).
 #[actix_web::test]
 async fn a_deleted_account_is_not_seated() {
     let (inbox, a) = inbox_on_b();
@@ -537,7 +615,9 @@ async fn a_deleted_account_is_not_seated() {
             )
             .await,
     );
-    assert_eq!(inbox.ticket(ticket_id).requester_uuid, Some(gone));
+    let contact = inbox.ticket(ticket_id).requester_uuid.expect("a requester");
+    assert_ne!(contact, gone, "B's own contact, not A's deleted one");
+    bs_own_contact(&inbox, contact);
     assert_eq!(rows_in(&inbox, b, gone), 0, "not seated");
 }
 
@@ -547,14 +627,11 @@ async fn a_deleted_account_is_not_seated() {
 /// role they hold.
 #[actix_web::test]
 async fn a_removed_requester_stays_removed_and_staff_keep_their_role() {
-    let (inbox, a) = inbox_on_b();
+    let (inbox, _a) = inbox_on_b();
     let b = inbox.ws.workspace_id;
+    // B's contact, which has no seat elsewhere to lend it one (design §3.2:
+    // a contact is seated only at home), so only the removal keeps it out.
     let former = guest_of(&inbox.pool, b, "former@guest.example");
-    // A seat elsewhere, so only the removal keeps them out.
-    run_in_workspace(&inbox.pool, REF, a, |c| {
-        workspaces::add_membership(c, a, former, "member", SeatWriteAuthority::Product)
-    })
-    .expect("seat in A");
     let removed = run_in_workspace(&inbox.pool, REF, b, |c| {
         workspaces::remove_membership(c, b, former, SeatWriteAuthority::Product)
     })
@@ -690,19 +767,22 @@ async fn accept_with_password(inbox: &Inbox, raw: &str) -> u16 {
 }
 
 /// Self-hosted, where the link sets a password: confirming B's held request
-/// seats the account in B and releases it there, though the account began
-/// in A (its lowest workspace, which the accept once fell back to).
+/// releases it in B. The requester is B's own contact for an address A
+/// knows (design §3.2, §4 flow 1, D6), and setting a password is an account
+/// event that promotes it in place (§3.4, §3.5, §4 flow 4); A's contact is
+/// untouched.
 #[actix_web::test]
 async fn accepting_with_a_password_releases_the_request_where_it_was_held() {
     let (inbox, a) = inbox_on_b();
     let b = inbox.ws.workspace_id;
     let guest = guest_of(&inbox.pool, a, "password@guest.example");
     let created = submit_form(&inbox, "password@guest.example", true);
-    assert_eq!(role_in(&inbox.pool, b, guest), None);
+    let contact = created.user.uuid;
+    assert_ne!(contact, guest);
 
     let raw = guest_confirmation(
         &inbox,
-        guest,
+        contact,
         b,
         created.ticket.id,
         "password@guest.example",
@@ -712,29 +792,33 @@ async fn accepting_with_a_password_releases_the_request_where_it_was_held() {
         state_of(&inbox, created.ticket.id).as_deref(),
         Some("verified")
     );
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
+    assert_eq!(role_in(&inbox.pool, b, contact).as_deref(), Some("member"));
     assert!(spent(&inbox, &raw));
+    as_contact_untouched(&inbox, a, guest, "password@guest.example", "none");
 }
 
-/// A seat that can't be written leaves the request held and the link usable;
-/// following it again once the fault clears releases the request.
+/// A write the confirmation can't make (here, the password it sets) leaves
+/// the request held and the link usable; following it again once the fault
+/// clears releases the request. The requester is B's own contact (design
+/// §3.2, §4 flow 1, D6); B's contact is seated when made, so the fault is on
+/// the password rather than on a seat.
 #[actix_web::test]
 async fn a_failed_seat_leaves_the_request_recoverable() {
-    let (inbox, a) = inbox_on_b();
+    let (inbox, _a) = inbox_on_b();
     let b = inbox.ws.workspace_id;
-    let guest = guest_of(&inbox.pool, a, "fault@guest.example");
     let created = submit_form(&inbox, "fault@guest.example", true);
-    let raw = guest_confirmation(&inbox, guest, b, created.ticket.id, "fault@guest.example");
+    let contact = created.user.uuid;
+    let raw = guest_confirmation(&inbox, contact, b, created.ticket.id, "fault@guest.example");
 
     diesel::sql_query(
-        "CREATE FUNCTION test_refuse_seat() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'seat refused'; END $$",
+        "CREATE FUNCTION test_refuse_password() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'password refused'; END $$",
     )
     .execute(&mut seed_conn(&inbox))
     .expect("install fault");
     diesel::sql_query(format!(
-        "CREATE TRIGGER test_refuse_seat BEFORE INSERT ON workspace_members FOR EACH ROW \
-         WHEN (NEW.user_uuid = '{guest}') EXECUTE FUNCTION test_refuse_seat()"
+        "CREATE TRIGGER test_refuse_password BEFORE INSERT OR UPDATE ON user_auth_identities \
+         FOR EACH ROW WHEN (NEW.user_uuid = '{contact}') EXECUTE FUNCTION test_refuse_password()"
     ))
     .execute(&mut seed_conn(&inbox))
     .expect("install fault");
@@ -743,14 +827,13 @@ async fn a_failed_seat_leaves_the_request_recoverable() {
         state_of(&inbox, created.ticket.id).as_deref(),
         Some("pending")
     );
-    assert_eq!(rows_in(&inbox, b, guest), 0);
     assert!(!spent(&inbox, &raw), "the link still works");
-    // Nothing else stuck either: the address is still unproven, so the form
-    // still treats it as a guest's, and no password was set.
-    assert!(!address_verified(&inbox, guest));
-    assert_eq!(local_identities(&inbox, guest), 0);
+    // Nothing else stuck either: B's record is unproven and no password was
+    // set.
+    assert_eq!(bs_record(&inbox, "fault@guest.example").1, "none");
+    assert_eq!(local_identities(&inbox, contact), 0);
 
-    diesel::sql_query("DROP TRIGGER test_refuse_seat ON workspace_members")
+    diesel::sql_query("DROP TRIGGER test_refuse_password ON user_auth_identities")
         .execute(&mut seed_conn(&inbox))
         .expect("clear fault");
     assert_eq!(accept_with_password(&inbox, &raw).await, 200);
@@ -758,9 +841,8 @@ async fn a_failed_seat_leaves_the_request_recoverable() {
         state_of(&inbox, created.ticket.id).as_deref(),
         Some("verified")
     );
-    assert_eq!(role_in(&inbox.pool, b, guest).as_deref(), Some("member"));
-    assert!(address_verified(&inbox, guest));
-    assert_eq!(local_identities(&inbox, guest), 1);
+    assert_eq!(role_in(&inbox.pool, b, contact).as_deref(), Some("member"));
+    assert_eq!(local_identities(&inbox, contact), 1);
 }
 
 /// Mint an invitation token for `user` with `metadata`, expiring at

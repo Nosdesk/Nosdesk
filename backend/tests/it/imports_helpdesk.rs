@@ -847,7 +847,7 @@ fn account(
     }
     let mut conn = pool.get().expect("conn");
     let uuid = diesel::sql_query(
-        "INSERT INTO users (uuid, name, platform_role) VALUES (gen_random_uuid(), $1, coalesce($2, 'user')) \
+        "INSERT INTO users (uuid, name, platform_role, claim_reason) VALUES (gen_random_uuid(), $1, coalesce($2, 'user'), 'fixture') \
          RETURNING uuid",
     )
     .bind::<Text, _>(name)
@@ -918,6 +918,16 @@ fn seat_of(pool: &TestPool, ws: i32, user: Uuid) -> Option<(String, bool)> {
     .map(|s| (s.role, s.removed))
 }
 
+/// The person's home workspace: `Some` for a contact (design §3.2).
+fn home_of(pool: &TestPool, user: Uuid) -> Option<i32> {
+    use backend::schema::users;
+    users::table
+        .find(user)
+        .select(users::home_workspace_id)
+        .first(&mut pool.get().expect("conn"))
+        .expect("person")
+}
+
 fn account_of(pool: &TestPool, email: &str) -> Uuid {
     #[derive(QueryableByName)]
     struct Id {
@@ -925,11 +935,17 @@ fn account_of(pool: &TestPool, email: &str) -> Uuid {
         user_uuid: Uuid,
     }
     let mut conn = pool.get().expect("conn");
-    diesel::sql_query("SELECT user_uuid FROM user_emails WHERE lower(email) = lower($1)")
-        .bind::<Text, _>(email)
-        .get_result::<Id>(&mut conn)
-        .expect("account")
-        .user_uuid
+    // An imported requester is the workspace's contact, its address the
+    // workspace's record (design §3.2); an account's is its own.
+    diesel::sql_query(
+        "SELECT user_uuid FROM person_addresses \
+         WHERE email_key = lower($1) AND user_uuid IS NOT NULL \
+         UNION SELECT user_uuid FROM user_emails WHERE email_key = lower($1)",
+    )
+    .bind::<Text, _>(email)
+    .get_result::<Id>(&mut conn)
+    .expect("account")
+    .user_uuid
 }
 
 fn watchers_of(pool: &TestPool, ws: &WorkspaceSeed, number: i32) -> Vec<Uuid> {
@@ -953,7 +969,7 @@ fn watchers_of(pool: &TestPool, ws: &WorkspaceSeed, number: i32) -> Vec<Uuid> {
 }
 
 #[actix_web::test]
-async fn accounts_from_elsewhere_are_attached_only_within_the_workspaces_reach() {
+async fn accounts_from_elsewhere_are_never_attached() {
     let db = TestDb::new();
     let pool = db.pool_with_size(4);
     crate::common::ensure_test_keyring();
@@ -1017,49 +1033,29 @@ async fn accounts_from_elsewhere_are_attached_only_within_the_workspaces_reach()
     assert_eq!(report.tickets_written, 5);
 
     let by_number = requesters(&pool, &ws);
-    // Staff elsewhere, a platform role and a secondary address of an account
-    // from elsewhere are never attached: their tickets go to the placeholder.
-    let placeholder = by_number[&301];
-    for (n, account) in [(301, agent_elsewhere), (302, platform), (303, aliased)] {
-        assert_eq!(by_number[&n], placeholder, "ticket {n}");
-        assert_ne!(by_number[&n], account, "ticket {n}");
+    // The workspace reads its own records alone (design P2, §3.2, §6 "the
+    // helpdesk oracle"): each address the bundle names is the workspace's
+    // own new contact, whoever holds it elsewhere, so no account from
+    // elsewhere is attached or seated and no placeholder is needed.
+    for (n, account) in [
+        (301, agent_elsewhere),
+        (302, platform),
+        (303, aliased),
+        (304, reachable),
+    ] {
+        let requester = by_number[&n];
+        assert_ne!(requester, account, "ticket {n}");
+        assert_eq!(
+            home_of(&pool, requester),
+            Some(ws.workspace_id),
+            "ticket {n}"
+        );
         assert_eq!(
             seat_of(&pool, ws.workspace_id, account),
             None,
             "no seat for {n}"
         );
     }
-    let thread = comments_of(&pool, &ws, imported_tickets(&pool, &ws)[0].id);
-    assert!(
-        thread.iter().any(|c| c.author == "Unknown (Zendesk)"),
-        "{thread:?}"
-    );
-    {
-        #[derive(QueryableByName)]
-        struct Meta {
-            #[diesel(sql_type = Nullable<Text>)]
-            email: Option<String>,
-        }
-        let kept: Vec<Option<String>> = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
-            diesel::sql_query(
-                "SELECT c.channel_metadata->'import'->>'author_email' AS email FROM comments c \
-                 JOIN tickets t ON t.id = c.ticket_id WHERE t.number = 301 AND NOT c.is_internal",
-            )
-            .load::<Meta>(c)
-        })
-        .expect("meta")
-        .into_iter()
-        .map(|m| m.email)
-        .collect();
-        assert_eq!(kept, vec![Some("agent@other.test".to_string())]);
-    }
-
-    // A requester from elsewhere within reach is reused and seated here.
-    assert_eq!(by_number[&304], reachable);
-    assert_eq!(
-        seat_of(&pool, ws.workspace_id, reachable),
-        Some(("member".to_string(), false))
-    );
 
     // Suspended and former people get accounts without a seat, and don't
     // watch; a seated requester does.
@@ -1093,13 +1089,16 @@ async fn accounts_from_elsewhere_are_attached_only_within_the_workspaces_reach()
     );
     let watching = watchers_of(&pool, &ws, 304);
     assert!(watching.contains(&watcher), "{watching:?}");
-    for not_watching in [suspended, gone, agent_elsewhere, placeholder] {
+    // The workspace's own contact for the address of person 1 is a seated
+    // requester here, so it watches too.
+    assert!(watching.contains(&by_number[&301]), "{watching:?}");
+    for not_watching in [suspended, gone, agent_elsewhere] {
         assert!(!watching.contains(&not_watching), "{watching:?}");
     }
 
-    // A rerun attaches no one new and keeps the placeholder.
+    // A rerun attaches no one new: the same contacts.
     run(&pool, &bundle, &options(&ws, Uuid::now_v7())).await;
-    assert_eq!(requesters(&pool, &ws)[&301], placeholder);
+    assert_eq!(requesters(&pool, &ws)[&301], by_number[&301]);
     assert_eq!(seat_of(&pool, ws.workspace_id, agent_elsewhere), None);
 }
 
@@ -1653,10 +1652,12 @@ async fn an_unverified_address_stands_for_nobody_and_a_removed_seat_stays_remove
         by_number[&401], ws.member_uuid,
         "an unverified claim matches nobody"
     );
-    assert_eq!(
-        by_number[&402], verified,
-        "a verified secondary address still matches"
-    );
+    // An account's secondary is its own, never the workspace's record
+    // (design §5: other account secondaries are not copied into workspaces;
+    // §6: the workspace matches only what it recorded), so the address is the
+    // workspace's own new contact's.
+    assert_ne!(by_number[&402], verified, "a secondary of an account");
+    assert_eq!(home_of(&pool, by_number[&402]), Some(ws.workspace_id));
     assert_eq!(
         by_number[&403], removed,
         "a removed member is still known here"
@@ -1785,7 +1786,7 @@ async fn the_fallback_never_makes_a_second_account_for_an_address() {
     let pool = db.pool_with_size(4);
     crate::common::ensure_test_keyring();
     let ws = crate::common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
-    // An account holds the address in another case.
+    // An account outside the workspace holds the address in another case.
     let holder = account(&pool, "Holder", None, "Dup@Acme.test", &[], None);
     let map = HashMap::new();
     let opts = PeopleOptions {
@@ -1804,8 +1805,11 @@ async fn the_fallback_never_makes_a_second_account_for_an_address() {
         Ok(people::fallback(c, &staff, &[&staff], &opts, placeholder))
     })
     .expect("fallback");
-    assert!(instead.withheld(), "{instead:?}");
-    assert_eq!(account_of(&pool, "dup@acme.test"), holder);
+    // The holder elsewhere is nobody in this workspace, and an unverified
+    // row collides with nothing (design P2, §6): the workspace makes its own
+    // person for the address, and the holder's account is left alone.
+    assert!(!instead.withheld(), "{instead:?}");
+    assert_ne!(instead.uuid, holder);
     let holders: Count = diesel::sql_query(
         "SELECT count(*) AS n FROM user_emails WHERE lower(email) = 'dup@acme.test'",
     )
@@ -2244,13 +2248,19 @@ fn mapped(pool: &TestPool, ws: i32, entity: &str, id: &str) -> Vec<String> {
     .collect()
 }
 
+/// Records of `email`, the workspace's (a contact's, design §3.2) or an
+/// account's own.
 fn addresses(pool: &TestPool, email: &str) -> i64 {
     let mut conn = pool.get().expect("conn");
-    diesel::sql_query("SELECT count(*) AS n FROM user_emails WHERE lower(email) = lower($1)")
-        .bind::<Text, _>(email)
-        .get_result::<Count>(&mut conn)
-        .expect("count")
-        .n
+    diesel::sql_query(
+        "SELECT (SELECT count(*) FROM person_addresses WHERE email_key = lower($1) \
+                 AND kind <> 'own') \
+              + (SELECT count(*) FROM user_emails WHERE email_key = lower($1)) AS n",
+    )
+    .bind::<Text, _>(email)
+    .get_result::<Count>(&mut conn)
+    .expect("count")
+    .n
 }
 
 /// The import's metadata on each reply of `number`, oldest first.
@@ -2788,7 +2798,9 @@ async fn purge_then_rerun_brings_the_person_back() {
         .bind::<Text, _>(Uuid::now_v7().to_string())
         .execute(&mut conn)
         .expect("stale");
-        diesel::sql_query("DELETE FROM user_emails WHERE lower(email) = 'ray@customer.test'")
+        // Ray, a contact, holds the address as the workspace's record of it
+        // (design §3.1, §3.2): freeing it means removing that record.
+        diesel::sql_query("DELETE FROM person_addresses WHERE email_key = 'ray@customer.test'")
             .execute(&mut conn)
             .expect("free the address");
     }
@@ -3163,8 +3175,10 @@ async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_addre
     crate::common::ensure_test_keyring();
     let seeded = crate::common::seed_two_workspaces(&mut pool.get().expect("conn"));
     let (ws, b) = (seeded.a, seeded.b);
-    // An address held by staff of another workspace: beyond reach, so its
-    // replies go to the placeholder with the address kept on them.
+    // An address held by staff of another workspace. The workspace reads
+    // its own records alone (design P2, §3.2, §6), so the address is its own
+    // new contact's and its replies are that contact's, not the
+    // placeholder's.
     account(
         &pool,
         "Else",
@@ -3231,8 +3245,9 @@ async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_addre
     run(&pool, &bundle, &options(&ws, Uuid::now_v7())).await;
     let meta = reply_metadata(&pool, &ws, 1601);
     assert_eq!(
-        meta[2]["author_email"], "else@customer.test",
-        "kept for agents"
+        meta[2]["author_email"],
+        serde_json::Value::Null,
+        "a contact's own reply, not a placeholder's"
     );
 
     let rae = account_of(&pool, "rae@customer.test");
@@ -3287,6 +3302,9 @@ async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_addre
         .iter()
         .map(|c| c["author"]["name"].as_str().unwrap_or_default().to_string())
         .collect();
+    // w2 shares w1's address, and an address means one party in a workspace
+    // (design D9, §3.1): both are the workspace's contact for it, so both
+    // replies carry its name.
     assert_eq!(
         authors,
         vec![
@@ -3294,7 +3312,7 @@ async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_addre
             "Dee Deleted",
             "Else At Zendesk",
             "Ann Agent",
-            "Zendesk user w2"
+            "Else At Zendesk"
         ],
         "{body}"
     );

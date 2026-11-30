@@ -381,7 +381,25 @@ async fn a_forward_from_staff_of_another_workspace_is_ordinary_mail() {
             )
             .await,
     );
-    assert_eq!(requester_in(&inbox, ticket), Some(f.a.admin_uuid));
+    // B resolves the sender from its own records alone (design P2, §4 flow
+    // 6): A's admin is nobody in B, so the requester is B's own contact for
+    // the address, and the person the forward names is not.
+    let requester = requester_in(&inbox, ticket).expect("requester");
+    assert_ne!(requester, f.a.admin_uuid);
+    assert_eq!(address_in_b(&inbox, &f, requester), "agent@trial.example");
+}
+
+/// The mail address B records for `person`.
+fn address_in_b(inbox: &Inbox, f: &Fixture, person: Uuid) -> String {
+    use backend::schema::person_addresses as p;
+    as_admin(&inbox.pool, &f.b, |c| {
+        p::table
+            .filter(p::workspace_id.eq(f.b.workspace_id))
+            .filter(p::user_uuid.eq(person))
+            .filter(p::is_mail_address.eq(true))
+            .select(p::email)
+            .first::<String>(c)
+    })
 }
 
 /// B's own agent, who also raised a request in A, still forwards for a
@@ -411,17 +429,15 @@ async fn a_workspace_s_agent_forwards_whatever_seats_they_hold_elsewhere() {
     );
     let requester = requester_in(&inbox, ticket).expect("requester");
     assert_ne!(requester, agent, "the forward names the requester");
-    let address = as_admin(&inbox.pool, &f.b, |c| {
-        user_emails::table
-            .filter(user_emails::user_uuid.eq(requester))
-            .select(user_emails::email)
-            .first::<String>(c)
-    });
-    assert_eq!(address, "customer@client.example");
+    assert_eq!(
+        address_in_b(&inbox, &f, requester),
+        "customer@client.example"
+    );
 }
 
-/// Someone types an agent's address into B's guest form: the agent's
-/// account is not reused, whichever workspace they are staff in.
+/// Someone types an agent's address into B's guest form: B reads its own
+/// records alone, so the agent's account elsewhere is never reused, and B
+/// learns nothing of it: the address becomes a contact of B's.
 #[test]
 fn a_guest_request_never_reuses_staff_of_another_workspace() {
     let f = Fixture::new();
@@ -430,13 +446,22 @@ fn a_guest_request_never_reuses_staff_of_another_workspace() {
     let mut conn = f.pool.get().expect("conn");
     let actor = ActorContext::system("test:guest").with_workspace(f.b.workspace_id);
     let outcome = with_actor_context(&mut conn, &actor, |c| {
-        find_or_create_guest_user("agent@trial.example", "Not The Agent", c, None)
+        find_or_create_guest_user(
+            c,
+            f.b.workspace_id,
+            "agent@trial.example",
+            "Not The Agent",
+            None,
+        )
     })
     .expect("guest lookup");
-    assert!(
-        matches!(outcome, GuestUserResult::EmailClaimed),
-        "an agent elsewhere is claimed"
-    );
+    match outcome {
+        GuestUserResult::Created(u) => {
+            assert_ne!(u.uuid, f.a.admin_uuid, "an agent elsewhere is nobody here");
+            assert!(u.is_contact());
+        }
+        _ => panic!("a new contact of B's"),
+    }
 }
 
 /// Mail into B that fails DMARC and names an agent of A is not ingested as

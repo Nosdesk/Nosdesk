@@ -69,6 +69,8 @@ fn session_jwt(pool: &backend::db::Pool, user: &User) -> (Uuid, String) {
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("create session");
     let token = JwtUtils::create_token(user, &session.session_id).expect("mint JWT");

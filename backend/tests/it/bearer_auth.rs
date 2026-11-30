@@ -56,6 +56,8 @@ fn session_jwt(pool: &backend::db::Pool, user: &backend::models::User) -> (uuid:
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("create active session");
     let token = JwtUtils::create_token(user, &session.session_id).expect("mint JWT");
@@ -291,6 +293,8 @@ async fn a_stream_token_follows_its_session_and_account() {
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session");
     let sid = session.session_id.to_string();

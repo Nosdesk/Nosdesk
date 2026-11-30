@@ -62,11 +62,18 @@ fn updated_at(pool: &TestPool, ws: &WorkspaceSeed, user: Uuid) -> chrono::NaiveD
 
 fn name_of(pool: &TestPool, ws: &WorkspaceSeed, email: &str) -> Option<String> {
     let email = email.to_string();
+    let ws_id = ws.workspace_id;
+    // The workspace's record of the address names its person (design §3.1):
+    // a requester's is its contact's, a staff member's the mirror of their
+    // own.
     run_in_workspace(pool, REF, ws.workspace_id, move |c| {
-        use backend::schema::{user_emails, users};
+        use backend::schema::{person_addresses, users};
         users::table
-            .inner_join(user_emails::table.on(user_emails::user_uuid.eq(users::uuid)))
-            .filter(user_emails::email.eq(email))
+            .inner_join(
+                person_addresses::table.on(person_addresses::user_uuid.eq(users::uuid.nullable())),
+            )
+            .filter(person_addresses::workspace_id.eq(ws_id))
+            .filter(person_addresses::email.eq(email))
             .select(users::name)
             .first::<String>(c)
             .optional()
@@ -221,22 +228,12 @@ async fn alex_imports_eight_new_starters() {
     assert_eq!(job["sign_in"]["pending"], 7, "{job}");
 
     // Someone who sets a password stops counting.
-    let ada = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
-        use backend::schema::user_emails::dsl as e;
-        e::user_emails
-            .filter(e::email.eq("ada@example.com"))
-            .select(e::user_uuid)
-            .first::<Uuid>(c)
-    })
-    .expect("ada");
-    diesel::sql_query(
-        "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, password_hash) \
-         VALUES ($1, 'local', $2, 'x')",
-    )
-    .bind::<diesel::sql_types::Uuid, _>(ada)
-    .bind::<diesel::sql_types::Text, _>(ada.to_string())
-    .execute(&mut pool.get().expect("conn"))
-    .expect("give ada a password");
+    let ada = crate::common::person_for(
+        &mut pool.get().expect("conn"),
+        ws.workspace_id,
+        "ada@example.com",
+    );
+    crate::common::give_local_password(&mut pool.get().expect("conn"), ada);
     let (_, job) = call(
         &pool,
         ws,

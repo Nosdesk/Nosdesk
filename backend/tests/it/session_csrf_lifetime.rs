@@ -168,6 +168,8 @@ fn agent_sign_in(
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session");
     let (_, tokens) = backend::utils::jwt::helpers::create_login_response(
@@ -395,6 +397,7 @@ fn portal_sign_in(pool: &crate::common::TestPool, slug: &str) -> (WorkspaceConte
         ctx.workspace_uuid,
         &http_req,
         &mut conn,
+        backend::models::ProvenBy::Account,
     )
     .expect("portal sign-in");
     let mut jar = Jar::default();

@@ -96,6 +96,8 @@ fn session(conn: &mut backend::db::DbConnection, user: Uuid, id_token: Option<St
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id
