@@ -40,6 +40,16 @@ const RLS_EXEMPT_ALLOWLIST: &[&str] = &[
     // explicit workspace_id filters in repository::user_auth_identities
     // (find_user_by_identity filters workspace_id IS NULL, find_user_by_scoped_identity filters = ws).
     "user_auth_identities",
+    // Sign-in sessions belong to the person, not a workspace: an account-proven
+    // session has workspace_id NULL and is read at token validation before any
+    // workspace is pinned; a portal session records the workspace it is bound
+    // to. Every read filters by user and session id in repository::active_sessions.
+    "active_sessions",
+    // Operator review rows the address migrations and address_claim write for
+    // addresses they couldn't place. Read only to log their counts at startup
+    // (startup.rs log_address_migration_review), never through a
+    // workspace-pinned session; workspace_id records where the row came from.
+    "address_migration_review",
 ];
 
 #[derive(QueryableByName, Debug)]
