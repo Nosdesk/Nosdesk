@@ -37,6 +37,8 @@ fn sign_in(pool: &crate::common::TestPool, user: &backend::models::User) -> Sign
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session");
     let (_, tokens) = backend::utils::jwt::helpers::create_login_response(

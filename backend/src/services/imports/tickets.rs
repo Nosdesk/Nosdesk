@@ -265,7 +265,7 @@ struct Lookups {
 
 impl Lookups {
     fn load(conn: &mut DbConnection) -> Result<Self, diesel::result::Error> {
-        use crate::schema::{ticket_categories, user_emails, users, workflow_states};
+        use crate::schema::{ticket_categories, users, workflow_states};
 
         let ws: Vec<(i32, String)> = workflow_states::table
             .filter(workflow_states::archived_at.is_null())
@@ -274,20 +274,19 @@ impl Lookups {
         let cats: Vec<(i32, String)> = ticket_categories::table
             .select((ticket_categories::id, ticket_categories::name))
             .load(conn)?;
-        // Only the workspace's own people: addresses are global, and a row
-        // must not name, or learn of, an account in another workspace.
+        // Only the workspace's own people, by their mail address there: a row
+        // must not name, or learn of, anyone another workspace knows.
         let ems: Vec<(String, Uuid)> = match crate::sync::session::current_workspace_id(conn)? {
-            Some(workspace_id) => user_emails::table
-                .filter(user_emails::is_primary.eq(true))
-                .filter(
-                    user_emails::user_uuid.eq_any(
-                        users::table
-                            .filter(crate::repository::directory::listed_people(workspace_id))
-                            .select(users::uuid),
-                    ),
-                )
-                .select((user_emails::email, user_emails::user_uuid))
-                .load(conn)?,
+            Some(workspace_id) => {
+                let people: Vec<Uuid> = users::table
+                    .filter(crate::repository::directory::listed_people(workspace_id))
+                    .select(users::uuid)
+                    .load(conn)?;
+                crate::repository::addresses::mail_addresses(conn, workspace_id, &people)?
+                    .into_iter()
+                    .map(|(u, e)| (e, u))
+                    .collect()
+            }
             None => Vec::new(),
         };
 

@@ -1054,7 +1054,7 @@ fn admin_reset_password(email: &str, password_stdin: bool) -> Result<()> {
 
     // The address's global holder, else the one account holding it as its
     // primary when nobody holds it.
-    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, None, email)
         .map_err(|e| anyhow!("looking up {email}: {e}"))?
         .ok_or_else(|| anyhow!("no user found for {email}"))?;
 
@@ -1087,7 +1087,7 @@ fn admin_clear_mfa(email: &str) -> Result<()> {
 
     // The address's global holder, else the one account holding it as its
     // primary when nobody holds it.
-    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, None, email)
         .map_err(|e| anyhow!("looking up {email}: {e}"))?
         .ok_or_else(|| anyhow!("no user found for {email}"))?;
 
@@ -1113,7 +1113,7 @@ fn admin_clear_passkeys(email: &str) -> Result<()> {
 
     // The address's global holder, else the one account holding it as its
     // primary when nobody holds it.
-    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, email)
+    let user = backend::repository::addresses::resolve_for_recovery(&mut conn, None, email)
         .map_err(|e| anyhow!("looking up {email}: {e}"))?
         .ok_or_else(|| anyhow!("no user found for {email}"))?;
 

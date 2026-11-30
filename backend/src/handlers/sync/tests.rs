@@ -851,6 +851,15 @@ fn push_setting_the_requester_decides_whether_staff_raised_it() {
     let person = |conn: &mut DbConnection, name: &str, role: &str, email: &str| {
         let u = TestFixtures::create_user(conn, name, role);
         TestFixtures::create_user_email(conn, u.uuid, email, true);
+        // Sharing by domain reads the workspace's trust in the address
+        // (design §3.9).
+        crate::repository::addresses::raise_trust(
+            conn,
+            1,
+            email,
+            crate::repository::addresses::Trust::ProvenHere,
+        )
+        .unwrap();
         u
     };
     let admin = TestFixtures::create_user(&mut conn, "sync_push_raised_admin", "admin");

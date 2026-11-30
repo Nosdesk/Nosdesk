@@ -32,6 +32,46 @@ pub struct ActiveSession {
     /// session opened through the provider; empty when it didn't say. NULL
     /// for every other sign-in.
     pub provider_amr: Option<Vec<Option<String>>>,
+    /// The workspace whose portal the session opened, which the portal
+    /// middleware holds it to. Always set on a vouched session; NULL on the
+    /// agent app's sessions.
+    pub workspace_id: Option<i32>,
+    /// How the sign-in was proven ([`ProvenBy`]).
+    pub proven_by: String,
+}
+
+/// How a session's sign-in was proven (design 3.6). Set once, when the
+/// session is made; what the session may change follows from it
+/// (`handlers::account::AccountSession`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProvenBy {
+    /// The account's own sign-in: a password, a passkey, a deployment
+    /// identity, the control plane, or mailbox proof of one of the account's
+    /// own trusted addresses.
+    Account,
+    /// A workspace's vouch or a proof in it: its SSO, Teams, the widget, a
+    /// ticket's or an approval's link, or a link to an address only the
+    /// workspace recorded. Always bound to that workspace, and confined to
+    /// its portal as that person.
+    WorkspaceVouch,
+}
+
+impl ProvenBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::WorkspaceVouch => "workspace_vouch",
+        }
+    }
+
+    /// The stored value read back; anything unknown is a vouch, the
+    /// narrower of the two.
+    pub fn from_db(value: &str) -> Self {
+        match value {
+            "account" => Self::Account,
+            _ => Self::WorkspaceVouch,
+        }
+    }
 }
 
 /// New active session for creation

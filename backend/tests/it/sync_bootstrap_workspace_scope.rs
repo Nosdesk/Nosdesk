@@ -119,6 +119,8 @@ async fn bootstrap_streams_tickets_for_a_non_default_workspace() {
                 confirmed_at: None,
                 provider_amr: None,
             },
+            backend::models::ProvenBy::Account,
+            None,
         )
         .expect("create session");
         let jwt = JwtUtils::create_token(&agent, &session.session_id).expect("mint JWT");

@@ -21,10 +21,10 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::db::DbConnection;
-use crate::models::{Asset, AssetLoan, Group, UserEmail, UserResponse};
+use crate::models::{Asset, AssetLoan, Group, UserResponse};
 use crate::repository::{
-    asset_loans as asset_loans_repo, assets as assets_repo, groups as groups_repo,
-    user_emails as user_emails_repo, user_helpers, users as users_repo,
+    asset_loans as asset_loans_repo, assets as assets_repo, groups as groups_repo, user_helpers,
+    users as users_repo,
 };
 use crate::schema::tickets;
 
@@ -80,7 +80,7 @@ pub struct ProfileBundle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<Group>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub emails: Option<Vec<UserEmail>>,
+    pub emails: Option<Vec<crate::repository::addresses::AddressRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<ProfileCounts>,
 }
@@ -106,16 +106,20 @@ pub struct ProfileCounts {
 
 /// Build a bundle for `user_uuid` honouring the requested groups.
 /// Returns `Ok(None)` if the user does not exist.
+/// `viewer` is who asks: an account sees its own addresses; anyone else sees
+/// what the pinned workspace knows of the person.
 pub fn compute(
     conn: &mut DbConnection,
     user_uuid: &Uuid,
     groups: &HashSet<ProfileGroup>,
+    viewer: Option<Uuid>,
 ) -> QueryResult<Option<ProfileBundle>> {
     let user = match users_repo::get_user_by_uuid(user_uuid, conn) {
         Ok(u) => u,
         Err(diesel::result::Error::NotFound) => return Ok(None),
         Err(e) => return Err(e),
     };
+    let own = viewer == Some(user.uuid) && !user.is_contact();
     let user_response = user_helpers::get_user_with_primary_email(user, conn);
 
     let devices = if groups.contains(&ProfileGroup::Devices) {
@@ -142,7 +146,13 @@ pub fn compute(
     };
 
     let emails = if groups.contains(&ProfileGroup::Emails) {
-        Some(user_emails_repo::get_user_emails_by_uuid(conn, user_uuid)?)
+        let workspace_id = crate::sync::session::current_workspace_id(conn)?;
+        Some(crate::repository::addresses::address_list(
+            conn,
+            workspace_id,
+            *user_uuid,
+            own,
+        )?)
     } else {
         None
     };

@@ -32,6 +32,7 @@ fn mint_platform_admin(conn: &mut diesel::pg::PgConnection) -> User {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some("platform_admin".to_string()),
+            claim_reason: Some("fixture".to_string()),
         })
         .get_result(conn)
         .expect("insert platform admin")

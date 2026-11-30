@@ -192,6 +192,11 @@ fn assert_upgraded(conn: &mut PgConnection, seeded: &Seeded, before: &BTreeMap<S
         before,
         "row counts survive the upgrade"
     );
+    assert_eq!(
+        crate::common::contacts_named_outside_home(conn),
+        0,
+        "no row names a contact outside its home after the contacts migration"
+    );
 
     assert_eq!(
         count(conn, "SELECT count(*) AS n FROM tickets WHERE number <> id"),

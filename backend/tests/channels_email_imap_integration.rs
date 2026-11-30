@@ -536,23 +536,37 @@ async fn full_cycle_inbound_internal_outbound() {
     let public_comment = {
         let mut conn = pool.get().unwrap();
         // An agent answers; the requester's own comment is never mailed back.
-        let commenter: uuid::Uuid = diesel::insert_into(backend::schema::users::table)
-            .values(&backend::models::NewUser {
-                uuid: uuid::Uuid::now_v7(),
-                name: "Agent".into(),
-                pronouns: None,
-                avatar_url: None,
-                banner_url: None,
-                avatar_thumb: None,
-                microsoft_uuid: None,
-                mfa_secret: None,
-                mfa_secret_kek_id: None,
-                mfa_enabled: false,
-                platform_role: None,
+        // An account needs a reason by commit, so the agent's staff seat goes
+        // in with it, as it does for a real agent.
+        let commenter: uuid::Uuid = conn
+            .transaction::<_, diesel::result::Error, _>(|conn| {
+                let uuid: uuid::Uuid = diesel::insert_into(backend::schema::users::table)
+                    .values(&backend::models::NewUser {
+                        uuid: uuid::Uuid::now_v7(),
+                        name: "Agent".into(),
+                        pronouns: None,
+                        avatar_url: None,
+                        banner_url: None,
+                        avatar_thumb: None,
+                        microsoft_uuid: None,
+                        mfa_secret: None,
+                        mfa_secret_kek_id: None,
+                        mfa_enabled: false,
+                        platform_role: None,
+                        claim_reason: Some("staff_seat".to_string()),
+                    })
+                    .returning(backend::schema::users::uuid)
+                    .get_result(conn)?;
+                diesel::insert_into(backend::schema::workspace_members::table)
+                    .values((
+                        backend::schema::workspace_members::workspace_id.eq(channel.workspace_id),
+                        backend::schema::workspace_members::user_uuid.eq(uuid),
+                        backend::schema::workspace_members::role.eq("agent"),
+                    ))
+                    .execute(conn)?;
+                Ok(uuid)
             })
-            .returning(backend::schema::users::uuid)
-            .get_result(&mut conn)
-            .expect("insert agent");
+            .expect("insert agent with a staff seat");
         comments_repo::create_comment(
             &mut conn,
             NewComment {

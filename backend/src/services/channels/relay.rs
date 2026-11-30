@@ -102,7 +102,11 @@ pub fn decide_relay(
     let Some(requester_uuid) = ticket.requester_uuid else {
         return Ok(RelayDecision::SkipNoRecipient);
     };
-    let Some(recipient_email) = user_helpers::get_primary_email(&requester_uuid, conn) else {
+    let Some(recipient_email) =
+        crate::repository::addresses::mail_address(conn, ticket.workspace_id, requester_uuid)
+            .ok()
+            .flatten()
+    else {
         return Ok(RelayDecision::SkipNoRecipient);
     };
     if comment.user_uuid == requester_uuid {
@@ -196,7 +200,11 @@ pub fn relay_participants(
         if crate::repository::users::find_active_by_uuid(&watcher, conn).is_err() {
             continue;
         }
-        if let Some(email) = user_helpers::get_primary_email(&watcher, conn) {
+        if let Some(email) =
+            crate::repository::addresses::mail_address(conn, ticket.workspace_id, watcher)
+                .ok()
+                .flatten()
+        {
             out.push((watcher, email));
         }
     }
@@ -339,6 +347,7 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: None,
         };
         let (user, _) = create_user_with_email(
             user,

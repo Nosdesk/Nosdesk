@@ -65,7 +65,8 @@ async fn reindexing_one_workspace_leaves_the_others_alone() {
     let seeded = common::seed_two_workspaces(&mut seed_pool.get().expect("conn"));
     let (a, b) = (seeded.a.workspace_id, seeded.b.workspace_id);
 
-    // A's admin belongs to B as well, so their one document carries both.
+    // A's admin belongs to B as well, so they have a document in each (design
+    // §3.1: one search document per workspace and person).
     run_in_workspace(&seed_pool, REF, b, |c| {
         add_membership(
             c,
@@ -103,7 +104,7 @@ async fn reindexing_one_workspace_leaves_the_others_alone() {
     search.reload().expect("reload");
 
     let ticket = |id: i32| format!("ticket-{id}");
-    let user = |uuid: uuid::Uuid| format!("user-{uuid}");
+    let user = |uuid: uuid::Uuid, ws: i32| format!("user-{uuid}@{ws}");
 
     // A: the imported ticket is found, the deleted one is gone, the rest stays.
     assert_eq!(hits(&search, a, "Scanner"), vec![ticket(imported_a)]);
@@ -117,11 +118,16 @@ async fn reindexing_one_workspace_leaves_the_others_alone() {
 
     // People: A's admin is still found from both workspaces, B's only from B.
     let from_b = hits(&search, b, "Admin");
-    assert!(from_b.contains(&user(seeded.a.admin_uuid)), "{from_b:?}");
-    assert!(from_b.contains(&user(seeded.b.admin_uuid)), "{from_b:?}");
+    assert!(from_b.contains(&user(seeded.a.admin_uuid, b)), "{from_b:?}");
+    assert!(from_b.contains(&user(seeded.b.admin_uuid, b)), "{from_b:?}");
     let from_a = hits(&search, a, "Admin");
-    assert!(from_a.contains(&user(seeded.a.admin_uuid)), "{from_a:?}");
-    assert!(!from_a.contains(&user(seeded.b.admin_uuid)), "{from_a:?}");
+    assert!(from_a.contains(&user(seeded.a.admin_uuid, a)), "{from_a:?}");
+    assert!(
+        !from_a
+            .iter()
+            .any(|h| h.starts_with(&format!("user-{}", seeded.b.admin_uuid))),
+        "{from_a:?}"
+    );
 }
 
 #[actix_web::test]

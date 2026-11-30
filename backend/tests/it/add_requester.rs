@@ -93,13 +93,23 @@ pub(crate) async fn post_user_as(
     )
 }
 
+/// People holding `email`: a contact by its workspace's record of it
+/// (design §3.2), an account by its own address.
 fn accounts_with(pool: &common::TestPool, email: &str) -> i64 {
-    use backend::schema::user_emails;
-    user_emails::table
-        .filter(user_emails::email.eq(email))
-        .count()
-        .get_result(&mut pool.get().expect("conn"))
-        .expect("count")
+    #[derive(diesel::QueryableByName)]
+    struct N {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    diesel::sql_query(
+        "SELECT count(DISTINCT u) AS n FROM ( \
+           SELECT user_uuid AS u FROM person_addresses WHERE email = $1 AND user_uuid IS NOT NULL \
+           UNION SELECT user_uuid FROM user_emails WHERE email = $1) people",
+    )
+    .bind::<diesel::sql_types::Text, _>(email)
+    .get_result::<N>(&mut pool.get().expect("conn"))
+    .expect("count")
+    .n
 }
 
 #[actix_web::test]

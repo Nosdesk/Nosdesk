@@ -239,10 +239,30 @@ pub fn load_returning_id(conn: &mut PgConnection, table: &str, sql: &str) -> i32
 
 /// Row counts for `tables`, keyed by table.
 pub fn row_counts(conn: &mut PgConnection, tables: &[&str]) -> BTreeMap<String, i64> {
+    // Since contacts (address ownership 1b, design §5) a contact's addresses
+    // are its workspace's records: counted where they moved.
+    #[derive(QueryableByName)]
+    struct Has {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        has: bool,
+    }
+    let contacts =
+        diesel::sql_query("SELECT to_regclass('public.person_addresses') IS NOT NULL AS has")
+            .get_result::<Has>(conn)
+            .expect("catalog")
+            .has;
     tables
         .iter()
         .map(|table| {
-            let n = diesel::sql_query(format!("SELECT count(*) AS n FROM public.{table}"))
+            let sql = match (*table, contacts) {
+                ("user_emails", true) => "SELECT (SELECT count(*) FROM public.user_emails) \
+                     + (SELECT count(*) FROM public.person_addresses pa \
+                        JOIN public.users u ON u.uuid = pa.user_uuid \
+                        WHERE u.claimed_at IS NULL) AS n"
+                    .to_string(),
+                _ => format!("SELECT count(*) AS n FROM public.{table}"),
+            };
+            let n = diesel::sql_query(sql)
                 .get_result::<Count>(conn)
                 .unwrap_or_else(|e| panic!("count {table}: {e}"))
                 .n;

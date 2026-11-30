@@ -189,6 +189,11 @@ mod tests {
             mfa_secret: None,
             mfa_secret_kek_id: None,
             platform_role: "user".to_string(),
+            home_workspace_id: None,
+            claimed_at: None,
+            claim_reason: None,
+            absorbed_into: None,
+            is_shared: false,
         }
     }
 

@@ -15,8 +15,8 @@ use uuid::Uuid;
 use crate::db::DbConnection;
 use crate::models;
 use crate::schema::{
-    article_contents, assets, attachments, comments, documentation_pages, projects, tickets,
-    user_emails, users, workspace_members, workspaces,
+    article_contents, assets, attachments, comments, documentation_pages, projects, tickets, users,
+    workspace_members, workspaces,
 };
 
 /// A page of the workspace's tickets.
@@ -157,9 +157,11 @@ pub fn active_member_uuids(conn: &mut DbConnection, workspace_id: i32) -> QueryR
         .load(conn)
 }
 
-/// A person's search document inputs: the user, their primary email and every
-/// workspace they are an active member of.
-pub type IndexedUser = (models::User, Option<String>, Vec<i32>);
+/// A person's search document inputs: the user, and for every workspace they
+/// are an active member of, their mail address there. One document per
+/// (workspace, person): an address one workspace knows is never searchable
+/// from another.
+pub type IndexedUser = (models::User, Vec<(i32, Option<String>)>);
 
 /// The search document inputs for each of `uuids` that names a user who is
 /// not deleted. Memberships span workspaces, so the caller reads elevated.
@@ -172,15 +174,6 @@ pub fn users_for_index(conn: &mut DbConnection, uuids: &[Uuid]) -> QueryResult<V
         .load(conn)?;
     let found_uuids: Vec<Uuid> = found.iter().map(|u| u.uuid).collect();
 
-    let emails: HashMap<Uuid, String> = user_emails::table
-        .filter(user_emails::user_uuid.eq_any(&found_uuids))
-        .filter(user_emails::is_primary.eq(true))
-        .select((user_emails::user_uuid, user_emails::email))
-        .load::<(Uuid, String)>(conn)?
-        .into_iter()
-        .collect();
-
-    let mut memberships: HashMap<Uuid, Vec<i32>> = HashMap::new();
     let rows: Vec<(Uuid, i32)> = workspace_members::table
         .inner_join(workspaces::table.on(workspaces::id.eq(workspace_members::workspace_id)))
         .filter(workspace_members::user_uuid.eq_any(&found_uuids))
@@ -192,16 +185,35 @@ pub fn users_for_index(conn: &mut DbConnection, uuids: &[Uuid]) -> QueryResult<V
             workspace_members::workspace_id,
         ))
         .load(conn)?;
+    let mut by_workspace: HashMap<i32, Vec<Uuid>> = HashMap::new();
+    for (user_uuid, workspace_id) in &rows {
+        by_workspace
+            .entry(*workspace_id)
+            .or_default()
+            .push(*user_uuid);
+    }
+    let mut addresses: HashMap<(i32, Uuid), String> = HashMap::new();
+    for (workspace_id, people) in by_workspace {
+        for (uuid, email) in
+            crate::repository::addresses::mail_addresses(conn, workspace_id, &people)?
+        {
+            addresses.insert((workspace_id, uuid), email);
+        }
+    }
+    let mut memberships: HashMap<Uuid, Vec<(i32, Option<String>)>> = HashMap::new();
     for (user_uuid, workspace_id) in rows {
-        memberships.entry(user_uuid).or_default().push(workspace_id);
+        let email = addresses.get(&(workspace_id, user_uuid)).cloned();
+        memberships
+            .entry(user_uuid)
+            .or_default()
+            .push((workspace_id, email));
     }
 
     Ok(found
         .into_iter()
         .map(|user| {
-            let email = emails.get(&user.uuid).cloned();
-            let workspace_ids = memberships.remove(&user.uuid).unwrap_or_default();
-            (user, email, workspace_ids)
+            let per_workspace = memberships.remove(&user.uuid).unwrap_or_default();
+            (user, per_workspace)
         })
         .collect())
 }

@@ -382,6 +382,7 @@ async fn revoke_member_sessions_signs_the_person_out_of_the_helpdesk() {
                     active_sessions::user_uuid.eq(agent),
                     active_sessions::session_id.eq(uuid::Uuid::new_v4()),
                     active_sessions::expires_at.eq(chrono::Utc::now() + chrono::Duration::days(1)),
+                    active_sessions::proven_by.eq("account"),
                 ))
                 .execute(&mut conn)
                 .expect("session");

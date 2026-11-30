@@ -375,6 +375,7 @@ pub fn import_workspace(
             .with_avatars(contents, plan.avatar_moves());
         let (tables_imported, rows_imported) =
             crate::services::workspace_archive::apply::load(conn, &mut plan, &alloc)?;
+        crate::services::workspace_archive::apply::insert_archive_addresses(conn, &plan, contents)?;
         let workspace_uuid = crate::repository::workspaces::find_by_id(conn, workspace_id)?
             .ok_or_else(|| {
                 BackupError::CorruptedBackup("the imported workspace is missing".to_string())

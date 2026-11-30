@@ -441,6 +441,8 @@ async fn a_signed_out_or_deleted_account_loses_its_open_socket() {
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session");
     let sid = session.session_id.to_string();
@@ -771,6 +773,7 @@ async fn a_requester_cannot_open_their_tickets_notes() {
                 mfa_secret_kek_id: None,
                 mfa_enabled: false,
                 platform_role: Some("user".to_string()),
+                claim_reason: Some("fixture".to_string()),
             })
             .get_result(&mut pool.get().expect("conn"))
             .expect("insert user")

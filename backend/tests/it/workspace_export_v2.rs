@@ -27,21 +27,20 @@ const AVATAR: &[u8] = b"RIFF\x1a\0\0\0WEBPVP8 \x0e\0\0\0";
 const MFA_SECRET_HEX: &str = "5345435245544d4641";
 const PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c2VjcmV0aGFzaA$c2VjcmV0aGFzaHZhbHVl";
 
-const EMAIL_QUERY: &str = "SELECT email, is_primary, is_verified, source, \
-     created_by::text AS created_by FROM user_emails WHERE user_uuid = $1";
+/// A contact's addresses are its workspace's records (design §3.1, §3.2):
+/// the address, whether it is the mail address there, and the workspace's
+/// trust in it.
+const RECORD_QUERY: &str =
+    "SELECT email, is_mail_address, trust FROM person_addresses WHERE user_uuid = $1";
 
 #[derive(QueryableByName)]
-struct Email {
+struct Record {
     #[diesel(sql_type = Text)]
     email: String,
     #[diesel(sql_type = Bool)]
-    is_primary: bool,
-    #[diesel(sql_type = Bool)]
-    is_verified: bool,
-    #[diesel(sql_type = Nullable<Text>)]
-    source: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
-    created_by: Option<String>,
+    is_mail_address: bool,
+    #[diesel(sql_type = Text)]
+    trust: String,
 }
 
 struct Person {
@@ -278,16 +277,18 @@ async fn an_export_carries_people_without_credentials_and_imports() {
         password_hash: Option<String>,
     }
     let mut conn = pool.get().expect("conn");
-    let emails: Vec<Email> = diesel::sql_query(EMAIL_QUERY)
+    // The requester comes back as the imported workspace's contact, its
+    // address that workspace's record (design §3.2, §4 flow 5).
+    let records: Vec<Record> = diesel::sql_query(RECORD_QUERY)
         .bind::<SqlUuid, _>(person.uuid)
         .load(&mut conn)
-        .expect("emails");
-    assert_eq!(emails.len(), 1);
-    assert_eq!(emails[0].email, person.primary);
-    assert!(emails[0].is_primary);
-    assert!(
-        !emails[0].is_verified,
-        "verified again by accepting an invitation"
+        .expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].email, person.primary);
+    assert!(records[0].is_mail_address);
+    assert_eq!(
+        records[0].trust, "none",
+        "proven again by the person in the workspace"
     );
     let back: Back = diesel::sql_query("SELECT mfa_enabled, avatar_url FROM users WHERE uuid = $1")
         .bind::<SqlUuid, _>(person.uuid)
@@ -396,6 +397,22 @@ async fn an_imported_email_is_unverified_whatever_the_archive_says() {
     row.insert("is_verified".to_string(), true.into());
     row.insert("source".to_string(), "https://login.example.com".into());
     row.insert("email_type".to_string(), "<script>".into());
+    // The workspace's own record of the address (design §3.1 housekeeping)
+    // claims as much: the account's own proven address, from a sign-in
+    // provider, added by someone else.
+    let record = contents
+        .tables
+        .get_mut("person_addresses")
+        .expect("person_addresses")
+        .iter_mut()
+        .find(|e| e["user_uuid"] == person.uuid.to_string())
+        .expect("the person's record");
+    let record = record.as_object_mut().expect("address row");
+    record.insert("email".to_string(), claimed.clone().into());
+    record.insert("kind".to_string(), "own".into());
+    record.insert("trust".to_string(), "own_proven".into());
+    record.insert("source".to_string(), "https://login.example.com".into());
+    record.insert("added_by".to_string(), Uuid::now_v7().to_string().into());
 
     let mut conn = pool.get().expect("conn");
     diesel::sql_query("DELETE FROM workspace_members WHERE user_uuid = $1")
@@ -420,29 +437,46 @@ async fn an_imported_email_is_unverified_whatever_the_archive_says() {
     })
     .expect("the archive imports");
 
-    #[derive(QueryableByName)]
-    struct EmailType {
-        #[diesel(sql_type = Text)]
-        email_type: String,
-    }
-    let emails: Vec<Email> = diesel::sql_query(EMAIL_QUERY)
+    // The contact's record: the address alone, with no trust, whatever the
+    // archive claimed (design §3.4: only a proof in the workspace raises it).
+    let records: Vec<Record> = diesel::sql_query(RECORD_QUERY)
         .bind::<SqlUuid, _>(person.uuid)
         .load(&mut conn)
-        .expect("emails");
-    assert_eq!(emails.len(), 1);
-    assert_eq!(emails[0].email, claimed.trim().to_lowercase());
-    assert!(emails[0].is_primary);
-    assert!(!emails[0].is_verified, "never verified by the archive");
-    assert_eq!(emails[0].source, None, "no sign-in source from the archive");
-    assert_eq!(
-        emails[0].created_by.as_deref(),
-        Some(ws.admin_uuid.to_string().as_str()),
-        "created by whoever ran the import"
+        .expect("records");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].email, claimed.trim().to_lowercase());
+    assert!(records[0].is_mail_address);
+    assert_eq!(records[0].trust, "none", "never verified by the archive");
+    #[derive(QueryableByName)]
+    struct Provenance {
+        #[diesel(sql_type = Text)]
+        kind: String,
+        #[diesel(sql_type = Nullable<Text>)]
+        source: Option<String>,
+        #[diesel(sql_type = Nullable<Text>)]
+        added_by: Option<String>,
+    }
+    let provenance: Provenance = diesel::sql_query(
+        "SELECT kind, source, added_by::text AS added_by FROM person_addresses WHERE user_uuid = $1",
+    )
+    .bind::<SqlUuid, _>(person.uuid)
+    .get_result(&mut conn)
+    .expect("provenance");
+    assert_eq!(provenance.kind, "typed", "no account's own address");
+    assert_ne!(
+        provenance.source.as_deref(),
+        Some("https://login.example.com"),
+        "no sign-in source"
     );
-    let kind: EmailType =
-        diesel::sql_query("SELECT email_type FROM user_emails WHERE user_uuid = $1")
-            .bind::<SqlUuid, _>(person.uuid)
-            .get_result(&mut conn)
-            .expect("email type");
-    assert_eq!(kind.email_type, "personal");
+    assert_ne!(
+        provenance.added_by,
+        Some(person.uuid.to_string()),
+        "not whoever the archive names"
+    );
+    let global: i64 = backend::schema::user_emails::table
+        .filter(backend::schema::user_emails::user_uuid.eq(person.uuid))
+        .count()
+        .get_result(&mut conn)
+        .expect("emails");
+    assert_eq!(global, 0, "nothing global for a contact");
 }

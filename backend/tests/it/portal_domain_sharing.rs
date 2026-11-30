@@ -75,6 +75,18 @@ impl Fixture {
                 ))
                 .execute(&mut seed.get().expect("conn"))
                 .expect("verified address");
+            // Share-by-domain reads the workspace's trust in the address
+            // (design §3.9: vouched or better), as a portal proof in A
+            // leaves it.
+            run_in_workspace(&seed, REF, a, |c| {
+                backend::repository::addresses::raise_trust(
+                    c,
+                    a,
+                    email,
+                    backend::repository::addresses::Trust::ProvenHere,
+                )
+            })
+            .expect("proven here");
         }
         let ticket = |title: &str, requester: Uuid| -> Ticket {
             run_in_workspace(&seed, REF, a, |c| {

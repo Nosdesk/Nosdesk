@@ -140,8 +140,9 @@ fn invitations_to(conn: &mut common::TestPooledConn, email: &str) -> i64 {
     }
     diesel::sql_query(
         "SELECT COUNT(*)::bigint AS n FROM reset_tokens t \
-         JOIN user_emails e ON e.user_uuid = t.user_uuid AND e.is_primary \
-         WHERE t.token_type = 'invitation' AND e.email = $1",
+         WHERE t.token_type = 'invitation' AND t.user_uuid IN ( \
+           SELECT user_uuid FROM person_addresses WHERE email = $1 AND is_mail_address \
+           UNION SELECT user_uuid FROM user_emails WHERE email = $1 AND is_primary)",
     )
     .bind::<diesel::sql_types::Text, _>(email)
     .get_result::<Count>(conn)
@@ -169,12 +170,8 @@ async fn send_invites_mails_each_person_who_cannot_sign_in_once() {
     let job = committed_users_job(&mut conn, &ws);
 
     // Grace already set a password; she isn't waiting.
-    diesel::sql_query(
-        "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, password_hash) \
-         SELECT user_uuid, 'local', user_uuid::text, 'x' FROM user_emails WHERE email = 'grace@example.com'",
-    )
-    .execute(&mut conn)
-    .expect("grace's password");
+    let grace = common::person_for(&mut conn, ws.workspace_id, "grace@example.com");
+    common::give_local_password(&mut conn, grace);
 
     let uri = format!("/api/admin/import/{job}");
     let (status, before) = call(&pool, &ws, TestRequest::get().uri(&uri)).await;

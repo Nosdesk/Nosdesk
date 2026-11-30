@@ -265,35 +265,75 @@ pub fn staff_only_by_kind(
         .collect()
 }
 
-/// Create an index document from a user.
-///
-/// Users are a global identity (no `users.workspace_id`); tenancy comes
-/// from `workspace_members`. `workspace_ids` is the caller-supplied set of
-/// workspaces the user belongs to, indexed as multiple values on the one
-/// user doc so the user is searchable only within those workspaces. A user
-/// with no memberships is indexed with an empty set and is unreachable
-/// (fail-closed), which is correct.
-///
-/// Note: User doesn't have email/department/title directly - email is in user_emails table
-pub fn index_document_from_user(
+/// The search documents of one person: one per workspace they are an active
+/// member of, carrying their mail address in that workspace only, tagged with
+/// that workspace alone. A person with no memberships has none (fail-closed).
+pub fn index_documents_from_user(
     user: &models::User,
-    primary_email: Option<&str>,
-    workspace_ids: &[i32],
-) -> IndexDocument {
-    // Build metadata from available user fields
-    let mut metadata_parts = Vec::new();
-    if let Some(email) = primary_email {
-        metadata_parts.push(email.to_string());
+    per_workspace: &[(i32, Option<String>)],
+) -> Vec<IndexDocument> {
+    per_workspace
+        .iter()
+        .map(|(workspace_id, email)| {
+            let mut metadata_parts = Vec::new();
+            if let Some(email) = email {
+                metadata_parts.push(email.clone());
+            }
+            let preview = email.clone().unwrap_or_default();
+            IndexDocument::with_uuid(
+                EntityType::User,
+                &format!("{}@{}", user.uuid, workspace_id),
+                &user.name,
+            )
+            .metadata(metadata_parts.join(" "))
+            .url(user_url(user.uuid))
+            .preview(preview)
+            .updated_at(user.updated_at.and_utc().timestamp())
+            .workspace_id(*workspace_id as i64)
+        })
+        .collect()
+}
+
+/// A person's page, which every one of their documents carries, so all of
+/// them can be replaced or removed by it.
+pub fn user_url(user_uuid: uuid::Uuid) -> String {
+    format!("/users/{user_uuid}")
+}
+
+/// The person a user document's id names (`user-{uuid}@{workspace}`).
+pub fn user_of_document_id(id: &str) -> Option<uuid::Uuid> {
+    let key = id.strip_prefix(&format!("{}-", EntityType::User.as_str()))?;
+    let uuid = key.split_once('@').map_or(key, |(u, _)| u);
+    uuid::Uuid::parse_str(uuid).ok()
+}
+
+/// Remove every document of `user_uuid` (one per workspace, and any from
+/// before documents were per workspace).
+pub fn delete_user_documents(
+    writer: &IndexWriter,
+    schema: &SearchSchema,
+    user_uuid: uuid::Uuid,
+) -> tantivy::Result<()> {
+    writer.delete_term(Term::from_field_text(schema.url, &user_url(user_uuid)));
+    writer.delete_term(Term::from_field_text(
+        schema.id,
+        &format!("{}-{}", EntityType::User.as_str(), user_uuid),
+    ));
+    Ok(())
+}
+
+/// Replace every document of `user_uuid` with `docs`.
+pub fn replace_user_documents(
+    writer: &IndexWriter,
+    schema: &SearchSchema,
+    user_uuid: uuid::Uuid,
+    docs: &[IndexDocument],
+) -> tantivy::Result<()> {
+    delete_user_documents(writer, schema, user_uuid)?;
+    for doc in docs {
+        add_document_to_index(writer, schema, doc)?;
     }
-
-    let preview = primary_email.unwrap_or("").to_string();
-
-    IndexDocument::with_uuid(EntityType::User, &user.uuid.to_string(), &user.name)
-        .metadata(metadata_parts.join(" "))
-        .url(format!("/users/{}", user.uuid))
-        .preview(preview)
-        .updated_at(user.updated_at.and_utc().timestamp())
-        .workspace_ids(workspace_ids.iter().map(|&w| w as i64).collect())
+    Ok(())
 }
 
 /// Create an index document from a project. Title = name, content +
@@ -380,7 +420,7 @@ pub fn rebuild_index(
 ) -> Result<IndexStats, Box<dyn std::error::Error + Send + Sync>> {
     use crate::schema::{
         article_contents, assets, attachments, comments, documentation_pages, projects, tickets,
-        user_emails, users, workspace_members,
+        users,
     };
 
     info!("Starting full index rebuild");
@@ -511,52 +551,20 @@ pub fn rebuild_index(
         }
     }
 
-    // Index all users with their primary emails
-    let all_users: Vec<models::User> = users::table.load(conn)?;
-
-    // Get primary emails for all users
-    let primary_emails: Vec<models::UserEmail> = user_emails::table
-        .filter(user_emails::is_primary.eq(true))
-        .load(conn)?;
-
-    let email_map: std::collections::HashMap<uuid::Uuid, String> = primary_emails
-        .into_iter()
-        .map(|ue| (ue.user_uuid, ue.email))
-        .collect();
-
-    // Load every membership once and group by user so each user doc carries
-    // its full workspace set as multi-valued workspace_id terms. A user with
-    // no memberships gets an empty set and is unreachable (fail-closed).
-    let all_memberships: Vec<(uuid::Uuid, i32)> = workspace_members::table
-        // A removed member must stop being searchable in that workspace; the
-        // row survives only so their name still resolves on old records.
-        .filter(workspace_members::removed_at.is_null())
-        .select((
-            workspace_members::user_uuid,
-            workspace_members::workspace_id,
-        ))
-        .load(conn)?;
-    let mut membership_map: std::collections::HashMap<uuid::Uuid, Vec<i32>> =
-        std::collections::HashMap::new();
-    for (user_uuid, workspace_id) in all_memberships {
-        membership_map
-            .entry(user_uuid)
-            .or_default()
-            .push(workspace_id);
-    }
-
-    info!(count = all_users.len(), "Indexing users");
-    for user in &all_users {
-        let primary_email = email_map.get(&user.uuid).map(|s| s.as_str());
-        let workspace_ids = membership_map
-            .get(&user.uuid)
-            .map(|v| v.as_slice())
-            .unwrap_or(&[]);
-        let doc = index_document_from_user(user, primary_email, workspace_ids);
-        if let Err(e) = add_document_to_index(writer, schema, &doc) {
-            warn!(user_uuid = %user.uuid, error = ?e, "Failed to index user");
-        } else {
-            stats.users += 1;
+    // Index every person, one document per workspace they are an active
+    // member of, with their mail address there.
+    let all_uuids: Vec<uuid::Uuid> = users::table.select(users::uuid).load(conn)?;
+    info!(count = all_uuids.len(), "Indexing users");
+    for chunk in all_uuids.chunks(500) {
+        for (user, per_workspace) in
+            crate::repository::search_reindex::users_for_index(conn, chunk)?
+        {
+            let docs = index_documents_from_user(&user, &per_workspace);
+            if let Err(e) = replace_user_documents(writer, schema, user.uuid, &docs) {
+                warn!(user_uuid = %user.uuid, error = ?e, "Failed to index user");
+            } else {
+                stats.users += 1;
+            }
         }
     }
 
@@ -609,5 +617,39 @@ impl IndexStats {
             + self.devices
             + self.users
             + self.projects
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_has_one_document_per_workspace_with_its_address_there() {
+        let mut conn = crate::test_helpers::setup_test_connection();
+        let user = crate::test_helpers::TestFixtures::create_user(&mut conn, "Sam", "user");
+        let docs = index_documents_from_user(
+            &user,
+            &[
+                (1, Some("sam@one.test".to_string())),
+                (2, Some("sam@two.test".to_string())),
+                (3, None),
+            ],
+        );
+        assert_eq!(docs.len(), 3);
+        for (doc, (ws, email)) in
+            docs.iter()
+                .zip([(1i64, "sam@one.test"), (2, "sam@two.test"), (3, "")])
+        {
+            assert_eq!(
+                doc.workspace_ids,
+                vec![ws],
+                "tagged with its workspace alone"
+            );
+            assert_eq!(doc.preview, email, "its address there, and no other");
+            assert_eq!(doc.url, user_url(user.uuid));
+            assert_eq!(user_of_document_id(&doc.id), Some(user.uuid));
+        }
+        assert!(index_documents_from_user(&user, &[]).is_empty());
     }
 }

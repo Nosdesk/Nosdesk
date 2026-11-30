@@ -11,5 +11,8 @@ export function usePortalMe() {
   const linkSession = computed(() => me.data.value?.scope?.kind === 'ticket')
   /** Known to be a full sign-in: false until `/me` has answered. */
   const fullSession = computed(() => !!me.data.value && !linkSession.value)
-  return { me, linkSession, fullSession }
+  /** Signed in by the workspace for an account it can't speak for beyond
+   *  itself: the account page asks for the person's own sign-in. */
+  const accountElsewhere = computed(() => me.data.value?.manages_account === false && !linkSession.value)
+  return { me, linkSession, fullSession, accountElsewhere }
 }

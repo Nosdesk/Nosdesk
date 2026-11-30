@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use diesel::prelude::*;
 use diesel::sql_query;
-use diesel::sql_types::{Array, BigInt, Bool, Integer, Nullable, Text};
+use diesel::sql_types::{Array, BigInt, Integer, Nullable, Text};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -40,7 +40,9 @@ pub type Row = Map<String, Value>;
 
 /// Archive entries the plan reads as people and workspace, not as workspace
 /// tables.
-pub const PEOPLE_AND_WORKSPACE: &[&str] = &["workspaces", "users", "user_emails"];
+// address-rules: archive section names, not reads
+pub const PEOPLE_AND_WORKSPACE: &[&str] =
+    &["workspaces", "users", "user_emails", "person_addresses"];
 
 /// Whether `table` is one of [`PEOPLE_AND_WORKSPACE`].
 pub fn is_people_or_workspace(table: &str) -> bool {
@@ -540,6 +542,20 @@ impl ImportPlan {
                     p.username.clone().map_or(Value::Null, Value::String),
                 );
                 row.insert("platform_role".into(), Value::String("user".into()));
+                // The plan sets each person's kind (design §4 flow 5): staff
+                // the import seats are accounts by their seat, everyone else
+                // a contact of the target (the pinned workspace).
+                if matches!(
+                    p.role_on_target.as_deref(),
+                    Some("owner" | "admin" | "agent")
+                ) {
+                    row.insert("claim_reason".into(), Value::String("staff_seat".into()));
+                    // A shared contact is never anyone's account.
+                    row.insert("is_shared".into(), Value::Bool(false));
+                }
+                if !matches!(row.get("is_shared"), Some(Value::Bool(_))) {
+                    row.insert("is_shared".into(), Value::Bool(false));
+                }
                 row
             })
             .collect()
@@ -1849,13 +1865,9 @@ impl HandoverTally {
 // People map
 // ---------------------------------------------------------------------------
 
-/// An account on the target that holds an archive person's email.
+/// The person on the target an archive person's email stands for.
 struct Holder {
     user_uuid: Uuid,
-    /// The address is verified or not the account's primary, the account is
-    /// privileged (platform role, or staff in any workspace), or it signs in
-    /// through an IdP: a hosted requester's history doesn't attach to it.
-    guarded: bool,
 }
 
 /// Map every archive person (users.json) to the account their rows land on.
@@ -1916,6 +1928,7 @@ fn build_people(
         .map(|(i, a)| (a.uuid, i))
         .collect();
     let mut emails_seen: HashSet<String> = HashSet::new();
+    // address-rules: the archive's own section of mail addresses, read from the archive, not the database
     for value in contents.tables.get("user_emails").into_iter().flatten() {
         if value.get("is_primary") == Some(&Value::Bool(false)) {
             continue;
@@ -1975,7 +1988,7 @@ fn build_people(
     // The target: who holds each email, the runner's emails, taken uuids and
     // usernames, and current memberships.
     let emails: Vec<String> = archived.iter().filter_map(|a| a.email.clone()).collect();
-    let holders = email_holders(conn, &emails)?;
+    let holders = email_holders(conn, target, &emails)?;
     let runner_emails = runner_emails(conn, target)?;
     let runner = target.runner.user();
     let archive_uuids: Vec<Uuid> = archived.iter().map(|a| a.uuid).collect();
@@ -2009,12 +2022,7 @@ fn build_people(
                     _ if staff => (Outcome::Placeholder, Some(PlaceholderReason::Staff), None),
                     (None, _) => (Outcome::Placeholder, Some(PlaceholderReason::NoEmail), None),
                     (Some(_), None) => (Outcome::Created, None, None),
-                    (Some(_), Some(h)) if !h.guarded => (Outcome::Mapped, None, Some(h.user_uuid)),
-                    (Some(_), Some(_)) => (
-                        Outcome::Placeholder,
-                        Some(PlaceholderReason::RequesterUnlinked),
-                        None,
-                    ),
+                    (Some(_), Some(h)) => (Outcome::Mapped, None, Some(h.user_uuid)),
                 },
             },
         };
@@ -2093,53 +2101,49 @@ fn build_people(
     Ok(people)
 }
 
+/// Who each email stands for where the archive lands: the person the
+/// target workspace maps it to (`addresses::resolve`), and on a self-hosted
+/// deployment, else the address's global trusted holder (`resolve_global`).
+/// Hosted reads the target workspace alone.
 fn email_holders(
     conn: &mut DbConnection,
+    target: &ImportTarget,
     emails: &[String],
 ) -> Result<HashMap<String, Holder>, BackupError> {
-    #[derive(QueryableByName)]
-    struct HolderRow {
-        #[diesel(sql_type = Text)]
-        email: String,
-        #[diesel(sql_type = diesel::sql_types::Uuid)]
-        user_uuid: Uuid,
-        #[diesel(sql_type = Bool)]
-        guarded: bool,
-    }
+    let mut out = HashMap::new();
     if emails.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(out);
     }
-    // Any row holds an address (emails are unique across accounts), primary
-    // or not.
-    let rows: Vec<HolderRow> = sql_query(
-        "SELECT lower(ue.email) AS email, ue.user_uuid, \
-                (ue.is_verified \
-                 OR NOT ue.is_primary \
-                 OR u.platform_role <> 'user' \
-                 OR EXISTS (SELECT 1 FROM public.workspace_members m \
-                            WHERE m.user_uuid = ue.user_uuid AND m.removed_at IS NULL \
-                              AND m.role IN ('owner', 'admin', 'agent')) \
-                 OR EXISTS (SELECT 1 FROM public.user_auth_identities i \
-                            WHERE i.user_uuid = ue.user_uuid AND i.workspace_id IS NULL \
-                              AND i.provider_type <> 'local')) AS guarded \
-         FROM public.user_emails ue JOIN public.users u ON u.uuid = ue.user_uuid \
-         WHERE lower(ue.email) = ANY($1)",
-    )
-    .bind::<Array<Text>, _>(emails)
-    .load(conn)
-    .map_err(BackupError::DatabaseError)?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            (
-                r.email,
+    let parties = crate::repository::addresses::resolve_many(conn, target.workspace_id, emails)
+        .map_err(BackupError::DatabaseError)?;
+    for email in emails {
+        let key = crate::repository::addresses::fold(conn, std::slice::from_ref(email))
+            .map_err(BackupError::DatabaseError)?
+            .pop()
+            .unwrap_or_default();
+        if let Some(person) = parties.get(&key).and_then(|p| p.person()) {
+            out.insert(
+                email.clone(),
                 Holder {
-                    user_uuid: r.user_uuid,
-                    guarded: r.guarded,
+                    user_uuid: person.uuid,
                 },
-            )
-        })
-        .collect())
+            );
+            continue;
+        }
+        if target.mode == DeploymentMode::SelfHosted {
+            if let Some(holder) = crate::repository::addresses::resolve_global(conn, email)
+                .map_err(BackupError::DatabaseError)?
+            {
+                out.insert(
+                    email.clone(),
+                    Holder {
+                        user_uuid: holder.user.uuid,
+                    },
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The emails whose archive person merges into the runner, normalised.
@@ -2147,20 +2151,14 @@ fn runner_emails(
     conn: &mut DbConnection,
     target: &ImportTarget,
 ) -> Result<HashSet<String>, BackupError> {
-    #[derive(QueryableByName)]
-    struct Email {
-        #[diesel(sql_type = Text)]
-        email: String,
-    }
     let primary_of = |conn: &mut DbConnection, user: Uuid| {
-        sql_query(
-            "SELECT lower(email) AS email FROM public.user_emails \
-             WHERE user_uuid = $1 AND is_primary",
-        )
-        .bind::<diesel::sql_types::Uuid, _>(user)
-        .load::<Email>(conn)
-        .map(|rows| rows.into_iter().map(|r| r.email).collect::<HashSet<_>>())
-        .map_err(BackupError::DatabaseError)
+        crate::repository::addresses::own_address(conn, user)
+            .map(|e| {
+                e.into_iter()
+                    .map(|e| crate::utils::normalize_email(&e))
+                    .collect::<HashSet<_>>()
+            })
+            .map_err(BackupError::DatabaseError)
     };
     match &target.runner {
         Runner::SelfHostedOwner { user } => primary_of(conn, *user),
@@ -2290,10 +2288,14 @@ mod tests {
 
     fn account(c: &mut DbConnection, email: Option<&str>, verified: bool) -> Uuid {
         let uuid = Uuid::now_v7();
-        sql_query("INSERT INTO users (uuid, name) VALUES ($1, 'Existing')")
-            .bind::<SqlUuid, _>(uuid)
-            .execute(c)
-            .expect("user");
+        // An account (a fixture's claim): an existing person the import may
+        // map onto.
+        sql_query(
+            "INSERT INTO users (uuid, name, claim_reason) VALUES ($1, 'Existing', 'fixture')",
+        )
+        .bind::<SqlUuid, _>(uuid)
+        .execute(c)
+        .expect("user");
         if let Some(email) = email {
             sql_query(
                 "INSERT INTO user_emails (user_uuid, email, is_primary, is_verified) \
@@ -2301,9 +2303,21 @@ mod tests {
             )
             .bind::<SqlUuid, _>(uuid)
             .bind::<Text, _>(email)
-            .bind::<Bool, _>(verified)
+            .bind::<diesel::sql_types::Bool, _>(verified)
             .execute(c)
             .expect("email");
+            // A verified address is the account's trusted one (design §3.3:
+            // standing rises only through `address_claim`), which the import
+            // maps by (§4 flow 5).
+            if verified {
+                crate::repository::addresses::claim(
+                    c,
+                    uuid,
+                    email,
+                    crate::repository::addresses::How::Credential,
+                )
+                .expect("claim");
+            }
         }
         uuid
     }
@@ -2639,16 +2653,18 @@ mod tests {
             assert_eq!(person(4).role_on_target.as_deref(), Some("member"));
             assert_eq!(person(5).outcome, Outcome::Placeholder);
             assert_eq!(person(5).placeholder, Some(PlaceholderReason::NoEmail));
+            // Requesters whose addresses accounts elsewhere hold (verified,
+            // staff elsewhere, a sign-in identity, a platform role) are nobody
+            // here: hosted maps requesters through the workspace's own
+            // records, else makes them its contacts (design §4 flow 5, P2).
             for i in [6, 7, 8, 9] {
-                assert_eq!(person(i).outcome, Outcome::Placeholder, "person {i}");
-                assert_eq!(
-                    person(i).placeholder,
-                    Some(PlaceholderReason::RequesterUnlinked)
-                );
+                assert_eq!(person(i).outcome, Outcome::Created, "person {i}");
+                assert_eq!(person(i).placeholder, None, "person {i}");
             }
-            assert_eq!(plan.report.counts.requesters_unlinked, 4);
+            assert_eq!(plan.report.counts.requesters_unlinked, 0);
 
-            // An unverified baseline account takes a requester's history.
+            // An account elsewhere is nobody here either, verified or not: the
+            // requester becomes the workspace's contact (§4 flow 5).
             let requester = archive(
                 &[p(
                     Some(&format!("baseline-{t}@example.com")),
@@ -2666,25 +2682,36 @@ mod tests {
                     verified_emails: vec![],
                 },
             );
-            assert_eq!(mapped.people()[0].outcome, Outcome::Mapped);
-            assert_eq!(mapped.people()[0].target_uuid, baseline);
+            assert_eq!(mapped.people()[0].outcome, Outcome::Created);
+            assert_ne!(mapped.people()[0].target_uuid, baseline);
 
             // No staff membership, none for placeholders, and placeholders get
             // no email.
             let members = planned_rows(&plan, "workspace_members");
-            assert_eq!(members.len(), 1, "{members:?}");
-            assert_eq!(members[0]["user_uuid"], people[4].to_string());
-            assert_eq!(members[0]["role"], "member");
+            let mut seated: Vec<String> = members
+                .iter()
+                .map(|m| m["user_uuid"].as_str().unwrap_or_default().to_string())
+                .collect();
+            seated.sort();
+            let mut expected: Vec<String> = [4, 6, 7, 9]
+                .iter()
+                .map(|&i| people[i].to_string())
+                .collect();
+            expected.sort();
+            assert_eq!(seated, expected, "{members:?}");
+            assert!(members.iter().all(|m| m["role"] == "member"), "{members:?}");
             let dropped = &table(&plan, "workspace_members").dropped;
-            assert_eq!(dropped.get("placeholder"), Some(&5));
+            assert_eq!(dropped.get("placeholder"), Some(&2));
             assert_eq!(
                 dropped.get("runner_seat"),
                 Some(&2),
                 "the owner's seat stays the control plane's, whatever the archive's role"
             );
-            let emails = plan.new_emails();
-            assert_eq!(emails.len(), 1);
-            assert_eq!(emails[0].0, people[4]);
+            let mut emails: Vec<Uuid> = plan.new_emails().into_iter().map(|e| e.0).collect();
+            emails.sort();
+            let mut expected: Vec<Uuid> = [4, 6, 7, 8, 9].iter().map(|&i| people[i]).collect();
+            expected.sort();
+            assert_eq!(emails, expected);
             assert_eq!(plan.new_users().len(), 8);
         });
     }
@@ -2769,6 +2796,10 @@ mod tests {
             let t = tag();
             let ws = workspace(c);
             let existing = account(c, Some(&format!("existing-{t}@example.com")), false);
+            // One of the workspace's people, so the import maps the archive's
+            // person onto it through the workspace's records (design §4 flow
+            // 5).
+            member(c, ws, existing, "member");
             let kind = sql_query("SELECT id FROM notification_types ORDER BY id LIMIT 1")
                 .get_result::<Id>(c)
                 .expect("a notification type")
@@ -3227,7 +3258,7 @@ mod tests {
         run(|c| {
             #[derive(QueryableByName)]
             struct Exists {
-                #[diesel(sql_type = Bool)]
+                #[diesel(sql_type = diesel::sql_types::Bool)]
                 exists: bool,
             }
             let named = SWITCHED_OFF
@@ -3280,7 +3311,7 @@ mod tests {
                 table_name: String,
                 #[diesel(sql_type = Text)]
                 column_name: String,
-                #[diesel(sql_type = Bool)]
+                #[diesel(sql_type = diesel::sql_types::Bool)]
                 user_fk: bool,
             }
             let columns: Vec<Column> = sql_query(

@@ -58,7 +58,7 @@ impl Cloud {
     fn guest(&self, ws: i32, email: &str) -> uuid::Uuid {
         run_in_workspace(&self.pool, REF, ws, |c| {
             match backend::repository::user_helpers::find_or_create_guest_user(
-                email, "Sam", c, None,
+                c, ws, email, "Sam", None,
             )? {
                 backend::repository::user_helpers::GuestUserResult::Created(u)
                 | backend::repository::user_helpers::GuestUserResult::Existing(u) => Ok(u.uuid),
@@ -321,9 +321,9 @@ async fn two_confirmations_at_the_limit_at_once_send_one() {
 }
 
 /// Hosted, account mail under the platform's sender names nobody and carries
-/// only the workspace's name slot until the address proves its mailbox
-/// (`proven_at`). A directory or a workspace's own sign-in marking it
-/// verified isn't proof.
+/// only the workspace's name slot until the address proves its mailbox in the
+/// workspace (`proven_here`). A directory's or a workspace's own sign-in's
+/// vouch isn't proof.
 #[actix_web::test]
 async fn account_mail_to_an_unproven_address_names_nobody() {
     let c = cloud();
@@ -341,12 +341,22 @@ async fn account_mail_to_an_unproven_address_names_nobody() {
         .expect("mail")
     };
     assert!(!mail(&c).names);
-    backend::repository::user_emails::mark_primary_verified(&mut c.db.conn(), &person)
-        .expect("verify");
-    assert!(!mail(&c).names, "verified by a directory is not proof");
-    backend::repository::user_emails::mark_primary_proven(&mut c.db.conn(), &person)
-        .expect("prove");
-    assert!(mail(&c).names, "a proven mailbox");
+    let _ = person;
+    run_in_workspace(&c.pool, REF, a, |conn| {
+        backend::repository::addresses::raise_trust(
+            conn,
+            a,
+            to,
+            backend::repository::addresses::Trust::Vouched,
+        )
+    })
+    .expect("vouch");
+    assert!(!mail(&c).names, "vouched for by a directory is not proof");
+    run_in_workspace(&c.pool, REF, a, |conn| {
+        backend::repository::addresses::prove_here(conn, a, to).map(|_| ())
+    })
+    .expect("prove");
+    assert!(mail(&c).names, "a mailbox proven here");
 }
 
 /// POST the stop link `url` as a mail client's RFC 8058 one-click does.

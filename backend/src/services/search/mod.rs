@@ -319,99 +319,44 @@ impl SearchService {
         self.index_document(&doc)
     }
 
-    /// Index a user with optional primary email.
-    ///
-    /// Users are a global identity; their workspace tenancy comes from
-    /// `workspace_members`. The membership set is resolved here (across
-    /// all workspaces, so a platform-level bypass) and indexed as
-    /// multi-valued workspace tags on the one user doc, so the user is
-    /// searchable only inside the workspaces they belong to. A user with
-    /// no memberships is indexed unreachable (fail-closed).
+    /// Index a person: one document per workspace they are an active member
+    /// of, with their mail address there, read from current database state
+    /// (`reindex_user`). The address passed in is ignored: it is one
+    /// workspace's, and each document carries its own.
     pub fn index_user(
         &self,
         user: &models::User,
-        primary_email: Option<&str>,
+        _primary_email: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let workspace_ids = self.user_workspace_ids(user.uuid)?;
-        let doc = indexer::index_document_from_user(user, primary_email, &workspace_ids);
-        self.index_document(&doc)
+        self.reindex_user(user.uuid)
     }
 
-    /// Re-index a single user by uuid from current database state.
-    ///
-    /// Loads the user, their primary email, and their full workspace
-    /// membership set, then re-writes the one user doc with up-to-date
-    /// workspace tags. Used by the membership-change hooks (a user added
-    /// to or removed from a workspace) where the caller has only the
-    /// uuid in hand. A deleted / missing user is a no-op (the delete
-    /// hook owns removal). Reads across workspaces, so platform bypass.
+    /// Re-index a single person by uuid from current database state: their
+    /// documents are replaced by one per workspace they are an active member
+    /// of. A deleted or missing user loses every document. Reads across
+    /// workspaces, so platform bypass.
     pub fn reindex_user(
         &self,
         user_uuid: uuid::Uuid,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        use crate::schema::{user_emails, users};
-        use diesel::prelude::*;
-
-        let loaded: Option<(models::User, Option<String>, Vec<i32>)> =
-            // cross-tenant: user identity and memberships span workspaces.
-            crate::sync::session::background_run(
-                &self.pool,
-                "background:search_reindex_user",
-                |conn| {
-                    let user = users::table
-                        .filter(users::uuid.eq(user_uuid))
-                        .filter(users::deleted_at.is_null())
-                        .first::<models::User>(conn)
-                        .optional()?;
-                    let Some(user) = user else {
-                        return Ok(None);
-                    };
-                    let email = user_emails::table
-                        .filter(user_emails::user_uuid.eq(user_uuid))
-                        .filter(user_emails::is_primary.eq(true))
-                        .select(user_emails::email)
-                        .first::<String>(conn)
-                        .optional()?;
-                    let workspace_ids =
-                        crate::repository::workspaces::list_memberships_for_user(conn, user_uuid)?
-                            .into_iter()
-                            .map(|(member, _workspace)| member.workspace_id)
-                            .collect::<Vec<i32>>();
-                    Ok(Some((user, email, workspace_ids)))
-                },
-            )?;
-
-        let Some((user, email, workspace_ids)) = loaded else {
-            return Ok(());
-        };
-        let doc = indexer::index_document_from_user(&user, email.as_deref(), &workspace_ids);
-        self.index_document(&doc)
-    }
-
-    /// Resolve the set of workspace ids a user belongs to, for the
-    /// multi-valued workspace tag on their search doc. Reads
-    /// `workspace_members` across every workspace (a global identity has
-    /// no single owning workspace), so it runs with a platform-level
-    /// bypass.
-    fn user_workspace_ids(
-        &self,
-        user_uuid: uuid::Uuid,
-    ) -> Result<Vec<i32>, Box<dyn std::error::Error + Send + Sync>> {
-        // cross-tenant: membership set spans workspaces.
-        let ids = crate::sync::session::background_run(
+        // cross-tenant: user identity and memberships span workspaces.
+        let loaded = crate::sync::session::background_run(
             &self.pool,
-            "background:search_user_memberships",
-            |conn| {
-                crate::repository::workspaces::list_memberships_for_user(conn, user_uuid).map(
-                    |rows| {
-                        rows.into_iter()
-                            .map(|(member, _workspace)| member.workspace_id)
-                            .collect::<Vec<i32>>()
-                    },
-                )
-            },
+            "background:search_reindex_user",
+            |conn| crate::repository::search_reindex::users_for_index(conn, &[user_uuid]),
         )?;
-        Ok(ids)
+        let docs = match loaded.into_iter().next() {
+            Some((user, per_workspace)) => {
+                indexer::index_documents_from_user(&user, &per_workspace)
+            }
+            None => Vec::new(),
+        };
+        let writer = self
+            .writer
+            .write()
+            .map_err(|e| format!("Lock error: {}", e))?;
+        indexer::replace_user_documents(&writer, &self.schema, user_uuid, &docs)?;
+        Ok(())
     }
 
     /// Index a project
@@ -780,7 +725,12 @@ impl SearchService {
             .writer
             .write()
             .map_err(|e| format!("Lock error: {}", e))?;
-        indexer::delete_document_from_index(&writer, &self.schema, entity_type, key)?;
+        match (entity_type, uuid::Uuid::parse_str(key)) {
+            (EntityType::User, Ok(uuid)) => {
+                indexer::delete_user_documents(&writer, &self.schema, uuid)?
+            }
+            _ => indexer::delete_document_from_index(&writer, &self.schema, entity_type, key)?,
+        }
         Ok(())
     }
 }

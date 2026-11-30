@@ -260,23 +260,28 @@ impl VisibilityContext {
     }
 }
 
-/// Tickets whose requester's verified primary address is at the viewer's
-/// verified primary domain. Both sides verified, so an unconfirmed guest
-/// address can't plant a ticket in a company's shared view.
+/// Tickets whose requester's mail address in the ticket's workspace is at the
+/// domain of the viewer's mail address there, both vouched for or proven in
+/// that workspace (design 3.9: `trust` above `none`), so an unconfirmed guest
+/// address can't plant a ticket in a company's shared view, and nothing
+/// another workspace knows counts.
 fn same_domain_requester(
     viewer: Uuid,
 ) -> Box<dyn diesel::BoxableExpression<tickets::table, Pg, SqlType = diesel::sql_types::Bool>> {
     Box::new(
-        diesel::dsl::sql::<diesel::sql_types::Bool>(
-            "tickets.requester_uuid IN (\
-               SELECT peer.user_uuid FROM user_emails peer \
-               WHERE peer.is_primary AND peer.is_verified \
-                 AND lower(split_part(peer.email, '@', 2)) = (\
-                   SELECT lower(split_part(me.email, '@', 2)) FROM user_emails me \
-                   WHERE me.user_uuid = ",
-        )
+        diesel::dsl::sql::<diesel::sql_types::Bool>(concat!(
+            "tickets.requester_uuid IN (",
+            // address-rules: share-by-domain reads the workspace's own trust in both mail addresses (design 3.9)
+            "SELECT peer.user_uuid FROM person_addresses peer \
+               WHERE peer.workspace_id = tickets.workspace_id \
+                 AND peer.is_mail_address AND peer.trust <> 'none' \
+                 AND split_part(peer.email_key, '@', 2) = (",
+            // address-rules: the viewer's own mail address in the same workspace (design 3.9)
+            "SELECT split_part(me.email_key, '@', 2) FROM person_addresses me \
+                   WHERE me.workspace_id = tickets.workspace_id AND me.user_uuid = ",
+        ))
         .bind::<diesel::sql_types::Uuid, _>(viewer)
-        .sql(" AND me.is_primary AND me.is_verified LIMIT 1))"),
+        .sql(" AND me.is_mail_address AND me.trust <> 'none' LIMIT 1))"),
     )
 }
 
@@ -612,6 +617,17 @@ mod tests {
         TestFixtures::create_user_email(&mut conn, alice.uuid, "alice@scope.test", true);
         let bob = TestFixtures::create_user(&mut conn, "scope_bob", "user");
         TestFixtures::create_user_email(&mut conn, bob.uuid, "bob@scope.test", true);
+        // Sharing by domain reads the workspace's trust in each address
+        // (design §3.9), as a proof in the workspace leaves it.
+        for email in ["alice@scope.test", "bob@scope.test"] {
+            crate::repository::addresses::raise_trust(
+                &mut conn,
+                1,
+                email,
+                crate::repository::addresses::Trust::ProvenHere,
+            )
+            .unwrap();
+        }
         let linked = TestFixtures::create_ticket(&mut conn, "Linked", Some(alice.uuid), None);
         let merged_into = TestFixtures::create_ticket(&mut conn, "Into", Some(alice.uuid), None);
         let other = TestFixtures::create_ticket(&mut conn, "Other", Some(alice.uuid), None);
@@ -654,16 +670,18 @@ mod tests {
     fn portal_sharing_reads_colleagues_at_a_verified_domain_only() {
         use crate::models::TicketUpdate;
         let mut conn = setup_test_connection();
+        // The workspace's trust in each person's mail address there decides
+        // (design 3.9): vouched for or proven here, or not.
         let person = |conn: &mut DbConnection, name: &str, email: &str, verified: bool| {
             let u = TestFixtures::create_user(conn, name, "user");
             TestFixtures::create_user_email(conn, u.uuid, email, true);
-            if !verified {
-                diesel::update(
-                    crate::schema::user_emails::table
-                        .filter(crate::schema::user_emails::user_uuid.eq(u.uuid)),
+            if verified {
+                crate::repository::addresses::raise_trust(
+                    conn,
+                    1,
+                    email,
+                    crate::repository::addresses::Trust::Vouched,
                 )
-                .set(crate::schema::user_emails::is_verified.eq(false))
-                .execute(conn)
                 .unwrap();
             }
             u
@@ -720,6 +738,13 @@ mod tests {
         let person = |conn: &mut DbConnection, name: &str, role: &str, email: &str| {
             let u = TestFixtures::create_user(conn, name, role);
             TestFixtures::create_user_email(conn, u.uuid, email, true);
+            crate::repository::addresses::raise_trust(
+                conn,
+                1,
+                email,
+                crate::repository::addresses::Trust::Vouched,
+            )
+            .unwrap();
             u
         };
         let alice = person(&mut conn, "staff_share_alice", "user", "alice@corp.test");

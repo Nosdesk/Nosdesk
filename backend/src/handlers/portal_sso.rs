@@ -339,8 +339,8 @@ pub async fn sso_callback(
     let user_uuid = match resolved {
         Ok(Ok(u)) => u,
         Ok(Err(Refused::Domain)) => return Ok(back_to_login("domain")),
-        Ok(Err(Refused::StaffElsewhere)) => return Ok(back_to_login("staff_elsewhere")),
-        Ok(Err(Refused::PlatformRole)) => return Ok(back_to_login("platform_role")),
+        // The neutral answer; the workspace's audit log names the reason.
+        Ok(Err(Refused::SeatRemoved)) => return Ok(back_to_login("domain")),
         Err(e) => {
             tracing::error!(error = ?e, "portal sso: resolving the person failed");
             return Ok(back_to_login("failed"));
@@ -374,6 +374,8 @@ pub async fn sso_callback(
         &mut conn,
         crate::handlers::portal::PortalScope::Full,
         proof,
+        // The workspace's own identity provider vouched for the person.
+        crate::models::ProvenBy::WorkspaceVouch,
     ) {
         Ok(session) => session,
         Err(e) => {

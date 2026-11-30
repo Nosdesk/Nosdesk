@@ -153,19 +153,12 @@ pub async fn exchange_session(
                 "teams_domain",
             );
         }
-        Ok(Err(crate::repository::requester_identities::Refused::StaffElsewhere)) => {
-            tracing::info!("teams: token refused (a staff account of another workspace)");
+        // The neutral answer; the workspace's audit log names the reason.
+        Ok(Err(crate::repository::requester_identities::Refused::SeatRemoved)) => {
+            tracing::info!("teams: token refused (the seat here was removed)");
             return crate::errors::unauthorized_with_code(
-                "Your account is on another workspace's team, so it can't sign in to this help \
-                 portal from Teams",
-                "teams_staff_elsewhere",
-            );
-        }
-        Ok(Err(crate::repository::requester_identities::Refused::PlatformRole)) => {
-            tracing::info!("teams: token refused (an account with a platform role)");
-            return crate::errors::unauthorized_with_code(
-                "This account can't sign in to this help portal from Teams",
-                "teams_platform_role",
+                "Your account isn't set up for this help portal",
+                "teams_domain",
             );
         }
         Err(e) => {

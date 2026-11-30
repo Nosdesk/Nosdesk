@@ -54,6 +54,8 @@ async fn hosted_refuses_every_passkey_registration_route() {
 
     refused(
         passkeys::start_passkey_registration(
+            // Called directly: the gate a route runs first is past.
+            backend::handlers::account::AccountSession,
             TestRequest::default().to_http_request(),
             pool.clone(),
             web::Json(serde_json::from_value(json!({})).expect("start body")),
@@ -63,6 +65,8 @@ async fn hosted_refuses_every_passkey_registration_route() {
     );
     refused(
         passkeys::finish_passkey_registration(
+            // Called directly: the gate a route runs first is past.
+            backend::handlers::account::AccountSession,
             TestRequest::default().to_http_request(),
             pool.clone(),
             web::Json(serde_json::from_value(credential()).expect("finish body")),

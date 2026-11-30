@@ -61,7 +61,11 @@ fn confirmed(
 
 /// `GET /api/auth/step-up`: whether this session is confirmed, until when,
 /// and how the caller can confirm (best first).
-pub async fn status(pool: web::Data<Pool>, req: HttpRequest) -> Result<HttpResponse, ApiError> {
+pub async fn status(
+    _account: crate::handlers::account::AccountSession,
+    pool: web::Data<Pool>,
+    req: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
     let (claims, user, sid, mut conn) = caller(&pool, &req)?;
     let (mut methods, mut provider) = step_up::methods(&mut conn, &user);
     // A provider confirmation reads the agent app's cookies, so a portal
@@ -71,7 +75,9 @@ pub async fn status(pool: web::Data<Pool>, req: HttpRequest) -> Result<HttpRespo
         provider = None;
     }
     let confirmed_until = step_up::session_confirmed_until(&mut conn, &sid, &user.uuid);
-    let email = crate::repository::user_helpers::get_primary_email(&user.uuid, &mut conn);
+    let email = crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten();
     Ok(HttpResponse::Ok().json(json!({
         "confirmed_until": confirmed_until,
         "window_minutes": step_up::WINDOW_MINUTES,
@@ -84,6 +90,7 @@ pub async fn status(pool: web::Data<Pool>, req: HttpRequest) -> Result<HttpRespo
 /// `POST /api/auth/step-up`: confirm with a password (local or LDAP) or an
 /// authenticator / backup code.
 pub async fn confirm(
+    _account: crate::handlers::account::AccountSession,
     pool: web::Data<Pool>,
     req: HttpRequest,
     body: web::Json<StepUpCredential>,
@@ -101,6 +108,7 @@ pub async fn confirm(
 /// `POST /api/auth/step-up/passkey/start`: a passkey challenge limited to the
 /// caller's own passkeys, with user verification required.
 pub async fn start_passkey(
+    _account: crate::handlers::account::AccountSession,
     pool: web::Data<Pool>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -145,6 +153,7 @@ pub async fn start_passkey(
 /// `POST /api/auth/step-up/passkey/finish`: confirm with the passkey
 /// assertion for the challenge from `start_passkey`.
 pub async fn finish_passkey(
+    _account: crate::handlers::account::AccountSession,
     pool: web::Data<Pool>,
     req: HttpRequest,
     body: web::Json<crate::handlers::passkeys::FinishLoginRequest>,

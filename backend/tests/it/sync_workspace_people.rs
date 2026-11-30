@@ -1221,7 +1221,7 @@ fn a_profile_edit_reaches_every_workspace_that_holds_the_person() {
 }
 
 /// The primary address is part of the pooled row, so a swap reaches every
-/// workspace holding the person.
+/// workspace holding the person, each with its own mail address for them.
 #[test]
 fn a_primary_email_swap_reaches_every_workspace_that_holds_the_person() {
     let db = common::TestDb::new();
@@ -1259,5 +1259,9 @@ fn a_primary_email_swap_reaches_every_workspace_that_holds_the_person() {
     assert_eq!(in_b.len(), 1, "B hears the swap once");
     assert_eq!(in_b[0].3["email"], next);
     assert_eq!(in_a.len(), 1, "A hears the swap once");
-    assert_eq!(in_a[0].3["email"], next);
+    // A names them only on a ticket and never recorded an address for them,
+    // so its row carries none: a person's mail address in a workspace is that
+    // workspace's record, and their own addresses show only where they use
+    // them (design §3.1, P3).
+    assert_eq!(in_a[0].3["email"], "");
 }

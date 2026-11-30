@@ -97,6 +97,12 @@ export interface CreateChannelRequest {
   config: Record<string, unknown>;
   /** Optional — can be set later via PATCH. */
   password?: string;
+  /**
+   * The admin confirmed connecting a mailbox address one of the workspace's
+   * people holds: it becomes the workspace's own (409
+   * `address_held_by_person` asks first).
+   */
+  take_over_address?: boolean;
 }
 
 export interface UpdateChannelRequest {
@@ -105,6 +111,8 @@ export interface UpdateChannelRequest {
   config?: Record<string, unknown>;
   /** When set, replaces the stored password. Leave undefined to keep. */
   password?: string;
+  /** See `CreateChannelRequest.take_over_address`. */
+  take_over_address?: boolean;
 }
 
 /**

@@ -50,6 +50,8 @@ fn register_device(conn: &mut backend::db::DbConnection, user: Uuid, workspace: 
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id;

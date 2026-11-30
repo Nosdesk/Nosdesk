@@ -125,16 +125,13 @@ pub fn create_initial_admin(
             crate::repository::workspaces::SeatWriteAuthority::ControlPlane,
         )?;
 
-        let user_email: UserEmail = diesel::insert_into(crate::schema::user_emails::table)
-            .values(&crate::models::NewUserEmail {
-                user_uuid: user.uuid,
-                email: primary_email.clone(),
-                email_type: "personal".to_string(),
-                is_primary: true,
-                is_verified: true,
-                source: Some("manual".to_string()),
-            })
-            .get_result(c)?;
+        let user_email: UserEmail = crate::repository::user_emails::insert_own_primary(
+            c,
+            user.uuid,
+            &primary_email,
+            true,
+            Some("manual".to_string()),
+        )?;
 
         #[derive(diesel::Insertable)]
         #[diesel(table_name = crate::schema::user_auth_identities)]

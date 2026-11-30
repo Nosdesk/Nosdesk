@@ -399,6 +399,50 @@ pub fn membership(
         .optional()
 }
 
+/// Whether `user_uuid` holds a removed seat in `workspace_id`, read from that
+/// workspace alone.
+pub fn seat_removed_in(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    user_uuid: Uuid,
+) -> QueryResult<bool> {
+    // members-any-status: the question is whether the seat was removed
+    let removed: Option<Option<DateTime<Utc>>> = workspace_members::table
+        .filter(workspace_members::workspace_id.eq(workspace_id))
+        .filter(workspace_members::user_uuid.eq(user_uuid))
+        .select(workspace_members::removed_at)
+        .first(conn)
+        .optional()?;
+    Ok(matches!(removed, Some(Some(_))))
+}
+
+// sync-audit-only: writes the workspace's audit log directly; nothing else changed
+/// Record in `workspace_id`'s audit log that a sign-in vouched by the
+/// workspace (`via`: its SSO, Teams, the widget) was refused for `user_uuid`,
+/// and why (`seat_removed`). The person sees only the neutral answer.
+pub fn record_sign_in_refused(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    user_uuid: Uuid,
+    via: &str,
+    reason: &str,
+) -> QueryResult<()> {
+    diesel::sql_query(
+        "INSERT INTO audit_log (table_name, pk_text, op, after_jsonb, changed_cols, actor_uuid, workspace_id) \
+         VALUES ('workspace_members', $1, 'U', $2, ARRAY[]::text[], $3, $4)",
+    )
+    .bind::<diesel::sql_types::Text, _>(user_uuid.to_string())
+    .bind::<diesel::sql_types::Jsonb, _>(serde_json::json!({
+        "user_uuid": user_uuid,
+        "sign_in_refused": reason,
+        "via": via,
+    }))
+    .bind::<diesel::sql_types::Uuid, _>(user_uuid)
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .execute(conn)
+    .map(|_| ())
+}
+
 /// The workspaces `user_uuid` is an active member of, whatever workspace the
 /// connection is pinned to (row security would show only that one). For a
 /// write that changes something global about them, such as their platform
@@ -479,18 +523,6 @@ pub fn workspace_ids_with_any_seat(
         .collect();
     ids.dedup();
     Ok(ids)
-}
-
-/// Whether `user_uuid` holds or held a staff seat (owner, admin, agent) in a
-/// live workspace other than `workspace_id`.
-pub fn staff_seat_elsewhere(
-    conn: &mut DbConnection,
-    workspace_id: i32,
-    user_uuid: Uuid,
-) -> QueryResult<bool> {
-    Ok(seat_rows_of_user(conn, user_uuid)?
-        .iter()
-        .any(|(id, role)| *id != workspace_id && STAFF_ROLES.contains(&role.as_str())))
 }
 
 /// Where an existing account stands for a directory sync running in one
@@ -712,20 +744,24 @@ pub fn ensure_membership(
 }
 
 /// Whether [`join_as_requester`] would seat `user_uuid` in `workspace_id`: a
-/// live account with no row here, active or removed, and an active seat in
-/// another workspace. Run pinned to `workspace_id`.
+/// live account with no row here, active or removed. Read from this workspace
+/// alone. Run pinned to `workspace_id`.
 pub fn may_join_as_requester(
     conn: &mut DbConnection,
     workspace_id: i32,
     user_uuid: Uuid,
 ) -> QueryResult<bool> {
     use crate::schema::users;
-    let deleted_at: Option<Option<DateTime<Utc>>> = users::table
+    let person: Option<(Option<DateTime<Utc>>, Option<chrono::NaiveDateTime>)> = users::table
         .find(user_uuid)
-        .select(users::deleted_at)
+        .select((users::deleted_at, users::claimed_at))
         .first(conn)
         .optional()?;
-    if !matches!(deleted_at, Some(None)) {
+    // A live account only. A contact is seated when it is made, so one with
+    // no row here was never seated or was removed before removal kept the
+    // row (a 1.0 removal, an import's former staff): its mail still opens a
+    // ticket, and nothing seats it.
+    if !matches!(person, Some((None, Some(_)))) {
         return Ok(false);
     }
     // members-any-status: a removed seat must stay removed, so it counts as held
@@ -736,21 +772,16 @@ pub fn may_join_as_requester(
         .first::<Uuid>(conn)
         .optional()?
         .is_some();
-    Ok(!held && member_elsewhere(conn, workspace_id, user_uuid)?)
+    Ok(!held)
 }
 
-/// Give a requester a `member` seat in `workspace_id` when they hold one in
-/// another workspace and have no row here; returns whether it granted one.
-/// Accounts are shared across workspaces, so an address a guest form or mailbox
-/// reuses may belong to someone who only ever wrote to another workspace, and
-/// without a seat here their portal links and sign-in refuse them.
+/// Give a requester a `member` seat in `workspace_id` when they have no row
+/// here; returns whether it granted one. An account confirming a request it
+/// filed here enters the workspace this way.
 ///
-/// Nothing else is seated. Any row here is left as it is: an active one keeps
-/// its role, and one an admin removed stays removed (their mail still opens a
-/// ticket, but nothing signs them back in). "No row" alone is not "never a
-/// member": before memberships were soft-removed, removal deleted the row, so
-/// an account with no active seat anywhere else may be someone removed here
-/// back then. A deleted account is left alone too.
+/// Any row here is left as it is: an active one keeps its role, and one an
+/// admin removed stays removed (their mail still opens a ticket, but nothing
+/// signs them back in). A deleted person is left alone too.
 ///
 /// The insert is `ON CONFLICT DO NOTHING`, so a racing grant or removal wins
 /// and an existing row is never rewritten (or re-audited); `user.updated` goes
@@ -784,42 +815,6 @@ pub fn join_as_requester(
     // emit::record fires inside the user writer's emit_user_event.
     crate::repository::users::emit_user_updated_in(conn, workspace_id, user_uuid)?;
     Ok(true)
-}
-
-/// Whether `user_uuid` holds an active seat in a live workspace other than
-/// `workspace_id`. Row security would show only the pinned workspace, so this
-/// reads through the bypass role inside a savepoint that is then rolled back,
-/// as [`workspace_ids_of_user`] does.
-fn member_elsewhere(
-    conn: &mut DbConnection,
-    workspace_id: i32,
-    user_uuid: Uuid,
-) -> QueryResult<bool> {
-    let mut found = None;
-    let outcome = conn.transaction::<(), DieselError, _>(|conn| {
-        let actor = crate::sync::actor::ActorContext::system("repository:member_elsewhere");
-        // cross-tenant: whether a requester holds a seat in another workspace, to decide if a reused account may join this one; a yes or no only, rolled back with the savepoint.
-        let read = crate::sync::session::with_actor_bypass_context(conn, &actor, |conn| {
-            diesel::select(diesel::dsl::exists(
-                workspace_members::table
-                    .inner_join(
-                        workspaces::table.on(workspaces::id.eq(workspace_members::workspace_id)),
-                    )
-                    .filter(workspace_members::user_uuid.eq(user_uuid))
-                    .filter(workspace_members::workspace_id.ne(workspace_id))
-                    .filter(workspace_members::removed_at.is_null())
-                    .filter(workspaces::archived_at.is_null()),
-            ))
-            .get_result::<bool>(conn)
-        })?;
-        found = Some(read);
-        Err(DieselError::RollbackTransaction)
-    });
-    match (found, outcome) {
-        (Some(found), _) => Ok(found),
-        (None, Err(e)) => Err(e),
-        (None, Ok(())) => Err(DieselError::NotFound),
-    }
 }
 
 /// Send `user.updated` in `workspace_id` when the person's active role there
@@ -1365,9 +1360,30 @@ pub fn hard_delete_workspace(
     // queue them for the purge job in this same transaction: a committed delete
     // always has its purge queued.
     if deleted > 0 {
+        // The workspace's contacts exist only in it; their home key
+        // cascades, so they went with it.
         crate::repository::workspace_file_purges::queue(conn, id)?;
     }
     Ok(deleted)
+}
+
+/// Seat contact `user_uuid` in its home `workspace_id` as a requester, as
+/// `addresses::create_contact` makes it; a row already there is left as it
+/// is. Run pinned to the workspace.
+// sync-audit-only: the contact's maker sends user.created (addresses::emit_person_created)
+pub fn seat_contact(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    user_uuid: Uuid,
+) -> QueryResult<()> {
+    diesel::sql_query(
+        "INSERT INTO workspace_members (workspace_id, user_uuid, role, accepted_at) \
+         VALUES ($1, $2, 'member', now()) ON CONFLICT (workspace_id, user_uuid) DO NOTHING",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Uuid, _>(user_uuid)
+    .execute(conn)
+    .map(|_| ())
 }
 
 // =====================================================================
@@ -1431,20 +1447,16 @@ pub fn list_workspace_members(
         .load(conn)
 }
 
-/// The pinned workspace's current members, each with their primary email,
-/// for matching a person by email (an import's primary user). Deleted
+/// The pinned workspace's current members, each with their mail address
+/// there, for matching a person by email (an import's primary user). Deleted
 /// accounts are left out.
 pub fn member_primary_emails(conn: &mut DbConnection) -> QueryResult<Vec<(Uuid, String)>> {
-    use crate::schema::{user_emails, users};
-    workspace_members::table
-        .inner_join(users::table)
-        .inner_join(user_emails::table.on(user_emails::user_uuid.eq(workspace_members::user_uuid)))
-        .filter(workspace_members::workspace_id.eq(super::pinned_workspace()))
-        .filter(workspace_members::removed_at.is_null())
-        .filter(users::deleted_at.is_null())
-        .filter(user_emails::is_primary.eq(true))
-        .select((workspace_members::user_uuid, user_emails::email))
-        .load(conn)
+    Ok(
+        crate::repository::addresses::members_with_mail_addresses(conn)?
+            .into_iter()
+            .map(|(u, _, e)| (u, e))
+            .collect(),
+    )
 }
 
 /// The pinned workspace's active members, for checking the people an
@@ -1483,24 +1495,10 @@ pub fn active_members_among(
         .collect())
 }
 
-/// Each active member of the pinned workspace with their name and primary
-/// email, by name: the people an import can assign assets to.
+/// Each active member of the pinned workspace with their name and mail
+/// address there, by name: the people an import can assign assets to.
 pub fn member_directory(conn: &mut DbConnection) -> QueryResult<Vec<(Uuid, String, String)>> {
-    use crate::schema::{user_emails, users};
-    workspace_members::table
-        .inner_join(users::table)
-        .inner_join(user_emails::table.on(user_emails::user_uuid.eq(workspace_members::user_uuid)))
-        .filter(workspace_members::workspace_id.eq(super::pinned_workspace()))
-        .filter(workspace_members::removed_at.is_null())
-        .filter(users::deleted_at.is_null())
-        .filter(user_emails::is_primary.eq(true))
-        .select((
-            workspace_members::user_uuid,
-            users::name,
-            user_emails::email,
-        ))
-        .order((users::name.asc(), user_emails::email.asc()))
-        .load(conn)
+    crate::repository::addresses::members_with_mail_addresses(conn)
 }
 
 /// Count owner-role memberships in a workspace. Used by
@@ -2262,6 +2260,8 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            // An account, as every fixture person is (see test_helpers).
+            claim_reason: Some("fixture".to_string()),
         };
         let user_uuid = new.uuid;
         as_admin(conn, |c| {

@@ -220,25 +220,25 @@ impl EmailChannel {
         .unwrap_or(false)
     }
 
-    /// Get the recipient's primary email address
-    async fn get_recipient_email(&self, recipient_uuid: &Uuid) -> ChannelResult<String> {
-        use crate::schema::user_emails::dsl::{email, is_primary, user_emails, user_uuid};
-
+    /// The recipient's mail address in the notification's workspace.
+    async fn get_recipient_email(
+        &self,
+        workspace_id: i32,
+        recipient_uuid: &Uuid,
+    ) -> ChannelResult<String> {
         let mut conn = self
             .pool
             .get()
             .map_err(|e| ChannelError::DatabaseError(e.to_string()))?;
 
-        let email_result: Option<String> = user_emails
-            .filter(user_uuid.eq(recipient_uuid))
-            .filter(is_primary.eq(true))
-            .select(email)
-            .first(&mut conn)
-            .optional()
-            .map_err(|e| ChannelError::DatabaseError(e.to_string()))?;
+        let email_result =
+            crate::repository::addresses::mail_address(&mut conn, workspace_id, *recipient_uuid)
+                .map_err(|e| ChannelError::DatabaseError(e.to_string()))?;
 
         email_result.ok_or_else(|| {
-            ChannelError::InvalidRecipient(format!("No primary email for user {recipient_uuid}"))
+            ChannelError::InvalidRecipient(format!(
+                "No mail address in workspace {workspace_id} for user {recipient_uuid}"
+            ))
         })
     }
 
@@ -335,7 +335,10 @@ impl NotificationDeliveryChannel for EmailChannel {
 
         // Get recipient email
         let recipient_email = self
-            .get_recipient_email(&notification.payload.recipient_uuid)
+            .get_recipient_email(
+                notification.payload.workspace_id,
+                &notification.payload.recipient_uuid,
+            )
             .await?;
 
         // Load the link base, workspace branding, and recipient locale in one

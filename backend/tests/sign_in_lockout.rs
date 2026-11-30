@@ -44,6 +44,7 @@ fn seed_user(conn: &mut backend::db::DbConnection, email: &str, mfa: bool) -> Us
             mfa_secret_kek_id,
             mfa_enabled: mfa,
             platform_role: None,
+            claim_reason: Some("fixture".to_string()),
         })
         .get_result(conn)
         .expect("insert user");

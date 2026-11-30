@@ -78,12 +78,11 @@ pub fn orphan_guest_uploads(
         .collect())
 }
 
-/// Accounts the request form made for an address that never confirmed and
-/// that were never used for anything: only unconfirmed request-form email,
-/// no requests, comments, sign-in identities, followed requests or roles
-/// above requester anywhere, created before `cutoff`. Accounts in no
-/// workspace come last: the purge skips them (it has no workspace to record
-/// the purge in), and they must not crowd out the ones it can remove.
+/// Contacts the request form made for an address that never confirmed and
+/// that were never used for anything: only an unconfirmed request-form
+/// address at home, no requests, comments, sign-in identities, followed
+/// requests or roles above requester, created before `cutoff`. Accounts are
+/// never found: the form makes contacts only.
 // members-any-status: anyone who ever held a staff seat, even a removed one, is never an unused guest
 // sync-audit-only: a read-only scan (raw SELECT), no write
 pub fn never_confirmed_guests(
@@ -91,13 +90,14 @@ pub fn never_confirmed_guests(
     cutoff: chrono::DateTime<chrono::Utc>,
     limit: i64,
 ) -> QueryResult<Vec<Uuid>> {
-    let rows: Vec<Account> = diesel::sql_query(
+    let rows: Vec<Account> = diesel::sql_query(concat!(
         "SELECT u.uuid FROM users u \
-         WHERE u.deleted_at IS NULL AND u.created_at < $1 AND u.platform_role = 'user' \
-           AND EXISTS (SELECT 1 FROM user_emails e WHERE e.user_uuid = u.uuid AND e.source = $2) \
-           AND NOT EXISTS (SELECT 1 FROM user_emails e WHERE e.user_uuid = u.uuid \
-                           AND (e.is_verified OR e.source IS DISTINCT FROM $2)) \
-           AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.requester_uuid = u.uuid) \
+         WHERE u.deleted_at IS NULL AND u.created_at < $1 AND u.claimed_at IS NULL ",
+        // address-rules: a contact's own rows at home name what made it (the form) and whether it was ever proven
+        "AND EXISTS (SELECT 1 FROM person_addresses e WHERE e.user_uuid = u.uuid AND e.source = $2) \
+           AND NOT EXISTS (SELECT 1 FROM person_addresses e WHERE e.user_uuid = u.uuid \
+                           AND (e.trust <> 'none' OR e.source IS DISTINCT FROM $2)) ",
+        "AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.requester_uuid = u.uuid) \
            AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.user_uuid = u.uuid) \
            AND NOT EXISTS (SELECT 1 FROM user_auth_identities i WHERE i.user_uuid = u.uuid) \
            AND NOT EXISTS (SELECT 1 FROM ticket_watchers w WHERE w.user_uuid = u.uuid) \
@@ -106,7 +106,7 @@ pub fn never_confirmed_guests(
          ORDER BY NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_uuid = u.uuid), \
                   u.created_at \
          LIMIT $3",
-    )
+    ))
     .bind::<Timestamptz, _>(cutoff)
     .bind::<Text, _>(crate::repository::user_helpers::GUEST_EMAIL_SOURCE)
     .bind::<BigInt, _>(limit)
@@ -124,9 +124,10 @@ mod tests {
         let mut conn = setup_test_connection();
         let future = chrono::Utc::now() + chrono::Duration::days(1);
         let guest = match crate::repository::user_helpers::find_or_create_guest_user(
+            &mut conn,
+            1,
             "residue.guest@example.test",
             "Guest",
-            &mut conn,
             None,
         )
         .unwrap()

@@ -449,6 +449,11 @@ pub struct CreatedSubmission {
     pub held: bool,
     pub ticket: crate::models::Ticket,
     pub first_comment_id: Option<i32>,
+    /// Where its confirmation goes: the typed address, or an account's own.
+    pub confirm_to: String,
+    /// The workspace maps the address to an account, which is offered a
+    /// sign-in link at its own address as well (design 3.9).
+    pub account: bool,
 }
 
 /// Provision-or-find the requester, resolve the default workflow state, create
@@ -472,52 +477,50 @@ pub fn create_guest_submission(
     } = *submission;
     // One submission per address at a time, so the pending cap below holds.
     repository::tickets::lock_guest_submissions_for(conn, email)?;
-    let (user, is_new_guest, held) = match user_helpers::find_or_create_guest_user(email, name, conn, Some(search)) {
-            Ok(GuestUserResult::Created(u)) => (u, true, verification_required),
-            Ok(GuestUserResult::Existing(u))
-                // The confirmation releases only for an account within the
-                // form's reach (`invitation::complete_verification`), so one
-                // that isn't (a platform role, a staff seat elsewhere now or
-                // before) is answered here as an account holder is, rather than
-                // held for a link that can never release it.
-                if crate::repository::requester_identities::out_of_reach(
-                    conn,
-                    workspace_id,
-                    u.uuid,
-                )?
-                .is_some() =>
-            {
-                return Err(CreateError::EmailClaimed)
+    // From the workspace's own records alone (`addresses::resolve`): its
+    // contact for the address, a new contact, or the account it maps the
+    // address to. An account is always held for a confirmation to its own
+    // address (design 3.9), whatever the setting, so nobody files live
+    // requests in an account's name.
+    // Where the confirmation goes: the typed address, or for an account its
+    // own address, never one the workspace merely recorded for it.
+    let mut confirm_to = email.to_string();
+    let mut account = false;
+    let (user, is_new_guest, held) = match user_helpers::find_or_create_guest_user(
+        conn,
+        workspace_id,
+        email,
+        name,
+        Some(search),
+    ) {
+        Ok(GuestUserResult::Created(u)) => (u, true, verification_required),
+        Ok(GuestUserResult::Existing(u)) => {
+            // A requester filing a request needing no confirmation is live
+            // at once; their seat here is as it is.
+            if !verification_required {
+                crate::repository::workspaces::join_as_requester(conn, workspace_id, u.uuid)?;
             }
-            Ok(GuestUserResult::Existing(u)) => {
-                // A reused account may hold seats only elsewhere, and without one
-                // here its View request link and portal sign-in refuse it. A held
-                // request seats it when the address is confirmed
-                // (`invitation::complete_verification`); one that needs no
-                // confirmation is live at once, so it is seated now, as a
-                // mailed-in request's sender is.
-                if !verification_required {
-                    crate::repository::workspaces::join_as_requester(conn, workspace_id, u.uuid)?;
-                }
-                (u, false, verification_required)
-            }
-            // An account with a proven or vouched address, seated only in
-            // other workspaces and on no team anywhere, is held and confirmed
-            // as a reused guest is, whatever the confirmation setting: the
-            // typed address proves nothing until its mailbox answers, and the
-            // confirmation seats it here. Anyone else with an account signs in
-            // instead.
-            Ok(GuestUserResult::EmailClaimed) => {
-                match user_helpers::account_to_confirm_and_seat(conn, workspace_id, email)? {
-                    Some(u) => (u, false, true),
-                    None => return Err(CreateError::EmailClaimed),
-                }
-            }
-            Err(e) => {
-                error!(error = %e, "Failed to provision guest user");
-                return Err(CreateError::Internal);
-            }
-        };
+            (u, false, verification_required)
+        }
+        // A member the workspace removed gets the neutral answer: a
+        // confirmation could never seat them again (design 3.6).
+        Ok(GuestUserResult::Account(u))
+            if crate::repository::workspaces::seat_removed_in(conn, workspace_id, u.uuid)? =>
+        {
+            return Err(CreateError::EmailClaimed)
+        }
+        Ok(GuestUserResult::Account(u)) => {
+            confirm_to = crate::repository::addresses::own_address(conn, u.uuid)?
+                .unwrap_or_else(|| email.to_string());
+            account = true;
+            (u, false, true)
+        }
+        Ok(GuestUserResult::EmailClaimed) => return Err(CreateError::EmailClaimed),
+        Err(e) => {
+            error!(error = %e, "Failed to provision guest user");
+            return Err(CreateError::Internal);
+        }
+    };
 
     // Unconfirmed requests are capped per address, so confirming one
     // email can only ever release a handful.
@@ -620,6 +623,8 @@ pub fn create_guest_submission(
         held,
         ticket,
         first_comment_id,
+        confirm_to,
+        account,
     })
 }
 
@@ -936,7 +941,7 @@ pub async fn file_guest_submission(
                         conn,
                         &origin,
                         &created,
-                        &filing.email,
+                        &created.confirm_to,
                         workspace_id,
                         created.held,
                     ) {
@@ -989,6 +994,16 @@ pub async fn file_guest_submission(
             return Err(ApiError::Internal("Failed to create ticket".into()));
         }
     };
+    // An account is offered a sign-in link too, at its own address only
+    // (design 3.9, §6), after the request and its confirmation committed. A
+    // member the workspace removed is sent none (`send_sign_in_link`).
+    if created.account {
+        crate::handlers::portal::spawn_sign_in_link(
+            pool.clone(),
+            ws.clone(),
+            created.confirm_to.clone(),
+        );
+    }
     let ticket_id = created.ticket.id;
     let user_uuid = created.user.uuid;
 

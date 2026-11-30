@@ -867,6 +867,11 @@ mod tests {
             platform_role: "user".to_string(),
             feature_flag_overrides: serde_json::json!({}),
             deleted_at: None,
+            home_workspace_id: None,
+            claimed_at: Some(now),
+            claim_reason: Some("credential".to_string()),
+            absorbed_into: None,
+            is_shared: false,
         };
 
         assert!(!user_has_mfa_enabled(&base_user));

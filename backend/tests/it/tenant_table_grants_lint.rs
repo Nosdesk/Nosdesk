@@ -45,6 +45,10 @@ const APPEND_ONLY_ALLOWLIST: &[&str] = &[
     // never edited or deleted; a trigger refuses both for every role but the
     // workspace's own cascade.
     "support_access_log",
+    // Address review log: the address migrations and address_claim record what
+    // they couldn't place; entries are never edited. A user purge removes them
+    // through the users FK cascade, which runs as owner.
+    "address_migration_review",
 ];
 
 #[derive(QueryableByName, Debug)]

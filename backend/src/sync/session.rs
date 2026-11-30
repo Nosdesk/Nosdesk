@@ -635,6 +635,9 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            // An account (a test fixture's claim), so the kind rule is met
+            // and the audit trigger is what refuses the unpinned write.
+            claim_reason: Some("fixture".to_string()),
         };
         let err = diesel::insert_into(crate::schema::users::table)
             .values(&new_user)

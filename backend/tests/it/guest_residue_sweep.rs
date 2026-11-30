@@ -28,7 +28,7 @@ fn in_workspace<T>(
 
 fn guest(conn: &mut backend::db::DbConnection, ws: i32, email: &str) -> backend::models::User {
     in_workspace(conn, ws, |c| {
-        match find_or_create_guest_user(email, "Guest", c, None)? {
+        match find_or_create_guest_user(c, ws, email, "Guest", None)? {
             GuestUserResult::Created(u) => Ok(u),
             _ => panic!("expected a new guest"),
         }

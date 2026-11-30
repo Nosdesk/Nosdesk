@@ -2752,6 +2752,10 @@ mod tests {
             // row regardless of workspace (re-registration upserts on it), so
             // the UNIQUE is intentionally global, not per-workspace.
             "user_push_devices_token_key",
+            // Session ids are random UUIDs minted once and looked up by id at
+            // token validation, before any workspace is known; a session may
+            // carry no workspace (account-proven) or the one it's bound to.
+            "active_sessions_session_id_key",
             // P2 follow-up (per 3h.8 migration header): cross-workspace
             // notification prefs are a correctness question, not a
             // duplicate-key existence leak.

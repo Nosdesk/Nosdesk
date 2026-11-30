@@ -37,6 +37,7 @@ fn member(conn: &mut PgConnection, name: &str, role: &str) -> User {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: Some("fixture".to_string()),
         })
         .get_result(conn)
         .expect("insert user");
@@ -200,6 +201,8 @@ fn session(
             confirmed_at: confirmed_ago.map(|ago| (now - ago).naive_utc()),
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session")
     .session_id

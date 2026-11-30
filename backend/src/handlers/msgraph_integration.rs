@@ -24,7 +24,6 @@ use crate::repository::assets as asset_repo;
 use crate::repository::groups as groups_repo;
 use crate::repository::sync_history as sync_history_repo;
 use crate::repository::user_auth_identities as identity_repo;
-use crate::repository::user_emails as user_emails_repo;
 use crate::repository::users as user_repo;
 use crate::repository::workspaces::{directory_reach, DirectoryReach};
 use crate::utils;
@@ -2675,7 +2674,39 @@ async fn process_microsoft_user_optimized_v2(
     .await
 }
 
-/// Find identity by provider and user ID
+/// The workspace a directory sync runs in: the one the connection is pinned
+/// to. Its people, addresses and identities are that workspace's.
+fn sync_workspace(
+    conn: &mut DbConnection,
+) -> Result<i32, crate::services::msgraph::MsGraphSyncError> {
+    crate::sync::session::current_workspace_id(conn)?.ok_or(
+        crate::services::msgraph::MsGraphSyncError::from(diesel::result::Error::NotFound),
+    )
+}
+
+/// Record the directory's addresses for `person` in the sync's workspace
+/// (`addresses::sync_directory_addresses`): directory rows, vouched when the
+/// directory marks them verified. Never an account's own addresses.
+fn store_directory_addresses(
+    conn: &mut DbConnection,
+    person: Uuid,
+    emails: &[(String, String, bool)],
+) -> Result<usize, crate::services::msgraph::MsGraphSyncError> {
+    let ws = sync_workspace(conn)?;
+    let listed: Vec<(String, bool)> = emails
+        .iter()
+        .map(|(email, _, verified)| (email.trim().to_lowercase(), *verified))
+        .collect();
+    Ok(crate::repository::addresses::sync_directory_addresses(
+        conn,
+        ws,
+        person,
+        &listed,
+        "microsoft",
+    )?)
+}
+
+/// Find identity by provider and user ID, in the sync's workspace
 fn find_identity_by_provider_user_id(
     conn: &mut DbConnection,
     _provider_id: i32,
@@ -2683,9 +2714,11 @@ fn find_identity_by_provider_user_id(
 ) -> Result<UserAuthIdentity, diesel::result::Error> {
     use crate::schema::user_auth_identities;
 
+    let ws = crate::sync::session::current_workspace_id(conn)?;
     user_auth_identities::table
         .filter(user_auth_identities::provider_type.eq("microsoft"))
         .filter(user_auth_identities::external_id.eq(provider_user_id))
+        .filter(user_auth_identities::workspace_id.nullable().eq(ws))
         .first::<UserAuthIdentity>(conn)
 }
 
@@ -2844,62 +2877,15 @@ async fn update_existing_microsoft_user_optimized(
         debug!(user_name = %user.name, "Updated user information");
     }
 
-    // Store all email addresses
-    let email_data: Vec<(String, String, bool, String)> = emails
-        .into_iter()
-        .map(|(email, email_type, verified)| (email, email_type, verified, "microsoft".to_string()))
-        .collect();
-
-    if !email_data.is_empty() {
-        debug!(
-            "Storing {} email addresses for user: {}",
-            email_data.len(),
-            user.name
-        );
-
-        match user_emails_repo::add_multiple_emails(conn, &user.uuid, email_data.clone()) {
-            Ok(stored_emails) => {
-                let added_count = stored_emails.len();
-                debug!(
-                    "Successfully stored {} email addresses for user: {}",
-                    added_count, user.name
-                );
-
-                // Clean up any Microsoft emails that are no longer present
-                let current_emails: Vec<String> = email_data
-                    .iter()
-                    .map(|(email, _, _, _)| email.clone())
-                    .collect();
-                match user_emails_repo::cleanup_obsolete_emails(
-                    conn,
-                    &user.uuid,
-                    &current_emails,
-                    "microsoft",
-                ) {
-                    Ok(cleaned_count) => {
-                        if cleaned_count > 0 {
-                            debug!(
-                                "Cleaned up {} obsolete Microsoft email addresses for user: {}",
-                                cleaned_count, user.name
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        warn!(
-                            "Failed to cleanup obsolete emails for user {}: {}",
-                            user.name, e
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                stats.record_failure(
-                    crate::services::msgraph::EntityKind::Users,
-                    &ms_user.id,
-                    e.into(),
-                    1,
-                );
-            }
+    // Store every address the directory lists, as the workspace's records.
+    if !emails.is_empty() {
+        if let Err(e) = store_directory_addresses(conn, user.uuid, &emails) {
+            stats.record_failure(
+                crate::services::msgraph::EntityKind::Users,
+                &ms_user.id,
+                e,
+                1,
+            );
         }
     } else {
         trace!("No email addresses to store for user: {}", user.name);
@@ -2962,7 +2948,7 @@ async fn link_existing_user_to_microsoft_optimized(
         email: ms_user.mail.clone(),
         metadata: Some(identity_data),
         password_hash: None,
-        workspace_id: None,
+        workspace_id: Some(sync_workspace(conn)?),
     };
 
     identity_repo::create_identity(new_identity, conn)?;
@@ -2999,41 +2985,16 @@ async fn link_existing_user_to_microsoft_optimized(
     // Always update to store the Microsoft UUID
     user_repo::update_user(&existing_user.uuid, user_update, conn, None)?;
 
-    // Store all email addresses
-    let email_data: Vec<(String, String, bool, String)> = emails
-        .into_iter()
-        .map(|(email, email_type, verified)| (email, email_type, verified, "microsoft".to_string()))
-        .collect();
-
-    if !email_data.is_empty() {
-        debug!(
-            "Storing {} email addresses for linked user: {}",
-            email_data.len(),
-            existing_user.name
-        );
-
-        match user_emails_repo::add_multiple_emails(conn, &existing_user.uuid, email_data.clone()) {
-            Ok(stored_emails) => {
-                let added_count = stored_emails.len();
-                debug!(
-                    "Successfully stored {} email addresses for linked user: {}",
-                    added_count, existing_user.name
-                );
-            }
-            Err(e) => {
-                stats.record_failure(
-                    crate::services::msgraph::EntityKind::Users,
-                    &ms_user.id,
-                    e.into(),
-                    1,
-                );
-            }
+    // Store every address the directory lists, as the workspace's records.
+    if !emails.is_empty() {
+        if let Err(e) = store_directory_addresses(conn, existing_user.uuid, &emails) {
+            stats.record_failure(
+                crate::services::msgraph::EntityKind::Users,
+                &ms_user.id,
+                e,
+                1,
+            );
         }
-    } else {
-        trace!(
-            "No email addresses to store for linked user: {}",
-            existing_user.name
-        );
     }
 
     // Sync profile photo using optimized client
@@ -3174,18 +3135,13 @@ fn create_directory_user(
 
     // Store every address the directory lists. The primary one is already
     // there, so its row is updated in place.
-    let email_data: Vec<(String, String, bool, String)> = emails
-        .into_iter()
-        .map(|(email, email_type, verified)| (email, email_type, verified, "microsoft".to_string()))
-        .collect();
-    let email_count = email_data.len();
-    if !email_data.is_empty() {
-        if let Err(e) = user_emails_repo::add_multiple_emails(conn, &created_user.uuid, email_data)
-        {
+    let email_count = emails.len();
+    if !emails.is_empty() {
+        if let Err(e) = store_directory_addresses(conn, created_user.uuid, &emails) {
             stats.record_failure(
                 crate::services::msgraph::EntityKind::Users,
                 &ms_user.id,
-                e.into(),
+                e,
                 1,
             );
         }
@@ -3200,7 +3156,7 @@ fn create_directory_user(
             email: ms_user.mail.clone(),
             metadata: Some(identity_data),
             password_hash: None,
-            workspace_id: None,
+            workspace_id: Some(sync_workspace(conn)?),
         },
         conn,
     )?;
@@ -3278,23 +3234,20 @@ fn match_by_address(
         .into_iter()
         .map(|(email, _, _)| email)
         .collect();
-    let holders = user_emails_repo::address_holders(conn, &addresses)?;
-    let Some(&(holder, _)) = holders.first() else {
+    // Whom this workspace maps the addresses to, from its own records.
+    let parties = crate::repository::addresses::resolve_many(conn, workspace_id, &addresses)?;
+    let mut people: Vec<Uuid> = parties
+        .values()
+        .filter_map(|p| p.person().map(|u| u.uuid))
+        .collect();
+    people.sort();
+    people.dedup();
+    let Some(&holder) = people.first() else {
         return Ok(AddressMatch::New);
     };
-    if holders.iter().any(|(u, _)| *u != holder) {
+    if people.len() > 1 {
         return Ok(AddressMatch::Skip(
-            "their addresses belong to more than one Nosdesk account",
-        ));
-    }
-    if !holders.iter().any(|(_, verified)| *verified) {
-        return Ok(AddressMatch::Skip(
-            "their address belongs to a Nosdesk account that hasn't verified it",
-        ));
-    }
-    if !directory_reach(conn, workspace_id, holder)?.owns_account() {
-        return Ok(AddressMatch::Skip(
-            "their address belongs to a Nosdesk account another workspace also holds",
+            "their addresses belong to more than one person here",
         ));
     }
     Ok(AddressMatch::Link(user_repo::get_user_by_uuid(
@@ -5833,14 +5786,7 @@ async fn update_existing_microsoft_user_no_photos(
     }
 
     if !emails.is_empty() {
-        let email_data: Vec<(String, String, bool, String)> = emails
-            .into_iter()
-            .map(|(email, email_type, verified)| {
-                (email, email_type, verified, "microsoft".to_string())
-            })
-            .collect();
-
-        let _ = user_emails_repo::add_multiple_emails(conn, &user.uuid, email_data);
+        let _ = store_directory_addresses(conn, user.uuid, &emails);
     }
 
     let identity_data = serde_json::to_value(ms_user)?;
@@ -5869,7 +5815,7 @@ async fn link_existing_user_to_microsoft_no_photos(
         email: ms_user.mail.clone(),
         metadata: Some(identity_data),
         password_hash: None,
-        workspace_id: None,
+        workspace_id: Some(sync_workspace(conn)?),
     };
 
     identity_repo::create_identity(new_identity, conn)?;
@@ -5927,6 +5873,7 @@ pub fn photo_sync_candidates(
                 user_auth_identities::table.on(users::uuid.eq(user_auth_identities::user_uuid)),
             )
             .filter(user_auth_identities::provider_type.eq("microsoft"))
+            .filter(user_auth_identities::workspace_id.eq(workspace_id))
             .filter(users::avatar_url.is_null())
             .select((users::uuid, user_auth_identities::external_id))
             .load(conn)?;

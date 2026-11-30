@@ -34,6 +34,7 @@ fn mint_platform_admin(conn: &mut diesel::pg::PgConnection, name: &str) -> User 
         mfa_secret_kek_id: None,
         mfa_enabled: false,
         platform_role: Some("platform_admin".to_string()),
+        claim_reason: Some("fixture".to_string()),
     };
     diesel::insert_into(users::table)
         .values(&new_user)

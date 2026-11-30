@@ -111,7 +111,7 @@
              bottom differs. -->
         <form
           class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-6"
-          @submit.prevent="save"
+          @submit.prevent="save()"
         >
           <div class="flex flex-col gap-1">
             <h2 class="text-lg font-semibold text-primary">
@@ -316,6 +316,20 @@
       :confirm-label="confirmModalContent?.confirmLabel ?? ''"
       @confirm="executePendingAction"
       @close="pendingAction = null"
+    />
+
+    <ConfirmModal
+      :show="takeOver !== null"
+      variant="warning"
+      :title="$t('admin-channels-email-take-over-title')"
+      :message="
+        takeOver?.staff
+          ? $t('admin-channels-email-take-over-staff')
+          : $t('admin-channels-email-take-over-person')
+      "
+      :confirm-label="$t('admin-channels-email-take-over-confirm')"
+      @confirm="confirmTakeOver"
+      @close="takeOver = null"
     />
   </div>
 </template>
@@ -607,11 +621,22 @@ function clearMessages() {
   errorMessage.value = '';
 }
 
-async function save() {
+/** The address-takeover question: someone in the workspace uses the mailbox
+ *  address being connected. `staff` when a team member does, who would stop
+ *  getting the workspace's mail there. */
+const takeOver = ref<{ staff: boolean } | null>(null);
+
+async function confirmTakeOver() {
+  takeOver.value = null;
+  await save(true);
+}
+
+async function save(takeOverAddress = false) {
   clearMessages();
   if (!canSave.value) return;
   saving.value = true;
   const f = form.value;
+  const takeOverField = takeOverAddress ? { take_over_address: true } : {};
   try {
     if (channel.value) {
       const updated = await channelsService.update(channel.value.id, {
@@ -621,7 +646,8 @@ async function save() {
         // Only send password when the admin typed one. An empty string
         // must not nuke the stored secret. See channelsService's
         // `UpdateChannelRequest` contract.
-        ...(f.password.length > 0 ? { password: f.password } : {})
+        ...(f.password.length > 0 ? { password: f.password } : {}),
+        ...takeOverField
       });
       // Keep the cache in lockstep so a later revisit shows the saved
       // values without a network round-trip.
@@ -634,14 +660,20 @@ async function save() {
         name: f.name.trim(),
         enabled: f.enabled,
         config: buildConfig(),
-        ...(f.password.length > 0 ? { password: f.password } : {})
+        ...(f.password.length > 0 ? { password: f.password } : {}),
+        ...takeOverField
       });
       queryCache.setQueryData(CHANNELS_EMAIL_KEY, created);
       populateForm(created);
       flashSuccess('admin-channels-email-success-create');
     }
   } catch (e: unknown) {
-    errorMessage.value = createErrorFromResponse(e).getUserMessage();
+    if (errorCode(e) === 'address_held_by_person') {
+      const staff = (e as { response?: { data?: { staff?: boolean } } }).response?.data?.staff;
+      takeOver.value = { staff: staff === true };
+    } else {
+      errorMessage.value = createErrorFromResponse(e).getUserMessage();
+    }
   } finally {
     saving.value = false;
   }

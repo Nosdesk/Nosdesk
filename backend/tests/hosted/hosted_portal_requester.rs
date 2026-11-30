@@ -59,6 +59,8 @@ fn a_requester_passes_the_portal_gate_on_hosted() {
                 confirmed_at: None,
                 provider_amr: None,
             },
+            backend::models::ProvenBy::Account,
+            None,
         )
         .expect("session")
         .session_id;

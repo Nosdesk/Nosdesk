@@ -21,7 +21,11 @@ use crate::common::TestDb;
 
 /// Keys between workspace tables that intentionally leave out the workspace.
 const UNSCOPED_ALLOWLIST: &[&str] = &[
-    // (empty): every key between workspace tables includes the workspace.
+    // A push device registers under the session that signed it in. An
+    // account-proven session can act across the account's workspaces and
+    // carries no binding (workspace_id NULL), so the key can't pair the
+    // workspace; the device row keeps its own workspace_id for delivery.
+    "user_push_devices_session_id_fkey",
 ];
 
 #[derive(QueryableByName, Debug)]

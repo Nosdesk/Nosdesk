@@ -357,8 +357,8 @@ impl SearchService {
                 continue;
             };
             match id.strip_prefix(&user_prefix) {
-                Some(uuid) => {
-                    if let Ok(uuid) = Uuid::parse_str(uuid) {
+                Some(_) => {
+                    if let Some(uuid) = indexer::user_of_document_id(&id) {
                         snapshot.people.push(uuid);
                     }
                 }
@@ -441,26 +441,20 @@ impl SearchService {
                 "background:search_reindex_workspace_people",
                 |conn| repo::users_for_index(conn, chunk),
             )?;
-            let found: HashSet<Uuid> = loaded.iter().map(|(u, _, _)| u.uuid).collect();
-            let docs: Vec<IndexDocument> = loaded
-                .iter()
-                .map(|(user, email, workspace_ids)| {
-                    indexer::index_document_from_user(user, email.as_deref(), workspace_ids)
-                })
-                .collect();
-            let mut ignored = HashSet::new();
-            indexed += self.write_docs(&docs, &mut ignored)?;
-
-            let gone: Vec<&Uuid> = chunk.iter().filter(|u| !found.contains(u)).collect();
-            if !gone.is_empty() {
+            let found: HashSet<Uuid> = loaded.iter().map(|(u, _)| u.uuid).collect();
+            {
                 let writer = self.writer_lock()?;
-                for uuid in gone {
-                    indexer::delete_document_from_index(
-                        &writer,
-                        &self.schema,
-                        EntityType::User,
-                        &uuid.to_string(),
-                    )?;
+                for (user, per_workspace) in &loaded {
+                    let docs = indexer::index_documents_from_user(user, per_workspace);
+                    match indexer::replace_user_documents(&writer, &self.schema, user.uuid, &docs) {
+                        Ok(()) => indexed += 1,
+                        Err(e) => {
+                            warn!(error = ?e, "Failed to index a person during a workspace reindex")
+                        }
+                    }
+                }
+                for uuid in chunk.iter().filter(|u| !found.contains(u)) {
+                    indexer::delete_user_documents(&writer, &self.schema, *uuid)?;
                 }
             }
         }

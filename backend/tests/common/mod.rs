@@ -273,6 +273,7 @@ fn ensure_template_ready() {
             let built = build_template_locked(admin, &name, |conn| {
                 conn.run_pending_migrations(MIGRATIONS)
                     .expect("migrate template");
+                allow_fixture_accounts(conn);
             });
             // Still under the template lock, so no stale pass can run
             // between finding the template and holding it.
@@ -282,6 +283,22 @@ fn ensure_template_ready() {
             }
         });
     });
+}
+
+/// Let a test database's fixture people be accounts (`claim_reason =
+/// 'fixture'`, see `insert_plain_user`) without the identity, password or
+/// seat that is a real account's reason, so a fixture adds no row a test
+/// would count. Production's rule (`account_reason_ok`) is otherwise as
+/// migrated.
+pub fn allow_fixture_accounts(conn: &mut PgConnection) {
+    diesel::sql_query(
+        "CREATE OR REPLACE FUNCTION public.account_reason_ok(p_user uuid, p_reason text) \
+         RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER \
+         SET search_path = pg_catalog, public AS \
+         $$ SELECT p_reason = 'fixture' OR public.account_has_reason(p_user) $$",
+    )
+    .execute(conn)
+    .expect("allow fixture accounts");
 }
 
 /// Per-test sandbox DB. Cloned from the template on construct,
@@ -457,6 +474,7 @@ pub fn insert_user(conn: &mut PgConnection, name: &str) -> backend::models::User
         // (seeded by the migration backfill) drive the legacy
         // projection.
         platform_role: Some("platform_admin".to_string()),
+        claim_reason: Some("fixture".to_string()),
     };
     diesel::insert_into(users::table)
         .values(&new_user)
@@ -496,6 +514,8 @@ pub fn session_bearer(pool: &TestPool, user: &backend::models::User) -> String {
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("create session");
     backend::utils::jwt::JwtUtils::create_token(user, &session.session_id).expect("mint JWT")
@@ -778,23 +798,81 @@ pub struct TwoWorkspaces {
 pub fn insert_plain_user(conn: &mut PgConnection, name: &str) -> Uuid {
     use backend::models::NewUser;
     use backend::schema::users;
-    let u: backend::models::User = diesel::insert_into(users::table)
-        .values(&NewUser {
-            uuid: Uuid::new_v4(),
-            name: name.to_string(),
-            pronouns: None,
-            avatar_url: None,
-            banner_url: None,
-            avatar_thumb: None,
-            microsoft_uuid: None,
-            mfa_secret: None,
-            mfa_secret_kek_id: None,
-            mfa_enabled: false,
-            platform_role: None,
+    // A fixture person is an account, as every person was before contacts,
+    // under a legacy reason (as the migration records for people from before
+    // kinds), so no row is added that a test would count. Tests of contacts
+    // make them with `insert_contact`.
+    conn.transaction::<_, diesel::result::Error, _>(|conn| {
+        let u: backend::models::User = diesel::insert_into(users::table)
+            .values(&NewUser {
+                uuid: Uuid::new_v4(),
+                name: name.to_string(),
+                pronouns: None,
+                avatar_url: None,
+                banner_url: None,
+                avatar_thumb: None,
+                microsoft_uuid: None,
+                mfa_secret: None,
+                mfa_secret_kek_id: None,
+                mfa_enabled: false,
+                platform_role: None,
+                claim_reason: Some("fixture".to_string()),
+            })
+            .get_result(conn)?;
+        Ok(u.uuid)
+    })
+    .expect("insert plain user")
+}
+
+/// A contact of `workspace_id`: one workspace's person, seated there as a
+/// requester, with `email` as its mail address there when given.
+pub fn insert_contact(
+    conn: &mut PgConnection,
+    workspace_id: i32,
+    name: &str,
+    email: Option<&str>,
+) -> Uuid {
+    diesel::sql_query("SELECT set_config('app.workspace_id', $1, false)")
+        .bind::<diesel::sql_types::Text, _>(workspace_id.to_string())
+        .execute(conn)
+        .expect("pin the workspace");
+    let uuid: Uuid = conn
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            #[derive(diesel::QueryableByName)]
+            struct Made {
+                #[diesel(sql_type = diesel::sql_types::Uuid)]
+                uuid: Uuid,
+            }
+            let made: Made = diesel::sql_query(
+                "INSERT INTO users (uuid, name) VALUES (gen_random_uuid(), $1) RETURNING uuid",
+            )
+            .bind::<diesel::sql_types::Text, _>(name)
+            .get_result(conn)?;
+            diesel::sql_query(
+                "INSERT INTO workspace_members (workspace_id, user_uuid, role, accepted_at) \
+                 VALUES ($1, $2, 'member', now())",
+            )
+            .bind::<diesel::sql_types::Integer, _>(workspace_id)
+            .bind::<diesel::sql_types::Uuid, _>(made.uuid)
+            .execute(conn)?;
+            if let Some(email) = email {
+                diesel::sql_query(
+                    "INSERT INTO person_addresses \
+                       (workspace_id, holder, user_uuid, email, kind, is_mail_address) \
+                     VALUES ($1, 'person', $2, $3, 'typed', true)",
+                )
+                .bind::<diesel::sql_types::Integer, _>(workspace_id)
+                .bind::<diesel::sql_types::Uuid, _>(made.uuid)
+                .bind::<diesel::sql_types::Text, _>(email)
+                .execute(conn)?;
+            }
+            Ok(made.uuid)
         })
-        .get_result(conn)
-        .expect("insert plain user");
-    u.uuid
+        .expect("insert contact");
+    diesel::sql_query("SELECT set_config('app.workspace_id', '1', false)")
+        .execute(conn)
+        .expect("restore the pin");
+    uuid
 }
 
 /// Seed one workspace end-to-end and return its handle. `label` is
@@ -1115,4 +1193,92 @@ pub fn workspace_admin_import_ctx(
         job_id: Uuid::new_v4(),
         options: Default::default(),
     }
+}
+
+/// How many rows name a contact outside its home workspace, across every
+/// user column the contact reference guard covers (`address_user_columns`),
+/// seats and workspace-scoped identities. Zero after the contacts migration.
+pub fn contacts_named_outside_home(conn: &mut PgConnection) -> i64 {
+    #[derive(diesel::QueryableByName)]
+    struct N {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    use diesel::connection::SimpleConnection;
+    conn.batch_execute(
+        "CREATE TEMP TABLE IF NOT EXISTS contact_home_breaches (n bigint); \
+         TRUNCATE contact_home_breaches; \
+         DO $$ \
+         DECLARE c record; v_array boolean; v_n bigint; \
+         BEGIN \
+           FOR c IN SELECT table_name, column_name FROM public.address_user_columns() \
+                    UNION ALL SELECT 'workspace_members', 'user_uuid' \
+                    UNION ALL SELECT 'user_auth_identities', 'user_uuid' LOOP \
+             SELECT a.atttypid = 'uuid[]'::regtype INTO v_array FROM pg_attribute a \
+             WHERE a.attrelid = ('public.' || quote_ident(c.table_name))::regclass \
+               AND a.attname = c.column_name; \
+             IF v_array THEN \
+               EXECUTE format('SELECT count(*) FROM public.%I t, unnest(t.%I) x \
+                 JOIN public.users u ON u.uuid = x WHERE t.workspace_id IS NOT NULL \
+                 AND u.home_workspace_id IS NOT NULL AND u.home_workspace_id <> t.workspace_id', \
+                 c.table_name, c.column_name) INTO v_n; \
+             ELSE \
+               EXECUTE format('SELECT count(*) FROM public.%I t JOIN public.users u ON u.uuid = t.%I \
+                 WHERE t.workspace_id IS NOT NULL AND u.home_workspace_id IS NOT NULL \
+                 AND u.home_workspace_id <> t.workspace_id', c.table_name, c.column_name) INTO v_n; \
+             END IF; \
+             INSERT INTO contact_home_breaches VALUES (v_n); \
+           END LOOP; \
+         END $$;",
+    )
+    .expect("count contact home breaches");
+    diesel::sql_query("SELECT coalesce(sum(n), 0)::bigint AS n FROM contact_home_breaches")
+        .get_result::<N>(conn)
+        .expect("breaches")
+        .n
+}
+
+/// Give `user` a local password as setting one does: a contact is promoted
+/// in place first (design §3.4, §3.5: a credential is an account event), in
+/// the same transaction, so the account's reason exists at commit.
+pub fn give_local_password(conn: &mut PgConnection, user: Uuid) {
+    conn.transaction::<_, diesel::result::Error, _>(|c| {
+        // The account event is the contact's home's (design 3.4).
+        diesel::sql_query(
+            "SELECT set_config('app.workspace_id', \
+             coalesce((SELECT home_workspace_id::text FROM users WHERE uuid = $1), ''), true)",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(user)
+        .execute(c)?;
+        diesel::sql_query("SELECT public.address_promote($1, 'credential')")
+            .bind::<diesel::sql_types::Uuid, _>(user)
+            .execute(c)?;
+        diesel::sql_query(
+            "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, password_hash) \
+             VALUES ($1, 'local', $1::text, 'x')",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(user)
+        .execute(c)?;
+        Ok(())
+    })
+    .expect("give a local password");
+}
+
+/// The person `workspace_id` maps `email` to: its record of the address
+/// (design §3.1).
+pub fn person_for(conn: &mut PgConnection, workspace_id: i32, email: &str) -> Uuid {
+    #[derive(diesel::QueryableByName)]
+    struct P {
+        #[diesel(sql_type = diesel::sql_types::Uuid)]
+        user_uuid: Uuid,
+    }
+    diesel::sql_query(
+        "SELECT user_uuid FROM person_addresses \
+         WHERE workspace_id = $1 AND email_key = lower($2) AND user_uuid IS NOT NULL",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Text, _>(email)
+    .get_result::<P>(conn)
+    .expect("the workspace's person for the address")
+    .user_uuid
 }

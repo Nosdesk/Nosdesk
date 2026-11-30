@@ -196,6 +196,8 @@ fn agent_sign_in(pool: &common::TestPool, user: &backend::models::User) -> (uuid
             confirmed_at: None,
             provider_amr: None,
         },
+        backend::models::ProvenBy::Account,
+        None,
     )
     .expect("session");
     let (_, tokens) = backend::utils::jwt::helpers::create_login_response(

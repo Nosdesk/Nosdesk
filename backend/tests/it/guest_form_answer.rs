@@ -132,7 +132,7 @@ impl Form {
             &self.pool,
             REF,
             self.a,
-            |c| match find_or_create_guest_user(email, "Sam", c, None)? {
+            |c| match find_or_create_guest_user(c, self.a, email, "Sam", None)? {
                 GuestUserResult::Created(_) => Ok(()),
                 _ => panic!("expected a new guest"),
             },
@@ -198,6 +198,17 @@ impl Form {
         .expect("remove the seat");
     }
 
+    /// Whether `user` is a contact of B (design §3.2).
+    fn is_contact_of_b(&self, user: uuid::Uuid) -> bool {
+        use backend::schema::users as u;
+        u::table
+            .find(user)
+            .select(u::home_workspace_id)
+            .first::<Option<i32>>(&mut self.superuser())
+            .expect("person")
+            == Some(self.b)
+    }
+
     /// `user`'s role in B, `None` without an active seat.
     fn role_in_b(&self, user: uuid::Uuid) -> Option<String> {
         use backend::schema::workspace_members as m;
@@ -214,9 +225,11 @@ impl Form {
     /// Tickets B holds for a requester with `email`, in any case.
     fn tickets_for(&self, email: &str) -> i64 {
         diesel::sql_query(
-            "SELECT count(*) AS n FROM tickets t JOIN user_emails e \
-             ON e.user_uuid = t.requester_uuid \
-             WHERE t.workspace_id = $1 AND lower(e.email) = lower($2)",
+            "SELECT count(*) AS n FROM tickets t \
+             WHERE t.workspace_id = $1 AND t.requester_uuid IN (\
+               SELECT p.user_uuid FROM person_addresses p \
+               WHERE p.workspace_id = $1 AND p.email_key = lower($2) \
+               UNION SELECT e.user_uuid FROM user_emails e WHERE e.email_key = lower($2))",
         )
         .bind::<diesel::sql_types::Integer, _>(self.b)
         .bind::<diesel::sql_types::Text, _>(email)
@@ -250,17 +263,6 @@ impl Form {
             "{}%",
             backend::services::transactional_email::GUEST_CONFIRMATION_KEY_PREFIX
         ))
-        .get_result::<Count>(&mut self.superuser())
-        .expect("count")
-        .n
-    }
-
-    /// Mail queued to `recipient`, compared case-insensitively.
-    fn mail_to(&self, recipient: &str) -> i64 {
-        diesel::sql_query(
-            "SELECT count(*) AS n FROM outbound_emails WHERE lower(recipient) = lower($1)",
-        )
-        .bind::<diesel::sql_types::Text, _>(recipient)
         .get_result::<Count>(&mut self.superuser())
         .expect("count")
         .n
@@ -413,65 +415,57 @@ async fn one_answer_for_every_address(verification_required: bool) {
         )
     );
 
-    // The answers match while the outcomes don't.
-    f.until("the new address's request", || f.tickets_for(&fresh) == 1)
-        .await;
-    f.until("the reused address's request", || {
-        f.tickets_for(&reused) == 1
+    // The answers match while the outcomes don't. B decides from its own
+    // records alone (design P2, §3.2): every address it doesn't know becomes
+    // B's own contact, whoever holds it elsewhere (D6), and an account B maps
+    // the address to is held for a confirmation to its own address (§3.9).
+    let pending = |to: &str| {
+        let state = if verification_required {
+            Some("pending".to_string())
+        } else {
+            None
+        };
+        assert_eq!(f.states_for(to), [state], "{to}");
+    };
+    for to in [
+        &fresh,
+        &reused,
+        &alias_typed,
+        &seated_elsewhere,
+        &staff_elsewhere,
+        &former_agent,
+    ] {
+        f.until("the request", || f.tickets_for(to) == 1).await;
+        let (_, requester) = f.request_for(to);
+        assert!(f.is_contact_of_b(requester), "{to}: B's own contact");
+        pending(to);
+        // Filed with the ticket: a confirmation for a new address always.
+        assert_eq!(f.confirmations_to(to), 1, "{to}");
+    }
+    // A's guest, requester, agent and former agent are untouched by B.
+    assert_eq!(f.role_in_b(requester_of_a), None);
+    assert_eq!(f.role_in_b(agent_of_a), None);
+    assert_eq!(f.role_in_b(former), None);
+    // B's member's verified secondary is the member's own, never B's record
+    // (§5: an account's other addresses are not copied into workspaces; §6:
+    // B matches only what it recorded), so the address typed is a new
+    // contact's and the member is sent nothing.
+    assert!(f.sign_in_links_to(alias_holder).is_empty());
+    // B's member's own address: B maps it to the member, an account, whose
+    // request is held for a confirmation to that address (§3.9).
+    f.until("the account holder's held request", || {
+        f.tickets_for(&claimed) == 1
     })
     .await;
-    // Filed with the ticket: a confirmation for a new address always, and for
-    // a reused one when its request is held.
-    assert_eq!(f.confirmations_to(&fresh), 1);
-    assert_eq!(
-        f.confirmations_to(&reused),
-        i64::from(verification_required)
-    );
+    assert_eq!(f.request_for(&claimed).1, holder);
+    assert_eq!(f.states_for(&claimed), [Some("pending".into())]);
+    assert_eq!(f.confirmations_to(&claimed), 1);
+    // And is offered a sign-in link, at that own address (§3.9, §6).
     f.until("the account holder's sign-in link", || {
         !f.sign_in_links_to(holder).is_empty()
     })
     .await;
-    assert_eq!(
-        f.tickets_for(&claimed),
-        0,
-        "an account holder files nothing"
-    );
-    // The verified secondary is that account's, in any case: the link goes
-    // to the address typed, and nothing is filed.
-    f.until("the alias holder's sign-in link", || {
-        !f.sign_in_links_to(alias_holder).is_empty()
-    })
-    .await;
-    assert_eq!(
-        f.sign_in_links_to(alias_holder),
-        [alias_typed.to_lowercase()]
-    );
-    f.until("the alias holder's sign-in mail", || {
-        f.mail_to(&alias_typed) == 1
-    })
-    .await;
-    assert_eq!(f.tickets_for(&alias_typed), 0);
-
-    // A verified account seated only in A: its request is held for a
-    // confirmation to the address typed, whatever the setting, and the
-    // account isn't seated here before that.
-    f.until("the request of A's requester", || {
-        f.tickets_for(&seated_elsewhere) == 1
-    })
-    .await;
-    assert_eq!(f.states_for(&seated_elsewhere), [Some("pending".into())]);
-    assert_eq!(f.confirmations_to(&seated_elsewhere), 1);
-    assert_eq!(f.role_in_b(requester_of_a), None);
-    // A team member elsewhere is beyond the form: nothing is filed or held.
-    assert_eq!(f.tickets_for(&staff_elsewhere), 0);
-    assert_eq!(f.confirmations_to(&staff_elsewhere), 0);
-    assert_eq!(f.role_in_b(agent_of_a), None);
-    // So is a former team member elsewhere whose unverified account the form
-    // would otherwise reuse: a request held for them could never be released,
-    // and one filed live would seat them.
-    assert_eq!(f.tickets_for(&former_agent), 0);
-    assert_eq!(f.confirmations_to(&former_agent), 0);
-    assert_eq!(f.role_in_b(former), None);
+    assert_eq!(f.sign_in_links_to(holder), [claimed.to_lowercase()]);
 }
 
 /// A submission that fails to file is answered as any other: the failure is
@@ -598,9 +592,11 @@ impl Form {
             requester_uuid: uuid::Uuid,
         }
         let r: Request = diesel::sql_query(
-            "SELECT t.id, t.requester_uuid FROM tickets t JOIN user_emails e \
-             ON e.user_uuid = t.requester_uuid \
-             WHERE t.workspace_id = $1 AND lower(e.email) = lower($2)",
+            "SELECT t.id, t.requester_uuid FROM tickets t \
+             WHERE t.workspace_id = $1 AND t.requester_uuid IN (\
+               SELECT p.user_uuid FROM person_addresses p \
+               WHERE p.workspace_id = $1 AND p.email_key = lower($2) \
+               UNION SELECT e.user_uuid FROM user_emails e WHERE e.email_key = lower($2))",
         )
         .bind::<diesel::sql_types::Integer, _>(self.b)
         .bind::<diesel::sql_types::Text, _>(email)
@@ -694,9 +690,11 @@ impl Form {
             verification_state: Option<String>,
         }
         diesel::sql_query(
-            "SELECT t.verification_state FROM tickets t JOIN user_emails e \
-             ON e.user_uuid = t.requester_uuid \
-             WHERE t.workspace_id = $1 AND lower(e.email) = lower($2) ORDER BY t.id",
+            "SELECT t.verification_state FROM tickets t \
+             WHERE t.workspace_id = $1 AND t.requester_uuid IN (\
+               SELECT p.user_uuid FROM person_addresses p \
+               WHERE p.workspace_id = $1 AND p.email_key = lower($2) \
+               UNION SELECT e.user_uuid FROM user_emails e WHERE e.email_key = lower($2)) ORDER BY t.id",
         )
         .bind::<diesel::sql_types::Integer, _>(self.b)
         .bind::<diesel::sql_types::Text, _>(email)
@@ -810,65 +808,27 @@ async fn a_request_held_with_no_earlier_link_is_not_filed() {
 }
 
 /// A verified account seated only in another workspace writes in with
-/// confirmation off. Its request is held all the same, and the confirmation
-/// mailed to the address typed seats it here as a requester and releases the
-/// request. It can already sign in, so the link never sets or replaces its
-/// password: the page is told none is needed, an accept with a password is
-/// refused and leaves the link usable, and the POST confirms.
+/// confirmation off. B knows nothing of it (design P2, §3.2, D6): the
+/// request is B's own new contact's, filed live as any new address's is, and
+/// the account elsewhere is untouched: no seat here, its password as it was.
 #[actix_web::test]
-async fn a_verified_account_seated_elsewhere_is_seated_by_its_confirmation() {
+async fn a_verified_account_seated_elsewhere_files_as_bs_own_contact() {
     let f = form(false);
     let to = "requester@example.com";
     let user = f.account_in(f.a, "member", &[(to, true, true)]);
     f.set_local_password(user, to, "existing-hash");
 
     f.submit("Requester@Example.com").await;
-    f.until("the held request and its link", || {
+    f.until("the request and its confirmation", || {
         f.tickets_for(to) == 1 && f.confirmations_to(to) == 1
     })
     .await;
-    let (ticket, requester) = f.request_for(to);
-    assert_eq!(requester, user);
-    assert_eq!(f.states_for(to), [Some("pending".into())]);
+    let (_, requester) = f.request_for(to);
+    assert_ne!(requester, user);
+    assert!(f.is_contact_of_b(requester));
+    assert_eq!(f.states_for(to), [None]);
     assert_eq!(f.role_in_b(user), None);
-    let raw = f.confirmation_token(to);
-
-    let (status, body) = f.invitation("validate", &raw, None).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["valid"], true);
-    assert_eq!(body["password_required"], false, "{body}");
-
-    let (status, body) = f
-        .invitation("accept", &raw, Some("correct horse battery"))
-        .await;
-    assert_eq!(status, 400, "{body}");
     assert_eq!(f.local_password(user).as_deref(), Some("existing-hash"));
-    assert_eq!(f.states_for(to), [Some("pending".into())]);
-
-    let (status, body) = f.invitation("confirm", &raw, None).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(f.states_for(to), [Some("verified".into())]);
-    assert_eq!(f.role_in_b(user).as_deref(), Some("member"));
-    assert_eq!(f.local_password(user).as_deref(), Some("existing-hash"));
-    let proven: Option<chrono::DateTime<chrono::Utc>> = {
-        use backend::schema::user_emails as e;
-        e::table
-            .filter(e::user_uuid.eq(user))
-            .select(e::proven_at)
-            .first(&mut f.superuser())
-            .expect("address")
-    };
-    assert!(proven.is_some(), "the confirmation proved the address");
-    let released: i64 = {
-        use backend::schema::tickets as t;
-        t::table
-            .filter(t::id.eq(ticket))
-            .filter(t::requester_uuid.eq(user))
-            .count()
-            .get_result(&mut f.superuser())
-            .expect("ticket")
-    };
-    assert_eq!(released, 1);
 }
 
 /// A guest account with no way to sign in still sets a password with the
@@ -893,11 +853,11 @@ async fn a_guest_without_credentials_still_sets_a_password() {
     assert!(f.local_password(requester).is_some());
 }
 
-/// A verified account the confirmation couldn't seat here as a requester
-/// files nothing, as before: one the team here removed, one seated nowhere,
-/// one with a platform role, and one that was on a team elsewhere.
+/// A member B removed files nothing, as before; an account seated nowhere,
+/// one with a platform role and one that was on a team elsewhere are nobody
+/// in B and file as B's new contacts.
 #[actix_web::test]
-async fn an_account_the_form_cannot_seat_files_nothing() {
+async fn a_removed_member_files_nothing_and_accounts_elsewhere_are_bs_contacts() {
     let f = form(true);
     let removed = "removed@example.com";
     let removed_user = f.account_in(f.a, "member", &[(removed, true, true)]);
@@ -971,16 +931,31 @@ async fn an_account_the_form_cannot_seat_files_nothing() {
         f.tickets_for("baseline@example.com") == 1
     })
     .await;
-    actix_web::rt::time::sleep(std::time::Duration::from_millis(500)).await;
-    for to in [removed, unseated, reviewer, former_agent] {
-        assert_eq!(f.tickets_for(to), 0, "{to}");
-        assert_eq!(f.confirmations_to(to), 0, "{to}");
-    }
+    // B maps the removed member's address to them (their seat row stays),
+    // an account whose seat B removed: the neutral answer and nothing filed,
+    // held or mailed, since no confirmation or sign-in could seat them again
+    // (design §3.6: a removed seat stays removed).
+    assert_eq!(f.tickets_for(removed), 0);
+    assert_eq!(f.confirmations_to(removed), 0);
+    assert!(f.sign_in_links_to(removed_user).is_empty());
     assert_eq!(
         f.role_in_b(removed_user),
         None,
         "a removed seat stays removed"
     );
+    // The rest are nobody in B, whatever they are elsewhere (P2, §3.2, D6):
+    // each address is B's own new contact's.
+    for (to, user) in [
+        (unseated, None),
+        (reviewer, Some(reviewer_user)),
+        (former_agent, Some(former)),
+    ] {
+        f.until("the request", || f.tickets_for(to) == 1).await;
+        let (_, requester) = f.request_for(to);
+        assert!(f.is_contact_of_b(requester), "{to}");
+        assert_ne!(Some(requester), user, "{to}");
+        assert_eq!(f.states_for(to), [Some("pending".into())], "{to}");
+    }
 }
 
 impl Form {
@@ -999,9 +974,9 @@ impl Form {
     }
 }
 
-/// A verified account seated elsewhere, held for a confirmation, that has
-/// joined a team elsewhere by the time it confirms isn't seated here: the
-/// request stays held, and the link is answered as an invalid one.
+/// An account elsewhere that joins a team there after filing changes
+/// nothing in B: the request is B's own contact's (design P1, P2, §3.2, D6),
+/// and its confirmation releases it and seats nobody else.
 #[actix_web::test]
 async fn an_account_that_joined_a_team_since_filing_is_not_seated() {
     let f = form(true);
@@ -1015,18 +990,23 @@ async fn an_account_that_joined_a_team_since_filing_is_not_seated() {
     common::seat(&mut f.superuser(), f.a, user, "agent");
     let raw = f.confirmation_token(to);
     let (status, body) = f.invitation("confirm", &raw, None).await;
-    assert_eq!(status, 400, "{body}");
-    assert_eq!(f.states_for(to), [Some("pending".into())]);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(f.states_for(to), [Some("verified".into())]);
+    let (_, requester) = f.request_for(to);
+    assert!(f.is_contact_of_b(requester));
+    assert_eq!(f.role_in_b(requester).as_deref(), Some("member"));
     assert_eq!(f.role_in_b(user), None);
-    assert!(!f.spent(&raw));
+    assert!(f.spent(&raw));
 }
 
-/// The form's hold for a verified account seated elsewhere never sets a
-/// password, even for one with no way to sign in yet (its address was
-/// vouched for by a directory): the page is told none is needed, an accept
-/// with one is refused before the link is spent, and the POST confirms.
+/// An address a directory vouched for elsewhere is nobody's in B: the
+/// request is B's own new contact's (design P2, §3.2, §3.3: a vouch is the
+/// vouching workspace's alone). Its link asks for a password as any new
+/// contact's does where local passwords exist (§4 flow 4), and setting one
+/// is an account event that makes that contact an account in place (§3.4,
+/// §3.5); the account elsewhere gets none.
 #[actix_web::test]
-async fn a_held_verified_account_without_credentials_sets_no_password() {
+async fn a_directory_vouched_address_elsewhere_is_bs_contact_who_sets_a_password() {
     let f = form(true);
     let to = "no-credentials@example.com";
     let user = f.account_in(
@@ -1039,32 +1019,34 @@ async fn a_held_verified_account_without_credentials_sets_no_password() {
         f.tickets_for(to) == 1 && f.confirmations_to(to) == 1
     })
     .await;
+    let (_, requester) = f.request_for(to);
+    assert_ne!(requester, user);
+    assert!(f.is_contact_of_b(requester));
     let raw = f.confirmation_token(to);
     let (_, body) = f.invitation("validate", &raw, None).await;
-    assert_eq!(body["password_required"], false, "{body}");
-    let (status, _) = f
+    // §4 flow 4: B's new contact, where local passwords exist, sets one.
+    assert_eq!(body["password_required"], true, "{body}");
+    let (status, body) = f
         .invitation("accept", &raw, Some("correct horse battery"))
         .await;
-    assert_eq!(status, 400);
-    assert!(!f.spent(&raw));
-    assert!(f.local_password(user).is_none());
-    let (status, body) = f.invitation("confirm", &raw, None).await;
     assert_eq!(status, 200, "{body}");
+    assert!(f.spent(&raw));
     assert_eq!(f.states_for(to), [Some("verified".into())]);
-    assert!(f.local_password(user).is_none());
+    assert!(f.local_password(requester).is_some(), "the contact's own");
+    assert!(!f.is_contact_of_b(requester), "promoted in place (§3.5)");
+    assert!(f.local_password(user).is_none(), "the account elsewhere");
 }
 
-/// A held request whose account can no longer be seated here by the time the
-/// link is followed (its only seat elsewhere was removed, so it would join no
-/// workspace, or it was deleted) isn't released: it stays held and the link
-/// is answered as an invalid one, unspent.
+/// A held request whose requester can no longer be seated here by the time
+/// the link is followed (B removed its seat, or it was deleted) isn't
+/// released: it stays held and the link is answered as an invalid one,
+/// unspent. The requesters are B's own contacts (design §3.2): A's changes
+/// would reach nothing in B (P1), so the seat and the deletion are B's.
 #[actix_web::test]
 async fn a_confirmation_that_can_seat_nobody_releases_nothing() {
     let f = form(true);
     let unseated = "unseated-since@example.com";
     let deleted = "deleted-since@example.com";
-    let unseated_user = f.account_in(f.a, "member", &[(unseated, true, false)]);
-    let deleted_user = f.account_in(f.a, "member", &[(deleted, true, false)]);
     for to in [unseated, deleted] {
         f.submit(to).await;
         f.until("the held request and its link", || {
@@ -1072,13 +1054,19 @@ async fn a_confirmation_that_can_seat_nobody_releases_nothing() {
         })
         .await;
     }
-    f.remove_seat(f.a, unseated_user);
+    let unseated_user = f.request_for(unseated).1;
+    let deleted_user = f.request_for(deleted).1;
+    f.remove_seat(f.b, unseated_user);
     diesel::sql_query("UPDATE users SET deleted_at = now() WHERE uuid = $1")
         .bind::<diesel::sql_types::Uuid, _>(deleted_user)
         .execute(&mut f.superuser())
         .expect("delete");
 
-    for (to, user) in [(unseated, unseated_user), (deleted, deleted_user)] {
+    // A deletion leaves the seat row as it was; nothing is released either way.
+    for (to, user, role) in [
+        (unseated, unseated_user, None),
+        (deleted, deleted_user, Some("member".to_string())),
+    ] {
         let raw = f.confirmation_token(to);
         let (status, body) = f.invitation("confirm", &raw, None).await;
         assert_eq!(status, 400, "{to}: {body}");
@@ -1087,7 +1075,7 @@ async fn a_confirmation_that_can_seat_nobody_releases_nothing() {
             .await;
         assert_eq!(status, 400, "{to}: {body}");
         assert_eq!(f.states_for(to), [Some("pending".into())], "{to}");
-        assert_eq!(f.role_in_b(user), None, "{to}");
+        assert_eq!(f.role_in_b(user), role, "{to}");
         assert!(f.local_password(user).is_none(), "{to}");
         assert!(!f.spent(&raw), "{to}");
     }

@@ -90,16 +90,19 @@ pub struct InstanceMail {
 
 /// [`InstanceMail`] for `recipient`. Self-hosted, the instance's sender is the
 /// operator's own, so the workspace keeps its branding and its names. Hosted,
-/// the sender is the platform's: an address no account has proven (a sign-in
-/// code, a confirmed link or a confirmation POST, `user_emails.proven_at`)
-/// gets [`unproven_recipient_branding`] and no names. A directory or a
-/// workspace's own sign-in can mark an address verified; that isn't proof of
-/// the mailbox, so `is_verified` doesn't count here.
+/// the sender is the platform's: an address the workspace hasn't seen proven
+/// (a sign-in code, a confirmed link or a confirmation POST in it, or an
+/// account's own proven address: `proven_here` or `own_proven`, design 3.9)
+/// gets [`unproven_recipient_branding`] and no names. A directory's or the
+/// workspace's own sign-in's vouch isn't proof of the mailbox, so it doesn't
+/// count here. Reads the workspace the connection is pinned to.
 pub fn instance_mail_for(conn: &mut DbConnection, base_url: &str, recipient: &str) -> InstanceMail {
     let proven = !crate::middleware::workspace_context::is_hosted()
-        || crate::repository::user_emails::holders_of(conn, recipient)
-            .map(|rows| rows.iter().any(|e| e.proven_at.is_some()))
-            .unwrap_or(false);
+        || crate::sync::session::current_workspace_id(conn)
+            .ok()
+            .flatten()
+            .and_then(|ws| crate::repository::addresses::trust_in(conn, ws, recipient).ok())
+            .is_some_and(|t| t >= crate::repository::addresses::Trust::ProvenHere);
     if proven {
         InstanceMail {
             branding: get_email_branding(conn, base_url, SentFrom::Instance),

@@ -265,6 +265,11 @@ fn standing_is_backfilled_conflicts_settled_and_every_change_logged() {
     pending.sort_by_key(|m| m.name().to_string());
     let mut seeded = false;
     for m in &pending {
+        // The contacts migration (slice 1b) moves contacts' rows; this test is
+        // about standing as slice 1a left it.
+        if m.name().to_string().contains("person_addresses") {
+            break;
+        }
         if m.name().to_string().contains("address_standing") {
             seed(&mut conn);
             seeded = true;
@@ -406,7 +411,11 @@ fn standing_is_backfilled_conflicts_settled_and_every_change_logged() {
     review("collapsed", "DEL@mig.test");
     assert_eq!(standing("del@mig.test"), "unverified");
 
-    // The people with passwords still sign in, in any case.
+    // The people with passwords still sign in, in any case, once the rest of
+    // the migrations (the contacts migration among them) have run, as the
+    // sign-in code reads the schema they leave.
+    conn.run_pending_migrations(MIGRATIONS)
+        .unwrap_or_else(|e| panic!("the remaining migrations: {e}"));
     let pool = r2d2::Pool::builder()
         .max_size(1)
         .build(backend::db::ResettingManager::new(&db.url))

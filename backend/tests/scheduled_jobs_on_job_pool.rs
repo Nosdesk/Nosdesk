@@ -177,8 +177,8 @@ fn seed(conn: &mut Conn) -> Seeded {
     exec(
         conn,
         &format!(
-            "INSERT INTO active_sessions (user_uuid, created_at, expires_at) \
-             VALUES ('{}', now() - interval '2 days', now() - interval '1 day')",
+            "INSERT INTO active_sessions (user_uuid, created_at, expires_at, proven_by) \
+             VALUES ('{}', now() - interval '2 days', now() - interval '1 day', 'account')",
             ws.a.admin_uuid
         ),
     );
@@ -456,7 +456,7 @@ fn seed(conn: &mut Conn) -> Seeded {
     // abandoned upload, all past their windows; and a member soft-deleted
     // long ago.
     let guest = pinned(conn, b, |c| {
-        match find_or_create_guest_user("abandoned@jobpool.test", "Guest", c, None)? {
+        match find_or_create_guest_user(c, b, "abandoned@jobpool.test", "Guest", None)? {
             GuestUserResult::Created(u) => Ok(u.uuid),
             _ => panic!("expected a new guest"),
         }

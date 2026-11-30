@@ -318,6 +318,8 @@ impl Shop {
                     confirmed_at: None,
                     provider_amr: None,
                 },
+                backend::models::ProvenBy::Account,
+                None,
             )
             .expect("session")
             .session_id;
@@ -483,8 +485,14 @@ impl Shop {
     }
 
     fn person_at(&self, email: &str) -> Option<Uuid> {
-        self.run(|c| backend::repository::user_helpers::get_user_by_email(email, c).optional())
-            .map(|u| u.uuid)
+        let ws = self.ws.workspace_id;
+        self.run(|c| {
+            Ok(
+                backend::repository::addresses::resolve(c, ws, email)?
+                    .and_then(|p| p.into_person()),
+            )
+        })
+        .map(|u| u.uuid)
     }
 
     /// The notifications `user` holds about `ticket`, each with the channels

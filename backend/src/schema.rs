@@ -39,6 +39,16 @@ pub mod sql_types {
 }
 
 diesel::table! {
+    absorb_pending (workspace_id, contact_uuid) {
+        workspace_id -> Int4,
+        contact_uuid -> Uuid,
+        account_uuid -> Uuid,
+        email_key -> Text,
+        created_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     active_sessions (id) {
         id -> Int4,
         user_uuid -> Uuid,
@@ -56,6 +66,8 @@ diesel::table! {
         confirmed_at -> Nullable<Timestamptz>,
         scope_ticket_id -> Nullable<Int4>,
         provider_amr -> Nullable<Array<Nullable<Text>>>,
+        workspace_id -> Nullable<Int4>,
+        proven_by -> Text,
     }
 }
 
@@ -77,16 +89,17 @@ diesel::table! {
         id -> Int8,
         action -> Text,
         user_uuid -> Uuid,
-        user_email_id -> Int4,
-        email -> Text,
-        email_key -> Text,
-        standing_before -> Text,
+        user_email_id -> Nullable<Int4>,
+        email -> Nullable<Text>,
+        email_key -> Nullable<Text>,
+        standing_before -> Nullable<Text>,
         standing_after -> Nullable<Text>,
         kept_user_uuid -> Nullable<Uuid>,
         kept_email_id -> Nullable<Int4>,
         reason -> Text,
-        row_data -> Jsonb,
+        row_data -> Nullable<Jsonb>,
         created_at -> Timestamptz,
+        workspace_id -> Nullable<Int4>,
     }
 }
 
@@ -1327,6 +1340,25 @@ diesel::table! {
 }
 
 diesel::table! {
+    person_addresses (id) {
+        id -> Int8,
+        workspace_id -> Int4,
+        holder -> Text,
+        user_uuid -> Nullable<Uuid>,
+        #[max_length = 320]
+        email -> Varchar,
+        email_key -> Text,
+        kind -> Text,
+        trust -> Text,
+        is_mail_address -> Bool,
+        added_by -> Nullable<Uuid>,
+        source -> Nullable<Text>,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     plugin_activity (id) {
         id -> Int4,
         uuid -> Uuid,
@@ -2311,6 +2343,11 @@ diesel::table! {
         platform_role -> Varchar,
         #[max_length = 30]
         username -> Nullable<Varchar>,
+        home_workspace_id -> Nullable<Int4>,
+        claimed_at -> Nullable<Timestamptz>,
+        claim_reason -> Nullable<Text>,
+        absorbed_into -> Nullable<Uuid>,
+        is_shared -> Bool,
     }
 }
 
@@ -2679,7 +2716,9 @@ diesel::table! {
     }
 }
 
+diesel::joinable!(absorb_pending -> workspaces (workspace_id));
 diesel::joinable!(active_sessions -> users (user_uuid));
+diesel::joinable!(active_sessions -> workspaces (workspace_id));
 diesel::joinable!(api_tokens -> workspaces (workspace_id));
 diesel::joinable!(article_content_revisions -> workspaces (workspace_id));
 diesel::joinable!(article_contents -> workspaces (workspace_id));
@@ -2783,6 +2822,7 @@ diesel::joinable!(notifications -> users (user_uuid));
 diesel::joinable!(notifications -> workspaces (workspace_id));
 diesel::joinable!(outbound_emails -> workspaces (workspace_id));
 diesel::joinable!(passkey_credentials -> users (user_uuid));
+diesel::joinable!(person_addresses -> workspaces (workspace_id));
 diesel::joinable!(plugin_activity -> users (user_uuid));
 diesel::joinable!(plugin_activity -> workspaces (workspace_id));
 diesel::joinable!(plugin_collection_rows -> users (created_by));
@@ -2846,6 +2886,7 @@ diesel::joinable!(user_push_devices -> workspaces (workspace_id));
 diesel::joinable!(user_recovery_codes -> users (user_uuid));
 diesel::joinable!(user_ticket_views -> users (user_uuid));
 diesel::joinable!(user_ticket_views -> workspaces (workspace_id));
+diesel::joinable!(users -> workspaces (home_workspace_id));
 diesel::joinable!(webhook_deliveries -> workspaces (workspace_id));
 diesel::joinable!(webhooks -> users (created_by));
 diesel::joinable!(webhooks -> workspaces (workspace_id));
@@ -2872,6 +2913,7 @@ diesel::joinable!(workspace_widget_settings -> workspaces (workspace_id));
 diesel::joinable!(yjs_snapshots -> workspaces (workspace_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    absorb_pending,
     active_sessions,
     address_claim_log,
     address_migration_review,
@@ -2943,6 +2985,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     notifications,
     outbound_emails,
     passkey_credentials,
+    person_addresses,
     plugin_activity,
     plugin_collection_rows,
     plugin_collection_schemas,
