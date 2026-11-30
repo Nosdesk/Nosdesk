@@ -21,9 +21,11 @@
 //!    forwarder rewrote `From` to that address and names the original sender
 //!    (`X-Original-From`, or a Google Groups style "X via Y" with a `Reply-To`
 //!    elsewhere). That mail is attributed to the original sender as an
-//!    [`AttributedSender`]: unauthenticated and requester only. An address a
-//!    staff member holds as their own mailbox is not counted as ours here, so
-//!    a self-hosted From that is an admin's mailbox is held by the marker only.
+//!    [`AttributedSender`]: unauthenticated and requester only. A channel's
+//!    mailbox is ours even when a staff member signs in with it (design
+//!    3.10). A sending address a staff member holds as their own mailbox is
+//!    theirs, not ours (3.10, decided 2026-11-30): their mail From it opens a
+//!    ticket, and only the marker holds our notifications come back.
 //!
 //! A held message is recorded on the channel (see [`record_hold`]) with its
 //! raw message, so an admin can see it and process it anyway. Processing it
@@ -97,25 +99,16 @@ pub enum Screen {
     Attribute(AttributedSender),
 }
 
-/// INTERIM(our addresses, address-ownership §3.10, after the channel ownership
-/// decision): a second, partial answer to "which addresses are ours", built per
-/// message. It leaves out channel and forwarding addresses, which §3.10
-/// includes. Callers only ask `is_own(own, address)`, so it can become a
-/// lookup of `ours` rows without touching the pipeline.
-///
-/// INTERIM(our addresses, address-ownership §3.10, after the channel ownership
-/// decision): the staff exclusion below is provisional. §3.10 takes the
-/// opposite view (a staff login has no mail address in the workspace, and mail
-/// From it is held); this takes the "person wins" side until the channel
-/// ownership question is decided. The origin marker holds the loop either way.
-///
-/// Every address `workspace_id`'s mail can leave from, lowercased: the one the
-/// queue worker would send from now (the workspace's own identity when it can
-/// send, else the managed or env one), its managed address on hosted, and the
-/// instance identity (the From of platform mail about the workspace). An
-/// address a staff member of the workspace holds as their own (primary or
-/// verified) is left out: it is a person's mailbox, and their mail must not be
-/// held by its `From`.
+/// Every address that is `workspace_id`'s own, lowercased: its `ours` rows
+/// (`repository::addresses`: a channel's mailbox, its sending identity) and
+/// the addresses its mail can leave from now, which come from configuration:
+/// the one the queue worker would send from (the workspace's own identity
+/// when it can send, else the managed or env one), its managed address on
+/// hosted, and the instance identity (the From of platform mail about the
+/// workspace). A channel's mailbox is ours even when a person holds it as
+/// their own sign-in, and mail From it is held as a loop; a sending address a
+/// staff member holds as their own mailbox is theirs (design 3.10, decided
+/// 2026-11-30), and only the origin marker holds a loop on it.
 ///
 /// `resolver` is the pipeline's; without one the process-wide resolver is used,
 /// so a missing handle never turns the check off in a running server.
@@ -130,6 +123,43 @@ pub fn sending_addresses(
     };
     let resolver = resolver.or(process.as_deref());
 
+    // The addresses the workspace sends from: its sending identity's row and
+    // the configured ones. One a staff member holds as their own mailbox is
+    // theirs, not ours (design 3.10, decided 2026-11-30, keeping the 1.1.12
+    // rule): their mail From it opens tickets, and the origin marker alone
+    // holds our notifications come back.
+    let mut sending: Vec<String> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    for o in crate::repository::addresses::ours(conn, workspace_id)? {
+        if o.source == "sending_identity" {
+            sending.push(o.email);
+        } else {
+            out.push(o.email);
+        }
+    }
+    sending.extend(configured_addresses(conn, workspace_id, resolver)?);
+    for address in sending {
+        if !crate::repository::addresses::is_staff_own_address(conn, workspace_id, &address)? {
+            out.push(address);
+        }
+    }
+    let mut out: Vec<String> = out
+        .into_iter()
+        .map(|a| a.trim().to_ascii_lowercase())
+        .filter(|a| a.contains('@'))
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// The addresses `workspace_id`'s mail leaves from by configuration (see
+/// [`sending_addresses`]).
+fn configured_addresses(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    resolver: Option<&OutboundEmailResolver>,
+) -> QueryResult<Vec<String>> {
     let mut out = Vec::new();
     if let Some(resolver) = resolver {
         out.extend(resolver.workspace_from_address(conn, workspace_id)?);
@@ -146,58 +176,36 @@ pub fn sending_addresses(
             ));
         }
     }
-    let mut out: Vec<String> = out
-        .into_iter()
-        .map(|a| a.trim().to_ascii_lowercase())
-        .filter(|a| a.contains('@'))
-        .collect();
-    out.sort();
-    out.dedup();
-    let mut ours = Vec::with_capacity(out.len());
-    for address in out {
-        let staff = holders(conn, &address)?.iter().any(|u| {
-            crate::repository::user_helpers::user_can_handle_tickets_in(conn, workspace_id, u)
-        });
-        if !staff {
-            ours.push(address);
-        }
-    }
-    Ok(ours)
+    Ok(out)
 }
 
-/// The accounts `email` is an address of, in any case: holders whose row for
-/// it is their primary or verified. Anyone can add an unverified secondary to
-/// their own account, so such a row speaks for nobody: it neither makes an
-/// address a staff member's mailbox nor shields a sender as a staff member.
-fn holders(conn: &mut DbConnection, email: &str) -> QueryResult<Vec<User>> {
-    let mut users = Vec::new();
-    for row in crate::repository::user_emails::holders_of(conn, email)?
-        .into_iter()
-        .filter(|row| row.is_primary || row.is_verified)
-    {
-        users.push(crate::repository::users::get_user_by_uuid(
-            &row.user_uuid,
-            conn,
-        )?);
-    }
-    Ok(users)
+/// Record the addresses `workspace_id`'s mail leaves from by configuration
+/// as its own (`ours` rows), so the workspace's records say so too: a person
+/// holding one keeps it until an admin decides, which is logged. At startup
+/// and when the sending identity changes. Never fails on a collision.
+pub fn record_configured_addresses(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    resolver: Option<&OutboundEmailResolver>,
+) -> QueryResult<()> {
+    let process = match resolver {
+        Some(_) => None,
+        None => crate::services::outbound_email::process_resolver(),
+    };
+    let resolver = resolver.or(process.as_deref());
+    let addresses = configured_addresses(conn, workspace_id, resolver)?;
+    crate::repository::addresses::sync_ours(conn, workspace_id, "sending", &addresses)
 }
 
-/// INTERIM(our addresses, address-ownership §3.10): a local trust rule of the
-/// kind address ownership is meant to centralise.
-///
-/// Whether `email` names an identity worth claiming: one the requester
-/// resolver behind it would hand an existing account
-/// (`user_helpers::find_verified_user_by_email`: a verified holder, or a
-/// privileged account's primary), or one a staff member of the workspace (or
-/// a platform admin) holds as primary or verified.
+/// Whether `email` names an identity worth claiming in `workspace_id`: one
+/// the workspace maps to an account or to a contact it proved or vouched for
+/// (`addresses::Party::is_trusted`), or an account of the workspace that
+/// proved it as its own (D8).
 fn names_an_account(conn: &mut DbConnection, workspace_id: i32, email: &str) -> QueryResult<bool> {
-    if crate::repository::user_helpers::find_verified_user_by_email(email, conn)?.is_some() {
-        return Ok(true);
-    }
-    Ok(holders(conn, email)?.iter().any(|u| {
-        crate::repository::user_helpers::user_can_handle_tickets_in(conn, workspace_id, u)
-    }))
+    Ok(
+        crate::repository::addresses::resolve_inbound(conn, workspace_id, email)?
+            .is_some_and(|p| p.is_trusted()),
+    )
 }
 
 /// Whether `address` is one of `own` (from [`sending_addresses`]).
@@ -328,9 +336,10 @@ pub fn resolve_attributed(
         return Ok(None);
     }
     crate::repository::user_helpers::find_or_provision_requester(
+        conn,
+        workspace_id,
         email,
         &sender.identity.display_name,
-        conn,
         observer,
     )
     .map(Some)

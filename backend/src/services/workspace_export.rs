@@ -421,19 +421,44 @@ pub fn collect_workspace_rows(
         count: users_count,
     });
 
-    // Each person's primary email, so they can sign in where the workspace
-    // lands. At most one per person (`user_emails_one_primary_per_user`).
-    let (emails_json, emails_count) = dump_projected(
+    // Each person's mail address in this workspace (its own record of them,
+    // never an account's other addresses), so they can sign in where the
+    // workspace lands. At most one per person. Carried under the archive's
+    // `user_emails` name, in its shape.
+    let (emails_json, emails_count) = dump_rows(
         conn,
-        "user_emails",
-        policy::ARCHIVE_USER_EMAIL_COLUMNS,
-        &format!("t.is_primary AND t.user_uuid IN ({people})"),
+        // address-rules: the workspace's own mail rows, carried as each person's sign-in address
+        "person_addresses",
+        "jsonb_build_object('user_uuid', t.user_uuid, 'email', t.email, \
+         'email_type', 'personal', 'is_primary', true, \
+         'is_verified', t.trust <> 'none')::text",
+        &format!("t.workspace_id = $1 AND t.is_mail_address AND t.user_uuid IN ({people})"),
         workspace_id,
     )?;
     dumps.push(WorkspaceRowDump {
+        // address-rules: the archive section's name, not a read
         table: "user_emails".to_string(),
         json: emails_json,
         count: emails_count,
+    });
+
+    // Everything the workspace knows about addresses: each person's rows and
+    // its own addresses, without the trust it earned (an archive vouches for
+    // nothing). The import records them again for the people it maps.
+    let (addresses_json, addresses_count) = dump_rows(
+        conn,
+        // address-rules: the workspace's own address records, carried whole for portability
+        "person_addresses",
+        "jsonb_build_object('holder', t.holder, 'user_uuid', t.user_uuid, \
+         'email', t.email, 'kind', t.kind, 'is_mail_address', t.is_mail_address)::text",
+        &format!("t.workspace_id = $1 AND (t.user_uuid IS NULL OR t.user_uuid IN ({people}))"),
+        workspace_id,
+    )?;
+    dumps.push(WorkspaceRowDump {
+        // address-rules: the archive section's name, not a read
+        table: "person_addresses".to_string(),
+        json: addresses_json,
+        count: addresses_count,
     });
 
     #[derive(QueryableByName)]

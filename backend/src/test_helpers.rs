@@ -179,6 +179,23 @@ fn drop_stale_unit_databases(admin: &mut PgConnection, keep: &str) {
 /// poison the cell on any panic in the init closure, cascading
 /// the failure into every subsequent test in the same process
 /// with an opaque "instance has been poisoned" error.
+/// Let the unit-test database's fixture people be accounts (`claim_reason =
+/// 'fixture'`) without the identity, password or seat that is a real
+/// account's reason, as `tests/common::allow_fixture_accounts` does for the
+/// integration template. Production's rule is otherwise as migrated.
+fn allow_fixture_accounts(conn: &mut diesel::PgConnection) -> Result<(), String> {
+    use diesel::RunQueryDsl;
+    diesel::sql_query(
+        "CREATE OR REPLACE FUNCTION public.account_reason_ok(p_user uuid, p_reason text) \
+         RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER \
+         SET search_path = pg_catalog, public AS \
+         $$ SELECT p_reason = 'fixture' OR public.account_has_reason(p_user) $$",
+    )
+    .execute(conn)
+    .map(|_| ())
+    .map_err(|e| format!("Failed to allow fixture accounts: {e}"))
+}
+
 fn ensure_test_db_migrated() {
     static INIT: OnceCell<()> = OnceCell::new();
     let init = INIT.get_or_try_init(|| -> Result<(), String> {
@@ -187,7 +204,8 @@ fn ensure_test_db_migrated() {
             let created = ensure_database_locked(admin, &name, |conn| {
                 conn.run_pending_migrations(MIGRATIONS)
                     .map(|_| ())
-                    .map_err(|e| format!("Failed to apply migrations to test DB: {e}"))
+                    .map_err(|e| format!("Failed to apply migrations to test DB: {e}"))?;
+                allow_fixture_accounts(conn)
             })?;
             // Still under the lock, so no stale pass can run between
             // setting the database up and holding it.
@@ -376,6 +394,11 @@ impl TestFixtures {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some(platform_role.to_string()),
+            // A fixture person is an account, as every person was before
+            // contacts: its addresses are its own. Tests of contacts make
+            // them with `repository::addresses`. A legacy reason, as the
+            // migration records for people from before kinds.
+            claim_reason: Some("fixture".to_string()),
         };
 
         let user: User = diesel::insert_into(users::table)

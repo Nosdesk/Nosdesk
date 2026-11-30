@@ -122,6 +122,7 @@ const PASSKEY_REGISTRATION_DISABLED: &str =
 
 /// Start passkey registration - generates challenge and options
 pub async fn start_passkey_registration(
+    _account: crate::handlers::account::AccountSession,
     req: HttpRequest,
     pool: web::Data<Pool>,
     _body: web::Json<StartRegistrationRequest>,
@@ -191,7 +192,10 @@ pub async fn start_passkey_registration(
     }
 
     // Get user's primary email
-    let primary_email = match repository::user_helpers::get_primary_email(&user_uuid, &mut conn) {
+    let primary_email = match crate::repository::addresses::own_address(&mut conn, user_uuid)
+        .ok()
+        .flatten()
+    {
         Some(email) => email,
         None => {
             return Err(ApiError::Internal("Could not retrieve user email".into()));
@@ -283,6 +287,7 @@ pub async fn start_passkey_registration(
 
 /// Complete passkey registration
 pub async fn finish_passkey_registration(
+    _account: crate::handlers::account::AccountSession,
     req: HttpRequest,
     pool: web::Data<Pool>,
     body: web::Json<FinishRegistrationRequest>,
@@ -638,7 +643,10 @@ pub async fn finish_passkey_login(
     } else {
         // Non-discoverable authentication flow - try to get state by email
         // Since we found the user by credential ID, get their email
-        let email = match repository::user_helpers::get_primary_email(&user.uuid, &mut conn) {
+        let email = match crate::repository::addresses::own_address(&mut conn, user.uuid)
+            .ok()
+            .flatten()
+        {
             Some(e) => e,
             None => {
                 warn!(user_uuid = %user.uuid, "Could not get primary email for user");
@@ -726,6 +734,8 @@ pub async fn finish_passkey_login(
         &req,
         &mut conn,
         super::auth::SignInProof::Credential,
+        crate::models::ProvenBy::Account,
+        None,
     )
     .map_err(|e| {
         error!(
@@ -779,7 +789,9 @@ fn find_user_by_credential_id(
     // `unauthorized("Invalid passkey")`) so deletion state
     // doesn't leak through the response.
     let user = repository::users::find_active_by_uuid(&row.user_uuid, conn).ok()?;
-    let email = repository::user_helpers::get_primary_email(&user.uuid, conn)?;
+    let email = crate::repository::addresses::own_address(conn, user.uuid)
+        .ok()
+        .flatten()?;
     Some((user, email))
 }
 
@@ -789,6 +801,7 @@ fn find_user_by_credential_id(
 
 /// List all passkeys for the current user
 pub async fn list_passkeys(
+    _account: crate::handlers::account::AccountSession,
     req: HttpRequest,
     pool: web::Data<Pool>,
 ) -> Result<HttpResponse, ApiError> {
@@ -837,6 +850,7 @@ pub async fn list_passkeys(
 
 /// Rename a passkey
 pub async fn rename_passkey(
+    _account: crate::handlers::account::AccountSession,
     req: HttpRequest,
     pool: web::Data<Pool>,
     path: web::Path<String>,
@@ -889,6 +903,7 @@ pub async fn rename_passkey(
 
 /// Delete a passkey (requires password verification)
 pub async fn delete_passkey(
+    _account: crate::handlers::account::AccountSession,
     req: HttpRequest,
     pool: web::Data<Pool>,
     path: web::Path<String>,
@@ -1120,7 +1135,10 @@ pub async fn start_passkey_setup_login(
     }
 
     // Get user's primary email
-    let primary_email = match repository::user_helpers::get_primary_email(&user.uuid, &mut conn) {
+    let primary_email = match crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten()
+    {
         Some(email) => email,
         None => {
             return Err(ApiError::Internal("Could not retrieve user email".into()));
@@ -1407,6 +1425,8 @@ pub async fn finish_passkey_setup_login(
         &req,
         &mut conn,
         super::auth::SignInProof::Credential,
+        crate::models::ProvenBy::Account,
+        None,
     )
     .map_err(|e| {
         error!(

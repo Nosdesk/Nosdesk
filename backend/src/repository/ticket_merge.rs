@@ -957,7 +957,6 @@ pub fn enqueue_merge_notifications(
 ) -> QueryResult<usize> {
     use crate::repository::{
         channels as channels_repo, outbound_emails, site_settings as site_settings_repo,
-        user_helpers,
     };
     use crate::services::channels::threading::{
         format_outbound_message_id, format_outbound_subject,
@@ -1001,7 +1000,11 @@ pub fn enqueue_merge_notifications(
             );
             continue;
         };
-        let Some(recipient) = user_helpers::get_primary_email(&requester_uuid, conn) else {
+        let Some(recipient) =
+            crate::repository::addresses::mail_address(conn, source.workspace_id, requester_uuid)
+                .ok()
+                .flatten()
+        else {
             tracing::info!(
                 ticket_id = source.id,
                 "merge notice: requester has no address; skipped"

@@ -53,9 +53,14 @@ pub async fn request_password_reset(
         .and_then(|h| h.to_str().ok())
         .map(|s| s.to_string());
 
+    // The workspace whose host the reset was asked on: its contact for the
+    // address may reset too (design flow 4).
+    let workspace_id = crate::handlers::helpers::request_workspace_id(&http_request);
     let pool = db_pool.clone();
     tokio::spawn(async move {
-        if let Err(e) = issue_password_reset(pool, email, ip_address, user_agent).await {
+        if let Err(e) =
+            issue_password_reset(pool, workspace_id, email, ip_address, user_agent).await
+        {
             // Errors are logged inside; this branch is only hit on
             // unrecoverable failures. Never re-throw to the caller.
             error!(error = %e, "password reset background task failed");
@@ -80,16 +85,17 @@ pub async fn request_password_reset(
 /// `app.workspace_id` its NOT NULL default needs.
 async fn issue_password_reset(
     pool: web::Data<crate::db::Pool>,
+    workspace_id: Option<i32>,
     email: String,
     ip_address: Option<String>,
     user_agent: Option<String>,
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| format!("db pool: {e}"))?;
 
-    // The address's global holder, else the one account holding it as its
-    // primary when nobody holds it (a passwordless requester's first
-    // password). A reset is an account event, settled when it completes.
-    let user = match repository::addresses::resolve_for_recovery(&mut conn, &email) {
+    // The workspace's person for the address when asked on its host (a
+    // requester's first password), else the address's global holder. A
+    // reset is an account event, settled when it completes.
+    let user = match repository::addresses::resolve_for_recovery(&mut conn, workspace_id, &email) {
         Ok(Some(u)) => u,
         Ok(None) | Err(_) => {
             // Enumeration-safe: never log the raw email (it survives the
@@ -116,8 +122,9 @@ async fn issue_password_reset(
         return Ok(());
     }
 
-    let Some(user_email) =
-        crate::repository::user_helpers::get_primary_email(&user.uuid, &mut conn)
+    let Some(user_email) = crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten()
     else {
         warn!(
             "User {} has no primary email; password reset link not sent",
@@ -381,6 +388,9 @@ pub async fn reset_password_with_token(
         // answer (D4); the spent token and the refusal's log entry commit.
         let mut refused = None;
         let kept = diesel::Connection::transaction::<_, diesel::result::Error, _>(c, |c| {
+            // A password is an account event: a contact becomes an account in
+            // place, its mail address its own (design flow 4).
+            repository::addresses::promote(c, user.uuid, "credential")?;
             let updated = repository::user_auth_identities::update_local_password_hash(
                 c,
                 &user.uuid,
@@ -388,7 +398,9 @@ pub async fn reset_password_with_token(
             )
             .map_err(|e| e.into_diesel())?;
             if updated == 0 {
-                let email = repository::user_helpers::get_primary_email(&user.uuid, c)
+                let email = crate::repository::addresses::own_address(c, user.uuid)
+                    .ok()
+                    .flatten()
                     .unwrap_or_else(|| format!("user-{}", user.uuid));
                 let identity = crate::models::NewUserAuthIdentity {
                     user_uuid: user.uuid,

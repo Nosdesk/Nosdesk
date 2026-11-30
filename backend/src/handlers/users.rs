@@ -390,7 +390,9 @@ fn prepare_invitation_from(
     // into (and the inviter, when the caller passes one in `metadata`).
     // It records the address it is mailed to (the primary), which accepting
     // it proves, whatever the account's primary is by then.
-    let address = repository::user_helpers::get_primary_email(&user_uuid, conn);
+    let address = crate::repository::addresses::own_address(conn, user_uuid)
+        .ok()
+        .flatten();
     let metadata = {
         let mut m = metadata.unwrap_or_else(|| serde_json::json!({}));
         if let Some(obj) = m.as_object_mut() {
@@ -1238,11 +1240,18 @@ pub async fn create_user(
         }
     }
 
-    // Check if user with this email already exists
-    if repository::get_user_by_email(&user_data.email, &mut conn).is_ok() {
-        return Err(ApiError::BadRequest(
-            "User with this email already exists".into(),
-        ));
+    // Whether the workspace already knows the address: its own records,
+    // never anything another workspace knows.
+    if let Some(ws) = helpers::request_workspace_id(&req) {
+        if repository::addresses::resolve(&mut conn, ws, &user_data.email)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return Err(ApiError::BadRequest(
+                "User with this email already exists".into(),
+            ));
+        }
     }
 
     // Use provided UUID or generate a new UUIDv7
@@ -1291,6 +1300,12 @@ pub async fn create_user(
         },
         None => None,
     };
+    // An admin-set password makes an account (reason: credential); a
+    // passwordless requester is a contact of this workspace.
+    let mut new_user = new_user;
+    if staff_set_hash.is_some() {
+        new_user.claim_reason = Some("credential".to_string());
+    }
     let create_actor = helpers::actor_for(&req, "create_user");
     let create_result = crate::sync::session::with_actor_context::<_, diesel::result::Error>(
         &mut conn,
@@ -1329,10 +1344,10 @@ pub async fn create_user(
     );
     match create_result {
         Ok((user, _email_entry)) => {
-            use crate::models::NewUserAuthIdentity;
-
             // Determine how to handle authentication setup
-            let (password_hash, invitation_sent) = if staff_set_hash.is_some() {
+            let (_password_hash, invitation_sent): (Option<String>, bool) = if staff_set_hash
+                .is_some()
+            {
                 // The password was written with the user, above.
                 (None, false)
             } else if smtp_configured && send_invitation {
@@ -1391,58 +1406,37 @@ pub async fn create_user(
                 return Ok(HttpResponse::Created().json(response));
             }
 
-            // Create local auth identity without a password
-            let new_identity = NewUserAuthIdentity {
-                user_uuid: user.uuid,
-                provider_type: "local".to_string(),
-                external_id: utils::uuid_to_string(&user.uuid),
-                email: Some(email.clone()),
-                metadata: None,
-                password_hash,
-                workspace_id: None,
-            };
-
-            match repository::user_auth_identities::create_local_identity(new_identity, &mut conn) {
-                Ok(_) => {
-                    if invitation_sent {
-                        info!(user_name = %user.name, "New user created (invitation email sent)");
-                    } else if user_data.password.is_some() {
-                        info!(user_name = %user.name, "New user created (password set)");
-                    } else {
-                        info!(user_name = %user.name, "New requester created (no password)");
-                    }
-                    let response = repository::user_helpers::get_user_with_primary_email(
-                        user.clone(),
-                        &mut conn,
-                    );
-
-                    // Search index update is fired by the
-                    // UserCreatedObserver inside create_user_with_email
-                    // above. The new user reaches clients through the
-                    // sync pool (the repository write emits
-                    // `user.created`), so no discrete SSE broadcast.
-
-                    // Add invitation_sent flag to response
-                    if let serde_json::Value::Object(mut map) =
-                        serde_json::to_value(&response).unwrap_or_default()
-                    {
-                        map.insert(
-                            "invitation_sent".to_string(),
-                            serde_json::Value::Bool(invitation_sent),
-                        );
-                        return Ok(HttpResponse::Created().json(map));
-                    }
-                    Ok(HttpResponse::Created().json(response))
-                }
-                Err(e) => {
-                    error!(error = ?e, "Error creating auth identity");
-                    // If identity creation fails, still return the user (with primary email)
-                    let user_response =
-                        repository::user_helpers::get_user_with_primary_email(user, &mut conn);
-                    Ok(HttpResponse::Created().json(user_response))
-                }
+            // A passwordless person has no local identity: a contact signs in
+            // by a portal link, an invited account sets its password on
+            // accepting (which writes the identity).
+            if invitation_sent {
+                info!(user_name = %user.name, "New user created (invitation email sent)");
+            } else {
+                info!(user_name = %user.name, "New requester created (no password)");
             }
+            let response =
+                repository::user_helpers::get_user_with_primary_email(user.clone(), &mut conn);
+
+            // Search index update is fired by the UserCreatedObserver inside
+            // create_user_with_email above. The new user reaches clients
+            // through the sync pool (the repository write emits
+            // `user.created`), so no discrete SSE broadcast.
+            if let serde_json::Value::Object(mut map) =
+                serde_json::to_value(&response).unwrap_or_default()
+            {
+                map.insert(
+                    "invitation_sent".to_string(),
+                    serde_json::Value::Bool(invitation_sent),
+                );
+                return Ok(HttpResponse::Created().json(map));
+            }
+            Ok(HttpResponse::Created().json(response))
         }
+        // A kind rule refused a write (a contact given a credential or a
+        // seat outside its home): a 4xx with its text, never a silent 201.
+        Err(e) if repository::addresses::contact_rule(&e) => Err(ApiError::BadRequest(
+            repository::addresses::contact_rule_message(&e),
+        )),
         Err(e) if repository::addresses::refusal(&e).is_some() => Ok(errors::db_error(&e)),
         Err(e) => {
             error!(error = ?e, "Error creating user");
@@ -2856,10 +2850,11 @@ pub async fn update_user_by_uuid(
             // Re-index the updated user in search
             let primary_email = tc
                 .run(|conn| {
-                    Ok(repository::user_helpers::get_primary_email(
-                        &updated_user.uuid,
-                        conn,
-                    ))
+                    Ok(
+                        crate::repository::addresses::mail_address_here(conn, updated_user.uuid)
+                            .ok()
+                            .flatten(),
+                    )
                 })
                 .unwrap_or(None::<String>);
             indexing_tasks::spawn_index_user(
@@ -2891,6 +2886,29 @@ pub async fn update_user_by_uuid(
 }
 
 /// Get user email addresses
+/// Whether the caller sees `target`'s addresses as the workspace's records
+/// (design 3.8): anyone but the person themself, and everyone for a contact,
+/// whose addresses are its workspace's. Only an account editing itself works
+/// on its own addresses (`user_emails`).
+fn workspace_view(req: &HttpRequest, target: &crate::models::User) -> bool {
+    let own = req
+        .extensions()
+        .get::<crate::models::Claims>()
+        .is_some_and(|c| c.sub == target.uuid.to_string());
+    !own || target.is_contact()
+}
+
+/// A workspace's row for a person, in the shape the address list reads.
+fn address_json(row: &crate::models::PersonAddress) -> serde_json::Value {
+    serde_json::to_value(repository::addresses::AddressRow::from(row)).unwrap_or_default()
+}
+
+/// The workspace a request is in, for a workspace's address records.
+fn request_workspace(req: &HttpRequest) -> Result<i32, ApiError> {
+    helpers::request_workspace_id(req)
+        .ok_or_else(|| ApiError::BadRequest("No workspace for this request".into()))
+}
+
 pub async fn get_user_emails(
     _session: crate::extractors::SessionOnly,
     db_pool: web::Data<crate::db::Pool>,
@@ -2918,14 +2936,29 @@ pub async fn get_user_emails(
     };
 
     // Get user first to ensure they exist
-    let _user = match repository::get_user_by_uuid(&uuid_parsed, &mut conn) {
+    let user = match repository::get_user_by_uuid(&uuid_parsed, &mut conn) {
         Ok(user) => user,
         Err(_) => return Err(ApiError::NotFoundMsg("User not found".into())),
     };
 
-    // Get emails from user_emails table (single source of truth)
-    let emails = user_emails_repo::get_user_emails_by_uuid(&mut conn, &uuid_parsed)
-        .unwrap_or_else(|_| Vec::new());
+    // The workspace's records for the person, or an account's own
+    // addresses when it is the person asking.
+    if workspace_view(&req, &user) {
+        let ws = request_workspace(&req)?;
+        let rows =
+            repository::addresses::addresses_of(&mut conn, ws, user.uuid).unwrap_or_default();
+        let emails: Vec<serde_json::Value> = rows.iter().map(address_json).collect();
+        return Ok(HttpResponse::Ok().json(json!({
+            "status": "success",
+            "emails": emails
+        })));
+    }
+    let emails: Vec<repository::addresses::AddressRow> =
+        repository::addresses::own_rows(&mut conn, user.uuid)
+            .unwrap_or_default()
+            .iter()
+            .map(repository::addresses::AddressRow::from)
+            .collect();
 
     Ok(HttpResponse::Ok().json(json!({
         "status": "success",
@@ -2987,8 +3020,60 @@ pub async fn add_user_email(
         return Ok(managed_in_account(&req, &mut conn, user.uuid));
     }
 
-    // Check if email already exists
-    if user_emails_repo::find_user_by_any_email(&mut conn, &email).is_ok() {
+    // The workspace's records: a typed address for the person, checked
+    // against what the workspace knows and nothing else.
+    if workspace_view(&req, &user) {
+        let actor = helpers::actor_for(&req, "users_email");
+        let added_by = utils::parse_uuid(&claims.sub).ok();
+        let added = crate::sync::session::with_actor_context::<_, diesel::result::Error>(
+            &mut conn,
+            &actor,
+            |c| {
+                let added = repository::addresses::add_address(
+                    c,
+                    ws.workspace_id,
+                    user.uuid,
+                    &email,
+                    repository::addresses::Recorded::Typed,
+                    repository::addresses::Trust::None,
+                    added_by,
+                    false,
+                )?;
+                if added == repository::addresses::Added::Added {
+                    repository::users::emit_user_updated_in(c, ws.workspace_id, user.uuid)?;
+                }
+                Ok(added)
+            },
+        );
+        return match added {
+            Ok(repository::addresses::Added::Added) => {
+                let row =
+                    repository::addresses::addresses_of(&mut conn, ws.workspace_id, user.uuid)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|r| r.email.eq_ignore_ascii_case(&email));
+                Ok(HttpResponse::Created().json(json!({
+                    "status": "success",
+                    "message": "Email added successfully",
+                    "email": row.as_ref().map(address_json)
+                })))
+            }
+            Ok(_) => Err(ApiError::BadRequest("Email address already in use".into())),
+            Err(e) => {
+                error!(error = ?e, "Error adding email");
+                Err(ApiError::Internal("Failed to add email".into()))
+            }
+        };
+    }
+
+    // The person's own account: one row per address per account. Another
+    // account's unverified row for it doesn't collide; a trusted holder's
+    // refuses the address when it is proven (`repository::addresses`).
+    if repository::addresses::own_rows(&mut conn, user.uuid)
+        .unwrap_or_default()
+        .iter()
+        .any(|r| r.email.eq_ignore_ascii_case(&email))
+    {
         return Err(ApiError::BadRequest("Email address already in use".into()));
     }
 
@@ -3038,10 +3123,10 @@ pub async fn update_user_email(
     _session: crate::extractors::SessionOnly,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
-    path: web::Path<(String, i32)>,
+    path: web::Path<(String, i64)>,
     update_data: web::Json<serde_json::Value>,
 ) -> Result<HttpResponse, ApiError> {
-    let (user_uuid, email_id) = path.into_inner();
+    let (user_uuid, address_id) = path.into_inner();
     let mut conn = helpers::db_conn(&db_pool)?;
     helpers::pin_request_workspace(&req, &mut conn);
 
@@ -3075,16 +3160,53 @@ pub async fn update_user_email(
         return Ok(managed_in_account(&req, &mut conn, user.uuid));
     }
 
+    let make_primary = update_data
+        .get("is_primary")
+        .and_then(|p| p.as_bool())
+        .unwrap_or(false);
+    // The workspace's records: make one of the person's rows here their mail
+    // address here.
+    if workspace_view(&req, &user) {
+        let ws = request_workspace(&req)?;
+        let row = repository::addresses::addresses_of(&mut conn, ws, user.uuid)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|r| r.id == address_id)
+            .ok_or_else(|| ApiError::NotFoundMsg("Email not found".into()))?;
+        if make_primary {
+            let actor = helpers::actor_for(&req, "users_email");
+            crate::sync::session::with_actor_context::<_, diesel::result::Error>(
+                &mut conn,
+                &actor,
+                |c| {
+                    repository::addresses::set_mail_address(c, ws, user.uuid, &row.email)?;
+                    repository::users::emit_user_updated_in(c, ws, user.uuid)
+                },
+            )
+            .map_err(|e| {
+                error!(error = ?e, "Error updating email");
+                ApiError::Internal("Failed to update email".into())
+            })?;
+        }
+        let row = repository::addresses::addresses_of(&mut conn, ws, user.uuid)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|r| r.id == address_id);
+        return Ok(HttpResponse::Ok().json(json!({
+            "status": "success",
+            "message": "Email updated successfully",
+            "email": row.as_ref().map(address_json)
+        })));
+    }
+    let email_id =
+        i32::try_from(address_id).map_err(|_| ApiError::NotFoundMsg("Email not found".into()))?;
+
     // The row must be one of this user's addresses: the path user was
     // authorised above, not the email id.
     let email = match user_emails_repo::get_email_by_id(&mut conn, email_id) {
         Ok(email) if email.user_uuid == user.uuid => email,
         _ => return Err(ApiError::NotFoundMsg("Email not found".into())),
     };
-    let make_primary = update_data
-        .get("is_primary")
-        .and_then(|p| p.as_bool())
-        .unwrap_or(false);
     // A primary address is the one sign-in links and notifications go to, so
     // it must be proven first.
     if make_primary && !email.is_verified {
@@ -3167,9 +3289,9 @@ pub async fn resend_user_email_verification(
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     ws: WorkspaceContext,
-    path: web::Path<(String, i32)>,
+    path: web::Path<(String, i64)>,
 ) -> Result<HttpResponse, ApiError> {
-    let (user_uuid, email_id) = path.into_inner();
+    let (user_uuid, address_id) = path.into_inner();
     let mut conn = helpers::db_conn(&db_pool)?;
     helpers::pin_request_workspace(&req, &mut conn);
 
@@ -3189,8 +3311,15 @@ pub async fn resend_user_email_verification(
         Err(_) => return Err(ApiError::NotFoundMsg("User not found".into())),
     };
 
-    let email = match user_emails_repo::get_user_emails_by_uuid(&mut conn, &uuid_parsed) {
-        Ok(rows) => match rows.into_iter().find(|e| e.id == email_id) {
+    // Only an account's own address is confirmed by mail; a workspace's
+    // record of an address is proven when its owner signs in to the portal.
+    if workspace_view(&req, &user) {
+        return Err(ApiError::BadRequest(
+            "This address is confirmed when its owner signs in".into(),
+        ));
+    }
+    let email = match repository::addresses::own_rows(&mut conn, uuid_parsed) {
+        Ok(rows) => match rows.into_iter().find(|e| i64::from(e.id) == address_id) {
             Some(e) => e,
             None => return Err(ApiError::NotFoundMsg("Email not found".into())),
         },
@@ -3267,9 +3396,9 @@ pub async fn delete_user_email(
     _session: crate::extractors::SessionOnly,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
-    path: web::Path<(String, i32)>,
+    path: web::Path<(String, i64)>,
 ) -> Result<HttpResponse, ApiError> {
-    let (user_uuid, email_id) = path.into_inner();
+    let (user_uuid, address_id) = path.into_inner();
     let mut conn = helpers::db_conn(&db_pool)?;
     helpers::pin_request_workspace(&req, &mut conn);
 
@@ -3302,6 +3431,41 @@ pub async fn delete_user_email(
     ) {
         return Ok(managed_in_account(&req, &mut conn, user.uuid));
     }
+
+    // The workspace's records: remove one of the person's rows here, never
+    // their mail address and never an account's own mirror.
+    if workspace_view(&req, &user) {
+        let ws = request_workspace(&req)?;
+        let row = repository::addresses::addresses_of(&mut conn, ws, user.uuid)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|r| r.id == address_id)
+            .ok_or_else(|| ApiError::NotFoundMsg("Email not found".into()))?;
+        if row.is_mail_address || row.kind == "own" {
+            return Err(ApiError::BadRequest(
+                "Cannot delete primary email address".into(),
+            ));
+        }
+        let actor = helpers::actor_for(&req, "users_email");
+        crate::sync::session::with_actor_context::<_, diesel::result::Error>(
+            &mut conn,
+            &actor,
+            |c| {
+                repository::addresses::remove_address(c, ws, user.uuid, &row.email)?;
+                repository::users::emit_user_updated_in(c, ws, user.uuid)
+            },
+        )
+        .map_err(|e| {
+            error!(error = ?e, "Error deleting email");
+            ApiError::Internal("Failed to delete email".into())
+        })?;
+        return Ok(HttpResponse::Ok().json(json!({
+            "status": "success",
+            "message": "Email deleted successfully"
+        })));
+    }
+    let email_id =
+        i32::try_from(address_id).map_err(|_| ApiError::NotFoundMsg("Email not found".into()))?;
 
     // Check if email is primary
     let email: crate::models::UserEmail =
@@ -3400,18 +3564,11 @@ pub async fn resend_invitation(
         ));
     }
 
-    // Get user's primary email - try to find one marked as primary first
-    let emails = match user_emails_repo::get_user_emails_by_uuid(&mut conn, &user.uuid) {
-        Ok(emails) if !emails.is_empty() => emails,
+    // The person's own address (a contact's: its mail address at home).
+    let user_email = match repository::addresses::own_address(&mut conn, user.uuid) {
+        Ok(Some(email)) => email,
         _ => return Err(ApiError::BadRequest("User has no email address".into())),
     };
-
-    // Find primary email or use first one
-    let user_email = emails
-        .iter()
-        .find(|e| e.is_primary)
-        .map(|e| e.email.clone())
-        .unwrap_or_else(|| emails[0].email.clone());
 
     // Get the admin user's name for the invitation email
     let admin_uuid = match utils::parse_uuid(&claims.sub) {
@@ -3501,8 +3658,15 @@ pub async fn get_user_with_emails(
         Err(_) => return Err(ApiError::NotFoundMsg("User not found".into())),
     };
 
-    // Get user emails
-    let emails = match user_emails_repo::get_user_emails_by_uuid(&mut conn, &user.uuid) {
+    // The person's address list: an account's own when it asks, else what
+    // this workspace knows of them.
+    let own = !workspace_view(&req, &user);
+    let emails = match repository::addresses::address_list(
+        &mut conn,
+        helpers::request_workspace_id(&req),
+        user.uuid,
+        own,
+    ) {
         Ok(emails) => emails,
         Err(e) => {
             error!(user_uuid = %user.uuid, error = ?e, "Error fetching emails for user");
@@ -3589,7 +3753,12 @@ pub async fn get_user_profile_bundle(
         }
     }
 
-    match crate::repository::user_profile::compute(&mut conn, &user_uuid_parsed, &groups) {
+    match crate::repository::user_profile::compute(
+        &mut conn,
+        &user_uuid_parsed,
+        &groups,
+        Some(auth.user_uuid),
+    ) {
         Ok(Some(mut bundle)) => {
             // A requester shown no assets gets no devices or loans, as if
             // they had none.
@@ -4291,7 +4460,9 @@ fn managed_in_account(req: &HttpRequest, conn: &mut DbConnection, target: Uuid) 
         .extensions()
         .get::<WorkspaceContext>()
         .map(|w| w.slug.clone());
-    let email = repository::user_helpers::get_primary_email(&target, conn);
+    let email = crate::repository::addresses::own_address(conn, target)
+        .ok()
+        .flatten();
     errors::identity_managed_in_account(
         is_self,
         crate::utils::nosdesk_account::manage_url(is_self, slug.as_deref(), email.as_deref()),

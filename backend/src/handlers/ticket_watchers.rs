@@ -87,7 +87,9 @@ pub async fn add_watcher(
         if added && !staff && ticket.requester_uuid != Some(target) {
             if let (Some(svc), Some(email)) = (
                 email_service.as_ref(),
-                crate::repository::user_helpers::get_primary_email(&target, conn),
+                crate::repository::addresses::mail_address_here(conn, target)
+                    .ok()
+                    .flatten(),
             ) {
                 crate::handlers::portal::tell_participant_added(
                     conn, svc, &ticket, target, &email, &auth.name,

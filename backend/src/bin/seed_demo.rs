@@ -24,10 +24,10 @@ use backend::db;
 use backend::db::DbConnection;
 use backend::models::{
     ContentFormat, Cycle, NewArticleContent, NewAsset, NewComment, NewCycle, NewProject, NewTicket,
-    NewUserEmail, PlatformRole, ProjectStatus, SyncAggregate, SyncOp, TicketPriority,
-    WorkflowStateCategory,
+    PlatformRole, ProjectStatus, SyncAggregate, SyncOp, TicketPriority, WorkflowStateCategory,
 };
 use backend::repository;
+// address-rules: the seed's idempotence check below reads its demo accounts' addresses
 use backend::schema::{
     comments, cycle_tickets, cycles, sync_actions, tickets, user_emails, users, workspaces,
 };
@@ -301,9 +301,11 @@ fn seed(
         let is_agent = du.role == "agent";
         let membership_role = if is_agent { "agent" } else { "member" };
 
-        let new_user =
+        let mut new_user =
             NewUserBuilder::local_user(du.name.clone(), du.email.clone(), PlatformRole::User)
                 .build();
+        // Every demo person signs in with a password: an account.
+        new_user.claim_reason = Some("credential".to_string());
         let user = repository::create_user(new_user, conn)?;
 
         repository::workspaces::add_membership(
@@ -314,16 +316,13 @@ fn seed(
             repository::workspaces::SeatWriteAuthority::ControlPlane,
         )?;
 
-        diesel::insert_into(user_emails::table)
-            .values(&NewUserEmail {
-                user_uuid: user.uuid,
-                email: du.email.clone(),
-                email_type: "personal".to_string(),
-                is_primary: true,
-                is_verified: true,
-                source: Some("demo-seed".to_string()),
-            })
-            .execute(conn)?;
+        repository::user_emails::insert_own_primary(
+            conn,
+            user.uuid,
+            &du.email,
+            true,
+            Some("demo-seed".to_string()),
+        )?;
 
         insert_local_identity(conn, user.uuid, &du.email, password_hash)?;
         // A password makes the address the account's held sign-in identifier.
@@ -828,6 +827,7 @@ fn preflight(conn: &mut DbConnection) -> Result<Uuid, SeedError> {
         ));
     }
 
+    // address-rules: the seed's idempotence check reads its own demo accounts' addresses
     let already: i64 = user_emails::table
         .filter(user_emails::email.like(format!("%{DEMO_EMAIL_DOMAIN}")))
         .count()

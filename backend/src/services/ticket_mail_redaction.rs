@@ -118,7 +118,7 @@ fn decide(
     ticket: &Ticket,
     recipient: Recipient<'_>,
 ) -> QueryResult<TicketMailText> {
-    let people = people_of(conn, recipient)?;
+    let people = people_of(conn, ticket.workspace_id, recipient)?;
     if on_team(conn, ticket.workspace_id, &people)? || engaged(conn, ticket, &people)? {
         return Ok(TicketMailText::Full);
     }
@@ -145,15 +145,21 @@ fn decide(
     Ok(TicketMailText::Redacted)
 }
 
-/// The accounts a recipient stands for: the account, or every account holding
-/// the address.
-fn people_of(conn: &mut DbConnection, recipient: Recipient<'_>) -> QueryResult<Vec<Uuid>> {
+/// The person a recipient stands for in the workspace: the person, or whom
+/// the workspace maps the address to.
+fn people_of(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    recipient: Recipient<'_>,
+) -> QueryResult<Vec<Uuid>> {
     Ok(match recipient {
         Recipient::User(uuid) => vec![uuid],
-        Recipient::Address(address) => crate::repository::user_emails::holders_of(conn, address)?
-            .into_iter()
-            .map(|e| e.user_uuid)
-            .collect(),
+        Recipient::Address(address) => {
+            crate::repository::addresses::resolve(conn, workspace_id, address)?
+                .and_then(|p| p.person().map(|u| u.uuid))
+                .into_iter()
+                .collect()
+        }
     })
 }
 

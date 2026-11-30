@@ -90,6 +90,7 @@ impl NewUserBuilder {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some(self.platform_role.as_str().to_string()),
+            claim_reason: None,
         }
     }
 }

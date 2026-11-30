@@ -126,7 +126,9 @@ pub async fn validate_invitation(
     };
 
     // Get user's primary email
-    let user_email = repository::user_helpers::get_primary_email(&user.uuid, &mut conn);
+    let user_email = crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten();
 
     let (invited_by, workspace_name) = greeting_fields(token.metadata.as_ref());
     // A request-form confirmation sets a password only on a guest account
@@ -263,7 +265,17 @@ pub async fn accept_invitation(
                             Err(ApiError::Internal("Failed to confirm submission".into()))
                         }
                     };
+                    // A password is an account event: the contact becomes
+                    // an account in place, its mail address its own.
                     let done = done
+                        .and_then(|()| {
+                            repository::addresses::promote(c, user.uuid, "credential")
+                                .map(|_| ())
+                                .map_err(|e| {
+                                    error!(user_uuid = %user.uuid, error = %e, "Could not promote the contact");
+                                    ApiError::Internal("Failed to confirm submission".into())
+                                })
+                        })
                         .and_then(|()| store_local_password(c, &user, &password_hash))
                         .and_then(|()| {
                             complete_verification(
@@ -413,6 +425,9 @@ fn accept_with_password(
         };
         let mut set = None;
         let kept = diesel::Connection::transaction::<_, diesel::result::Error, _>(c, |c| {
+            // A password is an account event: a contact becomes an account in
+            // place, its mail address its own.
+            repository::addresses::promote(c, user.uuid, "credential")?;
             if let Err(e) = store_local_password(c, user, password_hash) {
                 set = Some(e);
                 return Err(diesel::result::Error::RollbackTransaction);
@@ -505,7 +520,9 @@ fn store_local_password(
         }
     } else {
         // Create new local auth identity
-        let user_email = repository::user_helpers::get_primary_email(&user.uuid, conn)
+        let user_email = crate::repository::addresses::own_address(conn, user.uuid)
+            .ok()
+            .flatten()
             .unwrap_or_else(|| format!("user-{}", user.uuid));
 
         let auth_identity = crate::models::NewUserAuthIdentity {
@@ -622,6 +639,9 @@ pub async fn confirm_guest_submission(
         .or_else(|| released.iter().max_by_key(|t| t.id))
         .map(|t| t.number);
     if let (Some(ctx), Some(number)) = (portal_ctx, newest) {
+        // A request confirmation is W-local proof (design 3.4): the
+        // workspace's session, whoever confirms.
+        let proven_by = crate::models::ProvenBy::WorkspaceVouch;
         match crate::handlers::portal::mint_portal_session(
             &user,
             ctx.workspace_uuid,
@@ -630,6 +650,7 @@ pub async fn confirm_guest_submission(
             crate::handlers::portal::PortalScope::Full,
             // The confirmation link came to their inbox.
             crate::handlers::auth::SignInProof::Credential,
+            proven_by,
         ) {
             Ok(session) => {
                 return Ok(HttpResponse::Ok()
@@ -897,19 +918,14 @@ fn complete_verification(
                 let release = named_tickets(&token);
                 let confirmed_address = confirmed_address(&token);
                 // Whoever the request is released under must still be a live
-                // account within the form's reach now, whatever it was when the
-                // request was filed: no platform role and no staff seat
-                // elsewhere. Otherwise it stays held, and the link is answered
-                // as an invalid one, unspent.
+                // person. Otherwise it stays held, and the link is answered as
+                // an invalid one, unspent.
                 let active = match repository::users::find_active_by_uuid(&user.uuid, c) {
                     Ok(_) => true,
                     Err(diesel::result::Error::NotFound) => false,
                     Err(e) => return Err(e),
                 };
-                if !active
-                    || repository::requester_identities::out_of_reach(c, workspace_id, user.uuid)?
-                        .is_some()
-                {
+                if !active {
                     refused = true;
                     return Err(diesel::result::Error::RollbackTransaction);
                 }
@@ -925,8 +941,15 @@ fn complete_verification(
                 // minted before confirmations recorded that proves nothing: it
                 // went to the address typed on the form, which may not be the
                 // primary.
+                // A proof in this workspace (design 3.4): its trust in the
+                // address rises, and nothing global changes.
                 if let Some(address) = confirmed_address.as_deref() {
-                    repository::user_emails::mark_address_proven(c, &user.uuid, address)?;
+                    repository::addresses::raise_trust(
+                        c,
+                        workspace_id,
+                        address,
+                        repository::addresses::Trust::ProvenHere,
+                    )?;
                 }
                 // A reused account that wrote to this workspace's form from a seat
                 // held elsewhere is seated here, now that the address is proven,
@@ -1031,8 +1054,20 @@ fn accept_invitation_steps(
         // Don't fail the request for this
     }
 
-    // Mark user's primary email as verified (they proved ownership by receiving the invitation)
-    if let Err(e) = repository::user_emails::mark_primary_proven(conn, &user.uuid) {
+    // The invitation reached the person's mail address here: the workspace's
+    // trust in it rises (a proof in this workspace; the password path's
+    // account event claimed the account's own address already).
+    if let Err(e) = crate::sync::session::with_actor_context(conn, actor, |c| {
+        match repository::addresses::mail_address(c, workspace_id, user.uuid)? {
+            Some(address) => repository::addresses::raise_trust(
+                c,
+                workspace_id,
+                &address,
+                repository::addresses::Trust::ProvenHere,
+            ),
+            None => Ok(()),
+        }
+    }) {
         warn!("Failed to mark email as verified: {:?}", e);
         // Don't fail the request for this
     }

@@ -3,7 +3,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 use crate::db::DbConnection;
-use crate::models::{ActiveSession, NewActiveSession};
+use crate::models::{ActiveSession, NewActiveSession, ProvenBy};
 use crate::schema::active_sessions;
 
 // sync-audit-only: Sessions / auth tokens (covered by security_events)
@@ -19,13 +19,21 @@ pub fn cleanup_expired(conn: &mut DbConnection) -> Result<usize, diesel::result:
 }
 
 // sync-audit-only: Sessions / auth tokens (covered by security_events)
-/// Create a new active session
+/// Create a new active session, proven as `proven_by` says and bound to
+/// `workspace_id` when it opened that workspace's portal. A vouched session
+/// is always bound (the database refuses one that isn't).
 pub fn create_session(
     conn: &mut DbConnection,
     new_session: NewActiveSession,
+    proven_by: ProvenBy,
+    workspace_id: Option<i32>,
 ) -> Result<ActiveSession, diesel::result::Error> {
     diesel::insert_into(active_sessions::table)
-        .values(&new_session)
+        .values((
+            &new_session,
+            active_sessions::proven_by.eq(proven_by.as_str()),
+            active_sessions::workspace_id.eq(workspace_id),
+        ))
         .get_result(conn)
 }
 
@@ -40,29 +48,48 @@ pub fn create_session(
 /// Insert and prune share one transaction. Two simultaneous logins may both
 /// prune; because both order by the same column and keep the same newest N,
 /// the second is a no-op rather than a conflict.
+///
+/// The account's own sessions and a workspace's vouched ones are counted
+/// apart: a vouched session against the person's vouched sessions in its
+/// workspace, an account session against the account's own. A workspace
+/// signing someone in again and again never pushes out the account's own
+/// sessions.
 pub fn create_session_capped(
     conn: &mut DbConnection,
     new_session: NewActiveSession,
+    proven_by: ProvenBy,
+    workspace_id: Option<i32>,
 ) -> Result<(ActiveSession, usize), diesel::result::Error> {
     conn.transaction(|conn| {
         let user_uuid = new_session.user_uuid;
-        let session = create_session(conn, new_session)?;
+        let session = create_session(conn, new_session, proven_by, workspace_id)?;
 
+        // The sessions this one is counted with.
+        let counted = || {
+            let mut q = active_sessions::table
+                .filter(active_sessions::user_uuid.eq(user_uuid))
+                .filter(active_sessions::proven_by.eq(proven_by.as_str()))
+                .into_boxed();
+            if proven_by == ProvenBy::WorkspaceVouch {
+                q = q.filter(active_sessions::workspace_id.is_not_distinct_from(workspace_id));
+            }
+            q
+        };
         // The ids to keep: the newest N by activity. Diesel has no DELETE ...
         // USING a subquery of the same table, so select then delete.
-        let keep: Vec<i32> = active_sessions::table
+        let keep: Vec<i32> = counted()
             .select(active_sessions::id)
-            .filter(active_sessions::user_uuid.eq(user_uuid))
             .order_by(active_sessions::last_active.desc())
             .limit(crate::utils::session_policy::max_sessions_per_user())
             .load(conn)?;
+        let evict: Vec<i32> = counted()
+            .select(active_sessions::id)
+            .filter(active_sessions::id.ne_all(keep))
+            .load(conn)?;
 
-        let evicted = diesel::delete(
-            active_sessions::table
-                .filter(active_sessions::user_uuid.eq(user_uuid))
-                .filter(active_sessions::id.ne_all(keep)),
-        )
-        .execute(conn)?;
+        let evicted =
+            diesel::delete(active_sessions::table.filter(active_sessions::id.eq_any(evict)))
+                .execute(conn)?;
 
         Ok((session, evicted))
     })
@@ -100,6 +127,7 @@ pub fn embedded_session(
     conn: &mut DbConnection,
     host: EmbedHost,
     user_uuid: Uuid,
+    workspace_id: i32,
     ip_address: Option<ipnetwork::IpNetwork>,
     user_agent: Option<String>,
 ) -> Result<ActiveSession, diesel::result::Error> {
@@ -108,6 +136,8 @@ pub fn embedded_session(
     let current = active_sessions::table
         .filter(active_sessions::user_uuid.eq(user_uuid))
         .filter(active_sessions::device_name.eq(host.device_name()))
+        .filter(active_sessions::workspace_id.eq(workspace_id))
+        .filter(active_sessions::proven_by.eq(ProvenBy::WorkspaceVouch.as_str()))
         .filter(active_sessions::expires_at.gt(now))
         .order_by(active_sessions::last_active.desc())
         .first::<ActiveSession>(conn)
@@ -120,6 +150,7 @@ pub fn embedded_session(
             ))
             .get_result(conn);
     }
+    // The host's vouch signed the person in: bound to its workspace.
     create_session(
         conn,
         NewActiveSession {
@@ -133,6 +164,8 @@ pub fn embedded_session(
             confirmed_at: None,
             provider_amr: None,
         },
+        ProvenBy::WorkspaceVouch,
+        Some(workspace_id),
     )
 }
 
@@ -255,6 +288,31 @@ pub fn limit_to_ticket(
         .execute(conn)
 }
 
+/// How session `sid` was proven and the workspace it is bound to.
+/// `NotFound` when there is no such session.
+pub fn proof_of(
+    conn: &mut DbConnection,
+    sid: &Uuid,
+) -> Result<(ProvenBy, Option<i32>), diesel::result::Error> {
+    active_sessions::table
+        .filter(active_sessions::session_id.eq(sid))
+        .select((active_sessions::proven_by, active_sessions::workspace_id))
+        .first::<(String, Option<i32>)>(conn)
+        .map(|(proven_by, ws)| (ProvenBy::from_db(&proven_by), ws))
+}
+
+/// The workspace session `sid` is bound to, if any. `NotFound` when there is
+/// no such session.
+pub fn bound_workspace(
+    conn: &mut DbConnection,
+    sid: &Uuid,
+) -> Result<Option<i32>, diesel::result::Error> {
+    active_sessions::table
+        .filter(active_sessions::session_id.eq(sid))
+        .select(active_sessions::workspace_id)
+        .first(conn)
+}
+
 /// The ticket session `sid` is limited to, if any. `NotFound` when there is
 /// no such session.
 pub fn ticket_scope(
@@ -344,7 +402,8 @@ mod tests {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "sessuser", "user");
 
-        let session = create_session(&mut conn, make_session(user.uuid)).unwrap();
+        let session =
+            create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None).unwrap();
         let fetched = get_session_by_session_id(&mut conn, &session.session_id).unwrap();
         assert_eq!(fetched.id, session.id);
     }
@@ -354,7 +413,8 @@ mod tests {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "revokuuid", "user");
 
-        let session = create_session(&mut conn, make_session(user.uuid)).unwrap();
+        let session =
+            create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None).unwrap();
         let rows = revoke_session_by_uuid(&mut conn, &session.session_id).unwrap();
         assert_eq!(rows, 1);
         assert!(get_session_by_session_id(&mut conn, &session.session_id).is_err());
@@ -365,8 +425,8 @@ mod tests {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "multiuser", "user");
 
-        create_session(&mut conn, make_session(user.uuid)).unwrap();
-        create_session(&mut conn, make_session(user.uuid)).unwrap();
+        create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None).unwrap();
+        create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None).unwrap();
 
         let sessions = get_user_sessions(&mut conn, &user.uuid).unwrap();
         assert!(sessions.len() >= 2);
@@ -377,7 +437,8 @@ mod tests {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "actuser", "user");
 
-        let session = create_session(&mut conn, make_session(user.uuid)).unwrap();
+        let session =
+            create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None).unwrap();
         let new_expires = (Utc::now() + chrono::Duration::days(7)).naive_utc();
         let rows = update_session_activity(&mut conn, &session.session_id, new_expires).unwrap();
         assert_eq!(rows, 1);
@@ -393,7 +454,9 @@ mod tests {
         // unambiguous. The first one created is the one that should go.
         let mut created = Vec::new();
         for i in 0..cap {
-            let session = create_session(&mut conn, make_session(user.uuid)).unwrap();
+            let session =
+                create_session(&mut conn, make_session(user.uuid), ProvenBy::Account, None)
+                    .unwrap();
             let backdated = (Utc::now() - chrono::Duration::minutes((cap - i) as i64)).naive_utc();
             diesel::update(active_sessions::table.find(session.id))
                 .set(active_sessions::last_active.eq(backdated))
@@ -402,7 +465,9 @@ mod tests {
             created.push(session);
         }
 
-        let (newest, evicted) = create_session_capped(&mut conn, make_session(user.uuid)).unwrap();
+        let (newest, evicted) =
+            create_session_capped(&mut conn, make_session(user.uuid), ProvenBy::Account, None)
+                .unwrap();
 
         assert_eq!(evicted, 1, "one over the cap should evict exactly one");
         let remaining = get_user_sessions(&mut conn, &user.uuid).unwrap();
@@ -417,7 +482,9 @@ mod tests {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "undercapuser", "user");
 
-        let (first, evicted) = create_session_capped(&mut conn, make_session(user.uuid)).unwrap();
+        let (first, evicted) =
+            create_session_capped(&mut conn, make_session(user.uuid), ProvenBy::Account, None)
+                .unwrap();
         assert_eq!(evicted, 0);
         assert!(get_session_by_session_id(&mut conn, &first.session_id).is_ok());
     }
@@ -429,13 +496,68 @@ mod tests {
         let other = TestFixtures::create_user(&mut conn, "captheirs", "user");
         let cap = crate::utils::session_policy::max_sessions_per_user() as usize;
 
-        let theirs = create_session(&mut conn, make_session(other.uuid)).unwrap();
+        let theirs =
+            create_session(&mut conn, make_session(other.uuid), ProvenBy::Account, None).unwrap();
         for _ in 0..=cap {
-            create_session_capped(&mut conn, make_session(user.uuid)).unwrap();
+            create_session_capped(&mut conn, make_session(user.uuid), ProvenBy::Account, None)
+                .unwrap();
         }
 
         // Filling one user's quota must not touch anyone else's sessions.
         assert!(get_session_by_session_id(&mut conn, &theirs.session_id).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod proof_cap_tests {
+    use super::*;
+    use crate::test_helpers::{setup_test_connection, TestFixtures};
+
+    fn session(user_uuid: Uuid) -> NewActiveSession {
+        NewActiveSession {
+            user_uuid,
+            device_name: None,
+            ip_address: None,
+            user_agent: None,
+            location: None,
+            expires_at: (Utc::now() + chrono::Duration::hours(1)).naive_utc(),
+            oidc_id_token: None,
+            confirmed_at: None,
+            provider_amr: None,
+        }
+    }
+
+    /// A workspace's vouched sign-ins and the account's own are capped
+    /// apart: neither pushes the other out (design 3.6).
+    #[test]
+    fn vouched_and_account_sessions_never_evict_each_other() {
+        let mut conn = setup_test_connection();
+        let user = TestFixtures::create_user(&mut conn, "proof_cap", "user");
+        let cap = crate::utils::session_policy::max_sessions_per_user() as usize;
+        let (own, _) =
+            create_session_capped(&mut conn, session(user.uuid), ProvenBy::Account, None).unwrap();
+        for _ in 0..cap + 2 {
+            create_session_capped(
+                &mut conn,
+                session(user.uuid),
+                ProvenBy::WorkspaceVouch,
+                Some(1),
+            )
+            .unwrap();
+        }
+        assert!(get_session_by_session_id(&mut conn, &own.session_id).is_ok());
+        let vouched = get_user_sessions(&mut conn, &user.uuid)
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.proven_by == ProvenBy::WorkspaceVouch.as_str())
+            .count();
+        assert_eq!(vouched, cap);
+        let (_, evicted) =
+            create_session_capped(&mut conn, session(user.uuid), ProvenBy::Account, None).unwrap();
+        assert_eq!(
+            evicted, 0,
+            "the account's sign-in evicts none of the vouched"
+        );
     }
 }
 
@@ -448,8 +570,10 @@ mod widget_session_tests {
     fn repeat_embedded_sign_ins_reuse_one_short_session_per_host() {
         let mut conn = setup_test_connection();
         let user = TestFixtures::create_user(&mut conn, "widget_sessions", "user");
-        let first = embedded_session(&mut conn, EmbedHost::Widget, user.uuid, None, None).unwrap();
-        let again = embedded_session(&mut conn, EmbedHost::Widget, user.uuid, None, None).unwrap();
+        let first =
+            embedded_session(&mut conn, EmbedHost::Widget, user.uuid, 1, None, None).unwrap();
+        let again =
+            embedded_session(&mut conn, EmbedHost::Widget, user.uuid, 1, None, None).unwrap();
         assert_eq!(first.session_id, again.session_id);
         let rows = get_user_sessions(&mut conn, &user.uuid).unwrap();
         assert_eq!(rows.len(), 1);
@@ -458,7 +582,8 @@ mod widget_session_tests {
             left <= chrono::Duration::minutes(EMBEDDED_SESSION_MINUTES),
             "short-lived"
         );
-        let teams = embedded_session(&mut conn, EmbedHost::Teams, user.uuid, None, None).unwrap();
+        let teams =
+            embedded_session(&mut conn, EmbedHost::Teams, user.uuid, 1, None, None).unwrap();
         assert_ne!(teams.session_id, first.session_id, "one per host");
         assert_eq!(teams.device_name.as_deref(), Some("Microsoft Teams"));
     }

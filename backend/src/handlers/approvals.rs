@@ -138,6 +138,7 @@ pub async fn approval_link_callback(
         &mut conn,
         crate::handlers::portal::PortalScope::Ticket(ticket_id),
         crate::handlers::auth::SignInProof::Nothing,
+        crate::models::ProvenBy::WorkspaceVouch,
     )?;
     Ok(HttpResponse::Found()
         .cookie(session.access)

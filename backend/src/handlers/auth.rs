@@ -343,12 +343,16 @@ pub(crate) fn revoke_sessions_after_factor_change(
 ///
 /// `proof` is what the sign-in checked: it sets when the session last
 /// confirmed who is using it (`services::step_up`) and carries a provider
-/// sign-in's id_token.
+/// sign-in's id_token. `proven_by` is whose sign-in it was: the account's
+/// own, or a workspace's vouch (design 3.6), and `workspace_id` the portal it
+/// opened, if any.
 pub fn create_session_record(
     user_uuid: &Uuid,
     request: &HttpRequest,
     conn: &mut DbConnection,
     proof: SignInProof<'_>,
+    proven_by: crate::models::ProvenBy,
+    workspace_id: Option<i32>,
 ) -> Result<crate::models::ActiveSession, diesel::result::Error> {
     // Resolve the client IP once: stored as INET, and (when a GeoIP
     // database is configured) used for a coarse "City, Country" label.
@@ -385,8 +389,12 @@ pub fn create_session_record(
             .map(|amr| amr.iter().cloned().map(Some).collect()),
     };
 
-    let (session, evicted) =
-        crate::repository::active_sessions::create_session_capped(conn, new_session)?;
+    let (session, evicted) = crate::repository::active_sessions::create_session_capped(
+        conn,
+        new_session,
+        proven_by,
+        workspace_id,
+    )?;
 
     if evicted > 0 {
         info!(
@@ -495,6 +503,8 @@ fn portal_session(
     conn: &mut DbConnection,
     proof: SignInProof<'_>,
 ) -> Result<crate::handlers::portal::PortalSessionCookies, ApiError> {
+    // A password, passkey or deployment identity just signed in: the
+    // account's own sign-in, opening this workspace's portal.
     let session = crate::handlers::portal::mint_portal_session(
         user,
         ws.workspace_uuid,
@@ -502,6 +512,7 @@ fn portal_session(
         conn,
         crate::handlers::portal::PortalScope::Full,
         proof,
+        crate::models::ProvenBy::Account,
     )?;
     let _ = crate::utils::security_events::record_security_event(
         conn,
@@ -595,7 +606,15 @@ pub(crate) fn establish_login_session(
     // resolves under RLS (workspace_members is workspace-isolated).
     helpers::pin_request_workspace(request, conn);
 
-    let session = match create_session_record(&user_uuid, request, conn, proof) {
+    // The agent app's sign-ins are the account's own.
+    let session = match create_session_record(
+        &user_uuid,
+        request,
+        conn,
+        proof,
+        crate::models::ProvenBy::Account,
+        None,
+    ) {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("Failed to create session for user {}: {}", user_uuid, e);
@@ -641,7 +660,14 @@ fn complete_mfa_login(
     // resolves under RLS (workspace_members is workspace-isolated).
     helpers::pin_request_workspace(request, conn);
 
-    let session = match create_session_record(&user_uuid, request, conn, SignInProof::Credential) {
+    let session = match create_session_record(
+        &user_uuid,
+        request,
+        conn,
+        SignInProof::Credential,
+        crate::models::ProvenBy::Account,
+        None,
+    ) {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("Failed to create session for user {}: {}", user_uuid, e);
@@ -1444,6 +1470,7 @@ pub async fn logout(db_pool: web::Data<crate::db::Pool>, req: HttpRequest) -> im
 }
 
 pub async fn change_password(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     password_data: web::Json<PasswordChangeRequest>,
@@ -1622,7 +1649,7 @@ pub(crate) fn current_user_response(
     // Flatten user_preferences + primary_email into the response so
     // /me carries the same shape it did before the preferences
     // refactor.
-    let mut response = crate::repository::user_helpers::get_user_with_primary_email(user, conn);
+    let mut response = crate::repository::user_helpers::get_self_with_primary_email(user, conn);
 
     // Populate effective_locale / effective_timezone by walking the
     // chain: user pref -> site default -> hardcoded fallback. A
@@ -1905,6 +1932,7 @@ pub async fn setup_initial_admin(
 
 /// MFA Setup - Generate secret and QR code
 pub async fn mfa_setup(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -1942,7 +1970,9 @@ pub async fn mfa_setup(
     }
 
     // Get user's primary email for QR code
-    let user_email = repository::user_helpers::get_primary_email(&user.uuid, &mut conn)
+    let user_email = crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten()
         .unwrap_or_else(|| format!("user-{}", user.uuid));
 
     // Generate QR code
@@ -1973,6 +2003,7 @@ pub async fn mfa_setup(
 
 /// MFA Verify Setup - Verify the TOTP token during setup
 pub async fn mfa_verify_setup(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     request: web::Json<crate::models::MfaVerifySetupRequest>,
@@ -2003,6 +2034,7 @@ pub async fn mfa_verify_setup(
 
 /// MFA Enable - Enable MFA for the user
 pub async fn mfa_enable(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     request: web::Json<crate::models::MfaEnableRequest>,
@@ -2126,6 +2158,7 @@ pub async fn mfa_enable(
 
 /// MFA Disable - Disable MFA for the user (requires full scope)
 pub async fn mfa_disable(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     request: web::Json<crate::models::MfaDisableRequest>,
@@ -2213,6 +2246,7 @@ pub async fn mfa_disable(
 
 /// MFA Regenerate Backup Codes - Generate new backup codes
 pub async fn mfa_regenerate_backup_codes(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     request: web::Json<crate::models::MfaRegenerateBackupCodesRequest>,
@@ -2282,6 +2316,7 @@ pub async fn mfa_regenerate_backup_codes(
 
 /// MFA Status - Get current MFA status for the user
 pub async fn mfa_status(
+    _account: crate::handlers::account::AccountSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -2406,7 +2441,9 @@ pub async fn mfa_setup_login(
     }
 
     // Get user's primary email for QR code
-    let user_email = repository::user_helpers::get_primary_email(&user.uuid, &mut conn)
+    let user_email = crate::repository::addresses::own_address(&mut conn, user.uuid)
+        .ok()
+        .flatten()
         .unwrap_or_else(|| format!("user-{}", user.uuid));
 
     // Generate QR code
@@ -2618,6 +2655,8 @@ pub async fn mfa_enable_login(
                 &http_request,
                 &mut conn,
                 SignInProof::Credential,
+                crate::models::ProvenBy::Account,
+                None,
             ) {
                 Ok(s) => s,
                 Err(e) => {
@@ -2659,6 +2698,7 @@ pub async fn mfa_enable_login(
 
 /// Get all active sessions for the current user
 pub async fn get_user_sessions(
+    _account: crate::handlers::account::ProfileSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -2723,6 +2763,7 @@ pub async fn get_user_sessions(
 /// `sid` claim, the refresh-token FK), and unlike the integer primary key it
 /// isn't enumerable.
 pub async fn revoke_session(
+    _account: crate::handlers::account::ProfileSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     path: web::Path<Uuid>,
@@ -2838,6 +2879,7 @@ pub(crate) async fn verify_step_up(
 
 /// Revoke all other sessions (keep current session active)
 pub async fn revoke_all_other_sessions(
+    _account: crate::handlers::account::ProfileSession,
     db_pool: web::Data<crate::db::Pool>,
     req: HttpRequest,
     body: web::Json<crate::models::StepUpCredential>,
@@ -3115,9 +3157,23 @@ where
                 }
             }
         }
+        // A portal token always names its session, which says how it was
+        // proven and where it is bound; one that names none is refused.
+        None if expected_audience == crate::models::REFRESH_AUDIENCE_PORTAL => {
+            refresh_outcome(request, "session_gone");
+            return Err(ApiError::Unauthorized("Session no longer active".into()));
+        }
         None => {
-            // Token created before this migration — create a new session
-            match create_session_record(&user.uuid, request, conn, SignInProof::Nothing) {
+            // An agent-app token created before sessions were recorded: a new
+            // session of the account's own.
+            match create_session_record(
+                &user.uuid,
+                request,
+                conn,
+                SignInProof::Nothing,
+                crate::models::ProvenBy::Account,
+                None,
+            ) {
                 Ok(session) => (session.session_id, session.created_at),
                 Err(e) => {
                     tracing::error!("Failed to create session during refresh: {}", e);
@@ -3427,16 +3483,30 @@ mod tests {
         let token = format!("{}.{}.sig", enc(h), enc(p));
 
         let proof = SignInProof::Provider(AdmittedProvider::for_test(user.uuid, Some(&token)));
-        let session = create_session_record(&user.uuid, &request, &mut conn, proof)
-            .expect("provider session");
+        let session = create_session_record(
+            &user.uuid,
+            &request,
+            &mut conn,
+            proof,
+            crate::models::ProvenBy::Account,
+            None,
+        )
+        .expect("provider session");
         assert_eq!(
             session.provider_amr,
             Some(vec![Some("pwd".to_owned()), Some("mfa".to_owned())])
         );
         assert_eq!(session.oidc_id_token.as_deref(), Some(token.as_str()));
 
-        let local = create_session_record(&user.uuid, &request, &mut conn, SignInProof::Credential)
-            .expect("password session");
+        let local = create_session_record(
+            &user.uuid,
+            &request,
+            &mut conn,
+            SignInProof::Credential,
+            crate::models::ProvenBy::Account,
+            None,
+        )
+        .expect("password session");
         assert_eq!(local.provider_amr, None);
     }
 
@@ -3694,8 +3764,15 @@ mod tests {
         audience: &str,
     ) -> (String, uuid::Uuid) {
         let user = TestFixtures::create_user(conn, "rotation subject", "user");
-        let session = create_session_record(&user.uuid, request, conn, SignInProof::Credential)
-            .expect("session");
+        let session = create_session_record(
+            &user.uuid,
+            request,
+            conn,
+            SignInProof::Credential,
+            crate::models::ProvenBy::Account,
+            None,
+        )
+        .expect("session");
         let raw = JwtUtils::generate_refresh_token();
         let family_id = uuid::Uuid::new_v4();
         crate::repository::refresh_tokens::create_refresh_token(
@@ -3737,6 +3814,51 @@ mod tests {
         _sid: &uuid::Uuid,
     ) -> Result<String, ApiError> {
         Ok("access".to_string())
+    }
+
+    /// A portal refresh token that names no session can't say how its
+    /// session was proven or where it is bound, so it mints none (design
+    /// 3.6); an agent one gets a session of the account's own.
+    #[actix_web::test]
+    async fn a_sessionless_refresh_mints_a_session_only_for_the_agent_app() {
+        use crate::models::{ProvenBy, REFRESH_AUDIENCE_AGENT, REFRESH_AUDIENCE_PORTAL};
+        let pool = setup_test_pool();
+        let mut conn = pool.get().expect("conn");
+        let request = test::TestRequest::default().to_http_request();
+        for audience in [REFRESH_AUDIENCE_PORTAL, REFRESH_AUDIENCE_AGENT] {
+            let user = TestFixtures::create_user(&mut conn, "sessionless refresh", "user");
+            let raw = JwtUtils::generate_refresh_token();
+            crate::repository::refresh_tokens::create_refresh_token(
+                &mut conn,
+                crate::models::NewRefreshToken {
+                    token_hash: JwtUtils::hash_refresh_token(&raw),
+                    user_uuid: user.uuid,
+                    expires_at: chrono::Utc::now().naive_utc() + chrono::Duration::days(7),
+                    session_id: None,
+                    family_id: uuid::Uuid::new_v4(),
+                    audience: audience.to_string(),
+                },
+            )
+            .expect("seed refresh token");
+            let rotated = rotate_refresh_family(&mut conn, &request, &raw, audience, mints_access);
+            let sessions =
+                crate::repository::active_sessions::get_user_sessions(&mut conn, &user.uuid)
+                    .expect("sessions");
+            if audience == REFRESH_AUDIENCE_PORTAL {
+                let Err(err) = rotated else {
+                    panic!("a sessionless portal refresh can't succeed")
+                };
+                assert_eq!(
+                    actix_web::ResponseError::status_code(&err),
+                    StatusCode::UNAUTHORIZED
+                );
+                assert!(sessions.is_empty(), "no session minted");
+            } else {
+                assert!(rotated.is_ok());
+                assert_eq!(sessions.len(), 1);
+                assert_eq!(sessions[0].proven_by, ProvenBy::Account.as_str());
+            }
+        }
     }
 
     #[actix_web::test]

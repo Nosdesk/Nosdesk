@@ -26,11 +26,11 @@ const { $t: t } = useFluent()
 const queryCache = useQueryCache()
 const dateStore = useDateStore()
 // A link's session has no account to manage: the layout offers sign-in instead.
-const { linkSession, fullSession } = usePortalMe()
+const { linkSession, fullSession, accountElsewhere } = usePortalMe()
 const account = useQuery({
   key: ['portal', 'account'],
   query: getAccount,
-  enabled: () => fullSession.value,
+  enabled: () => fullSession.value && !accountElsewhere.value,
 })
 
 // 'system' stands for "this device's timezone", stored as no choice.
@@ -119,6 +119,9 @@ async function save(): Promise<void> {
     </p>
 
     <template v-if="linkSession" />
+    <p v-else-if="accountElsewhere" role="status" class="text-sm text-secondary">
+      {{ t('portal-account-elsewhere') }}
+    </p>
     <p v-else-if="account.error.value && !account.data.value" role="alert" class="text-sm text-status-error">
       {{ t('portal-account-load-failed') }}
     </p>

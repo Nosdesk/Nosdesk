@@ -38,9 +38,7 @@ use tracing::{debug, info, warn};
 
 use crate::db::Pool;
 use crate::models::{Channel, NewChannelMessage, SiteSettings, Ticket, CHANNEL_DIRECTION_OUTBOUND};
-use crate::repository::{
-    channels as channels_repo, site_settings as site_settings_repo, user_helpers,
-};
+use crate::repository::{channels as channels_repo, site_settings as site_settings_repo};
 use crate::services::channels::threading::{format_outbound_message_id, format_outbound_subject};
 use crate::services::outbound_email::OutboundEmailResolver;
 use crate::utils::email::OutboundEmailMessage;
@@ -149,12 +147,18 @@ pub async fn send_auto_ack(
             |conn| {
                 let settings = site_settings_repo::get_site_settings(conn)
                     .map_err(|e| diesel::result::Error::QueryBuilderError(e.to_string().into()))?;
-                let email =
-                    user_helpers::get_primary_email(&requester_uuid, conn).ok_or_else(|| {
-                        diesel::result::Error::QueryBuilderError(
-                            "requester has no primary email".into(),
-                        )
-                    })?;
+                let email = crate::repository::addresses::mail_address(
+                    conn,
+                    ticket.workspace_id,
+                    requester_uuid,
+                )
+                .ok()
+                .flatten()
+                .ok_or_else(|| {
+                    diesel::result::Error::QueryBuilderError(
+                        "requester has no primary email".into(),
+                    )
+                })?;
                 let name = crate::repository::users::get_user_by_uuid(&requester_uuid, conn)
                     .map(|u| u.name)
                     .unwrap_or_else(|_| email.clone());

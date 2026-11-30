@@ -655,6 +655,7 @@ pub async fn mark_all_notifications_read(
 ///
 /// GET /api/notifications/preferences
 pub async fn get_preferences(
+    _account: crate::handlers::account::ProfileSession,
     req: HttpRequest,
     notification_service: web::Data<NotificationService>,
 ) -> Result<HttpResponse, ApiError> {
@@ -674,6 +675,7 @@ pub async fn get_preferences(
 ///
 /// PUT /api/notifications/preferences
 pub async fn update_preference(
+    _account: crate::handlers::account::ProfileSession,
     _session: crate::extractors::SessionOnly,
     req: HttpRequest,
     notification_service: web::Data<NotificationService>,
@@ -735,6 +737,7 @@ pub async fn update_preference(
 ///
 /// GET /api/notifications/interrupt-preferences → `{ "human_only": bool }`
 pub async fn get_interrupt_preferences(
+    _account: crate::handlers::account::ProfileSession,
     req: HttpRequest,
     notification_service: web::Data<NotificationService>,
 ) -> Result<HttpResponse, ApiError> {
@@ -764,6 +767,7 @@ pub struct InterruptPreferencesRequest {
 ///
 /// PUT /api/notifications/interrupt-preferences  body: `{ "human_only": bool }`
 pub async fn set_interrupt_preferences(
+    _account: crate::handlers::account::ProfileSession,
     _session: crate::extractors::SessionOnly,
     req: HttpRequest,
     notification_service: web::Data<NotificationService>,

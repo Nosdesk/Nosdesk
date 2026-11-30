@@ -656,7 +656,9 @@ fn resolve_asset_user(u: &User, conn: &mut crate::db::DbConnection) -> UserInfo 
     let role = repository::user_helpers::workspace_role(conn, u.uuid)
         .map(|r| r.as_str().to_string())
         .unwrap_or_else(|| crate::models::WorkspaceRole::Member.as_str().to_string());
-    let email = repository::user_helpers::get_primary_email(&u.uuid, conn)
+    let email = crate::repository::addresses::mail_address_here(conn, u.uuid)
+        .ok()
+        .flatten()
         .unwrap_or_else(|| u.name.clone());
     asset_user_info(u, role, email)
 }
@@ -721,7 +723,8 @@ fn devices_to_responses(
     let user_map = crate::repository::users::get_user_map_by_uuids_with_persona(&user_uuids, conn)
         .unwrap_or_default();
     let role_map = repository::user_helpers::workspace_roles_batch(&user_uuids, conn);
-    let email_map = repository::user_helpers::get_primary_emails_batch(&user_uuids, conn);
+    let email_map =
+        crate::repository::addresses::mail_addresses_here(conn, &user_uuids).unwrap_or_default();
 
     devices
         .into_iter()
@@ -1435,7 +1438,7 @@ pub(crate) fn record_lookups(
         .flat_map(|r| [r.performed_by_uuid, r.holder_uuid])
         .flatten()
         .collect();
-    let emails = repository::user_helpers::primary_emails(conn, &people)?;
+    let emails = crate::repository::addresses::mail_addresses_here(conn, &people)?;
     let tickets: Vec<i32> = records.iter().filter_map(|r| r.ticket_id).collect();
     let ticket_numbers = repository::asset_timeline::ticket_numbers(conn, &tickets)?;
     let replacements: Vec<i32> = records

@@ -91,7 +91,8 @@ fn senders_ticket(
     let workspace_id = channels_repo::find(conn, channel_id).ok()?.workspace_id;
     let ticket_id = tickets_repo::id_for_number(conn, workspace_id, number).ok()??;
     let user =
-        crate::repository::user_helpers::find_verified_user_by_email(sender, conn).ok()??;
+        crate::repository::user_helpers::find_verified_user_by_email(conn, workspace_id, sender)
+            .ok()??;
     if !tickets_repo::is_on_ticket(conn, ticket_id, user.uuid).ok()? {
         return None;
     }

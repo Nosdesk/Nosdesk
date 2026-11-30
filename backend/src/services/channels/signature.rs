@@ -69,8 +69,10 @@ fn render_signature(conn: &mut DbConnection, user_uuid: Uuid, template: String) 
         return Some(template);
     }
     let user = crate::repository::users::get_user_by_uuid(&user_uuid, conn).ok()?;
-    let tech_email =
-        crate::repository::user_helpers::get_primary_email(&user_uuid, conn).unwrap_or_default();
+    let tech_email = crate::repository::addresses::mail_address_here(conn, user_uuid)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let app_name = crate::repository::site_settings::get_site_settings(conn)
         .map(|s| s.app_name)
         .unwrap_or_else(|_| "Nosdesk".to_string());

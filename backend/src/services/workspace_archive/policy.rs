@@ -268,6 +268,20 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     },
     t("channel_credentials", Never),
     t("inbound_addresses", Never),
+    // Sign-in sessions are the server's, not the workspace's; a session's
+    // `workspace_id` only binds one a workspace's proof minted to it.
+    t("active_sessions", Never),
+    // The operator's review log of what the address rules couldn't settle
+    // here; it stays with the server that wrote it.
+    t("address_migration_review", Never),
+    // Carried as a section of its own (`workspace_export`, like `users`),
+    // whose rows the import records again for the people it maps
+    // (`apply::insert_archive_addresses`), never loaded as a table.
+    // address-rules: an archive policy entry naming the table, not a read
+    t("person_addresses", Never),
+    // Pending absorbs name people the import maps anew.
+    // address-rules: an archive policy entry naming the table, not a read
+    t("absorb_pending", Never),
     t("user_push_devices", Never),
     t("webhook_deliveries", Never),
     t("notification_deliveries", Never),
@@ -351,7 +365,9 @@ pub const INSTANCE_TABLES: &[InstanceTable] = &[
 /// sign-in identities) live elsewhere or stay out, and so do the account's
 /// instance-wide settings: `platform_role`, `feature_flag_overrides`,
 /// `password_changed_at`, `microsoft_uuid`. `avatar_url` stays only when the
-/// archive carries the avatar file.
+/// archive carries the avatar file. `is_shared` says a contact stands for a
+/// team's or household's mailbox (design 3.10); the kind itself is the
+/// plan's to set, never the archive's.
 pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "uuid",
     "name",
@@ -360,6 +376,7 @@ pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "created_at",
     "deleted_at",
     "avatar_url",
+    "is_shared",
 ];
 
 /// The `user_emails` columns a workspace archive carries, for each person's

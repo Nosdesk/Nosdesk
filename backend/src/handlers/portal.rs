@@ -218,6 +218,20 @@ pub fn authorize_portal_request(
     let sid = claims
         .session_uuid()
         .ok_or_else(|| crate::errors::unauthorized_error("Session ended"))?;
+    // A session bound to another workspace is refused here, whatever its
+    // token says (design 3.6).
+    match crate::repository::active_sessions::bound_workspace(conn, &sid) {
+        Ok(Some(ws)) if ws != origin_ctx.workspace_id => {
+            return Err(crate::errors::forbidden_error(
+                "Portal session does not match this workspace",
+            ));
+        }
+        Ok(_) => {}
+        Err(diesel::result::Error::NotFound) => {
+            return Err(crate::errors::unauthorized_error("Session ended"));
+        }
+        Err(_) => return Err(crate::errors::internal_error("Session lookup failed")),
+    }
     let scope = match crate::repository::active_sessions::ticket_scope(conn, &sid) {
         Ok(Some(ticket_id)) => PortalScope::Ticket(ticket_id),
         Ok(None) => PortalScope::Full,
@@ -270,8 +284,20 @@ pub(crate) fn embedded_sign_in(
         .get("User-Agent")
         .and_then(|h| h.to_str().ok())
         .map(|s| s.chars().take(500).collect());
+    let workspace_id = crate::repository::workspaces::find_by_uuid(&mut conn, workspace_uuid)
+        .ok()
+        .flatten()
+        .map(|w| w.id);
+    let Some(workspace_id) = workspace_id else {
+        return crate::errors::internal("Couldn't sign you in");
+    };
     let session = match crate::repository::active_sessions::embedded_session(
-        &mut conn, host, user.uuid, ip, user_agent,
+        &mut conn,
+        host,
+        user.uuid,
+        workspace_id,
+        ip,
+        user_agent,
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -301,6 +327,11 @@ pub(crate) fn embedded_sign_in(
 /// `proof` is what the sign-in checked: a redeemed code or sign-in link proved
 /// the mailbox (`Credential`), so the new session counts as confirmed for the
 /// step-up window. A ticket's link and the app's hand-off prove nothing new.
+///
+/// `proven_by` is whose sign-in it was (design 3.6): the account's own (a
+/// password, passkey or deployment identity, or mailbox proof of one of its
+/// own trusted addresses), or the workspace's vouch or a proof in it. The
+/// session is bound to the workspace either way.
 pub(crate) fn mint_portal_session(
     user: &User,
     workspace_uuid: Uuid,
@@ -308,12 +339,25 @@ pub(crate) fn mint_portal_session(
     conn: &mut DbConnection,
     scope: PortalScope,
     proof: crate::handlers::auth::SignInProof<'_>,
+    proven_by: crate::models::ProvenBy,
 ) -> Result<PortalSessionCookies, ApiError> {
-    let session = crate::handlers::auth::create_session_record(&user.uuid, request, conn, proof)
-        .map_err(|e| {
-            tracing::error!(error = ?e, "portal session: failed to create session record");
-            ApiError::Internal("Failed to establish session".into())
-        })?;
+    let workspace_id = crate::repository::workspaces::find_by_uuid(conn, workspace_uuid)
+        .ok()
+        .flatten()
+        .map(|w| w.id)
+        .ok_or_else(|| ApiError::Internal("Failed to establish session".into()))?;
+    let session = crate::handlers::auth::create_session_record(
+        &user.uuid,
+        request,
+        conn,
+        proof,
+        proven_by,
+        Some(workspace_id),
+    )
+    .map_err(|e| {
+        tracing::error!(error = ?e, "portal session: failed to create session record");
+        ApiError::Internal("Failed to establish session".into())
+    })?;
     if let PortalScope::Ticket(ticket_id) = scope {
         crate::repository::active_sessions::limit_to_ticket(conn, &session.session_id, ticket_id)
             .map_err(|e| {
@@ -346,12 +390,14 @@ pub(crate) fn mint_portal_session(
 }
 
 /// Establish a portal session and return a JSON response carrying the portal
-/// cookies. Called once a login flow has proven the customer's email ownership.
+/// cookies. Called once a login flow has proven the customer's email
+/// ownership, `proven_by` saying whose sign-in that was.
 pub fn establish_portal_session(
     user: &User,
     workspace_uuid: Uuid,
     request: &HttpRequest,
     conn: &mut DbConnection,
+    proven_by: crate::models::ProvenBy,
 ) -> Result<HttpResponse, ApiError> {
     let session = mint_portal_session(
         user,
@@ -360,6 +406,7 @@ pub fn establish_portal_session(
         conn,
         PortalScope::Full,
         crate::handlers::auth::SignInProof::Credential,
+        proven_by,
     )?;
     Ok(HttpResponse::Ok()
         .cookie(session.access)
@@ -533,17 +580,34 @@ pub(crate) fn send_sign_in_link(pool: &Pool, ctx: &WorkspaceContext, email: &str
         Err(_) => return,
     };
 
-    // Resolve a member of THIS workspace with that email; bail (uniformly) if
-    // there is none.
-    let user = match crate::repository::user_helpers::account_by_trusted_address(&email, &mut conn)
-    {
-        Ok(Some(u)) => u,
+    // Whom THIS workspace maps the address to; bail (uniformly) if nobody.
+    // A link to an account's own address signs that account in; one to a
+    // contact's address, that contact. An address the workspace recorded for
+    // an account that isn't the account's own still gets the link: whoever
+    // proves it owns it, and the proof moves it to a contact of their own
+    // (`addresses::prove_here`). The token names the person the address
+    // stands for now; the proof decides who signs in.
+    let user = match crate::sync::session::run_in_workspace(
+        pool,
+        "portal:sign_in_link",
+        ctx.workspace_id,
+        |conn| crate::repository::addresses::resolve(conn, ctx.workspace_id, &email),
+    ) {
+        Ok(Some(crate::repository::addresses::Party::Person { user, row })) => {
+            let moves = crate::repository::addresses::proof_moves_row(&user, &row);
+            if !moves
+                && !crate::middleware::cookie_auth::is_workspace_member(
+                    &mut conn,
+                    ctx.workspace_id,
+                    user.uuid,
+                )
+            {
+                return;
+            }
+            user
+        }
         _ => return,
     };
-    if !crate::middleware::cookie_auth::is_workspace_member(&mut conn, ctx.workspace_id, user.uuid)
-    {
-        return;
-    }
 
     // Rate-limit: cap sign-in links per user per hour.
     let since = chrono::Utc::now() - chrono::Duration::hours(1);
@@ -636,21 +700,40 @@ fn sent_to(metadata: Option<&serde_json::Value>) -> Option<String> {
     metadata?.get("sent_to")?.as_str().map(str::to_string)
 }
 
-/// Mark verified and proven the address a sign-in proved: the one its token
-/// was sent to, or the primary for a token from before tokens recorded it
-/// (they were all sent to the primary). Only for the steps a mail scanner
-/// can't take: the sign-in page's POST and the sign-in code.
-fn mark_signed_in_address_proven(
-    conn: &mut crate::db::DbConnection,
-    user_uuid: uuid::Uuid,
+/// W-local proof of the address a sign-in proved (the one its token was sent
+/// to, or the person's mail address here for a token from before tokens
+/// recorded it), and who signs in for it (`addresses::prove_here`): the
+/// workspace's trust in the address rises, and nothing global changes. Only
+/// for the steps a mail scanner can't take: the sign-in page's POST and the
+/// sign-in code. `None` when the address no longer stands for anyone here
+/// who may sign in.
+///
+/// It is W-local proof (design 3.4), so the session it opens is the
+/// workspace's (`ProvenBy::WorkspaceVouch`), whoever signs in: the link
+/// travels as the workspace's mail.
+fn prove_signed_in_address(
+    pool: &Pool,
+    workspace_id: i32,
+    token_user: uuid::Uuid,
     sent_to: Option<&str>,
-) -> Result<usize, diesel::result::Error> {
-    match sent_to {
-        Some(address) => {
-            crate::repository::user_emails::mark_address_proven(conn, &user_uuid, address)
-        }
-        None => crate::repository::user_emails::mark_primary_proven(conn, &user_uuid),
-    }
+) -> Option<(crate::models::User, crate::models::ProvenBy)> {
+    let sent_to = sent_to.map(str::to_string);
+    crate::sync::session::run_in_workspace(pool, "portal:sign_in_proof", workspace_id, |conn| {
+        let address = match sent_to {
+            Some(a) => Some(a),
+            None => crate::repository::addresses::mail_address(conn, workspace_id, token_user)?,
+        };
+        let Some(address) = address else {
+            return Ok(None);
+        };
+        let person = crate::repository::addresses::prove_here(conn, workspace_id, &address)?;
+        let Some(person) = person.filter(|p| p.deleted_at.is_none()) else {
+            return Ok(None);
+        };
+        Ok::<_, diesel::result::Error>(Some((person, crate::models::ProvenBy::WorkspaceVouch)))
+    })
+    .ok()
+    .flatten()
 }
 
 /// `GET /api/portal/auth/callback?token=…` (portal origin, unauthenticated):
@@ -714,23 +797,18 @@ pub async fn magic_link_callback(
         Err(_) => return failed(),
     };
 
-    // The link is workspace-agnostic, so confirm the subject actually belongs
-    // to the workspace this origin serves before minting a session for it.
-    if !crate::middleware::cookie_auth::is_workspace_member(&mut conn, ctx.workspace_id, user_uuid)
+    // Pressing Continue on the emailed link proves the mailbox it was sent to,
+    // in this workspace only; the proof says who signs in.
+    let Some((user, proven_by)) =
+        prove_signed_in_address(&pool, ctx.workspace_id, user_uuid, sent_to.as_deref())
+    else {
+        return failed();
+    };
+    // Confirm the person belongs to the workspace this origin serves before
+    // minting a session for them.
+    if !crate::middleware::cookie_auth::is_workspace_member(&mut conn, ctx.workspace_id, user.uuid)
     {
         return failed();
-    }
-
-    let user = match crate::repository::users::find_active_by_uuid(&user_uuid, &mut conn) {
-        Ok(u) => u,
-        Err(_) => return failed(),
-    };
-
-    // Pressing Continue on the emailed link proves the mailbox it was sent to,
-    // as confirming a guest submission does. Best-effort: the sign-in doesn't
-    // depend on it.
-    if let Err(e) = mark_signed_in_address_proven(&mut conn, user.uuid, sent_to.as_deref()) {
-        tracing::warn!(user_uuid = %user.uuid, error = ?e, "portal sign-in: could not mark email verified");
     }
 
     let session = mint_portal_session(
@@ -740,6 +818,7 @@ pub async fn magic_link_callback(
         &mut conn,
         PortalScope::Full,
         crate::handlers::auth::SignInProof::Credential,
+        proven_by,
     )?;
     Ok(HttpResponse::Ok()
         .cookie(session.access)
@@ -801,6 +880,8 @@ pub async fn ticket_link_callback(
         &mut conn,
         PortalScope::Ticket(ticket_id),
         crate::handlers::auth::SignInProof::Nothing,
+        // The workspace's own link to its request, proving no mailbox.
+        crate::models::ProvenBy::WorkspaceVouch,
     )?;
     // The link signs the ticket's id; the portal route takes its number.
     let number = crate::sync::session::run_in_workspace(
@@ -880,15 +961,21 @@ pub async fn sign_in_with_code(
         Ok(c) => c,
         Err(_) => return Err(ApiError::Internal("Database connection failed".into())),
     };
-    let Ok(Some(user)) =
-        crate::repository::user_helpers::account_by_trusted_address(&email, &mut conn)
-    else {
+    // The person the address stands for here is whom the sign-in email's
+    // token names (`send_sign_in_link`).
+    let Ok(Some(user)) = crate::sync::session::run_in_workspace(
+        &pool,
+        "portal:sign_in_code",
+        ctx.workspace_id,
+        |conn| {
+            Ok::<_, diesel::result::Error>(
+                crate::repository::addresses::resolve(conn, ctx.workspace_id, &email)?
+                    .and_then(|p| p.into_person()),
+            )
+        },
+    ) else {
         return invalid();
     };
-    if !crate::middleware::cookie_auth::is_workspace_member(&mut conn, ctx.workspace_id, user.uuid)
-    {
-        return invalid();
-    }
     let live = crate::repository::reset_tokens::live_tokens(
         &mut conn,
         user.uuid,
@@ -925,12 +1012,17 @@ pub async fn sign_in_with_code(
         Ok(Some(_)) => {}
         _ => return invalid(),
     }
-    if let Err(e) = mark_signed_in_address_proven(
-        &mut conn,
+    let Some((user, proven_by)) = prove_signed_in_address(
+        &pool,
+        ctx.workspace_id,
         user.uuid,
         sent_to(token.metadata.as_ref()).as_deref(),
-    ) {
-        tracing::warn!(user_uuid = %user.uuid, error = ?e, "sign-in code: could not mark email verified");
+    ) else {
+        return invalid();
+    };
+    if !crate::middleware::cookie_auth::is_workspace_member(&mut conn, ctx.workspace_id, user.uuid)
+    {
+        return invalid();
     }
     let session = mint_portal_session(
         &user,
@@ -939,6 +1031,7 @@ pub async fn sign_in_with_code(
         &mut conn,
         PortalScope::Full,
         crate::handlers::auth::SignInProof::Credential,
+        proven_by,
     )?;
     Ok(HttpResponse::Ok()
         .cookie(session.access)
@@ -990,6 +1083,9 @@ pub(crate) fn portal_origin_for(
 /// system browser holds rather than the app (see `auth::portal_sign_in`).
 /// Single use, two minutes long, and spent by signing out everywhere;
 /// [`portal_handoff_callback`] redeems it.
+/// Only the app's own sign-in (a password, passkey or deployment identity,
+/// `auth::portal_sign_in`) mints one, so redeeming it is the account's own
+/// sign-in.
 pub(crate) fn mint_portal_handoff(
     conn: &mut DbConnection,
     req: &HttpRequest,
@@ -1060,6 +1156,9 @@ pub async fn portal_handoff_callback(
         &mut conn,
         PortalScope::Full,
         crate::handlers::auth::SignInProof::Nothing,
+        // A hand-off is minted only by the app's own sign-in
+        // (`auth::portal_sign_in`), so it carries the account's proof.
+        crate::models::ProvenBy::Account,
     )?;
     Ok(HttpResponse::Found()
         .cookie(session.access)
@@ -1146,12 +1245,27 @@ pub async fn portal_auth_middleware(
 /// serializing the raw struct can never leak them to a customer.
 /// `GET /api/portal/me`: who is signed in, and the locale the portal should
 /// render in (the requester's preference, else the site default).
-pub async fn get_me(mut tc: TenantConn, portal: PortalContext) -> impl Responder {
+pub async fn get_me(mut tc: TenantConn, portal: PortalContext, req: HttpRequest) -> impl Responder {
     let user_uuid = portal.user_uuid;
     let scope = portal.scope;
+    let sid = req
+        .extensions()
+        .get::<crate::models::Claims>()
+        .and_then(|c| c.session_uuid());
     let result = tc.run(move |conn| {
+        // Whether this sign-in may manage the account (design 3.6), so the
+        // portal offers its account page only where it works.
+        let manages_account = matches!(scope, PortalScope::Full)
+            && match sid {
+                Some(sid) => {
+                    crate::handlers::account::acts_account_wide(conn, &sid, user_uuid, true)?
+                }
+                None => false,
+            };
         let user = crate::repository::users::find_active_by_uuid(&user_uuid, conn)?;
-        let email = crate::repository::user_helpers::get_primary_email(&user_uuid, conn);
+        let email = crate::repository::addresses::mail_address_here(conn, user_uuid)
+            .ok()
+            .flatten();
         let locale = crate::repository::user_locale::resolve_effective_locale(conn, user_uuid);
         // A link's session names its request by number, as the portal routes.
         let scope_number = match scope {
@@ -1160,14 +1274,15 @@ pub async fn get_me(mut tc: TenantConn, portal: PortalContext) -> impl Responder
                 crate::repository::tickets::number_of(conn, ticket_id)?
             }
         };
-        Ok::<_, diesel::result::Error>((user, email, locale, scope_number))
+        Ok::<_, diesel::result::Error>((user, email, locale, scope_number, manages_account))
     });
     match result {
-        Ok((user, email, locale, scope_number)) => HttpResponse::Ok().json(json!({
+        Ok((user, email, locale, scope_number, manages_account)) => HttpResponse::Ok().json(json!({
             "uuid": user.uuid,
             "name": user.name,
             "email": email,
             "effective_locale": locale.to_string(),
+            "manages_account": manages_account,
             "scope": match scope {
                 PortalScope::Full => json!({ "kind": "full" }),
                 PortalScope::Ticket(_) => json!({ "kind": "ticket", "ticket_number": scope_number }),
@@ -1287,18 +1402,19 @@ impl CustomerTicket {
 
 /// The unscoped half of [`PortalContext::visibility`].
 fn shared_visibility(conn: &mut DbConnection, viewer: Uuid) -> QueryResult<VisibilityContext> {
-    use crate::schema::user_emails;
     let settings = crate::repository::site_settings::get_site_settings(conn)?;
     if !settings.portal_share_by_domain {
         return Ok(VisibilityContext::requester_only(viewer));
     }
-    let verified: Option<String> = user_emails::table
-        .filter(user_emails::user_uuid.eq(viewer))
-        .filter(user_emails::is_primary.eq(true))
-        .filter(user_emails::is_verified.eq(true))
-        .select(user_emails::email)
-        .first(conn)
-        .optional()?;
+    // The viewer's mail address here, when the workspace vouched for it or
+    // saw it proven (design 3.9): never what another workspace knows.
+    let workspace_id = crate::sync::session::current_workspace_id(conn)?.unwrap_or_default();
+    let verified = crate::repository::addresses::trusted_mail_address(
+        conn,
+        workspace_id,
+        viewer,
+        crate::repository::addresses::Trust::Vouched,
+    )?;
     Ok(match verified {
         Some(email) if !crate::utils::free_mail::is_free_mail(&email) => {
             VisibilityContext::portal_sharing(viewer, settings.portal_share_staff_requests)
@@ -2157,7 +2273,11 @@ fn participants_of(
         // their account's primary address is one the requester may never
         // have typed (they may have added a secondary one), so it isn't shown.
         let email = (show_emails && (uuid == viewer || local_name.is_none()))
-            .then(|| user_helpers::get_primary_email(&uuid, conn))
+            .then(|| {
+                crate::repository::addresses::mail_address_here(conn, uuid)
+                    .ok()
+                    .flatten()
+            })
             .flatten();
         out.push(Participant {
             uuid,
@@ -2218,7 +2338,11 @@ pub async fn add_participant(
         }
         let name = crate::utils::name_from_email(&email).unwrap_or_else(|| email.clone());
         let person = crate::repository::user_helpers::find_or_provision_requester(
-            &email, &name, conn, None,
+            conn,
+            ticket.workspace_id,
+            &email,
+            &name,
+            None,
         )?;
         if person.uuid == requester {
             return Ok(Err(errors::bad_request("You're already on this request")));

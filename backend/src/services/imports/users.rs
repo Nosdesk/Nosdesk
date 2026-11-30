@@ -284,6 +284,7 @@ impl Importer for UserImporter {
                         mfa_secret_kek_id: None,
                         mfa_enabled: false,
                         platform_role: Some(platform_role.as_str().to_string()),
+                        claim_reason: None,
                     };
                     // create_user_with_email writes the user, the primary
                     // email, and the workspace_members row (workspace from
@@ -313,7 +314,7 @@ impl Importer for UserImporter {
                             ));
                             imported.push(ImportedUser {
                                 user,
-                                primary_email: Some(user_email.email),
+                                primary_email: Some(user_email),
                             });
                         }
                         // Refused: a staff seat in hosted is control-plane-owned.

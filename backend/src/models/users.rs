@@ -177,6 +177,25 @@ pub struct User {
     /// (later) surfaces it (e.g. `@handle` mentions). Last field to
     /// match the appended schema column.
     pub username: Option<String>,
+    /// A contact's one workspace (`repository::addresses`): set for a
+    /// contact, `None` for an account.
+    pub home_workspace_id: Option<i32>,
+    /// When the person became an account; `None` for a contact.
+    pub claimed_at: Option<NaiveDateTime>,
+    /// Why the person is an account (a credential, a staff seat, a global
+    /// identity, a platform role, a legacy reason); `None` for a contact.
+    pub claim_reason: Option<String>,
+    /// Slice 2: the account an absorbed contact became part of.
+    pub absorbed_into: Option<Uuid>,
+    /// A contact that stands for a team or household mailbox.
+    pub is_shared: bool,
+}
+
+impl User {
+    /// A person one workspace knows, with no identity of its own.
+    pub fn is_contact(&self) -> bool {
+        self.claimed_at.is_none()
+    }
 }
 
 // New user for creation
@@ -206,6 +225,9 @@ pub struct NewUser {
     /// signup paths.
     pub platform_role: Option<String>,
     // mfa_backup_codes lives in `user_recovery_codes` now.
+    /// `Some(reason)` makes an account; `None` makes a contact of the
+    /// workspace the insert is pinned to (`repository::addresses`).
+    pub claim_reason: Option<String>,
 }
 
 // User update struct
@@ -590,5 +612,25 @@ pub struct UserEmailUpdate {
 pub struct UserWithEmails {
     #[serde(flatten)]
     pub user: UserResponse,
-    pub emails: Vec<UserEmail>,
+    pub emails: Vec<crate::repository::addresses::AddressRow>,
+}
+
+/// What one workspace knows about an address (`person_addresses`): a person's
+/// address there, or one of the workspace's own (`holder = "workspace"`).
+#[derive(Debug, Clone, Serialize, Queryable, Selectable)]
+#[diesel(table_name = crate::schema::person_addresses)]
+pub struct PersonAddress {
+    pub id: i64,
+    pub workspace_id: i32,
+    pub holder: String,
+    pub user_uuid: Option<Uuid>,
+    pub email: String,
+    pub email_key: String,
+    pub kind: String,
+    pub trust: String,
+    pub is_mail_address: bool,
+    pub added_by: Option<Uuid>,
+    pub source: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
 }

@@ -363,7 +363,17 @@ impl JwtUtils {
 
         if !is_connection_token || claims.sid.is_some() {
             let sid_str = claims.sid.as_deref().ok_or(JwtError::SessionRevoked)?;
-            check_session(conn, sid_str, user_uuid)?;
+            let bound = check_session(conn, sid_str, user_uuid)?;
+            // A session bound to a workspace (opened by its vouch or a proof
+            // in it) carries only that workspace's portal: never the agent
+            // app, never the account's own settings (design 3.6).
+            if bound.is_some()
+                && !is_connection_token
+                && claims.scope != crate::middleware::cookie_auth::PORTAL_SCOPE
+            {
+                tracing::warn!(user_uuid = %user_uuid, "a workspace-bound session was offered outside its portal");
+                return Err(JwtError::SessionRevoked);
+            }
         } else {
             tracing::debug!(
                 scope = %claims.scope,
@@ -647,7 +657,7 @@ pub mod helpers {
             // saved theme in the login response lets the client apply it
             // immediately on sign-in instead of only after the first
             // `/auth/me` (i.e. a page refresh).
-            user: Some(crate::repository::user_helpers::get_user_with_primary_email(user, conn)),
+            user: Some(crate::repository::user_helpers::get_self_with_primary_email(user, conn)),
             message: Some("Login successful".to_string()),
             mfa_backup_code_used: None,
             requires_backup_code_regeneration: None,
@@ -749,7 +759,7 @@ pub mod helpers {
             user_uuid: Some(user.uuid.to_string()),
             csrf_token: Some(tokens.csrf_token.clone()),
             // Carry the saved theme (see create_login_response).
-            user: Some(crate::repository::user_helpers::get_user_with_primary_email(user, conn)),
+            user: Some(crate::repository::user_helpers::get_self_with_primary_email(user, conn)),
             message: Some(message.to_string()),
             mfa_backup_code_used: Some(backup_code_used),
             requires_backup_code_regeneration: Some(requires_regeneration),
@@ -764,11 +774,12 @@ pub mod helpers {
 
 /// The session `sid_str` belongs to `user_uuid`, hasn't been revoked, and is
 /// inside both its idle expiry and its absolute lifetime.
+/// Returns the workspace the session is bound to, if any.
 fn check_session(
     conn: &mut DbConnection,
     sid_str: &str,
     user_uuid: uuid::Uuid,
-) -> Result<(), JwtError> {
+) -> Result<Option<i32>, JwtError> {
     let session_uuid = uuid::Uuid::parse_str(sid_str).map_err(|_| JwtError::SessionRevoked)?;
     match crate::repository::active_sessions::get_session_by_session_id(conn, &session_uuid) {
         Ok(session) => {
@@ -793,13 +804,13 @@ fn check_session(
                 tracing::debug!("Session past its absolute lifetime for sid {}", sid_str);
                 return Err(JwtError::SessionRevoked);
             }
+            Ok(session.workspace_id)
         }
         Err(_) => {
             tracing::debug!("Session not found or revoked for sid: {}", sid_str);
-            return Err(JwtError::SessionRevoked);
+            Err(JwtError::SessionRevoked)
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -861,6 +872,11 @@ mod tests {
             password_changed_at: None,
             feature_flag_overrides: serde_json::json!({}),
             deleted_at: None,
+            home_workspace_id: None,
+            claimed_at: None,
+            claim_reason: None,
+            absorbed_into: None,
+            is_shared: false,
         };
 
         let sid = uuid::Uuid::new_v4();
@@ -902,6 +918,11 @@ mod tests {
             password_changed_at: None,
             feature_flag_overrides: serde_json::json!({}),
             deleted_at: Some(chrono::Utc::now().naive_utc()),
+            home_workspace_id: None,
+            claimed_at: None,
+            claim_reason: None,
+            absorbed_into: None,
+            is_shared: false,
         };
 
         let sid = uuid::Uuid::new_v4();

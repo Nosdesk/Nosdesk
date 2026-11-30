@@ -19,7 +19,7 @@ use crate::models::{
 };
 use crate::schema::{
     channel_messages, channels, email_suppressions, rules, support_access_log, tickets,
-    user_emails, workflow_states, workspace_members,
+    workflow_states, workspace_members,
 };
 
 // sync-audit-only: the access log is itself the record of the call; it is not workspace content and never syncs
@@ -138,13 +138,9 @@ pub fn people_page(
         ))
         .load(conn)?;
     let uuids: Vec<uuid::Uuid> = members.iter().map(|m| m.0).collect();
-    let primaries: BTreeMap<uuid::Uuid, String> = user_emails::table
-        .filter(user_emails::user_uuid.eq_any(&uuids))
-        .filter(user_emails::is_primary.eq(true))
-        .select((user_emails::user_uuid, user_emails::email))
-        .load::<(uuid::Uuid, String)>(conn)?
-        .into_iter()
-        .collect();
+    // Each person's mail address in this workspace (design 3.1): a
+    // contact's addresses are the workspace's records, not `user_emails`.
+    let primaries = crate::repository::addresses::mail_addresses(conn, workspace_id, &uuids)?;
     let rows = members
         .into_iter()
         .map(

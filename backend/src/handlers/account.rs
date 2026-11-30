@@ -128,6 +128,106 @@ pub async fn full_portal_session(
     }
 }
 
+/// The gate of the account's credential routes (design 3.6): its password,
+/// authenticator, passkeys and step-up. Each handler routed in [`config`]
+/// takes this or [`ProfileSession`], wherever it is mounted, and
+/// `tests/it/account_wide_routes.rs` holds that to every route.
+///
+/// It reads the caller's session, not its token, and admits a session the
+/// account itself proved (`ProvenBy::Account`: a password, passkey,
+/// deployment identity or the control plane), bound to a workspace's portal
+/// or not; the binding scopes only the portal. A session a workspace vouched
+/// for (its SSO, the widget, Teams, its links and confirmations) is refused:
+/// the workspace can't speak for the account's way in. A request with no
+/// session (an API token on the agent app) passes, as only the account's own
+/// session mints one and the portal never issues one. A portal session
+/// limited to one ticket reaches none of it.
+pub struct AccountSession;
+
+/// The gate of the account's profile, preferences and sessions (design 3.6):
+/// as [`AccountSession`], and also a session a workspace vouched for when the
+/// person is that workspace's own contact, who is nothing beyond it. For an
+/// account it is refused.
+pub struct ProfileSession;
+
+impl actix_web::FromRequest for AccountSession {
+    type Error = Error;
+    type Future = std::future::Ready<Result<Self, Error>>;
+
+    fn from_request(req: &HttpRequest, _payload: &mut actix_web::dev::Payload) -> Self::Future {
+        std::future::ready(admit_account_session(req, false).map(|()| AccountSession))
+    }
+}
+
+impl actix_web::FromRequest for ProfileSession {
+    type Error = Error;
+    type Future = std::future::Ready<Result<Self, Error>>;
+
+    fn from_request(req: &HttpRequest, _payload: &mut actix_web::dev::Payload) -> Self::Future {
+        std::future::ready(admit_account_session(req, true).map(|()| ProfileSession))
+    }
+}
+
+fn admit_account_session(req: &HttpRequest, contact_at_home: bool) -> Result<(), Error> {
+    let refused = || crate::errors::forbidden_error("Sign in with your own account to manage it");
+    if let Some(PortalScope::Ticket(_)) = req.extensions().get::<PortalContext>().map(|p| p.scope) {
+        return Err(crate::errors::forbidden_error(
+            "Sign in to manage your account",
+        ));
+    }
+    let Some(claims) = req.extensions().get::<crate::models::Claims>().cloned() else {
+        return Err(crate::errors::unauthorized_error("Authentication required"));
+    };
+    let Some(sid) = claims.session_uuid() else {
+        if claims.is_portal_session() {
+            return Err(crate::errors::unauthorized_error("Session ended"));
+        }
+        return Ok(());
+    };
+    let user = crate::utils::parse_uuid(&claims.sub).map_err(|_| refused())?;
+    let pool = req
+        .app_data::<web::Data<Pool>>()
+        .ok_or_else(|| crate::errors::internal_error("Database pool not found"))?;
+    let mut conn = pool
+        .get()
+        .map_err(|_| crate::errors::internal_error("Database connection failed"))?;
+    match acts_account_wide(&mut conn, &sid, user, contact_at_home) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            tracing::info!(user_uuid = %user, "account route refused for a workspace-vouched session");
+            Err(refused())
+        }
+        Err(diesel::result::Error::NotFound) => {
+            Err(crate::errors::unauthorized_error("Session ended"))
+        }
+        Err(_) => Err(crate::errors::internal_error("Session lookup failed")),
+    }
+}
+
+/// Whether session `sid` of `user` may act on the account beyond the
+/// workspace it is bound to: an account-proven session, or with
+/// `contact_at_home` a vouched one for the bound workspace's own contact
+/// (see [`AccountSession`], [`ProfileSession`]).
+pub fn acts_account_wide(
+    conn: &mut crate::db::DbConnection,
+    sid: &uuid::Uuid,
+    user: uuid::Uuid,
+    contact_at_home: bool,
+) -> Result<bool, diesel::result::Error> {
+    use crate::models::ProvenBy;
+    let (proven_by, bound) = crate::repository::active_sessions::proof_of(conn, sid)?;
+    if proven_by == ProvenBy::Account {
+        return Ok(true);
+    }
+    // A vouch speaks for its own contact, whose whole person is that
+    // workspace's; never for an account.
+    let (true, Some(bound)) = (contact_at_home, bound) else {
+        return Ok(false);
+    };
+    let person = crate::repository::users::find_active_by_uuid(&user, conn)?;
+    Ok(person.is_contact() && person.home_workspace_id == Some(bound))
+}
+
 fn caller_uuid(req: &HttpRequest) -> Result<uuid::Uuid, ApiError> {
     let claims = rbac::require_auth(req)?;
     crate::utils::parse_uuid(&claims.sub)
@@ -137,6 +237,7 @@ fn caller_uuid(req: &HttpRequest) -> Result<uuid::Uuid, ApiError> {
 /// `GET /account`: the caller's profile and which parts of it they manage
 /// here. `sections` is the server's answer, so neither app decides it.
 pub async fn get_account(
+    _account: crate::handlers::account::ProfileSession,
     pool: web::Data<Pool>,
     req: HttpRequest,
 ) -> Result<HttpResponse, ApiError> {
@@ -177,6 +278,7 @@ pub struct AccountUpdate {
 /// `PATCH /account`: the caller's own profile, through the same update as
 /// `PUT /users/{uuid}` for themselves.
 pub async fn update_account(
+    _account: crate::handlers::account::ProfileSession,
     tc: TenantConn,
     search_service: web::Data<Arc<SearchService>>,
     pool: web::Data<Pool>,
@@ -212,6 +314,7 @@ pub async fn update_account(
 
 /// `POST /account/image?type_=avatar|banner`: the caller's own photo or banner.
 pub async fn upload_image(
+    _account: crate::handlers::account::ProfileSession,
     payload: Multipart,
     tc: TenantConn,
     search_service: web::Data<Arc<SearchService>>,

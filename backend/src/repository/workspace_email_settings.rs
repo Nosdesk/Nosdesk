@@ -116,7 +116,18 @@ pub fn upsert(
             w::updated_at.eq(diesel::dsl::now),
         ))
         .returning(WorkspaceEmailSettings::as_returning())
-        .get_result(conn)
+        .get_result::<WorkspaceEmailSettings>(conn)
+        .and_then(|row| {
+            // The sending identity is one of the workspace's own addresses
+            // (design 3.10).
+            crate::repository::addresses::sync_ours(
+                conn,
+                row.workspace_id,
+                "sending_identity",
+                std::slice::from_ref(&row.from_email),
+            )?;
+            Ok(row)
+        })
 }
 
 // sync-audit-only: Workspace outbound SMTP password; encrypted at rest, never emitted; the workspace_email_settings audit trigger redacts it.

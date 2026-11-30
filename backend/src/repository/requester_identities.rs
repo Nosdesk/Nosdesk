@@ -6,9 +6,9 @@
 //! (most durable first). In order:
 //! 1. an account already linked to any of those keys in this workspace;
 //! 2. otherwise the email the provider asserts, only at a domain the admin
-//!    listed and never when the provider marks it unverified: it links the
-//!    account with that address if no other workspace has ever seated it, or
-//!    creates a requester;
+//!    listed and never when the provider marks it unverified: whoever the
+//!    workspace maps that address to (`repository::addresses::resolve`, a
+//!    contact or an account), or a new contact;
 //! 3. otherwise a refusal.
 //!
 //! The keys not yet linked are then linked to the account, so the next sign-in
@@ -57,51 +57,44 @@ pub struct Assertion<'a> {
 /// Why a verified sign-in still can't become a session.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// No email at a listed domain (or the provider marked it unverified).
+    /// No email at a listed domain (or the provider marked it unverified),
+    /// or the address is one of the workspace's own.
     Domain,
-    /// The account holds or held a staff seat in another workspace: a team
-    /// member there isn't this workspace's provider to sign in as.
-    StaffElsewhere,
-    /// The account holds a platform role (platform admin, audit reviewer): no
-    /// workspace's provider speaks for it.
-    PlatformRole,
+    /// The person's seat in the workspace was removed: a vouch doesn't
+    /// restore it. The person gets the neutral answer; the workspace's audit
+    /// log names the reason.
+    SeatRemoved,
 }
 
-/// Why an account is beyond what one workspace's own sign-in can speak for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutOfReach {
-    /// A platform role (platform admin, audit reviewer), or one that can't be
-    /// read.
-    PlatformRole,
-    /// A staff seat, held now or before, in another workspace.
-    StaffElsewhere,
-}
-
-/// Whether `user` is beyond the reach of anything that vouches for people on
-/// `workspace_id`'s behalf alone: its identity provider, its Teams app, its
-/// help widget. A listed domain or a site's signing secret is the
-/// workspace's word, not proof it owns the account.
-pub fn out_of_reach(
+/// Whether `user`'s seat in `workspace_id` was removed. A removed seat stays
+/// removed for every vouch (SSO, Teams, the widget), and the refusal is
+/// written to the workspace's audit log as "sign-in refused: seat removed".
+pub fn seat_removed(
     conn: &mut DbConnection,
     workspace_id: i32,
     user: Uuid,
-) -> Result<Option<OutOfReach>, diesel::result::Error> {
-    // The stored string, so an unknown value fails closed rather than reading
-    // as `user` through `PlatformRole::from_db`.
-    let role = crate::repository::users::platform_role_of(conn, &user)?;
-    if role.as_deref() != Some(crate::models::PlatformRole::User.as_str()) {
-        return Ok(Some(OutOfReach::PlatformRole));
+    via: &str,
+) -> Result<bool, diesel::result::Error> {
+    let removed = crate::repository::workspaces::seat_removed_in(conn, workspace_id, user)?;
+    if removed {
+        crate::repository::workspaces::record_sign_in_refused(
+            conn,
+            workspace_id,
+            user,
+            via,
+            "seat_removed",
+        )?;
     }
-    if crate::repository::workspaces::staff_seat_elsewhere(conn, workspace_id, user)? {
-        return Ok(Some(OutOfReach::StaffElsewhere));
-    }
-    Ok(None)
+    Ok(removed)
 }
 
 // sync-audit-only: links identities, provisions the requester and seat through their own audited repository writes
-/// The person's account in `workspace_id`, found, linked or created as the
-/// module doc describes, with a member seat and their primary email marked
-/// verified (the provider vouches for it). Run workspace-pinned.
+/// The person a sign-in vouched by `workspace_id`'s own provider stands for,
+/// found, linked or created as the module doc describes, with a requester
+/// seat and the workspace's trust in their address raised to vouched. It
+/// reads and writes `workspace_id`'s records only: the person may be a
+/// contact or an account, and nothing global about them changes. Run
+/// workspace-pinned. The session it leads to is bound to the workspace.
 pub fn resolve(
     conn: &mut DbConnection,
     workspace_id: i32,
@@ -141,41 +134,24 @@ pub fn resolve(
                 .map(str::to_string)
                 .or_else(|| crate::utils::name_from_email(email))
                 .unwrap_or_else(|| email.to_string());
-            // The account a primary or verified address stands for is the one
-            // decided on below. With none, an address an account out of reach
-            // holds as an unverified secondary is refused here: it doesn't
-            // stand for that account, and no second account may take it, so
-            // provisioning would only fail.
-            let holders = crate::repository::user_emails::holders_of(conn, email)?;
-            if !holders.iter().any(|h| h.is_primary || h.is_verified) {
-                for holder in &holders {
-                    match out_of_reach(conn, workspace_id, holder.user_uuid)? {
-                        Some(OutOfReach::PlatformRole) => return Ok(Err(Refused::PlatformRole)),
-                        Some(OutOfReach::StaffElsewhere) => {
-                            return Ok(Err(Refused::StaffElsewhere))
-                        }
-                        None => {}
-                    }
-                }
+            match crate::repository::addresses::ensure_contact(
+                conn,
+                workspace_id,
+                email,
+                &name,
+                crate::repository::addresses::Recorded::Directory,
+                None,
+            )?
+            .person()
+            {
+                Some(person) => person.uuid,
+                None => return Ok(Err(Refused::Domain)),
             }
-            crate::repository::user_helpers::find_or_provision_requester(email, &name, conn, None)?
-                .uuid
         }
     };
-    // A listed domain is the admin's word, not proof they own it. An account
-    // with a platform role, or someone who is or was on another workspace's
-    // team, isn't this provider's to sign in as, whether found by email or by
-    // a key linked earlier. A requester elsewhere is (they write to more than
-    // one help desk), but the provider speaks only for this workspace: their
-    // account, and its verified addresses, aren't its to change.
-    match out_of_reach(conn, workspace_id, user)? {
-        Some(OutOfReach::PlatformRole) => return Ok(Err(Refused::PlatformRole)),
-        Some(OutOfReach::StaffElsewhere) => return Ok(Err(Refused::StaffElsewhere)),
-        None => {}
+    if seat_removed(conn, workspace_id, user, assertion.via)? {
+        return Ok(Err(Refused::SeatRemoved));
     }
-    let verify = crate::repository::workspaces::workspace_ids_with_any_seat(conn, user)?
-        .iter()
-        .all(|id| *id == workspace_id);
 
     // Link the keys nobody holds yet (a key held by someone else stays theirs).
     for (key, holder) in assertion.keys.iter().zip(&linked) {
@@ -195,8 +171,7 @@ pub fn resolve(
         }
     }
 
-    // Already a member: a no-op. A removed member is restored as `member`:
-    // the workspace's own sign-in vouched for them.
+    // Already a member: a no-op. With no seat row yet, a requester seat.
     crate::repository::workspaces::add_membership(
         conn,
         workspace_id,
@@ -204,8 +179,13 @@ pub fn resolve(
         "member",
         crate::repository::workspaces::SeatWriteAuthority::Product,
     )?;
-    if verify {
-        crate::repository::user_emails::mark_primary_verified(conn, &user)?;
+    if let Some(email) = email.as_deref() {
+        crate::repository::addresses::raise_trust(
+            conn,
+            workspace_id,
+            email,
+            crate::repository::addresses::Trust::Vouched,
+        )?;
     }
     Ok(Ok(user))
 }

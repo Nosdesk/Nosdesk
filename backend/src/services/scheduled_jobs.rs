@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use diesel::sql_types::{Array, BigInt, Integer, Text, Uuid as SqlUuid};
-use diesel::{sql_query, OptionalExtension, QueryableByName, RunQueryDsl};
+use diesel::{sql_query, QueryableByName, RunQueryDsl};
 use std::collections::HashMap;
 use tracing::{info, warn};
 
@@ -237,35 +237,22 @@ pub async fn send_notification_digests(pool: Pool, base_url: String) -> Result<(
         batch.1.push(r.id);
     }
 
-    let mut recipients: HashMap<uuid::Uuid, Option<String>> = HashMap::new();
+    let mut recipients: HashMap<(uuid::Uuid, i32), Option<String>> = HashMap::new();
     let mut sent = 0usize;
 
     for ((user, workspace_id), (titles, ids)) in batches {
-        #[derive(QueryableByName)]
-        struct EmailRow {
-            #[diesel(sql_type = Text)]
-            email: String,
-        }
-        let recipient = match recipients.get(&user) {
+        // The person's mail address in the digest's workspace.
+        let recipient = match recipients.get(&(user, workspace_id)) {
             Some(known) => known.clone(),
             None => {
-                // cross-tenant: user_emails is a global identity table (no workspace to pin to).
-                let found: Option<String> = crate::sync::session::background_run(
+                let found: Option<String> = crate::sync::session::run_in_workspace(
                     &pool,
                     "background:notification_digest_email",
-                    |conn| {
-                        let row: Option<EmailRow> = sql_query(
-                            "SELECT email FROM user_emails \
-                             WHERE user_uuid = $1 AND is_primary = true LIMIT 1",
-                        )
-                        .bind::<SqlUuid, _>(user)
-                        .get_result(conn)
-                        .optional()?;
-                        Ok(row.map(|e| e.email))
-                    },
+                    workspace_id,
+                    |conn| crate::repository::addresses::mail_address(conn, workspace_id, user),
                 )
                 .map_err(|e| anyhow::anyhow!("digest email lookup: {e}"))?;
-                recipients.insert(user, found.clone());
+                recipients.insert((user, workspace_id), found.clone());
                 found
             }
         };

@@ -20,7 +20,7 @@ use crate::models::{
     workspace_email_sending_mode, workspace_email_verification_status, Claims,
     UpsertWorkspaceEmailSettings, WorkspaceEmailSettings, WorkspaceRole,
 };
-use crate::repository::{user_helpers, workspace_email_settings as ws_settings};
+use crate::repository::workspace_email_settings as ws_settings;
 use crate::services::dkim_verification;
 use crate::services::outbound_email::OutboundEmailResolver;
 use crate::services::ses_identity;
@@ -813,7 +813,9 @@ pub async fn test_relay(
     let workspace_id = tc.workspace_id();
     let loaded = tc.run(|conn| {
         let row = ws_settings::get(conn)?;
-        let recipient = user_helpers::get_primary_email(&user, conn);
+        let recipient = crate::repository::addresses::mail_address_here(conn, user)
+            .ok()
+            .flatten();
         let letter = test_letter_context(conn, &req, user, &from);
         let origin = match workspace_id {
             Some(id) => crate::repository::workspaces::uuid_for_id(conn, id)?,
@@ -884,9 +886,13 @@ pub async fn test_send(
             serde_json::json!({}),
         ));
     }
-    let recipient = match tc
-        .run(|conn| Ok::<_, diesel::result::Error>(user_helpers::get_primary_email(&user, conn)))
-    {
+    let recipient = match tc.run(|conn| {
+        Ok::<_, diesel::result::Error>(
+            crate::repository::addresses::mail_address_here(conn, user)
+                .ok()
+                .flatten(),
+        )
+    }) {
         Ok(Some(r)) => r,
         Ok(None) => {
             return Err(ApiError::BadRequest(

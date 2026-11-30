@@ -1638,6 +1638,35 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
     })
 }
 
+/// Record each workspace's configured sending addresses as its own (`ours`
+/// rows, design 3.10): the managed address, the instance identity, the
+/// workspace's sending identity. Best effort and never fatal: a person
+/// holding one keeps it until an admin decides (logged).
+fn record_configured_addresses(pool: &Pool) {
+    // cross-tenant: one pass over every workspace at startup; each write runs pinned to its workspace.
+    let workspaces = match crate::sync::session::background_run(
+        pool,
+        "background:record_configured_addresses",
+        |c| crate::repository::workspaces::list_workspaces(c, false),
+    ) {
+        Ok(w) => w,
+        Err(e) => {
+            warn!(error = %e, "Could not list workspaces to record their own addresses");
+            return;
+        }
+    };
+    for ws in workspaces {
+        if let Err(e) = crate::sync::session::run_in_workspace(
+            pool,
+            "background:record_configured_addresses",
+            ws.id,
+            |c| crate::services::channels::own_mail::record_configured_addresses(c, ws.id, None),
+        ) {
+            warn!(workspace_id = ws.id, error = %e, "Could not record the workspace's own addresses");
+        }
+    }
+}
+
 /// Summarise what the address standing migration left for review: rows it
 /// demoted (a deleted holder, a lost conflict) and case variants it folded
 /// into one row. Best effort; the rows are in `address_migration_review`.
@@ -1825,6 +1854,7 @@ pub async fn build_server(
     }
 
     log_address_migration_review(&pool);
+    record_configured_addresses(&pool);
 
     // W6c: eagerly provision sync_actions / audit_log partitions
     // at startup, before binding the listener. The daily scheduler

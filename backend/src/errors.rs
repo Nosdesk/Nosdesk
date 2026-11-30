@@ -505,6 +505,16 @@ pub fn db_error(err: &diesel::result::Error) -> HttpResponse {
                 ),
             }
         }
+        // A kind rule refused the write (a contact seated, given a credential
+        // or named outside its home; an account without a reason): a 400
+        // with the rule's own words, never a 500 or a silent success.
+        Error::DatabaseError(..) if crate::repository::addresses::contact_rule(err) => (
+            HttpResponse::BadRequest().json(json!({
+                "error": crate::repository::addresses::contact_rule_message(err),
+                "code": "CONTACT_RULE",
+            })),
+            "bad_request",
+        ),
         Error::DatabaseError(kind, info) => {
             error!(error = ?err, ?kind, message = info.message(), "DB error");
             match kind {
@@ -889,6 +899,9 @@ impl ResponseError for ApiError {
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Database(diesel::result::Error::NotFound) => StatusCode::NOT_FOUND,
+            ApiError::Database(e) if crate::repository::addresses::contact_rule(e) => {
+                StatusCode::BAD_REQUEST
+            }
             ApiError::Database(e) if crate::repository::addresses::refusal(e).is_some() => {
                 match crate::repository::addresses::refusal(e) {
                     Some(crate::repository::addresses::Refusal::InUse) => StatusCode::CONFLICT,

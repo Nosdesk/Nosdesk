@@ -400,16 +400,9 @@ fn facts(
         holders.extend(user_helpers::address_holders(conn, ws, chunk)?);
     }
 
-    let mut within_reach = HashSet::new();
-    let mut checked = HashSet::new();
-    for h in holders.values() {
-        if h.person || !h.primary || !h.trusted || !checked.insert(h.uuid) {
-            continue;
-        }
-        if crate::repository::requester_identities::out_of_reach(conn, ws, h.uuid)?.is_none() {
-            within_reach.insert(h.uuid);
-        }
-    }
+    // Every holder is one of the workspace's own people (`address_holders`
+    // reads this workspace alone), so nobody outside it is in reach.
+    let within_reach = HashSet::new();
     Ok(Facts {
         mapped,
         mapped_updated,
@@ -1245,6 +1238,7 @@ fn new_user(name: &str) -> NewUser {
         mfa_secret_kek_id: None,
         mfa_enabled: false,
         platform_role: None,
+        claim_reason: None,
     }
 }
 

@@ -98,6 +98,9 @@ export interface PortalMe {
   effective_locale: string
   /** A session opened from a request's email link reaches that request alone. */
   scope?: { kind: 'full' } | { kind: 'ticket'; ticket_number: number | null }
+  /** False when the workspace signed an account in (its sign-in, the widget,
+   *  Teams): that session can't change the account beyond the workspace. */
+  manages_account?: boolean
 }
 
 /** Closed means resolved, cancelled or merged into another request. */

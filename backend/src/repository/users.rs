@@ -52,7 +52,9 @@ fn emit_user_event(
     let data = if matches!(op, SyncOp::Delete) {
         json!({ "uuid": user.uuid })
     } else {
-        let email = crate::repository::user_helpers::get_primary_email(&user.uuid, conn)
+        let email = crate::repository::addresses::mail_address_here(conn, user.uuid)
+            .ok()
+            .flatten()
             .unwrap_or_default();
         // The role in the workspace the event is recorded in, named by the pin
         // rather than left to row security, so an elevated writer that pins
@@ -275,23 +277,26 @@ pub fn get_paginated_users(
     deleted: DeletedFilter,
     workspace_id: i32,
 ) -> Result<(Vec<User>, i64), Error> {
-    use crate::schema::user_emails;
-
-    // Resolve search UUIDs once (if search is active)
+    // Resolve search UUIDs once (if search is active). An address matches
+    // only as this workspace records it (design P1).
     let search_uuids: Option<Vec<Uuid>> = match search.as_deref() {
         Some(term) if !term.is_empty() => {
             let pattern = format!("%{}%", term.to_lowercase());
             Some(match search_by {
-                SearchBy::NameOrEmail => users::table
-                    .left_join(user_emails::table.on(user_emails::user_uuid.eq(users::uuid)))
-                    .select(users::uuid)
-                    .filter(
-                        users::name
-                            .ilike(pattern.clone())
-                            .or(user_emails::email.ilike(pattern)),
-                    )
-                    .distinct()
-                    .load::<Uuid>(conn)?,
+                SearchBy::NameOrEmail => {
+                    let mut found: Vec<Uuid> = users::table
+                        .select(users::uuid)
+                        .filter(users::name.ilike(pattern.clone()))
+                        .load::<Uuid>(conn)?;
+                    found.extend(crate::repository::addresses::people_with_address_like(
+                        conn,
+                        workspace_id,
+                        &pattern,
+                    )?);
+                    found.sort();
+                    found.dedup();
+                    found
+                }
                 SearchBy::Name => users::table
                     .select(users::uuid)
                     .filter(users::name.ilike(pattern))
@@ -429,8 +434,7 @@ pub fn get_paginated_users(
            AND ws.category IN ('triage', 'backlog', 'active', 'in_review'))";
     const DEVICE_COUNT_SQL: &str = "(SELECT COUNT(*) FROM assets a \
          WHERE a.primary_user_uuid = users.uuid)";
-    const PRIMARY_EMAIL_SQL: &str = "(SELECT ue.email FROM user_emails ue \
-         WHERE ue.user_uuid = users.uuid AND ue.is_primary LIMIT 1)";
+    let primary_email_sql = crate::repository::addresses::mail_address_sql(workspace_id);
 
     // Count query with filters
     let mut count_query = users::table
@@ -500,7 +504,7 @@ pub fn get_paginated_users(
         (Some("email"), Some("asc")) => query
             .order(
                 diesel::dsl::sql::<diesel::sql_types::Nullable<diesel::sql_types::Text>>(
-                    PRIMARY_EMAIL_SQL,
+                    &primary_email_sql,
                 )
                 .asc()
                 .nulls_last(),
@@ -509,7 +513,7 @@ pub fn get_paginated_users(
         (Some("email"), _) => query
             .order(
                 diesel::dsl::sql::<diesel::sql_types::Nullable<diesel::sql_types::Text>>(
-                    PRIMARY_EMAIL_SQL,
+                    &primary_email_sql,
                 )
                 .desc()
                 .nulls_last(),
@@ -590,11 +594,6 @@ pub fn find_active_by_uuid(uuid: &Uuid, conn: &mut DbConnection) -> Result<User,
         .first::<User>(conn)
 }
 
-// This function now delegates to user_helpers module since email is in user_emails table
-pub fn get_user_by_email(email: &str, conn: &mut DbConnection) -> Result<User, Error> {
-    crate::repository::user_helpers::get_user_by_email(email, conn)
-}
-
 pub fn get_user_by_name(name: &str, conn: &mut DbConnection) -> Result<User, Error> {
     users::table
         .filter(users::name.eq(name))
@@ -633,7 +632,9 @@ pub fn update_user(
     if let Some(observer) = observer {
         // Fetch the primary email for the index doc; best-effort,
         // don't fail the update if the lookup misses.
-        let primary_email = crate::repository::user_helpers::get_primary_email(user_uuid, conn);
+        let primary_email = crate::repository::addresses::mail_address_here(conn, *user_uuid)
+            .ok()
+            .flatten();
         observer.user_updated(&result, primary_email.as_deref());
     }
 
@@ -796,7 +797,7 @@ pub fn purge_user(
 ) -> Result<usize, Error> {
     use crate::schema::{
         article_contents, attachments, import_value_answers, projects, sync_history,
-        user_auth_identities, user_emails,
+        user_auth_identities,
     };
 
     // Start a transaction to ensure all-or-nothing deletion
@@ -885,10 +886,6 @@ pub fn purge_user(
         .set(user_auth_identities::created_by.eq::<Option<Uuid>>(None))
         .execute(conn)?;
 
-        // 2k. User emails created_by
-        diesel::update(user_emails::table.filter(user_emails::created_by.eq(user_uuid)))
-            .set(user_emails::created_by.eq::<Option<Uuid>>(None))
-            .execute(conn)?;
 
         // 2l. Saved import matches keep the answer, not who gave it, and
         // forget any that name the person: their email as the value in the
@@ -898,10 +895,7 @@ pub fn purge_user(
         )
         .set(import_value_answers::answered_by.eq::<Option<Uuid>>(None))
         .execute(conn)?;
-        let emails: Vec<String> = user_emails::table
-            .filter(user_emails::user_uuid.eq(user_uuid))
-            .select(user_emails::email)
-            .load::<String>(conn)?
+        let emails: Vec<String> = crate::repository::addresses::every_address_of(conn, *user_uuid)?
             .iter()
             .map(|e| crate::services::imports::values::normalize_value(e))
             .collect();
@@ -942,9 +936,9 @@ pub fn purge_user(
         )
         .execute(conn)?;
 
-        // 3b. Delete user emails
-        diesel::delete(user_emails::table.filter(user_emails::user_uuid.eq(user_uuid)))
-            .execute(conn)?;
+        // 3b. Forget their addresses: their own, and every workspace's
+        // records of them (2k: rows naming them as who added one let go).
+        crate::repository::addresses::forget_person(conn, *user_uuid)?;
 
         // === Phase 4: Delete the user ===
         // The emit below names only the uuid (see `emit_user_event`):

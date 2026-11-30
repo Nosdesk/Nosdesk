@@ -1,4 +1,3 @@
-use chrono::Utc;
 use diesel::prelude::*;
 use uuid::Uuid;
 
@@ -18,20 +17,6 @@ pub fn get_user_emails_by_uuid(
         .load::<UserEmail>(conn)
 }
 
-/// Find a user by any of their email addresses (case-insensitive)
-pub fn find_user_by_any_email(
-    conn: &mut DbConnection,
-    email: &str,
-) -> Result<crate::models::User, diesel::result::Error> {
-    use crate::schema::users;
-
-    users::table
-        .inner_join(user_emails::table.on(users::uuid.eq(user_emails::user_uuid)))
-        .filter(user_emails::email.ilike(super::escape_like(email))) // Case-insensitive match
-        .select(users::all_columns)
-        .first::<crate::models::User>(conn)
-}
-
 diesel::define_sql_function! {
     fn lower(x: diesel::sql_types::Text) -> diesel::sql_types::Text;
 }
@@ -43,116 +28,27 @@ pub fn folded(conn: &mut DbConnection, email: &str) -> QueryResult<String> {
     diesel::select(lower(email.trim())).get_result(conn)
 }
 
-/// Every row holding `email`, compared case-insensitively: addresses are
-/// unique by their exact text, but every lookup matches them
-/// case-insensitively, so case variants held by two accounts both answer.
-/// Served by the `lower(email)` index.
-pub fn holders_of(conn: &mut DbConnection, email: &str) -> QueryResult<Vec<UserEmail>> {
-    user_emails::table
-        .filter(lower(user_emails::email).eq(lower(email.trim())))
-        .order(user_emails::id.asc())
-        .load(conn)
-}
-
-// sync-pending-wire: needs sync aggregate wiring
-/// Add multiple emails for a user (used during Microsoft Graph sync), stored
-/// lowercase. An address the user already holds, in any case, has its
-/// verified flag refreshed; one another account holds, in any case, is left
-/// as it is and not returned. A new address becomes the primary one only for
-/// a user who has none.
-pub fn add_multiple_emails(
+// sync-audit-only: the caller sends user.created; user_emails has no sync aggregate
+/// An account's own primary address, unverified until an account event's
+/// claim raises it (`repository::addresses`). `verified` is the legacy flag a
+/// workspace decision no longer reads.
+pub fn insert_own_primary(
     conn: &mut DbConnection,
-    user_uuid: &Uuid,
-    emails: Vec<(String, String, bool, String)>, // (email, type, verified, source)
-) -> Result<Vec<UserEmail>, diesel::result::Error> {
-    let mut has_primary = user_emails::table
-        .filter(user_emails::user_uuid.eq(user_uuid))
-        .filter(user_emails::is_primary.eq(true))
-        .count()
-        .get_result::<i64>(conn)?
-        > 0;
-    let mut stored = Vec::new();
-    for (email, email_type, verified, source) in emails {
-        let email = email.trim().to_lowercase();
-        if email.is_empty() {
-            continue;
-        }
-        let held = holders_of(conn, &email)?;
-        match held.first() {
-            // Another account holds it, in some case.
-            Some(_) if held.iter().any(|r| r.user_uuid != *user_uuid) => {}
-            Some(row) => stored.push(
-                diesel::update(user_emails::table.find(row.id))
-                    .set((
-                        user_emails::is_verified.eq(verified),
-                        user_emails::updated_at.eq(Utc::now().naive_utc()),
-                    ))
-                    .get_result::<UserEmail>(conn)?,
-            ),
-            None => {
-                let row = diesel::insert_into(user_emails::table)
-                    .values(&NewUserEmail {
-                        user_uuid: *user_uuid,
-                        email,
-                        email_type,
-                        is_primary: !has_primary,
-                        is_verified: verified,
-                        source: Some(source),
-                    })
-                    .on_conflict(user_emails::email)
-                    .do_nothing()
-                    .get_result::<UserEmail>(conn)
-                    .optional()?;
-                if let Some(row) = row {
-                    has_primary |= row.is_primary;
-                    stored.push(row);
-                }
-            }
-        }
-    }
-    Ok(stored)
-}
-
-/// Every holder of any of `emails`, compared case-insensitively, with whether
-/// that row is verified. For a directory sync deciding whether a person it
-/// lists is an account it may link, a stranger's, or new.
-pub fn address_holders(
-    conn: &mut DbConnection,
-    emails: &[String],
-) -> QueryResult<Vec<(Uuid, bool)>> {
-    let mut out = Vec::new();
-    for email in emails {
-        out.extend(
-            holders_of(conn, email)?
-                .into_iter()
-                .map(|row| (row.user_uuid, row.is_verified)),
-        );
-    }
-    Ok(out)
-}
-
-// sync-pending-wire: needs sync aggregate wiring
-/// Remove the user's addresses that `source` added and no longer lists
-/// (compared case-insensitively). An address from anywhere else (added by
-/// hand, by another provider) stays.
-pub fn cleanup_obsolete_emails(
-    conn: &mut DbConnection,
-    user_uuid: &Uuid,
-    current_emails: &[String],
-    source: &str,
-) -> Result<usize, diesel::result::Error> {
-    let current: Vec<String> = current_emails
-        .iter()
-        .map(|e| e.trim().to_lowercase())
-        .collect();
-    diesel::delete(
-        user_emails::table
-            .filter(user_emails::user_uuid.eq(user_uuid))
-            .filter(user_emails::source.eq(source))
-            .filter(lower(user_emails::email).ne_all(current))
-            .filter(user_emails::is_primary.eq(false)), // Never delete primary emails
-    )
-    .execute(conn)
+    user_uuid: Uuid,
+    email: &str,
+    verified: bool,
+    source: Option<String>,
+) -> QueryResult<UserEmail> {
+    diesel::insert_into(user_emails::table)
+        .values(&NewUserEmail {
+            user_uuid,
+            email: email.trim().to_string(),
+            email_type: "personal".to_string(),
+            is_primary: true,
+            is_verified: verified,
+            source,
+        })
+        .get_result(conn)
 }
 
 // sync-pending-wire: needs sync aggregate wiring
@@ -416,39 +312,6 @@ mod tests {
         assert!(addrs.contains(&"two@example.com"));
     }
 
-    #[test]
-    fn find_user_by_any_email_test() {
-        let mut conn = setup_test_connection();
-        let user = TestFixtures::create_user(&mut conn, "findme", "user");
-        TestFixtures::create_user_email(&mut conn, user.uuid, "findme@example.com", true);
-
-        let found = find_user_by_any_email(&mut conn, "findme@example.com").unwrap();
-        assert_eq!(found.uuid, user.uuid);
-    }
-
-    #[test]
-    fn find_user_by_any_email_case_insensitive() {
-        let mut conn = setup_test_connection();
-        let user = TestFixtures::create_user(&mut conn, "caseuser", "user");
-        TestFixtures::create_user_email(&mut conn, user.uuid, "Test@Example.com", true);
-
-        let found = find_user_by_any_email(&mut conn, "test@example.com").unwrap();
-        assert_eq!(found.uuid, user.uuid);
-    }
-
-    /// The update changeset must have no way to express "verified".
-    ///
-    /// `PUT /users/{uuid}/emails/{email_id}` is authorised by "you are this
-    /// user", and it used to read `is_verified` from the request body, so any
-    /// user could assert their own address verified. That flag is the inbound
-    /// mail impersonation guard (`user_helpers::find_verified_user_by_email`),
-    /// so asserting it made the channel pipeline attribute mail from the
-    /// address to whoever claimed it.
-    ///
-    /// Verification is only ever written where something proves ownership:
-    /// account creation from the provider's `email_verified` claim, and
-    /// [`mark_primary_verified`] on invitation accept. Neither is a request
-    /// body.
     #[test]
     fn an_update_cannot_assert_verification() {
         let mut conn = setup_test_connection();

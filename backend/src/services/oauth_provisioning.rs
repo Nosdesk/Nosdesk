@@ -269,32 +269,13 @@ pub fn resolve_user_by_identity_or_email(
         // A directory identity matches the address in any case; a login
         // identity, the address's global holder as `link` allows.
         Ok(None) => match match identity_workspace_id {
-            Some(_) => directory_address_holder(conn, email)?,
+            Some(ws) => directory_address_holder(conn, ws, email)?,
             None => global_link_target(conn, email, link)?.ok_or(DieselError::NotFound),
         } {
             Ok(user) => {
                 // A directory speaks for its own workspace's people: its
-                // identity, which signs in as the account, links only to an
-                // account that workspace holds alone. Anyone else's account
-                // holding the address is left alone, and the entry isn't
-                // provisioned (the address is taken).
-                if let Some(ws) = identity_workspace_id {
-                    let reach = workspaces::directory_reach(conn, ws, user.uuid)
-                        .map_err(|e| format!("directory link: reading seats: {e:?}"))?;
-                    if !reach.owns_account() {
-                        warn!(
-                            workspace_id = ws,
-                            user_uuid = %user.uuid,
-                            source = %iss,
-                            "directory link refused: the address belongs to an account \
-                             this workspace doesn't hold alone"
-                        );
-                        return Err(format!(
-                            "directory identity not linked: the address belongs to an account \
-                             workspace {ws} doesn't hold alone"
-                        ));
-                    }
-                }
+                // identity is scoped to that workspace, and the sessions it
+                // opens are bound there.
                 let new_identity = NewUserAuthIdentity {
                     user_uuid: user.uuid,
                     provider_type: iss.to_string(),
@@ -316,9 +297,9 @@ pub fn resolve_user_by_identity_or_email(
                 // than being told `created: false` for a row we did not link.
                 match user_auth_identities::create_identity(new_identity, conn) {
                     Ok(_) => {
-                        // Mirror the OIDC-provided email into user_emails if it
-                        // isn't already there.
-                        ensure_email_linked(conn, &user, iss, email);
+                        // Record the provider's address: the account's own for
+                        // a global identity, the workspace's for a directory.
+                        ensure_email_linked(conn, &user, iss, identity_workspace_id, email);
                         // A global login identity is an account event: the
                         // address becomes the account's, as `link` asserts it.
                         if identity_workspace_id.is_none() {
@@ -359,49 +340,58 @@ fn global_link_target(
             let Some(ws) = projecting_into else {
                 return Ok(None);
             };
-            let contact = addresses::contact_in(conn, ws, email).map_err(read)?;
-            if let Some(contact) = &contact {
-                addresses::log_promoted_contact(conn, contact.uuid, email, ws).map_err(read)?;
+            // Design 3.4 step 3: the workspace's contact for the address
+            // becomes the account in place, and the identity links to it.
+            match addresses::resolve(conn, ws, email).map_err(read)? {
+                Some(addresses::Party::Person { user, .. }) if user.is_contact() => {
+                    addresses::promote(conn, user.uuid, "global_identity").map_err(read)?;
+                    addresses::log_promoted_contact(conn, user.uuid, email, ws).map_err(read)?;
+                    let promoted = users_repo::get_user_by_uuid(&user.uuid, conn).map_err(read)?;
+                    Ok(Some(promoted))
+                }
+                _ => Ok(None),
             }
-            Ok(contact)
         }
         EmailLink::Deployment => {
             if let Some(holder) = addresses::resolve_global(conn, email).map_err(read)? {
                 return Ok(Some(holder.user));
             }
-            addresses::sole_primary_holder(conn, email).map_err(read)
+            // A sign-in on a workspace's host: that workspace's contact for
+            // the address becomes the account in place (the sign-in is an
+            // account event in that workspace).
+            let Some(ws) = crate::sync::session::current_workspace_id(conn).map_err(read)? else {
+                return Ok(None);
+            };
+            match addresses::resolve(conn, ws, email).map_err(read)? {
+                Some(addresses::Party::Person { user, .. }) if user.is_contact() => {
+                    addresses::promote(conn, user.uuid, "global_identity").map_err(read)?;
+                    let promoted = users_repo::get_user_by_uuid(&user.uuid, conn).map_err(read)?;
+                    Ok(Some(promoted))
+                }
+                _ => Ok(None),
+            }
         }
     }
 }
 
-/// The account a directory's address links to, compared case-insensitively:
-/// `NotFound` when no account holds it (the entry is created), the account
-/// when its row for the address is verified or primary. Anything else refuses
-/// the entry: the address held by more than one account in different cases,
-/// or only as an unverified address someone added (which anyone can add to
-/// their own account, so it proves nothing).
+/// The person a directory's address links to in its workspace `ws`: whom the
+/// workspace maps the address to (`addresses::resolve`), contact or account;
+/// `NotFound` when nobody (the entry is created). One of the workspace's own
+/// addresses refuses the entry.
 fn directory_address_holder(
     conn: &mut DbConnection,
+    ws: i32,
     email: &str,
 ) -> Result<Result<User, DieselError>, String> {
-    let rows = user_emails::holders_of(conn, email)
-        .map_err(|e| format!("directory link: reading the address: {e:?}"))?;
-    let Some(first) = rows.first() else {
-        return Ok(Err(DieselError::NotFound));
-    };
-    if rows.iter().any(|r| r.user_uuid != first.user_uuid) {
-        return Err(
-            "directory identity not linked: the address matches more than one account".into(),
-        );
+    match addresses::resolve(conn, ws, email)
+        .map_err(|e| format!("directory link: reading the address: {e:?}"))?
+    {
+        None => Ok(Err(DieselError::NotFound)),
+        Some(addresses::Party::Ours(_)) => {
+            Err("directory identity not linked: the address is one of the workspace's own".into())
+        }
+        Some(addresses::Party::Person { user, .. }) => Ok(Ok(user)),
     }
-    if !rows.iter().any(|r| r.is_verified || r.is_primary) {
-        return Err(
-            "directory identity not linked: the address is only an unverified address of an \
-             account"
-                .into(),
-        );
-    }
-    Ok(users_repo::get_user_by_uuid(&first.user_uuid, conn))
 }
 
 /// Whether `name` is a person's name to rename a user to, rather than what a
@@ -422,7 +412,31 @@ fn is_real_name(name: &str, email: &str, handles: &[Option<&str>]) -> bool {
 /// Resolve a user from an OIDC identity, creating one if needed,
 /// and ensure they're a member of the target workspace. See the
 /// module docs for the four-step lookup order.
+///
+/// One transaction (a savepoint inside a caller's): an account's reason is
+/// checked at commit (design 3.2), so a person made or promoted into an
+/// account commits with the identity that is its reason, and a failure
+/// leaves nothing behind.
 pub fn find_or_create_projected_user(
+    conn: &mut DbConnection,
+    input: ProjectedUserInput,
+) -> Result<ProjectionOutcome, String> {
+    let mut outcome: Result<ProjectionOutcome, String> = Err(String::new());
+    let committed = diesel::Connection::transaction::<_, DieselError, _>(conn, |conn| {
+        outcome = project_user(conn, input);
+        match outcome {
+            Ok(_) => Ok(()),
+            Err(_) => Err(DieselError::RollbackTransaction),
+        }
+    });
+    match (committed, outcome) {
+        (_, Err(e)) => Err(e),
+        (Err(e), Ok(_)) => Err(format!("projection: {e:?}")),
+        (Ok(()), Ok(outcome)) => Ok(outcome),
+    }
+}
+
+fn project_user(
     conn: &mut DbConnection,
     input: ProjectedUserInput,
 ) -> Result<ProjectionOutcome, String> {
@@ -551,37 +565,16 @@ pub fn find_or_create_projected_user(
                 .filter(|n| !n.trim().is_empty())
                 .or_else(|| crate::utils::name_from_email(&email))
                 .unwrap_or_else(|| email.clone());
-            // The exact address is another account's row, which slice 1a
-            // can't move (the exact UNIQUE(email) stays until 1b): an account
-            // that holds it untrusted, or a held holder the control plane
-            // would outrank. Refused loudly rather than as a unique violation.
-            if identity_workspace_id.is_none()
-                && addresses::exact_text_elsewhere(conn, uuid::Uuid::nil(), &email)
-                    .map_err(|e| format!("reading the address: {e:?}"))?
-            {
-                warn!(
-                    %iss,
-                    "projection refused: another account's row holds the exact address, and no \
-                     link to it is allowed"
-                );
-                addresses::log_blocked(
-                    conn,
-                    None,
-                    &email,
-                    global_link.how(),
-                    "no account could be linked or created: another account's row holds the exact address, unproven",
-                )
-                .map_err(|e| format!("logging the blocked projection: {e:?}"))?;
-                return Err(
-                    "the address is another account's, which this identity may not link onto"
-                        .into(),
-                );
-            }
             // A brand-new OIDC user has no platform privileges; their
             // workspace role comes from the projection's requested `role`,
             // set explicitly below.
-            let new_user =
+            let mut new_user =
                 NewUserBuilder::local_user(display_name, email.clone(), PlatformRole::User).build();
+            // A global identity is an account reason; a directory's scoped one
+            // makes a contact of its workspace unless the role is staff.
+            if identity_workspace_id.is_none() {
+                new_user.claim_reason = Some("global_identity".to_string());
+            }
             // Mint via the sync-wired helper so the OIDC address lands as the
             // user's PRIMARY email in user_emails. get_user_by_email (step 2)
             // and the MFA / password-reset flows resolve only the primary
@@ -595,32 +588,51 @@ pub fn find_or_create_projected_user(
             // `owner`), passed as an explicit WorkspaceRole. Deriving it from
             // `user_role` would wrongly write `member` for an owner-projection,
             // since `UserRole` has no `Owner`.
-            let (user, _email) = user_helpers::create_user_with_email(
-                new_user,
-                WorkspaceRole::from_db(&role),
-                email.clone(),
-                true,
-                Some(iss.clone()),
-                conn,
-                None,
-                // Authoritative CP login-time projection.
-                crate::repository::workspaces::SeatWriteAuthority::ControlPlane,
-            )
-            .and_then(|o| o.into_created())
-            .map_err(|e| format!("create_user: {e:?}"))?;
-
-            let new_identity = NewUserAuthIdentity {
-                user_uuid: user.uuid,
-                provider_type: iss.clone(),
-                external_id: sub.clone(),
-                email: Some(email.clone()),
-                metadata,
-                password_hash,
-                workspace_id: identity_workspace_id,
-            };
-            if let Err(e) = user_auth_identities::create_identity(new_identity, conn) {
-                return Err(format!("created user but failed to attach identity: {e:?}"));
+            // The person and the identity that is its account reason commit
+            // together (design 3.2: the reason is checked at commit).
+            #[derive(Debug)]
+            enum Create {
+                User(diesel::result::Error),
+                Identity(diesel::result::Error),
             }
+            impl From<diesel::result::Error> for Create {
+                fn from(e: diesel::result::Error) -> Self {
+                    Self::User(e)
+                }
+            }
+            let created = diesel::Connection::transaction::<User, Create, _>(conn, |conn| {
+                let (user, _email) = user_helpers::create_user_with_email(
+                    new_user,
+                    WorkspaceRole::from_db(&role),
+                    email.clone(),
+                    true,
+                    Some(iss.clone()),
+                    conn,
+                    None,
+                    // Authoritative CP login-time projection.
+                    crate::repository::workspaces::SeatWriteAuthority::ControlPlane,
+                )
+                .and_then(|o| o.into_created())?;
+                let new_identity = NewUserAuthIdentity {
+                    user_uuid: user.uuid,
+                    provider_type: iss.clone(),
+                    external_id: sub.clone(),
+                    email: Some(email.clone()),
+                    metadata,
+                    password_hash,
+                    workspace_id: identity_workspace_id,
+                };
+                user_auth_identities::create_identity(new_identity, conn)
+                    .map_err(Create::Identity)?;
+                Ok(user)
+            });
+            let user = match created {
+                Ok(user) => user,
+                Err(Create::User(e)) => return Err(format!("create_user: {e:?}")),
+                Err(Create::Identity(e)) => {
+                    return Err(format!("created user but failed to attach identity: {e:?}"))
+                }
+            };
             ProjectionOutcome::Created(user)
         }
     };
@@ -753,21 +765,13 @@ fn reconcile_projected_emails(
         // The address as it is stored: lowercase, folded in SQL.
         let stored = user_emails::folded(conn, addr)?;
         let addr = &stored;
-        let held = user_emails::holders_of(conn, addr)?;
-        match held.iter().find(|row| row.user_uuid == user_uuid) {
+        let mine = addresses::own_rows(conn, user_uuid)?
+            .into_iter()
+            .find(|row| row.email_key == *addr);
+        match mine {
             // Present and ours: ensure it reads verified.
             Some(row) => {
                 user_emails::mark_address_verified(conn, &user_uuid, &row.email)?;
-            }
-            None if addresses::exact_text_elsewhere(conn, user_uuid, addr)? => {
-                addresses::log_blocked(
-                    conn,
-                    Some(user_uuid),
-                    addr,
-                    addresses::How::ControlPlane,
-                    "the control plane asserted the address, but another account's row holds its exact text",
-                )?;
-                continue;
             }
             // Absent: add as a verified, non-primary row, stored lowercase.
             None => {
@@ -793,45 +797,58 @@ fn reconcile_projected_emails(
     Ok(())
 }
 
-/// Insert a `user_emails` row mirroring the OIDC-provided address
-/// when the user doesn't already have it. Best-effort: errors are
-/// logged and swallowed because the auth flow is more important
-/// than a perfectly-populated email index.
-fn ensure_email_linked(conn: &mut DbConnection, user: &User, provider_type: &str, email: &str) {
-    use crate::schema::user_emails as ue;
-    use diesel::RunQueryDsl;
-
-    match user_emails::find_user_by_any_email(conn, email) {
-        Err(DieselError::NotFound) => {
-            let row = NewUserEmail {
-                user_uuid: user.uuid,
-                email: email.to_lowercase(),
-                email_type: "work".to_string(),
-                is_primary: false,
-                is_verified: true,
-                source: Some(provider_type.to_string()),
-            };
-            if let Err(e) = diesel::insert_into(ue::table).values(&row).execute(conn) {
-                error!(
-                    provider = %provider_type,
-                    user_uuid = %user.uuid,
-                    error = ?e,
-                    "failed to mirror OIDC email into user_emails; user can log in but \
-                     email-based flows (MFA, password reset) will not find them",
-                );
+/// Record the provider's address for `user` when it isn't already: one of the
+/// account's own addresses for a global identity, a directory row of the
+/// workspace for a directory's scoped one (vouched: the directory verified
+/// it). Best-effort: errors are logged and swallowed because the auth flow is
+/// more important than a perfectly-populated address list.
+fn ensure_email_linked(
+    conn: &mut DbConnection,
+    user: &User,
+    provider_type: &str,
+    identity_workspace_id: Option<i32>,
+    email: &str,
+) {
+    let done = match identity_workspace_id {
+        Some(ws) => addresses::add_address(
+            conn,
+            ws,
+            user.uuid,
+            email,
+            addresses::Recorded::Directory,
+            addresses::Trust::Vouched,
+            None,
+            false,
+        )
+        .map(|_| ()),
+        None if user.is_contact() => Ok(()),
+        None => addresses::own_rows(conn, user.uuid).and_then(|rows| {
+            let key = user_emails::folded(conn, email)?;
+            if rows.iter().any(|r| r.email_key == key) {
+                return Ok(());
             }
-        }
-        Ok(_) => {
-            // Already linked, nothing to do.
-        }
-        Err(e) => {
-            error!(
-                provider = %provider_type,
-                user_uuid = %user.uuid,
-                error = ?e,
-                "failed to look up OIDC email; skipping mirror insert",
-            );
-        }
+            user_emails::add_email(
+                conn,
+                &NewUserEmail {
+                    user_uuid: user.uuid,
+                    email: key,
+                    email_type: "work".to_string(),
+                    is_primary: false,
+                    is_verified: true,
+                    source: Some(provider_type.to_string()),
+                },
+            )
+            .map(|_| ())
+        }),
+    };
+    if let Err(e) = done {
+        error!(
+            provider = %provider_type,
+            user_uuid = %user.uuid,
+            error = ?e,
+            "failed to record the provider's address; the person can sign in but \
+             address-based flows may not find it",
+        );
     }
 }
 

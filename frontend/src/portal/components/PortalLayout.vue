@@ -49,7 +49,7 @@ const publicSettings = usePublicSettingsStore()
 void publicSettings.load()
 const helpCentre = computed(() => publicSettings.settings?.guest_public_docs_enabled === true)
 
-const { me, linkSession } = usePortalMe()
+const { me, linkSession, accountElsewhere } = usePortalMe()
 // Shown only to people with requests waiting for their approval.
 const approvals = useQuery({ key: ['portal', 'approvals'], query: listMyApprovals })
 const waitingApprovals = computed(() => approvals.data.value?.length ?? 0)
@@ -198,7 +198,7 @@ async function onSignOut(): Promise<void> {
           <span v-if="me.data.value?.email" class="text-xs text-secondary truncate">{{ me.data.value.email }}</span>
         </div>
       </div>
-      <MenuRow v-if="!linkSession" @click="openAccount">{{ t('portal-account-settings') }}</MenuRow>
+      <MenuRow v-if="!linkSession && !accountElsewhere" @click="openAccount">{{ t('portal-account-settings') }}</MenuRow>
       <MenuRow tone="danger" @click="onSignOut">{{ t('portal-sign-out') }}</MenuRow>
     </ResponsiveMenu>
 

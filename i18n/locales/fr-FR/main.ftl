@@ -10305,6 +10305,7 @@ portal-account-email = Vous vous connectez avec { $email }.
 portal-account-saved = Votre compte est enregistré.
 portal-account-save-failed = Vos modifications n'ont pas pu être enregistrées. Veuillez réessayer.
 portal-account-load-failed = Votre compte n'a pas pu être chargé. Veuillez réessayer.
+portal-account-elsewhere = Vous vous êtes connecté par cet espace de travail, votre compte ne peut donc pas être modifié ici. Connectez-vous avec votre propre mot de passe ou clé d'accès pour le gérer.
 portal-account-authenticator-set-up = Configurer
 portal-account-authenticator-on = L'authentification à deux facteurs est activée.
 portal-account-authenticator-off = L'authentification à deux facteurs est désactivée.

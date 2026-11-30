@@ -9323,6 +9323,7 @@ portal-account-email = You sign in with { $email }.
 portal-account-saved = Your account is saved.
 portal-account-save-failed = Your changes couldn't be saved. Please try again.
 portal-account-load-failed = Your account couldn't be loaded. Please try again.
+portal-account-elsewhere = You signed in through this workspace, so your account can't be changed from here. Sign in with your own password or passkey to manage it.
 portal-account-authenticator-set-up = Set up
 portal-account-authenticator-on = Two-factor authentication is on.
 portal-account-authenticator-off = Two-factor authentication is off.

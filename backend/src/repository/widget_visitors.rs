@@ -5,15 +5,15 @@
 //! arrives:
 //! - no account has the email: a requester is created (email left unverified,
 //!   since a site's word isn't proof someone owns an inbox);
-//! - an account has the email, as its primary address or any other: it's
-//!   joined only when the site says it verified the address
-//!   (`email_verified`), and never if that account is already joined to a
-//!   different `sub` here;
-//! - staff are never signed in through a widget: not this workspace's, not
-//!   anyone who is or was on another workspace's team, and no account with a
-//!   platform role. A site's signing secret is weaker custody than an identity
-//!   provider, so it doesn't reach them (unlike requester SSO, where the
-//!   provider vouches for the address for this workspace's own staff).
+//! - the workspace maps the email to someone (`repository::addresses`, a
+//!   contact or an account): they're joined only when the site says it
+//!   verified the address (`email_verified`), and never if they're already
+//!   joined to a different `sub` here;
+//! - this workspace's staff are never signed in through a widget: a site's
+//!   signing secret is weaker custody than an identity provider. Nothing
+//!   about other workspaces is read;
+//! - a removed seat stays removed: the visitor gets the neutral refusal and
+//!   the workspace's audit log names the reason.
 
 use diesel::prelude::*;
 use serde_json::json;
@@ -41,8 +41,10 @@ pub enum Refusal {
     Unverified,
     /// The address's account is joined to another `sub` here.
     BoundElsewhere,
-    /// More than one account holds the address (in different cases).
-    Ambiguous,
+    /// The address is one of the workspace's own.
+    Ours,
+    /// The person's seat here was removed.
+    SeatRemoved,
 }
 
 impl Refusal {
@@ -51,20 +53,15 @@ impl Refusal {
             Refusal::Staff => "staff account",
             Refusal::Unverified => "existing account, email not verified by the site",
             Refusal::BoundElsewhere => "email bound to another sub",
-            Refusal::Ambiguous => "email held by more than one account",
+            Refusal::Ours => "one of the workspace's own addresses",
+            Refusal::SeatRemoved => "seat removed",
         }
     }
 }
 
-/// Staff in the widget's sense: an account with any platform role, or staff
-/// in another workspace (see [`out_of_reach`]), or staff here.
-///
-/// [`out_of_reach`]: crate::repository::requester_identities::out_of_reach
+/// Staff of this workspace: an active owner, admin or agent seat here.
 fn is_staff(conn: &mut DbConnection, workspace_id: i32, user: Uuid) -> QueryResult<bool> {
     use crate::schema::workspace_members;
-    if crate::repository::requester_identities::out_of_reach(conn, workspace_id, user)?.is_some() {
-        return Ok(true);
-    }
     diesel::select(diesel::dsl::exists(
         workspace_members::table
             .filter(workspace_members::workspace_id.eq(workspace_id))
@@ -92,39 +89,36 @@ pub fn resolve(
         if is_staff(conn, workspace_id, user)? {
             return Ok(Err(Refusal::Staff));
         }
+        if crate::repository::requester_identities::seat_removed(
+            conn,
+            workspace_id,
+            user,
+            "widget",
+        )? {
+            return Ok(Err(Refusal::SeatRemoved));
+        }
         return Ok(Ok(user));
     }
 
-    // Every account holding the address, as its primary or any other: a
-    // secondary address names its account as surely as a primary one.
-    let mut holders: Vec<Uuid> = crate::repository::user_emails::holders_of(conn, visitor.email)?
-        .into_iter()
-        .map(|row| row.user_uuid)
-        .collect();
-    holders.sort_unstable();
-    holders.dedup();
-    for holder in &holders {
-        if is_staff(conn, workspace_id, *holder)? {
-            return Ok(Err(Refusal::Staff));
-        }
-    }
-    let user = match holders.as_slice() {
-        [] => {
-            let user = crate::repository::user_helpers::find_or_provision_requester(
-                visitor.email,
-                visitor.name,
-                conn,
-                None,
-            )?
-            .uuid;
-            // Provisioning reuses an account it finds; that one is held to the
-            // same rule.
-            if is_staff(conn, workspace_id, user)? {
+    use crate::repository::addresses::{self, Ensured, Recorded};
+    let known = addresses::resolve(conn, workspace_id, visitor.email)?;
+    let user = match known {
+        Some(addresses::Party::Ours(_)) => return Ok(Err(Refusal::Ours)),
+        None => match addresses::ensure_contact(
+            conn,
+            workspace_id,
+            visitor.email,
+            visitor.name,
+            Recorded::Typed,
+            None,
+        )? {
+            Ensured::Created(u) | Ensured::Existing(u) => u.uuid,
+            Ensured::Ours => return Ok(Err(Refusal::Ours)),
+        },
+        Some(addresses::Party::Person { user, .. }) => {
+            if is_staff(conn, workspace_id, user.uuid)? {
                 return Ok(Err(Refusal::Staff));
             }
-            user
-        }
-        [user] => {
             if !visitor.email_verified {
                 return Ok(Err(Refusal::Unverified));
             }
@@ -132,16 +126,18 @@ pub fn resolve(
                 uai::table
                     .filter(uai::workspace_id.eq(workspace_id))
                     .filter(uai::provider_type.eq(PROVIDER))
-                    .filter(uai::user_uuid.eq(*user)),
+                    .filter(uai::user_uuid.eq(user.uuid)),
             ))
             .get_result(conn)?;
             if bound_elsewhere {
                 return Ok(Err(Refusal::BoundElsewhere));
             }
-            *user
+            user.uuid
         }
-        _ => return Ok(Err(Refusal::Ambiguous)),
     };
+    if crate::repository::requester_identities::seat_removed(conn, workspace_id, user, "widget")? {
+        return Ok(Err(Refusal::SeatRemoved));
+    }
     identities::create_identity(
         crate::models::NewUserAuthIdentity {
             user_uuid: user,
@@ -154,8 +150,7 @@ pub fn resolve(
         },
         conn,
     )?;
-    // Already a member: a no-op. A removed member is restored as `member`:
-    // the workspace's own widget vouched for them.
+    // Already a member: a no-op. With no seat row yet, a requester seat.
     crate::repository::workspaces::add_membership(
         conn,
         workspace_id,

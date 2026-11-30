@@ -10296,6 +10296,7 @@ portal-account-email = U logt in met { $email }.
 portal-account-saved = Uw account is opgeslagen.
 portal-account-save-failed = Uw wijzigingen konden niet worden opgeslagen. Probeer het opnieuw.
 portal-account-load-failed = Uw account kon niet worden geladen. Probeer het opnieuw.
+portal-account-elsewhere = U bent ingelogd via deze werkruimte, dus uw account kan hier niet worden gewijzigd. Log in met uw eigen wachtwoord of toegangssleutel om het te beheren.
 portal-account-authenticator-set-up = Instellen
 portal-account-authenticator-on = Tweestapsverificatie staat aan.
 portal-account-authenticator-off = Tweestapsverificatie staat uit.

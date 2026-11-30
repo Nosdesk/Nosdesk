@@ -545,9 +545,11 @@ async fn process(
     // ordinary and self-host mail are unaffected. Identity tables are global,
     // so this read needs no workspace pin.
     if msg.sender_auth == crate::services::channels::SenderAuth::Fail {
-        if let Some(claimed) =
-            crate::repository::user_helpers::find_verified_user_by_email(&sender_email, conn)?
-        {
+        if let Some(claimed) = crate::repository::user_helpers::find_verified_user_by_email(
+            conn,
+            channel.workspace_id,
+            &sender_email,
+        )? {
             warn!(
                 channel_id = channel.id,
                 external_id = %msg.external_id,
@@ -862,9 +864,7 @@ fn resolve_identity(
     conn: &mut DbConnection,
     ctx: &PipelineContext,
 ) -> Result<(crate::models::User, Option<uuid::Uuid>), PipelineError> {
-    use crate::repository::user_helpers::{
-        find_verified_user_by_email, user_can_handle_tickets_in,
-    };
+    use crate::repository::user_helpers::user_can_handle_tickets_in;
     let observer = ctx
         .search
         .as_ref()
@@ -879,7 +879,15 @@ fn resolve_identity(
         return Ok((user, None));
     }
 
-    if let Some(sender) = find_verified_user_by_email(sender_email, conn)? {
+    // Who the workspace maps the sender to (D8 included). One of our own
+    // addresses was held by the screen before this; it never stands for a
+    // person.
+    let known =
+        crate::repository::addresses::resolve_inbound(conn, channel.workspace_id, sender_email)?;
+    if matches!(known, Some(crate::repository::addresses::Party::Ours(_))) {
+        return Err(PipelineError::RefusedAttribution);
+    }
+    if let Some(sender) = known.and_then(|p| p.into_person()) {
         // Tech-forward: only staff may forward on a customer's behalf, and only
         // when the body actually carries forward markers. Then the original
         // customer is the requester and the staff member is the forwarder.
@@ -894,7 +902,8 @@ fn resolve_identity(
                     .display_name
                     .clone()
                     .unwrap_or_else(|| fwd.email.clone());
-                let customer = resolve_requester(&fwd.email, &display, conn, observer)?;
+                let customer =
+                    resolve_requester(channel.workspace_id, &fwd.email, &display, conn, observer)?;
                 info!(
                     channel_id = channel.id,
                     external_id = %msg.external_id,
@@ -909,8 +918,14 @@ fn resolve_identity(
         return Ok((sender, None));
     }
 
-    // Unknown sender: auto-provision (or reuse) a guest account.
-    let user = resolve_requester(sender_email, &msg.from.display_name, conn, observer)?;
+    // Unknown to the workspace: a new contact there.
+    let user = resolve_requester(
+        channel.workspace_id,
+        sender_email,
+        &msg.from.display_name,
+        conn,
+        observer,
+    )?;
     Ok((user, None))
 }
 
@@ -946,7 +961,11 @@ fn add_copied_participants(
         if address.is_empty() || address.eq_ignore_ascii_case(sender_email) {
             continue;
         }
-        let Ok(user) = crate::repository::user_helpers::get_user_by_email(address, conn) else {
+        // The workspace's own records: an address it knows for one of its
+        // people, in any case.
+        let Some(user) = crate::repository::addresses::resolve(conn, ticket.workspace_id, address)?
+            .and_then(|p| p.into_person())
+        else {
             continue;
         };
         if user.uuid == sender_uuid || Some(user.uuid) == ticket.requester_uuid {
@@ -985,6 +1004,7 @@ fn add_copied_participants(
 /// Resolve an email address to the user a ticket should be attributed to:
 /// their existing account if one exists, otherwise an auto-provisioned guest.
 fn resolve_requester(
+    workspace_id: i32,
     email: &str,
     display_name: &str,
     conn: &mut DbConnection,
@@ -992,9 +1012,10 @@ fn resolve_requester(
 ) -> Result<crate::models::User, PipelineError> {
     Ok(
         crate::repository::user_helpers::find_or_provision_requester(
+            conn,
+            workspace_id,
             email,
             display_name,
-            conn,
             observer,
         )?,
     )
@@ -1709,8 +1730,9 @@ mod tests {
             crate::repository::ticket_watchers::watcher_uuids(&mut conn, ticket_id).unwrap();
         assert!(watchers.contains(&colleague.uuid), "copied member joins");
         assert!(
-            crate::repository::user_helpers::get_user_by_email("stranger@example.net", &mut conn)
-                .is_err(),
+            crate::repository::addresses::resolve(&mut conn, 1, "stranger@example.net")
+                .unwrap()
+                .is_none(),
             "no account for an unknown address"
         );
     }
@@ -2513,6 +2535,7 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some("platform_admin".to_string()),
+            claim_reason: None,
         };
         let (admin, _) = create_user_with_email(
             admin,
@@ -2573,6 +2596,7 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: Some("platform_admin".to_string()),
+            claim_reason: None,
         };
         let (_admin, _) = create_user_with_email(
             admin,
@@ -2658,6 +2682,7 @@ mod tests {
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: None,
         };
         let (tech, _) = create_user_with_email(
             tech_user,
@@ -2795,6 +2820,7 @@ My printer is literally on fire.
             mfa_secret_kek_id: None,
             mfa_enabled: false,
             platform_role: None,
+            claim_reason: None,
         };
         let (member, _) = create_user_with_email(
             member,

@@ -1875,9 +1875,7 @@ fn notify_address(
     {
         return Ok(None);
     }
-    Ok(crate::repository::user_helpers::get_primary_email(
-        &user, conn,
-    ))
+    crate::repository::addresses::mail_address(conn, workspace_id, user)
 }
 
 /// `notify` action: an email about the ticket to its requester
@@ -1938,7 +1936,8 @@ fn execute_notify(
             let Some(requester) = requester else {
                 return Ok(json!({ "recipient": "requester", "skipped": "no_requester" }));
             };
-            let Some(email) = crate::repository::user_helpers::get_primary_email(&requester, conn)
+            let Some(email) =
+                crate::repository::addresses::mail_address(conn, ticket.workspace_id, requester)?
             else {
                 return Ok(json!({ "recipient": "requester", "skipped": "no_email" }));
             };
@@ -3440,7 +3439,7 @@ fn load_ticket_facts_with(
     };
     let mut tags = crate::repository::tags::tag_ids_for_tickets(conn, ticket_ids)?;
     let requesters: Vec<Uuid> = rows.iter().filter_map(|r| r.4).collect();
-    let emails = crate::repository::user_helpers::primary_emails(conn, &requesters)?;
+    let emails = crate::repository::addresses::mail_addresses_here(conn, &requesters)?;
     let organizations: std::collections::HashMap<Uuid, String> = user_profiles::table
         .filter(user_profiles::user_uuid.eq_any(&requesters))
         .filter(user_profiles::organization.is_not_null())

@@ -2300,40 +2300,34 @@ async fn add_oauth_identity_to_user(
         Err(e) => return Err(format!("Failed to create auth identity: {e:?}")),
     }
 
-    // Also add the OAuth provider email to user_emails table if
-    // present. Only insert on explicit NotFound — see the matched
-    // sister branch above for why "any error == not found" is the
-    // wrong check (it can either duplicate rows on transient errors
-    // or mask real DB problems).
+    // Also add the provider's address to the account's own addresses when
+    // it isn't one already (the account linked this provider itself).
     if let Some(email_address) = email {
-        match crate::repository::user_emails::find_user_by_any_email(conn, &email_address) {
-            Err(diesel::result::Error::NotFound) => {
-                let new_email = crate::models::NewUserEmail {
+        let added = crate::repository::addresses::own_rows(conn, user.uuid).and_then(|rows| {
+            let key = crate::repository::user_emails::folded(conn, &email_address)?;
+            if rows.iter().any(|r| r.email_key == key) {
+                return Ok(());
+            }
+            crate::repository::user_emails::add_email(
+                conn,
+                &crate::models::NewUserEmail {
                     user_uuid: user.uuid,
-                    email: email_address.to_lowercase(),
+                    email: key,
                     email_type: "work".to_string(),
                     is_primary: false,
                     is_verified: true,
                     source: Some(provider.provider_type.clone()),
-                };
-                if let Err(e) = crate::repository::user_emails::add_email(conn, &new_email) {
-                    error!(
-                        provider = %provider.provider_type,
-                        user_uuid = %user.uuid,
-                        error = ?e,
-                        "Failed to insert OAuth email into user_emails; user can log in but email-based flows will not find them",
-                    );
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                error!(
-                    provider = %provider.provider_type,
-                    user_uuid = %user.uuid,
-                    error = ?e,
-                    "Failed to look up OAuth email in user_emails; skipping insert",
-                );
-            }
+                },
+            )
+            .map(|_| ())
+        });
+        if let Err(e) = added {
+            error!(
+                provider = %provider.provider_type,
+                user_uuid = %user.uuid,
+                error = ?e,
+                "Failed to record the provider's address on the account",
+            );
         }
     }
 
@@ -2578,7 +2572,9 @@ pub async fn start_step_up_provider(db_pool: web::Data<Pool>, req: HttpRequest) 
     let Some(provider) = step_up_provider(&mut conn, &user_uuid) else {
         return step_up_result(STEP_UP_FAILED);
     };
-    let login_hint = crate::repository::user_helpers::get_primary_email(&user_uuid, &mut conn);
+    let login_hint = crate::repository::addresses::own_address(&mut conn, user_uuid)
+        .ok()
+        .flatten();
     drop(conn);
     let flow = StepUpFlow {
         user_uuid,

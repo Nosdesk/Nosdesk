@@ -350,6 +350,7 @@ pub fn import_into(
         )?;
         let cleared = clear(conn, workspace_id, |class| class == Target::Replace)?;
         let (tables_imported, rows_imported) = load(conn, &mut plan, &alloc)?;
+        insert_archive_addresses(conn, &plan, contents)?;
         files::settle_branding(
             conn,
             workspace_id,
@@ -386,8 +387,12 @@ pub(crate) fn load(
     plan: &mut ImportPlan,
     alloc: &plan::Allocation,
 ) -> Result<(usize, i64), BackupError> {
+    // Pinned to the target for the rest of the import's transaction: a new
+    // person is a contact of the workspace the insert is pinned to (a staff
+    // seat then makes it an account), and its address records name it.
+    crate::sync::session::pin_workspace(conn, plan.target.workspace_id)
+        .map_err(BackupError::DatabaseError)?;
     load_rows(conn, "users", &plan.new_users(), "")?;
-    insert_primary_emails(conn, plan)?;
     let mut rows_loaded = 0i64;
     let mut skipped: Vec<(String, usize)> = Vec::new();
     for table in plan.tables() {
@@ -417,6 +422,9 @@ pub(crate) fn load(
         }
         rows_loaded += rows.len() as i64;
     }
+    // After the seats: a new person's address is their workspace's record
+    // (a contact) or their own (an account the seats made one).
+    insert_primary_emails(conn, plan)?;
     for (name, n) in skipped {
         if let Some(report) = plan.report.tables.iter_mut().find(|t| t.table == name) {
             report.planned = report.planned.saturating_sub(n);
@@ -503,30 +511,138 @@ fn load_rows(
     Ok(())
 }
 
-/// Give each account the plan creates the primary email the archive carries
-/// for them (placeholders get none).
+/// Give each person the plan creates the address the archive carries for them
+/// (placeholders get none), once their seats are loaded.
 ///
-/// Only the address and its type come from the archive, which is untrusted:
-/// the row is unverified with no `source`, whatever the archive says, so an
-/// archive can't vouch for an address (`is_verified` is the inbound-mail
-/// impersonation guard) or tie it to a sign-in provider. The person proves it
-/// by accepting an invitation, as anyone added by an admin does.
+/// A contact's address is the workspace's record of them, its mail address
+/// there; an account's (a staff seat made the person one) is its own primary
+/// address, claimed held for the seat. Only the address and its type come
+/// from the archive, which is untrusted: the record carries no trust, so an
+/// archive can't vouch for an address. The person proves it by signing in or
+/// accepting an invitation, as anyone added by an admin does.
 fn insert_primary_emails(conn: &mut DbConnection, plan: &ImportPlan) -> Result<(), BackupError> {
-    for (owner, address, email_type) in plan.new_emails() {
-        sql_query(
-            "INSERT INTO public.user_emails \
-               (user_uuid, email, email_type, is_primary, is_verified, source, created_by, \
-                created_at, updated_at) \
-             VALUES ($1, $2, $3, true, false, NULL, \
-               (SELECT u.uuid FROM public.users u \
-                WHERE u.uuid = NULLIF(current_setting('app.actor_uuid', true), '')::uuid), \
-               now(), now())",
-        )
-        .bind::<diesel::sql_types::Uuid, _>(owner)
-        .bind::<Text, _>(address)
-        .bind::<Text, _>(email_type)
-        .execute(conn)
-        .map_err(BackupError::DatabaseError)?;
+    let workspace_id = crate::sync::session::current_workspace_id(conn)
+        .map_err(BackupError::DatabaseError)?
+        .ok_or_else(|| BackupError::CorruptedBackup("the import runs unpinned".to_string()))?;
+    for (owner, address, _email_type) in plan.new_emails() {
+        let user = repository::users::get_user_by_uuid(&owner, conn)
+            .map_err(BackupError::DatabaseError)?;
+        if user.is_contact() {
+            repository::addresses::add_address(
+                conn,
+                workspace_id,
+                owner,
+                &address,
+                repository::addresses::Recorded::Typed,
+                repository::addresses::Trust::None,
+                None,
+                true,
+            )
+            .map_err(BackupError::DatabaseError)?;
+        } else {
+            repository::user_emails::insert_own_primary(conn, owner, &address, false, None)
+                .map_err(BackupError::DatabaseError)?;
+            repository::addresses::claim_staff_seat_in(
+                conn,
+                workspace_id,
+                owner,
+                repository::addresses::SeatClaim::LogAndGrant,
+            )
+            .map_err(BackupError::DatabaseError)?;
+        }
+    }
+    Ok(())
+}
+
+/// Record again what the archive's workspace knew about addresses (its
+/// `person_addresses` section; an archive from before 1b has none, and its
+/// mail addresses came in through [`insert_primary_emails`]): each mapped or
+/// created person's addresses, the person's mail address marked, and the
+/// workspace's own addresses. Nothing the archive says is trusted: every row
+/// arrives with no trust, an `own` row of the archive becomes the
+/// workspace's typed record (the account's own addresses are its own), and a
+/// row the target already maps to someone else stays theirs.
+pub(crate) fn insert_archive_addresses(
+    conn: &mut DbConnection,
+    plan: &ImportPlan,
+    contents: &ArchiveContents,
+) -> Result<(), BackupError> {
+    // address-rules: the archive's own address section, read from the archive, not the database
+    let Some(rows) = contents.tables.get("person_addresses") else {
+        return Ok(());
+    };
+    let workspace_id = crate::sync::session::current_workspace_id(conn)
+        .map_err(BackupError::DatabaseError)?
+        .ok_or_else(|| BackupError::CorruptedBackup("the import runs unpinned".to_string()))?;
+    // Each mapped or created person, and whether the import created them: a
+    // person the target already had keeps the mail address it has there.
+    let people: std::collections::HashMap<Uuid, (Uuid, bool)> = plan
+        .report
+        .people
+        .iter()
+        .filter(|p| p.outcome != plan::Outcome::Placeholder)
+        .map(|p| {
+            (
+                p.archive_uuid,
+                (p.target_uuid, p.outcome == plan::Outcome::Created),
+            )
+        })
+        .collect();
+    for row in rows {
+        let Some(email) = row
+            .get("email")
+            .and_then(serde_json::Value::as_str)
+            .map(crate::utils::normalize_email)
+            .filter(|e| e.contains('@'))
+        else {
+            continue;
+        };
+        let holder = row.get("holder").and_then(serde_json::Value::as_str);
+        if holder == Some("workspace") {
+            repository::addresses::connect_ours(conn, workspace_id, &email, "import", false)
+                .map_err(BackupError::DatabaseError)?;
+            continue;
+        }
+        let Some((target, created)) = row
+            .get("user_uuid")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .and_then(|u| people.get(&u).copied())
+        else {
+            continue;
+        };
+        let mail = created
+            && row
+                .get("is_mail_address")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+        let recorded = if row.get("kind").and_then(serde_json::Value::as_str) == Some("directory") {
+            repository::addresses::Recorded::Directory
+        } else {
+            repository::addresses::Recorded::Typed
+        };
+        // A row the target refuses (not one of its people) is left out.
+        let added = conn.transaction(|c| {
+            repository::addresses::add_address(
+                c,
+                workspace_id,
+                target,
+                &email,
+                recorded,
+                repository::addresses::Trust::None,
+                None,
+                mail,
+            )
+        });
+        match added {
+            Ok(repository::addresses::Added::Added) => {
+                repository::addresses::set_source(conn, workspace_id, &email, "import")
+                    .map_err(BackupError::DatabaseError)?;
+            }
+            Ok(_) => {}
+            Err(e) if repository::addresses::contact_rule(&e) => {}
+            Err(e) => return Err(BackupError::DatabaseError(e)),
+        }
     }
     Ok(())
 }
