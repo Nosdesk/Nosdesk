@@ -85,6 +85,12 @@ export interface MapEngineOptions {
   /** After the host is found unreachable, the first quiet retry; each
    *  later one waits twice as long, up to five minutes. */
   retryMs?: number
+  /** The first retry of a single tile that failed after the map loaded;
+   *  each later one waits twice as long, up to a minute. */
+  tileRetryMs?: number
+  /** A one-finger touch that tried to move a cooperative map; the page
+   *  scrolls instead, and two fingers move the map. */
+  onTouchPassed?: () => void
   // Seams for tests.
   requestFrame?: (cb: (now: number) => void) => number
   cancelFrame?: (id: number) => void
@@ -99,6 +105,9 @@ interface Tile {
   label: HTMLImageElement
   baseDone: boolean
   labelDone: boolean
+  /** Failures so far, and the retry waiting, per kind. */
+  fails: Record<TileKind, number>
+  retry: Record<TileKind, ReturnType<typeof setTimeout> | null>
 }
 
 interface Level {
@@ -130,10 +139,15 @@ const DOUBLE_TAP_SLOP = 32
  *  so a pinch through a level costs nothing. */
 const LEVEL_HOLD_MS = 140
 const KEY_PAN = 96
+/** Tries for one tile after its first failure. */
+const TILE_RETRIES = 5
 
 export class MapEngine {
   private readonly o: Required<
-    Pick<MapEngineOptions, 'minZoom' | 'maxZoom' | 'maxDataZoom' | 'firstLoadTimeoutMs' | 'probeTimeoutMs' | 'retryMs'>
+    Pick<
+      MapEngineOptions,
+      'minZoom' | 'maxZoom' | 'maxDataZoom' | 'firstLoadTimeoutMs' | 'probeTimeoutMs' | 'retryMs' | 'tileRetryMs'
+    >
   > &
     MapEngineOptions
 
@@ -162,6 +176,7 @@ export class MapEngine {
   private travel = 0
   private vel: Array<[number, number, number]> = []
   private lastTap = 0
+  private touchHinted = false
   private lastTapAt: Pointer = { x: 0, y: 0 }
   private tapTimer: ReturnType<typeof setTimeout> | null = null
   private downTarget: EventTarget | null = null
@@ -186,6 +201,7 @@ export class MapEngine {
       firstLoadTimeoutMs: 10_000,
       probeTimeoutMs: 8_000,
       retryMs: 15_000,
+      tileRetryMs: 2_000,
       ...options,
     }
     if (this.o.interactive === false) return
@@ -195,6 +211,7 @@ export class MapEngine {
     v.addEventListener('pointerup', this.onPointerUp)
     v.addEventListener('pointercancel', this.onPointerUp)
     v.addEventListener('wheel', this.onWheel, { passive: false })
+    v.addEventListener('touchmove', this.onTouchMove, { passive: false })
     v.addEventListener('keydown', this.onKeyDown)
   }
 
@@ -341,6 +358,7 @@ export class MapEngine {
     v.removeEventListener('pointerup', this.onPointerUp)
     v.removeEventListener('pointercancel', this.onPointerUp)
     v.removeEventListener('wheel', this.onWheel)
+    v.removeEventListener('touchmove', this.onTouchMove)
     v.removeEventListener('keydown', this.onKeyDown)
     if (this.frameId) (this.o.cancelFrame ?? cancelAnimationFrame)(this.frameId)
     this.frameId = 0
@@ -512,62 +530,98 @@ export class MapEngine {
   }
 
   private makeTile(L: Level, x: number, y: number): Tile {
-    const px = (x - L.ox) * TILE_SIZE
-    const py = (y - L.oy) * TILE_SIZE
     const t: Tile = {
       x,
       y,
-      base: this.makeImage(px, py, TILE_SIZE),
-      // Labels are drawn twice the tile's size and centred on it, so a name
-      // can run past the tile's edge without being cut.
-      label: this.makeImage(px - TILE_SIZE / 2, py - TILE_SIZE / 2, TILE_SIZE * 2),
+      base: this.tileImage(L, x, y, 'base'),
+      label: this.tileImage(L, x, y, 'lbl'),
       baseDone: false,
       labelDone: false,
+      fails: { base: 0, lbl: 0 },
+      retry: { base: null, lbl: null },
     }
-    L.pending += 2
-    this.baseRequested++
     if (!this.firstLoadTimer && !this.everLoaded) {
       this.firstLoadTimer = setTimeout(() => {
         this.firstLoadTimer = null
         if (!this.everLoaded) this.checkHost()
       }, this.o.firstLoadTimeoutMs)
     }
-    t.base.onload = () => {
-      t.baseDone = true
+    this.load(L, t, 'base')
+    this.load(L, t, 'lbl')
+    return t
+  }
+
+  private tileImage(L: Level, x: number, y: number, kind: TileKind): HTMLImageElement {
+    const px = (x - L.ox) * TILE_SIZE
+    const py = (y - L.oy) * TILE_SIZE
+    // Labels are drawn twice the tile's size and centred on it, so a name
+    // can run past the tile's edge without being cut.
+    return kind === 'base'
+      ? this.makeImage(px, py, TILE_SIZE)
+      : this.makeImage(px - TILE_SIZE / 2, py - TILE_SIZE / 2, TILE_SIZE * 2)
+  }
+
+  /** Starts one image of a tile loading, and handles how it ends. */
+  private load(L: Level, t: Tile, kind: TileKind): void {
+    const img = kind === 'base' ? t.base : t.label
+    const done = () => {
+      if (kind === 'base') t.baseDone = true
+      else t.labelDone = true
       L.pending--
-      t.base.classList.add('nd-map-on')
-      this.loaded()
+    }
+    L.pending++
+    if (kind === 'base') {
+      t.baseDone = false
+      this.baseRequested++
+    } else {
+      t.labelDone = false
+      img.setAttribute('fetchpriority', 'low')
+    }
+    img.onload = () => {
+      done()
+      img.classList.add('nd-map-on')
+      if (kind === 'base') this.loaded()
       this.invalidate()
     }
-    t.base.onerror = () => {
-      t.baseDone = true
-      L.pending--
-      t.base.remove()
-      this.baseError()
+    img.onerror = () => {
+      done()
+      img.remove()
+      if (kind === 'base') this.baseError()
+      this.scheduleTileRetry(L, t, kind)
       this.invalidate()
     }
-    t.label.onload = () => {
-      t.labelDone = true
-      L.pending--
-      t.label.classList.add('nd-map-on')
-      this.invalidate()
-    }
-    t.label.onerror = () => {
-      t.labelDone = true
-      L.pending--
-      t.label.remove()
-      this.invalidate()
-    }
-    t.label.setAttribute('fetchpriority', 'low')
     // Tiles are absolute URLs on the public tile host, not app files, so they
     // load as they are on web and in the mobile app (its CSP allows https images).
     // eslint-disable-next-line no-restricted-syntax
-    t.base.src = this.o.tileUrl(L.z, x, y, 'base')
-    // eslint-disable-next-line no-restricted-syntax
-    t.label.src = this.o.tileUrl(L.z, x, y, 'lbl')
-    L.base.appendChild(t.base)
-    L.label.appendChild(t.label)
-    return t
+    img.src = this.o.tileUrl(L.z, t.x, t.y, kind)
+    ;(kind === 'base' ? L.base : L.label).appendChild(img)
+  }
+
+  /** A tile that failed is asked for again while it stays in view, waiting
+   *  twice as long each time. A tile the host doesn't have (open ocean at
+   *  the deepest zoom) stops after a few tries, and the browser answers
+   *  those from its cache anyway. */
+  private scheduleTileRetry(L: Level, t: Tile, kind: TileKind): void {
+    if (this.destroyed || t.fails[kind] >= TILE_RETRIES) return
+    const delay = Math.min(this.o.tileRetryMs * 2 ** t.fails[kind], 60_000)
+    t.fails[kind]++
+    t.retry[kind] = setTimeout(() => {
+      t.retry[kind] = null
+      const key = `${t.x}/${t.y}`
+      // While the host is down, recovery starts the layers over instead.
+      if (this.levels.get(L.z) !== L || L.tiles.get(key) !== t || this.state === 'unavailable') return
+      const range = visibleTiles({ x: this.wx, y: this.wy }, this.zf, L.z, this.W, this.H)
+      const inView = range && t.x >= range.x0 && t.x <= range.x1 && t.y >= range.y0 && t.y <= range.y1
+      if (!inView) {
+        // Out of view: forget it, so it's asked for afresh when it's back.
+        this.removeTile(L, key, t)
+        return
+      }
+      const img = this.tileImage(L, t.x, t.y, kind)
+      if (kind === 'base') t.base = img
+      else t.label = img
+      this.load(L, t, kind)
+    }, delay)
   }
 
   private makeImage(left: number, top: number, size: number): HTMLImageElement {
@@ -583,6 +637,11 @@ export class MapEngine {
   }
 
   private removeTile(L: Level, key: string, t: Tile): void {
+    for (const k of ['base', 'lbl'] as const) {
+      const r = t.retry[k]
+      if (r) clearTimeout(r)
+      t.retry[k] = null
+    }
     if (!t.baseDone) L.pending--
     if (!t.labelDone) L.pending--
     this.cancelImage(t.base)
@@ -782,6 +841,7 @@ export class MapEngine {
       this.downTarget = e.target
     }
     this.pointers.set(e.pointerId, this.local(e))
+    if (this.pointers.size === 1) this.touchHinted = false
     this.travel = 0
     this.vel = []
     this.stopMotion()
@@ -805,6 +865,15 @@ export class MapEngine {
     p.x = q.x
     p.y = q.y
     this.travel += Math.abs(dx) + Math.abs(dy)
+    // On a cooperative map one finger belongs to the page: the browser
+    // scrolls (and cancels this pointer), and the map waits for two.
+    if (e.pointerType === 'touch' && this.o.cooperative && this.pointers.size === 1 && !this.pinch) {
+      if (this.travel > TAP_SLOP && !this.touchHinted) {
+        this.touchHinted = true
+        this.o.onTouchPassed?.()
+      }
+      return
+    }
     // Capture only once it's a drag, so a tap on a pin still reaches it.
     if (this.travel > CAPTURE_SLOP) this.capture(e.pointerId)
     if (this.pointers.size === 2 && this.pinch) {
@@ -878,6 +947,12 @@ export class MapEngine {
       if (Math.hypot(vx, vy) > 0.15 && !this.o.reducedMotion) this.inertia = { vx, vy, t: this.now() }
     }
     this.schedule()
+  }
+
+  /** Two fingers on a cooperative map move the map, not the page. One
+   *  finger is left alone, so the page scrolls. */
+  private onTouchMove = (e: TouchEvent): void => {
+    if (this.o.cooperative && e.touches.length >= 2 && e.cancelable) e.preventDefault()
   }
 
   private onWheel = (e: WheelEvent): void => {

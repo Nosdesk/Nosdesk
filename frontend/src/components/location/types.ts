@@ -16,6 +16,9 @@ export interface MapPin extends LatLon {
   locality?: string | null
   /** `manual` for a pin someone placed, which is always exact. */
   source?: string | null
+  /** A number drawn inside the mark: a job's place in the day on My day.
+   *  It's an order, not a route, and a numbered pin never joins a cluster. */
+  order?: number | null
   /** The person can drag this pin, or move it with the arrow keys. */
   draggable?: boolean
 }

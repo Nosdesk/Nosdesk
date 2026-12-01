@@ -60,6 +60,14 @@ const perth: MapPin[] = [
   { id: 'fremantle', label: 'Fremantle', lat: -32.0569, lon: 115.7439, precision: 'locality', locality: 'Fremantle' },
 ]
 const failSelected = ref<string | null>('perth')
+
+/** My day: jobs numbered in the day's order (not a route). */
+const day: MapPin[] = [
+  { id: 'j1', order: 1, label: '9:00 Leaking tap, Richmond', lat: -37.8183, lon: 144.9969, precision: 'house', placeConfirmed: true },
+  { id: 'j2', order: 2, label: '10:30 Hot water, Prahran', lat: -37.8506, lon: 144.9927, precision: 'house', placeConfirmed: true },
+  { id: 'j3', order: 3, label: '1:00 Blocked drain, Windsor', lat: -37.8559, lon: 144.9925, precision: 'street', placeConfirmed: true },
+  { id: 'j4', order: 4, label: '3:00 Quote, St Kilda', lat: -37.8676, lon: 144.9809, precision: 'locality', locality: 'St Kilda' },
+]
 const failStatus = ref<MapStatus>('loading')
 </script>
 
@@ -89,21 +97,21 @@ const failStatus = ref<MapStatus>('loading')
           <section class="flex flex-col gap-2" data-demo="street">
             <h2 class="text-sm font-semibold">Approximate, street (hollow pin)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="street" :tile-source="source" cooperative />
+              <LocationMap :pins="street" :tile-source="source" />
             </div>
           </section>
 
           <section class="flex flex-col gap-2" data-demo="town">
             <h2 class="text-sm font-semibold">Approximate, town (circle, no pin)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="town" :tile-source="source" cooperative />
+              <LocationMap :pins="town" :tile-source="source" />
             </div>
           </section>
 
           <section class="flex flex-col gap-2" data-demo="drop">
             <h2 class="text-sm font-semibold">Drop a pin (fixed centre)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
-              <LocationMap :tile-source="source" center-pin :center="{ lat: -37.8136, lon: 144.9631 }" :zoom="16" cooperative @center="drop = $event" />
+              <LocationMap :tile-source="source" center-pin :center="{ lat: -37.8136, lon: 144.9631 }" :zoom="16" @center="drop = $event" />
             </div>
             <p class="text-xs text-secondary" data-testid="drop-at">Centre: {{ dropAt }}</p>
           </section>
@@ -133,16 +141,24 @@ const failStatus = ref<MapStatus>('loading')
                   :pins="sites"
                   :tile-source="source"
                   selectable
+                  :cooperative="false"
                   label="Sites"
                 />
               </div>
             </div>
           </section>
 
+          <section class="flex flex-col gap-2" data-demo="day">
+            <h2 class="text-sm font-semibold">My day (numbered, in order)</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="day" :tile-source="source" label="Today's jobs" />
+            </div>
+          </section>
+
           <section class="flex flex-col gap-2" data-demo="draggable">
             <h2 class="text-sm font-semibold">Draggable pin (desktop)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="movable" :tile-source="source" cooperative @move="onMove" />
+              <LocationMap :pins="movable" :tile-source="source" @move="onMove" />
             </div>
             <p class="text-xs text-secondary" data-testid="moved-to">{{ movedTo }}</p>
           </section>
@@ -155,7 +171,6 @@ const failStatus = ref<MapStatus>('loading')
                 :pins="perth"
                 :tile-source="deadSource"
                 selectable
-                cooperative
                 @status="failStatus = $event"
               />
             </div>

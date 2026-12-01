@@ -11,7 +11,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import LocationMap from '../LocationMap.vue'
 import type { MapPin } from '../types'
-import { SPIKE_TILE_SOURCE, landColour } from '@nosdesk/core/utils/mapTiles'
+import { DEFAULT_TILE_SOURCE, SPIKE_TILE_SOURCE, landColour } from '@nosdesk/core/utils/mapTiles'
 import { openExternalUrl } from '@/platform'
 
 vi.mock(import('@/platform'), async (importOriginal) => ({
@@ -269,6 +269,129 @@ describe('LocationMap view', () => {
     await w.setProps({ pins: [office, depot] })
     await frames()
     expect(map.view()!.zoom).toBeLessThan(before)
+  })
+})
+
+/** Fails every tile and the host check, so the map shows its fallback. */
+async function failTiles() {
+  tiles()
+    .filter((i) => i.getAttribute('src')!.endsWith('.base.svg'))
+    .forEach((i) => fire(i, 'error'))
+  const probe = created.find((c) => c.src.endsWith('/0/0/0.base.svg'))!
+  fire(probe.img, 'error')
+  await frames()
+}
+
+/** jsdom lays nothing out; give every name a size so placement has work to do. */
+function sizedLabels() {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20)
+}
+
+/** A placed name's box in map pixels, or null when hidden. */
+function labelBox(label: HTMLElement) {
+  if (label.style.visibility === 'hidden') return null
+  const mark = label.closest('[data-map-pin]') as HTMLElement
+  const at = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(mark.style.transform)!
+  const off = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(label.style.transform)!
+  const x = Number(at[1]) + Number(off[1])
+  const y = Number(at[2]) + Number(off[2])
+  return { x, y, w: 100, h: 20, dx: Number(off[1]) }
+}
+
+describe('LocationMap names beside pins', () => {
+  it('keeps a name inside the map, moving it left of a pin near the right edge', async () => {
+    sizedLabels()
+    const w = await mount({
+      selectable: true,
+      selected: 'east',
+      pins: [pin({ id: 'west', label: 'West', lon: 144.9 }), pin({ id: 'east', label: 'East', lon: 145.0 })],
+    })
+    const label = w.find('.nd-map-selected .nd-map-label').element as HTMLElement
+    const box = labelBox(label)!
+    expect(box.dx).toBeLessThan(0)
+    expect(box.x).toBeGreaterThanOrEqual(4)
+    expect(box.x + box.w).toBeLessThanOrEqual(SIZE.width - 4)
+  })
+
+  it('keeps names from overlapping, hiding one with nowhere to go', async () => {
+    sizedLabels()
+    const spot = { lat: -37.8146, lon: 144.9703 }
+    const many = Array.from({ length: 6 }, (_, i) => pin({ id: `p${i}`, label: `Place ${i}`, ...spot }))
+    const w = await mount({ pins: many, cluster: false, zoom: 14 })
+    await failTiles()
+    const boxes = w.findAll('.nd-map-label').map((l) => labelBox(l.element as HTMLElement))
+    expect(boxes).toHaveLength(6)
+    const shown = boxes.filter((b) => b !== null)
+    expect(shown.length).toBeGreaterThan(1)
+    expect(shown.length).toBeLessThan(6)
+    for (const a of shown) {
+      for (const b of shown) {
+        if (a === b) continue
+        const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+        expect(overlap).toBe(false)
+      }
+    }
+  })
+})
+
+describe('LocationMap numbered pins and clusters', () => {
+  it('draws a job\'s place in the day inside its mark and keeps it out of clusters', async () => {
+    const near = [
+      pin({ id: 'a', label: 'Leaking tap', order: 1, lat: -37.8146, lon: 144.9703 }),
+      pin({ id: 'b', label: 'Hot water', order: 2, lat: -37.8141, lon: 144.9712 }),
+      pin({ id: 'c', label: 'Town job', order: 3, precision: 'locality', lat: -37.8158, lon: 144.9697 }),
+    ]
+    const w = await mount({ pins: near, zoom: 11 })
+    expect(w.findAll('[data-kind="cluster"]')).toHaveLength(0)
+    expect(w.findAll('.nd-map-order').map((o) => o.text())).toEqual(['1', '2', '3'])
+    expect(w.find('[data-map-pin] [aria-label]').attributes('aria-label')).toBe('location-map-pin-numbered')
+  })
+
+  it('lifts a cluster when a list points at one of its pins, and names that pin beside it', async () => {
+    const near = [
+      pin({ id: 'a', label: 'Head office', lat: -37.8146, lon: 144.9703 }),
+      pin({ id: 'b', label: 'Annex', lat: -37.8141, lon: 144.9712 }),
+    ]
+    const w = await mount({ pins: near, zoom: 11 })
+    expect(w.find('[data-testid="location-map-cluster-label"]').exists()).toBe(false)
+    await w.setProps({ highlighted: 'b' })
+    await frames()
+    expect(w.find('[data-kind="cluster"]').classes()).toContain('nd-map-highlighted')
+    expect(w.find('[data-testid="location-map-cluster-label"]').text()).toBe('Annex')
+  })
+
+  it('marks the selected pin apart from the rest', async () => {
+    const w = await mount({
+      selectable: true,
+      selected: 'b',
+      pins: [pin({ id: 'a', label: 'Head office' }), pin({ id: 'b', label: 'Depot', lat: -37.8166, lon: 144.9458 })],
+    })
+    const selected = w.findAll('[data-map-pin]').filter((m) => m.classes().includes('nd-map-selected'))
+    expect(selected).toHaveLength(1)
+    expect(selected[0].find('[aria-label]').attributes('aria-label')).toBe('Depot')
+  })
+})
+
+describe('LocationMap sources and scrolling', () => {
+  it('is cooperative unless told otherwise', async () => {
+    const w = await mount({ pins: [pin()] })
+    expect(w.find('.nd-location-map').classes()).toContain('nd-map-cooperative')
+    const plain = new WheelEvent('wheel', { deltaY: 100, cancelable: true })
+    w.find('.nd-map-viewport').element.dispatchEvent(plain)
+    expect(plain.defaultPrevented).toBe(false)
+    await w.setProps({ cooperative: false })
+    expect(w.find('.nd-location-map').classes()).not.toContain('nd-map-cooperative')
+  })
+
+  it('reads the archive version the server names, and ignores one the service would refuse', async () => {
+    await mount({ pins: [pin()], tileSource: DEFAULT_TILE_SOURCE, tileVersion: '20270101' })
+    expect(tiles()[0].getAttribute('src')).toMatch(/^https:\/\/maps\.nosdesk\.com\/20270101\/light\//)
+    wrapper!.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+    await mount({ pins: [pin()], tileSource: DEFAULT_TILE_SOURCE, tileVersion: '../../x' })
+    expect(tiles()[0].getAttribute('src')).toMatch(/^https:\/\/maps\.nosdesk\.com\/20261103\/light\//)
   })
 })
 

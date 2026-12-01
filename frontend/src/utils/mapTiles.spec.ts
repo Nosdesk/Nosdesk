@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_ARCHIVE_VERSION,
   DEFAULT_TILE_SOURCE,
   MAX_DATA_ZOOM,
   NAMED_LAND,
@@ -23,7 +24,9 @@ import {
   tilesOf,
   toPixel,
   unproject,
+  versionedTileSource,
   visibleTiles,
+  withArchiveVersion,
   worldSize,
   zoomForPrecision,
   type GeocodePrecision,
@@ -193,6 +196,19 @@ describe('tile URLs', () => {
     expect(paletteFromColours(['#fff'])).toBeNull()
     expect(paletteFromColours(Array(12).fill('red'))).toBeNull()
     expect(paletteFromColours(Array(12).fill('#ABCDEF'))).toBe('abcdef'.repeat(12))
+  })
+
+  it('builds a source from the server settings, keeping this build\'s archive when the version is missing or bad', () => {
+    expect(versionedTileSource('https://tiles.example.com', '20270101')).toEqual({
+      scheme: 'versioned',
+      base: 'https://tiles.example.com',
+      version: '20270101',
+    })
+    expect(versionedTileSource('https://tiles.example.com').version).toBe(DEFAULT_ARCHIVE_VERSION)
+    expect(versionedTileSource('https://tiles.example.com', '../x').version).toBe(DEFAULT_ARCHIVE_VERSION)
+    expect(withArchiveVersion(DEFAULT_TILE_SOURCE, '20270101')).toMatchObject({ version: '20270101' })
+    expect(withArchiveVersion(DEFAULT_TILE_SOURCE, 'Not Valid')).toBe(DEFAULT_TILE_SOURCE)
+    expect(withArchiveVersion(SPIKE_TILE_SOURCE, '20270101')).toBe(SPIKE_TILE_SOURCE)
   })
 
   it('resolves the palette a source can draw, and its land colour', () => {

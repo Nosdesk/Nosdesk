@@ -265,6 +265,136 @@ describe('MapEngine when the tile host fails', () => {
   })
 })
 
+describe('MapEngine tile retries', () => {
+  it('asks again for a tile that failed after the map loaded, waiting longer each time', () => {
+    vi.useFakeTimers()
+    const m = setup({ tileRetryMs: 2_000 })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const [first, second] = m.base()
+    fire(first, 'load')
+    const url = second.getAttribute('src')!
+    const asked = () => created.filter((i) => firstSrc.get(i) === url).length
+    fire(second, 'error')
+    expect(second.isConnected).toBe(false)
+    vi.advanceTimersByTime(1_999)
+    expect(asked()).toBe(1)
+    vi.advanceTimersByTime(1)
+    expect(asked()).toBe(2)
+    const again = m.base().find((i) => i.getAttribute('src') === url)!
+    expect(again.getAttribute('referrerpolicy')).toBe('no-referrer')
+    fire(again, 'error')
+    vi.advanceTimersByTime(2_000)
+    expect(asked()).toBe(2)
+    vi.advanceTimersByTime(2_000)
+    expect(asked()).toBe(3)
+    fire(m.base().find((i) => i.getAttribute('src') === url)!, 'load')
+    expect(m.base().find((i) => i.getAttribute('src') === url)!.classList.contains('nd-map-on')).toBe(true)
+  })
+
+  it('stops after a few tries, for a tile the host simply has not got', () => {
+    vi.useFakeTimers()
+    const m = setup({ tileRetryMs: 100 })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const [first, second] = m.base()
+    fire(first, 'load')
+    const url = second.getAttribute('src')!
+    for (let i = 0; i < 10; i++) {
+      const live = m.base().find((img) => img.getAttribute('src') === url)
+      if (live) fire(live, 'error')
+      vi.advanceTimersByTime(60_000)
+    }
+    expect(created.filter((i) => firstSrc.get(i) === url)).toHaveLength(6)
+  })
+
+  it('lets a failed tile go once it leaves the view, and asks afresh when it is back', () => {
+    vi.useFakeTimers()
+    const m = setup({ tileRetryMs: 2_000 })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const [first, second] = m.base()
+    fire(first, 'load')
+    const url = second.getAttribute('src')!
+    fire(second, 'error')
+    m.e.setView(ELSEWHERE, 14)
+    flush()
+    vi.advanceTimersByTime(2_000)
+    expect(created.filter((i) => firstSrc.get(i) === url)).toHaveLength(1)
+    m.e.setView(CENTRE, 14)
+    flush()
+    expect(created.filter((i) => firstSrc.get(i) === url)).toHaveLength(2)
+  })
+})
+
+/** jsdom has no PointerEvent or Touch, so build the fields the engine reads. */
+function pointer(type: string, id: number, x: number, y: number, pointerType = 'touch'): Event {
+  const ev = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true })
+  Object.defineProperty(ev, 'pointerId', { value: id })
+  Object.defineProperty(ev, 'pointerType', { value: pointerType })
+  return ev
+}
+
+function touches(n: number): Event {
+  const ev = new Event('touchmove', { bubbles: true, cancelable: true })
+  Object.defineProperty(ev, 'touches', { value: Array.from({ length: n }, () => ({})) })
+  return ev
+}
+
+describe('MapEngine cooperative touch', () => {
+  it('leaves one finger to the page and says to use two', () => {
+    const passed = vi.fn()
+    const m = setup({ cooperative: true, onTouchPassed: passed })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const before = m.e.view.center
+    m.viewport.dispatchEvent(pointer('pointerdown', 1, 200, 200))
+    for (let i = 1; i <= 5; i++) m.viewport.dispatchEvent(pointer('pointermove', 1, 200 - i * 10, 200))
+    flush(5)
+    expect(m.e.view.center.lon).toBeCloseTo(before.lon, 9)
+    expect(passed).toHaveBeenCalledOnce()
+    const one = touches(1)
+    m.viewport.dispatchEvent(one)
+    expect(one.defaultPrevented).toBe(false)
+  })
+
+  it('moves the map with two fingers, and keeps them from the page', () => {
+    const m = setup({ cooperative: true })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const before = m.e.view.center
+    const two = touches(2)
+    m.viewport.dispatchEvent(two)
+    expect(two.defaultPrevented).toBe(true)
+    m.viewport.dispatchEvent(pointer('pointerdown', 1, 200, 200))
+    m.viewport.dispatchEvent(pointer('pointerdown', 2, 300, 200))
+    for (let i = 1; i <= 5; i++) {
+      m.viewport.dispatchEvent(pointer('pointermove', 1, 200 - i * 10, 200))
+      m.viewport.dispatchEvent(pointer('pointermove', 2, 300 - i * 10, 200))
+    }
+    flush(3)
+    expect(m.e.view.center.lon).toBeGreaterThan(before.lon)
+    expect(m.e.zoom).toBeCloseTo(14, 6)
+  })
+
+  it('pans with one finger when not cooperative', () => {
+    const m = setup({ cooperative: false })
+    m.e.setSize(512, 512)
+    m.e.setView(CENTRE, 14)
+    flush()
+    const before = m.e.view.center
+    m.viewport.dispatchEvent(pointer('pointerdown', 1, 200, 200))
+    for (let i = 1; i <= 5; i++) m.viewport.dispatchEvent(pointer('pointermove', 1, 200 - i * 10, 200))
+    flush(3)
+    expect(m.e.view.center.lon).toBeGreaterThan(before.lon)
+  })
+})
+
 describe('MapEngine gestures and keys', () => {
   it('settles a wheel zoom on a whole zoom level, then drops will-change', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

@@ -205,11 +205,37 @@ export type TileSource =
   | { scheme: 'versioned'; base: string; version: string }
   | { scheme: 'spike'; base: string }
 
+/** The production service's shape, which names a planet archive. */
+export type VersionedTileSource = Extract<TileSource, { scheme: 'versioned' }>
+
+/** The planet archive this build reads, named in the tile service's
+ *  `ARCHIVES` (nosdesk-com `apps/maps/wrangler.toml`). */
+export const DEFAULT_ARCHIVE_VERSION = '20261103'
+
 /** The production tile service and the planet archive this build reads. */
 export const DEFAULT_TILE_SOURCE: TileSource = {
   scheme: 'versioned',
   base: 'https://maps.nosdesk.com',
-  version: '20261103',
+  version: DEFAULT_ARCHIVE_VERSION,
+}
+
+/** The tile service's own rule for an archive version. */
+const ARCHIVE_VERSION = /^[0-9a-z]{1,16}$/
+
+/**
+ * A production-shape source from the server's settings (`tile_base`, and
+ * `tile_archive_version` when it sends one). A version the service would
+ * refuse falls back to this build's, so a bad setting can't empty the map.
+ */
+export function versionedTileSource(base: string, version?: string | null): VersionedTileSource {
+  return { scheme: 'versioned', base, version: version && ARCHIVE_VERSION.test(version) ? version : DEFAULT_ARCHIVE_VERSION }
+}
+
+/** The same source reading another archive. Only a versioned source has
+ *  one, and a version the service would refuse is ignored. */
+export function withArchiveVersion(source: TileSource, version?: string | null): TileSource {
+  if (source.scheme !== 'versioned' || !version || !ARCHIVE_VERSION.test(version)) return source
+  return { ...source, version }
 }
 
 /** The public test Worker, for development. Rate limited per address. */
