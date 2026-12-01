@@ -35,6 +35,18 @@ describe('useWorkspaceFeatures', () => {
     expect(Object.keys(f.features.value)).not.toContain('later')
   })
 
+  it('keeps the map off and places tucked unless the server offers them', () => {
+    // A server with location off sends neither key.
+    applyWorkspaceFeatures({ sla: 'shown', projects: 'shown' })
+    const f = useWorkspaceFeatures()
+    expect(f.isOff('maps')).toBe(true)
+    expect(f.isTucked('places')).toBe(true)
+
+    applyWorkspaceFeatures({ maps: 'shown', places: 'shown' })
+    expect(f.isShown('maps')).toBe(true)
+    expect(f.isShown('places')).toBe(true)
+  })
+
   it('swaps the map only when a state changes', () => {
     const f = useWorkspaceFeatures()
     applyWorkspaceFeatures({ sla: 'off' })

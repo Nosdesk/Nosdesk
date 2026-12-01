@@ -365,6 +365,15 @@ fn with_avatar_origin(policy: Csp, origin: Option<&str>) -> Csp {
     }
 }
 
+/// `policy` with the map tile host added to img-src. `origin` is a parsed
+/// `TileBase` origin (scheme, host, port), never raw configuration.
+fn with_tile_origin(policy: Csp, origin: Option<&str>) -> Csp {
+    match origin {
+        Some(origin) => policy.extend(Directive::ImgSrc, vec![Source::Host(origin.to_string())]),
+        None => policy,
+    }
+}
+
 // ---------------------------------------------------------------
 // actix-web middleware
 // ---------------------------------------------------------------
@@ -373,7 +382,17 @@ fn with_avatar_origin(policy: Csp, origin: Option<&str>) -> Csp {
 /// applied to every response. Reads environment variables once at
 /// transform-creation time so the per-request hot path is just a
 /// header insert.
-pub struct SecurityHeaders;
+///
+/// With [`MapTiles`](crate::utils::map_tiles::MapTiles) for a server that has
+/// location on (`LOCATION_ENABLED`), img-src also names the map tile host.
+/// The choice is the server's, not a workspace's: the page's policy is fixed
+/// when the app's document loads, before a workspace is chosen, and switching
+/// workspace doesn't reload it. Location off, the header is exactly the one
+/// sent without it.
+#[derive(Clone, Default)]
+pub struct SecurityHeaders {
+    map_tiles: Option<crate::utils::map_tiles::MapTiles>,
+}
 
 /// The app-wide policy with only `frame-ancestors` replaced by `origins`: an
 /// embedded portal page (the help widget, the Teams tab), which only those
@@ -411,6 +430,14 @@ pub fn is_embed_path(path: &str) -> bool {
 }
 
 impl SecurityHeaders {
+    /// The headers with `tiles`' host in img-src, when location is on and
+    /// tiles aren't off.
+    pub fn with_map_tiles(tiles: crate::utils::map_tiles::MapTiles) -> Self {
+        Self {
+            map_tiles: Some(tiles),
+        }
+    }
+
     fn sandbox_origin() -> Option<String> {
         std::env::var("NOSDESK_SANDBOX_ORIGIN")
             .ok()
@@ -454,6 +481,19 @@ impl SecurityHeaders {
             .unwrap_or(false);
 
         (csp.render(), report_only)
+    }
+
+    /// The app policy, with the map tile host in img-src while location is
+    /// on. Embedded pages (`embed_csp`) never get the tile host.
+    fn build_app_csp_value(&self) -> (String, bool) {
+        let (plain, report_only) = Self::build_csp_value();
+        match self.map_tiles.as_ref().and_then(|t| t.img_origin()) {
+            Some(origin) => (
+                with_tile_origin(Self::app_policy(), Some(origin)).render(),
+                report_only,
+            ),
+            None => (plain, report_only),
+        }
     }
 
     fn should_enable_hsts() -> bool {
@@ -516,7 +556,7 @@ where
     type Future = Ready<Result<Self::Transform, Self::InitError>>;
 
     fn new_transform(&self, service: S) -> Self::Future {
-        let (csp_value, report_only) = Self::build_csp_value();
+        let (csp_value, report_only) = self.build_app_csp_value();
         ready(Ok(SecurityHeadersMiddleware {
             service,
             csp_value,
@@ -745,7 +785,7 @@ mod tests {
         use actix_web::{test, web, App, HttpResponse};
         let app = test::init_service(
             App::new()
-                .wrap(super::SecurityHeaders)
+                .wrap(super::SecurityHeaders::default())
                 .default_service(web::to(|| async { HttpResponse::Ok().finish() })),
         )
         .await;
@@ -984,6 +1024,106 @@ mod tests {
         }
     }
 
+    // ── Map tiles ───────────────────────────────────────────────
+
+    /// Both policies gain exactly the tile origin in img-src and nothing
+    /// else.
+    #[test]
+    fn the_tile_origin_is_one_more_img_src_in_both_policies() {
+        let origin = "https://maps.nosdesk.com";
+        for policy in [production_policy(None), development_policy(None)] {
+            let base = parse_directives(&policy.clone().render());
+            let set = parse_directives(&with_tile_origin(policy, Some(origin)).render());
+            let mut want = base.get("img-src").cloned().expect("img-src");
+            want.push(origin.to_string());
+            assert_eq!(set.get("img-src"), Some(&want));
+            for (name, sources) in &base {
+                if name != "img-src" {
+                    assert_eq!(set.get(name), Some(sources), "{name} unchanged");
+                }
+            }
+        }
+    }
+
+    async fn csp_header(headers: SecurityHeaders, path: &str) -> String {
+        use actix_web::{test, web, App, HttpResponse};
+        let app = test::init_service(
+            App::new()
+                .wrap(headers)
+                .default_service(web::to(|| async { HttpResponse::Ok().finish() })),
+        )
+        .await;
+        let resp = test::call_service(&app, test::TestRequest::get().uri(path).to_request()).await;
+        resp.headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .or_else(|| {
+                resp.headers()
+                    .get(header::CONTENT_SECURITY_POLICY_REPORT_ONLY)
+            })
+            .and_then(|v| v.to_str().ok())
+            .expect("a CSP header")
+            .to_string()
+    }
+
+    /// Location off, the header is byte for byte the one sent with no map
+    /// settings at all; on, it differs by the one img-src source.
+    #[actix_web::test]
+    async fn the_header_changes_only_while_location_is_on() {
+        use crate::utils::map_tiles::{MapTiles, TileBase};
+        let plain = csp_header(SecurityHeaders::default(), "/tickets").await;
+
+        let off = csp_header(SecurityHeaders::with_map_tiles(MapTiles::off()), "/tickets").await;
+        assert_eq!(off, plain);
+
+        let on = MapTiles::on(TileBase::from_setting(None));
+        let on = csp_header(SecurityHeaders::with_map_tiles(on), "/tickets").await;
+        assert_ne!(on, plain);
+        let (on_dirs, plain_dirs) = (parse_directives(&on), parse_directives(&plain));
+        let mut want = plain_dirs.get("img-src").cloned().expect("img-src");
+        want.push("https://maps.nosdesk.com".into());
+        assert_eq!(on_dirs.get("img-src"), Some(&want));
+        for (name, sources) in &plain_dirs {
+            if name != "img-src" {
+                assert_eq!(on_dirs.get(name), Some(sources), "{name} unchanged");
+            }
+        }
+    }
+
+    /// An operator's own tile server is named by its origin only.
+    #[actix_web::test]
+    async fn an_own_tile_server_is_named_by_origin() {
+        use crate::utils::map_tiles::{MapTiles, TileBase};
+        let tiles = MapTiles::on(TileBase::parse("https://tiles.example.com:8443/base/").ok());
+        let csp = csp_header(SecurityHeaders::with_map_tiles(tiles), "/").await;
+        let img = parse_directives(&csp)
+            .get("img-src")
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            img.contains(&"https://tiles.example.com:8443".to_string()),
+            "{img:?}"
+        );
+        assert!(!img.iter().any(|s| s.contains("/base")), "{img:?}");
+    }
+
+    /// Location on with tiles turned off (a blank `TILE_BASE`) adds nothing.
+    #[actix_web::test]
+    async fn no_tile_host_adds_nothing() {
+        use crate::utils::map_tiles::MapTiles;
+        let plain = csp_header(SecurityHeaders::default(), "/").await;
+        assert_eq!(
+            csp_header(SecurityHeaders::with_map_tiles(MapTiles::on(None)), "/").await,
+            plain
+        );
+    }
+
+    /// Embedded portal pages keep their own policy, with no tile host.
+    #[test]
+    fn embedded_pages_never_gain_the_tile_host() {
+        let csp = embed_csp(&["https://example.com".to_string()]);
+        assert!(!csp.contains("maps.nosdesk.com"));
+    }
+
     // ── Development policy ──────────────────────────────────────
 
     #[test]
@@ -1053,7 +1193,7 @@ mod tests {
         std::fs::write(dir.path().join("logo.png"), [0x89u8, b'P', b'N', b'G']).unwrap();
         let app = test::init_service(
             App::new()
-                .wrap(SecurityHeaders)
+                .wrap(SecurityHeaders::default())
                 .service(actix_files::Files::new("/static", dir.path())),
         )
         .await;
@@ -1083,7 +1223,7 @@ mod tests {
         std::fs::write(dir.path().join("main-abc.js"), "export {}\n").unwrap();
         let app = test::init_service(
             App::new()
-                .wrap(SecurityHeaders)
+                .wrap(SecurityHeaders::default())
                 .service(actix_files::Files::new("/static", dir.path())),
         )
         .await;

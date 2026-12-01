@@ -4,8 +4,10 @@
 //! its routing topology before it builds the router. This is instance-global
 //! (identical for every workspace); per-workspace config lives behind auth.
 
-use actix_web::{HttpResponse, Responder};
+use actix_web::{web, HttpResponse, Responder};
 use serde_json::json;
+
+use crate::utils::map_tiles::MapTiles;
 
 /// The oldest mobile app this server works with. Raise it when a server change
 /// breaks an app release still in the stores. 1.1.5: an older app can't sign a
@@ -33,7 +35,11 @@ const MIN_APP_VERSION: &str = "1.1.5";
 /// `server_version` and `min_app_version` let the store app refuse a server
 /// it can't work with, and tell an outdated app to update. The app is versioned
 /// apart from the server and talks to servers of many versions.
-pub async fn get_public_config() -> impl Responder {
+///
+/// `location_enabled` and `tile_base` appear only while the operator has
+/// location on (`LOCATION_ENABLED`): `tile_base` is where map tiles come from,
+/// or null when tiles are off. Location off, neither key is sent.
+pub async fn get_public_config(tiles: Option<web::Data<MapTiles>>) -> impl Responder {
     let workspace_routing = if crate::middleware::workspace_context::selection_resolution_enabled()
     {
         "path"
@@ -66,7 +72,7 @@ pub async fn get_public_config() -> impl Responder {
         }
         crate::middleware::DeploymentMode::SelfHosted => String::new(),
     };
-    HttpResponse::Ok().json(json!({
+    let mut config = json!({
         "workspace_routing": workspace_routing,
         "deployment_mode": deployment_mode,
         "inbound_forwarding_enabled": inbound_forwarding_enabled,
@@ -86,7 +92,17 @@ pub async fn get_public_config() -> impl Responder {
         // `?token=`, so the app can play a video straight from the server.
         // An app on an older server keeps loading through its own proxy.
         "file_tokens": true,
-    }))
+    });
+    if let (Some(tiles), Some(fields)) = (tiles, config.as_object_mut()) {
+        if tiles.enabled() {
+            fields.insert("location_enabled".into(), json!(true));
+            fields.insert(
+                "tile_base".into(),
+                json!(tiles.tile_base().map(|t| t.base())),
+            );
+        }
+    }
+    HttpResponse::Ok().json(config)
 }
 
 #[cfg(test)]
@@ -118,5 +134,39 @@ mod tests {
         assert!(blocked.iter().all(|e| e
             .as_str()
             .is_some_and(|s| !s.starts_with('.') && s == s.to_lowercase())));
+        // Location off: nothing about it is sent.
+        assert!(body.get("location_enabled").is_none());
+        assert!(body.get("tile_base").is_none());
+    }
+
+    async fn config_with(tiles: super::MapTiles) -> serde_json::Value {
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(tiles))
+                .route("/api/config", web::get().to(super::get_public_config)),
+        )
+        .await;
+        test::call_and_read_body_json(
+            &app,
+            test::TestRequest::get().uri("/api/config").to_request(),
+        )
+        .await
+    }
+
+    #[actix_web::test]
+    async fn the_tile_base_is_sent_only_while_location_is_on() {
+        use crate::utils::map_tiles::TileBase;
+
+        let off = config_with(super::MapTiles::off()).await;
+        assert!(off.get("location_enabled").is_none());
+        assert!(off.get("tile_base").is_none());
+
+        let on = config_with(super::MapTiles::on(TileBase::from_setting(None))).await;
+        assert_eq!(on["location_enabled"], true);
+        assert_eq!(on["tile_base"], "https://maps.nosdesk.com");
+
+        let no_tiles = config_with(super::MapTiles::on(None)).await;
+        assert_eq!(no_tiles["location_enabled"], true);
+        assert!(no_tiles["tile_base"].is_null());
     }
 }

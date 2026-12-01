@@ -56,6 +56,10 @@ pub struct AppState {
     pub frontend_logs_limiter_data: web::Data<RequestLimiter>,
     pub client_errors_limiter_data: web::Data<RequestLimiter>,
     pub storage_data: web::Data<Arc<dyn crate::utils::storage::Storage>>,
+    /// Whether location is on for this server (`LOCATION_ENABLED`) and where
+    /// map tiles come from (`TILE_BASE`), for the security headers and
+    /// `/api/config`.
+    pub map_tiles_data: web::Data<crate::utils::map_tiles::MapTiles>,
     pub inbound_s3_data: web::Data<Option<crate::services::inbound_email::s3_fetch::InboundS3>>,
     pub channel_control_data: web::Data<crate::services::channels::supervisor::ChannelControl>,
     pub scheduler_status_data: web::Data<crate::services::scheduler::StatusRegistry>,
@@ -361,6 +365,10 @@ pub fn build_state(
         info!("NOSDESK_REGISTRY_URL is empty; registry sync disabled");
     }
 
+    // Map tiles: with LOCATION_ENABLED on, the tile host (TILE_BASE) joins the
+    // page's img-src and the client learns it from /api/config.
+    let map_tiles_data = web::Data::new(crate::utils::map_tiles::MapTiles::from_env());
+
     // Initialize search service for full-text search
     let search_service = {
         use std::path::Path;
@@ -593,6 +601,7 @@ pub fn build_state(
             frontend_logs_limiter_data,
             client_errors_limiter_data,
             storage_data,
+            map_tiles_data,
             inbound_s3_data,
             channel_control_data,
             scheduler_status_data,
@@ -848,6 +857,7 @@ pub fn configure_app(
             .app_data(state.push_sender_data.clone())
             .app_data(state.push_mode_data.clone())
             .app_data(state.storage_data.clone())
+            .app_data(state.map_tiles_data.clone())
             .app_data(state.notification_service.clone())
             .app_data(state.outbound_resolver_data.clone())
             .app_data(state.channel_control_data.clone())
@@ -2166,7 +2176,11 @@ pub async fn build_server(
 
         App::new()
             .wrap(cors)
-            .wrap(crate::middleware::SecurityHeaders) // Apply security headers globally
+            // Apply security headers globally. The map tile host joins img-src
+            // while location is on for this server (LOCATION_ENABLED).
+            .wrap(crate::middleware::SecurityHeaders::with_map_tiles(
+                state.map_tiles_data.get_ref().clone(),
+            ))
             .wrap(crate::utils::csrf::CsrfProtection)
             // Workspace context resolution. Sits before the auth
             // middlewares because authenticated routes need the

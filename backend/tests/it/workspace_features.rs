@@ -251,6 +251,51 @@ async fn an_admin_sets_a_feature_and_each_choice_is_audited_once() {
     assert_eq!(map["costs"], "tucked");
 }
 
+/// The map and places need location on for the server (`LOCATION_ENABLED`),
+/// which no test process sets. Off, they are as absent as a feature that
+/// doesn't exist: not listed, not in the map, and refused when set.
+#[actix_web::test]
+async fn the_map_and_places_are_not_offered_while_location_is_off() {
+    assert!(!backend::utils::location_gate::enabled());
+    let db = common::TestDb::new();
+    let f = seed(&db);
+
+    for (feature, state) in [("maps", "shown"), ("maps", "off"), ("places", "tucked")] {
+        let (status, body) = set(&f, feature, state).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{feature} {state}: {body}");
+    }
+    let (status, view) = call_json(
+        &f,
+        f.ws.admin_uuid,
+        Method::GET,
+        "/api/admin/workspace/features",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let keys: Vec<&str> = view["features"]
+        .as_array()
+        .expect("features")
+        .iter()
+        .filter_map(|r| r["key"].as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "sla",
+            "projects",
+            "assets",
+            "docs",
+            "sizes",
+            "recurrence",
+            "costs"
+        ]
+    );
+    let (_, map) = call_json(&f, f.agent, Method::GET, "/api/workspace/features", None).await;
+    assert!(map.get("maps").is_none(), "{map}");
+    assert!(map.get("places").is_none(), "{map}");
+}
+
 /// The resolver: no row is the default, a row wins, and it answers for the
 /// workspace it is asked about, not the one the connection is pinned to.
 #[actix_web::test]
