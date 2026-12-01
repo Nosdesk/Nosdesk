@@ -2230,6 +2230,8 @@ admin-api-tokens-scope-domain-docs = Documentation
 admin-api-tokens-scope-domain-projects = Projets
 admin-api-tokens-scope-domain-users = Utilisateurs
 admin-api-tokens-scope-domain-notifications = Notifications
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Lieux
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
@@ -13461,4 +13463,4 @@ location-search-unreadable = Ce texte ne se lit pas comme une adresse. Essayez u
 location-search-country-not-covered = Ce serveur ne peut pas rechercher d'adresses dans ce pays.
 location-search-country-needed = Choisissez le pays dans lequel rechercher.
 location-search-unknown-country = Ce pays n'est pas reconnu par ce serveur. Utilisez un code à deux lettres, par exemple AU.
-location-search-off = La recherche d'adresses n'est pas configurée sur ce serveur.
+location-search-off = La recherche d'adresses n'est pas activée ici.

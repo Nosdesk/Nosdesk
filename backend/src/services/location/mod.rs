@@ -125,7 +125,7 @@ pub enum Reason {
     CountryNeeded,
     /// The caller named a country that can't be read.
     UnknownCountry,
-    /// No packs are loaded, so geocoding is off.
+    /// Geocoding is off: no packs are loaded, or the workspace's map is off.
     Off,
 }
 
@@ -158,6 +158,11 @@ pub struct Geocode {
 }
 
 impl Geocode {
+    /// Not searched: geocoding is off, for the server or the workspace.
+    pub fn off() -> Self {
+        Self::declined(None, None, Reason::Off)
+    }
+
     fn declined(country: Option<String>, from: Option<CountryFrom>, reason: Reason) -> Self {
         Self {
             country,
@@ -355,9 +360,11 @@ impl Geocoder {
             country::Choice::Unreadable => {
                 return Geocode::declined(None, Some(CountryFrom::Request), Reason::UnknownCountry)
             }
-            country::Choice::Unknown => {
-                return Geocode::declined(None, None, Reason::CountryNeeded)
-            }
+            // Nothing to go on: the only country there is, else ask.
+            country::Choice::Unknown => match self.sets.as_slice() {
+                [only] => (only.code.to_string(), CountryFrom::OnlyCountry),
+                _ => return Geocode::declined(None, None, Reason::CountryNeeded),
+            },
         };
         let Some(set) = self.set(&code) else {
             return Geocode::declined(Some(code), Some(from), Reason::CountryNotCovered);
@@ -707,6 +714,33 @@ mod tests {
         let g = g.search("100 St Georges Tce, Perth", &CountryHints::default());
         assert_eq!(g.country, None);
         assert_eq!(reason(&g), Reason::CountryNeeded);
+    }
+
+    #[test]
+    fn with_no_hint_the_only_country_loaded_is_searched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fixtures::australia(dir.path());
+        let g = Geocoder::open_dir(dir.path());
+        // The locale every workspace starts on says nothing, so the only
+        // country there is gets searched.
+        let hints = CountryHints {
+            locale: Some("en-US".into()),
+            ..CountryHints::default()
+        };
+        let got = g.search("100 St Georges Tce, Perth", &hints);
+        assert_eq!(got.country.as_deref(), Some("AU"));
+        assert_eq!(got.country_from, Some(CountryFrom::OnlyCountry));
+        assert_eq!(found(&got)[0].region, "WA");
+
+        // A locale an admin chose still isn't widened to another country.
+        let nz = CountryHints {
+            locale: Some("en-NZ".into()),
+            ..CountryHints::default()
+        };
+        assert_eq!(
+            reason(&g.search("1 Queen St, Auckland", &nz)),
+            Reason::CountryNotCovered
+        );
     }
 
     #[test]

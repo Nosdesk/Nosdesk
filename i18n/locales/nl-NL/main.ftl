@@ -2226,6 +2226,8 @@ admin-api-tokens-scope-domain-docs = Documentatie
 admin-api-tokens-scope-domain-projects = Projecten
 admin-api-tokens-scope-domain-users = Gebruikers
 admin-api-tokens-scope-domain-notifications = Meldingen
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Locaties
 admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
@@ -13452,4 +13454,4 @@ location-search-unreadable = Dit lijkt geen adres. Probeer een straat, een plaat
 location-search-country-not-covered = Deze server kan geen adressen in dat land zoeken.
 location-search-country-needed = Kies in welk land u wilt zoeken.
 location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
-location-search-off = Zoeken op adres is op deze server niet ingesteld.
+location-search-off = Zoeken op adres staat hier niet aan.

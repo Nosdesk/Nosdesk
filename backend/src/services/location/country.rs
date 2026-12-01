@@ -3,7 +3,9 @@
 //! A search reads one country's packs, so the country is settled first, from
 //! the strongest hint there is: the caller naming one, the country of the
 //! address being placed (the row's `country`), a country written at the end
-//! of the text, then the workspace's default locale. A hint that names a country with no packs here
+//! of the text, then the workspace's default locale if an admin chose it.
+//! With none of those, a server with one country's packs searches that
+//! country (`Geocoder::search`); one with several asks. A hint that names a country with no packs here
 //! is not passed over for a weaker one: searching the wrong country finds
 //! confident wrong answers ("Perth" is in Western Australia and in New York).
 
@@ -22,7 +24,9 @@ pub struct CountryHints {
     /// that doesn't read as a country is passed over.
     pub address: Option<String>,
     /// The workspace's default locale, such as `en-AU`. Its region is the
-    /// last resort, and a weak one: workspaces start on `en-US`.
+    /// last hint, and only when an admin chose it: every workspace starts on
+    /// `en-US`, so that value says nothing about where a workspace is and is
+    /// passed over.
     pub locale: Option<String>,
 }
 
@@ -36,8 +40,11 @@ pub enum CountryFrom {
     Address,
     /// The text ended with it ("..., New Zealand").
     Text,
-    /// The workspace's default locale.
+    /// The workspace's default locale, as an admin set it.
     Locale,
+    /// The only country this server has packs for, with nothing else to go
+    /// on.
+    OnlyCountry,
 }
 
 /// The outcome of [`choose`].
@@ -70,10 +77,25 @@ pub(super) fn choose(text: &str, hints: &CountryHints) -> Choice {
     if let Some(code) = named_at_end(text) {
         return Choice::Country(code.to_string(), CountryFrom::Text);
     }
-    if let Some(code) = hints.locale.as_deref().and_then(locale_region) {
+    if let Some(code) = hints
+        .locale
+        .as_deref()
+        .filter(|l| !is_starting_locale(l))
+        .and_then(locale_region)
+    {
         return Choice::Country(code, CountryFrom::Locale);
     }
     Choice::Unknown
+}
+
+/// Whether a workspace locale is the one every workspace starts on
+/// (`site_settings.default_locale` defaults to `en-US`), which no admin had
+/// to choose.
+fn is_starting_locale(locale: &str) -> bool {
+    locale
+        .trim()
+        .replace('_', "-")
+        .eq_ignore_ascii_case(crate::utils::locale::DEFAULT_LOCALE)
 }
 
 /// Names of the countries packs cover, uppercase, with their codes. Used both
@@ -248,6 +270,18 @@ mod tests {
         assert_eq!(
             choose("1 Queen St", &hints(None, None, Some("en"))),
             Choice::Unknown
+        );
+        // The locale every workspace starts on says nothing.
+        for starting in ["en-US", "en_us", " EN-US "] {
+            assert_eq!(
+                choose("1 Queen St", &hints(None, None, Some(starting))),
+                Choice::Unknown,
+                "{starting}"
+            );
+        }
+        assert_eq!(
+            choose("1 Queen St", &hints(None, None, Some("en-GB"))),
+            Choice::Country("GB".into(), CountryFrom::Locale)
         );
     }
 
