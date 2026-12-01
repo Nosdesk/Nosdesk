@@ -445,8 +445,9 @@ pub fn create(
 }
 
 /// Edit a site. A change to the address text drops the pin, which marked
-/// the old address, and reaches the geocoding seam. An edit that changes
-/// nothing writes nothing.
+/// the old address, and reaches the geocoding seam. Turning a site
+/// residential, or back, sends its locations' own pins again with or without
+/// their coordinates. An edit that changes nothing writes nothing.
 pub fn update(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -475,6 +476,11 @@ pub fn update(
         }
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        // A home's pins stay out of the pool: its locations' own pins go
+        // out again with the site's new answer.
+        if site.residential != before.residential {
+            super::locations::resend_pins(conn, reader, id, site.residential)?;
+        }
         Ok(site)
     })
 }

@@ -55,7 +55,8 @@ struct Fixture {
     location_ids: Vec<i32>,
     /// Everything about the places a requester must never be given.
     secrets: Vec<&'static str>,
-    /// What no one is given through sync: notes.
+    /// What no one is given through sync: notes, and a residential site's
+    /// pins.
     notes: Vec<&'static str>,
 }
 
@@ -146,6 +147,11 @@ fn seed(db: &common::TestDb) -> Fixture {
                     }],
                     None,
                 )?;
+                if residential {
+                    // A room of the home with its own pin, which no sync
+                    // row may carry.
+                    locations::set_pin(c, &staff, room.id, Some((-33.8712, 151.2077)))?;
+                }
                 site_ids.push(site.id);
                 location_ids.push(room.id);
             }
@@ -180,6 +186,8 @@ fn seed(db: &common::TestDb) -> Fixture {
             "forklift",
             "Dog in the yard",
             "Router under",
+            "-33.8712",
+            "151.2077",
         ],
         notes: vec![
             "Ask Sam",
@@ -188,6 +196,8 @@ fn seed(db: &common::TestDb) -> Fixture {
             "forklift",
             "Dog in the yard",
             "Router under",
+            "-33.8712",
+            "151.2077",
         ],
     }
 }

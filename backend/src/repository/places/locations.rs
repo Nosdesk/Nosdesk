@@ -7,7 +7,8 @@
 //! edits to one site's tree run one after the other.
 //!
 //! Deleting a location deletes the ones inside it. Each goes out as its own
-//! `site_location.deleted`, naming only its id.
+//! `site_location.deleted`, naming only its id. A location's own pin goes
+//! out only while its site isn't residential, as the site's does.
 
 use std::collections::{HashMap, HashSet};
 
@@ -62,8 +63,11 @@ pub struct Placed {
     pub created: bool,
 }
 
-/// The sync payload of a location: everything but its notes.
-pub fn sync_payload(location: &SiteLocation) -> Value {
+/// The sync payload of a location: everything but its notes, and no pin
+/// when its site is residential (`in_residential_site`), as the site's own
+/// payload carries none: purge can't reach `sync_actions`.
+pub fn sync_payload(location: &SiteLocation, in_residential_site: bool) -> Value {
+    let shown = !in_residential_site;
     json!({
         "id": location.id,
         "site_id": location.site_id,
@@ -72,8 +76,8 @@ pub fn sync_payload(location: &SiteLocation) -> Value {
         "kind": location.kind,
         "depth": location.depth,
         "sort_order": location.sort_order,
-        "latitude": location.latitude,
-        "longitude": location.longitude,
+        "latitude": if shown { location.latitude } else { None },
+        "longitude": if shown { location.longitude } else { None },
         "archived_at": location.archived_at,
         "updated_at": location.updated_at,
     })
@@ -93,6 +97,7 @@ fn emit_location(
     op: SyncOp,
     event_type: &'static str,
     location: &SiteLocation,
+    in_residential_site: bool,
 ) -> QueryResult<()> {
     emit::record(
         conn,
@@ -101,7 +106,7 @@ fn emit_location(
             aggregate_id: location.id.to_string(),
             op,
             event_type,
-            data: sync_payload(location),
+            data: sync_payload(location, in_residential_site),
             groups: groups::workspace(),
             causation_id: None,
         },
@@ -110,20 +115,19 @@ fn emit_location(
 }
 
 /// Lock the site `site_id` for a change to its tree, when `reader` may make
-/// one there.
+/// one there. Answers whether the site is residential.
 fn lock_site(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_id: i32,
-) -> Result<(), PlaceError> {
+) -> Result<bool, PlaceError> {
     access::require_writer(reader)?;
     super::sites::get(conn, reader, site_id)?.ok_or(PlaceError::NotFound)?;
-    sites::table
+    Ok(sites::table
         .find(site_id)
-        .select(sites::id)
+        .select(sites::residential)
         .for_no_key_update()
-        .first::<i32>(conn)?;
-    Ok(())
+        .first::<bool>(conn)?)
 }
 
 /// Every location of a site, archived ones too.
@@ -220,15 +224,16 @@ pub fn get(
         .optional()
 }
 
-/// The location `id` for a change, with its site locked.
+/// The location `id` for a change, with its site locked, and whether the
+/// site is residential.
 fn for_change(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     id: i32,
-) -> Result<SiteLocation, PlaceError> {
+) -> Result<(SiteLocation, bool), PlaceError> {
     let location = get(conn, reader, id)?.ok_or(PlaceError::NotFound)?;
-    lock_site(conn, reader, location.site_id)?;
-    Ok(location)
+    let residential = lock_site(conn, reader, location.site_id)?;
+    Ok((location, residential))
 }
 
 /// Refuse a parent that isn't a location of `site_id`. A parent in another
@@ -303,7 +308,7 @@ pub fn create(
     let notes = optional_text("notes", input.notes, NOTES_MAX)?;
     let own_pin = pin(input.latitude, input.longitude)?;
     conn.transaction(|conn| {
-        lock_site(conn, reader, site_id)?;
+        let residential = lock_site(conn, reader, site_id)?;
         if let Some(parent) = input.parent_id {
             check_parent(conn, reader, site_id, parent)?;
         }
@@ -326,17 +331,24 @@ pub fn create(
             .returning(SiteLocation::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_location.
-        emit_location(conn, SyncOp::Insert, "site_location.created", &location)?;
+        emit_location(
+            conn,
+            SyncOp::Insert,
+            "site_location.created",
+            &location,
+            residential,
+        )?;
         Ok(location)
     })
 }
 
 /// The live location named `name` under `parent_id` in `site_id`, or a new
-/// one after its siblings. The caller holds the site's lock.
-pub(super) fn find_or_create(
+/// one after its siblings. The caller holds the site's lock and says whether
+/// the site is residential.
+fn find_or_create(
     conn: &mut DbConnection,
     reader: &PlaceReader,
-    site_id: i32,
+    (site_id, in_residential_site): (i32, bool),
     parent_id: Option<i32>,
     name: &str,
     created_by: Option<Uuid>,
@@ -382,7 +394,13 @@ pub(super) fn find_or_create(
         .returning(SiteLocation::as_returning())
         .get_result(conn)?;
     // emit::record fires inside emit_location.
-    emit_location(conn, SyncOp::Insert, "site_location.created", &location)?;
+    emit_location(
+        conn,
+        SyncOp::Insert,
+        "site_location.created",
+        &location,
+        in_residential_site,
+    )?;
     Ok(Placed {
         location,
         created: true,
@@ -403,7 +421,7 @@ pub fn create_outline(
 ) -> Result<Vec<Placed>, PlaceError> {
     access::require_writer(reader)?;
     conn.transaction(|conn| {
-        lock_site(conn, reader, site_id)?;
+        let residential = lock_site(conn, reader, site_id)?;
         if let Some(parent) = parent_id {
             check_parent(conn, reader, site_id, parent)?;
         }
@@ -413,7 +431,14 @@ pub fn create_outline(
             outline.iter().rev().map(|n| (n, parent_id)).collect();
         while let Some((node, parent)) = stack.pop() {
             // emit::record fires inside find_or_create.
-            let here = find_or_create(conn, reader, site_id, parent, &node.name, created_by)?;
+            let here = find_or_create(
+                conn,
+                reader,
+                (site_id, residential),
+                parent,
+                &node.name,
+                created_by,
+            )?;
             let id = here.location.id;
             placed.push(here);
             stack.extend(node.children.iter().rev().map(|c| (c, Some(id))));
@@ -449,7 +474,7 @@ pub fn update(
             .transpose()?,
     };
     conn.transaction(|conn| {
-        let before = for_change(conn, reader, id)?;
+        let (before, residential) = for_change(conn, reader, id)?;
         if changes.is_empty() {
             return Ok(before);
         }
@@ -464,12 +489,24 @@ pub fn update(
             .returning(SiteLocation::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_location.
-        emit_location(conn, SyncOp::Update, "site_location.updated", &location)?;
+        emit_location(
+            conn,
+            SyncOp::Update,
+            "site_location.updated",
+            &location,
+            residential,
+        )?;
         if moved && location.depth != before.depth {
             let rows = site_rows(conn, location.site_id)?;
             let inside: HashSet<i32> = subtree(&rows, id).into_iter().skip(1).collect();
             for row in rows.iter().filter(|r| inside.contains(&r.id)) {
-                emit_location(conn, SyncOp::Update, "site_location.updated", row)?;
+                emit_location(
+                    conn,
+                    SyncOp::Update,
+                    "site_location.updated",
+                    row,
+                    residential,
+                )?;
             }
         }
         Ok(location)
@@ -484,7 +521,7 @@ pub fn delete(
 ) -> Result<Vec<i32>, PlaceError> {
     access::require_writer(reader)?;
     conn.transaction(|conn| {
-        let location = for_change(conn, reader, id)?;
+        let (location, _) = for_change(conn, reader, id)?;
         let rows = site_rows(conn, location.site_id)?;
         let gone = subtree(&rows, id);
         diesel::delete(site_locations::table.find(id)).execute(conn)?;
@@ -519,29 +556,68 @@ pub fn set_pin(
         coordinates.map(|(_, lon)| lon),
     )?;
     conn.transaction(|conn| {
-        for_change(conn, reader, id)?;
+        let (_, residential) = for_change(conn, reader, id)?;
         let location: SiteLocation = diesel::update(site_locations::table.find(id))
             .set(&own_pin)
             .returning(SiteLocation::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_location.
-        emit_location(conn, SyncOp::Update, "site_location.updated", &location)?;
+        emit_location(
+            conn,
+            SyncOp::Update,
+            "site_location.updated",
+            &location,
+            residential,
+        )?;
         Ok(location)
     })
+}
+
+/// Send again every pinned location of `site_id`, after the site turned
+/// residential (their pins leave the pool) or stopped being so (they come
+/// back). The caller holds the site's lock.
+pub(super) fn resend_pins(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site_id: i32,
+    in_residential_site: bool,
+) -> Result<(), PlaceError> {
+    access::require_writer(reader)?;
+    let pinned = site_rows(conn, site_id)?
+        .into_iter()
+        .filter(|l| l.latitude.is_some());
+    for location in pinned {
+        // emit::record fires inside emit_location.
+        emit_location(
+            conn,
+            SyncOp::Update,
+            "site_location.updated",
+            &location,
+            in_residential_site,
+        )?;
+    }
+    Ok(())
 }
 
 /// Every location `reader` sees, archived ones too, as sync rows: the
 /// bootstrap snapshot's.
 pub fn snapshot_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<Value>> {
-    let Some(query) = access::locations_query(reader) else {
+    let (Some(query), Some(homes)) = (access::locations_query(reader), access::sites_query(reader))
+    else {
         return Ok(Vec::new());
     };
+    let homes: HashSet<i32> = homes
+        .filter(sites::residential.eq(true))
+        .select(sites::id)
+        .load::<i32>(conn)?
+        .into_iter()
+        .collect();
     Ok(query
         .order(site_locations::id)
         .select(SiteLocation::as_select())
         .load(conn)?
         .iter()
-        .map(sync_payload)
+        .map(|l| sync_payload(l, homes.contains(&l.site_id)))
         .collect())
 }
 

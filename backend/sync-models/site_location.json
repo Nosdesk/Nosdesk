@@ -2,7 +2,7 @@
   "name": "site_location",
   "schema_version": 1,
   "audience": "place",
-  "note": "No notes. A delete names only the id, one per location deleted (a location and the ones inside it).",
+  "note": "No notes. A location in a residential site carries no latitude or longitude (both null), as the site carries none; turning a site residential, or back, sends its pinned locations again. A delete names only the id, one per location deleted (a location and the ones inside it).",
   "fields": {
     "id": { "rust": "i32", "ts": "number", "primary": true },
     "site_id": { "rust": "i32", "ts": "number" },

@@ -926,13 +926,38 @@ async fn writes_send_no_notes_and_no_residential_address() {
         Some(json!({ "name": "Server room", "notes": "Key in the safe" })),
     )
     .await;
+    // A room of the home with its own pin, made with it and set after.
+    let (status, study, _) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/places/sites/{}/locations", id_of(&home)),
+        Some(json!({ "name": "Study", "latitude": -33.8712, "longitude": 151.2077 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{study}");
+    assert_eq!(study["latitude"], -33.8712, "staff read the pin over REST");
+    call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &format!("/api/places/locations/{}/pin", id_of(&study)),
+        Some(json!({ "latitude": -33.8713, "longitude": 151.2078 })),
+    )
+    .await;
 
     let actions = place_actions(&f, before);
     assert!(!actions.is_empty());
     for (event, data) in &actions {
         assert!(data.get("notes").is_none(), "{event} carries no notes");
         let text = data.to_string();
-        for secret in ["Door code", "Key in the safe", "12 High St"] {
+        for secret in [
+            "Door code",
+            "Key in the safe",
+            "12 High St",
+            "-33.871",
+            "151.207",
+        ] {
             assert!(!text.contains(secret), "{event} names {secret}: {text}");
         }
     }
@@ -957,6 +982,44 @@ async fn writes_send_no_notes_and_no_residential_address() {
     assert_eq!(office_pinned["address"], "1 Main St");
     assert_eq!(office_pinned["latitude"], -37.8);
     assert_eq!(office_pinned["precision"], "manual");
+
+    // A pinned room of the office goes out again without its pin when the
+    // office turns residential, and with it when it turns back.
+    let room = in_ws(&f, |c| {
+        use backend::schema::site_locations;
+        site_locations::table
+            .filter(site_locations::name.eq("Server room"))
+            .select(site_locations::id)
+            .first::<i32>(c)
+    });
+    call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &format!("/api/places/locations/{room}/pin"),
+        Some(json!({ "latitude": -37.9, "longitude": 145.1 })),
+    )
+    .await;
+    let room_pin_after = |after: i64| -> Vec<Value> {
+        place_actions(&f, after)
+            .into_iter()
+            .filter(|(e, d)| e == "site_location.updated" && d["id"] == room)
+            .map(|(_, d)| d["latitude"].clone())
+            .collect()
+    };
+    let mark = newest_action(&f);
+    for residential in [true, false] {
+        let (status, _, _) = call(
+            &f,
+            f.agent,
+            Method::PATCH,
+            &format!("/api/places/sites/{}", id_of(&office)),
+            Some(json!({ "residential": residential })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_eq!(room_pin_after(mark), [Value::Null, json!(-37.9)]);
 
     // A person of another workspace can't be the site's origin.
     let (status, body, _) = call(
