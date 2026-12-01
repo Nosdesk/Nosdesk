@@ -57,6 +57,12 @@ pub fn sla_running(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bo
     Ok(state(conn, workspace_id, Feature::Sla)? != FeatureState::Off)
 }
 
+/// Whether the workspace's map runs: geocoding and tile requests. Off
+/// unless location is on for the server and an admin turned the map on.
+pub fn maps_on(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bool> {
+    Ok(state(conn, workspace_id, Feature::Maps)? != FeatureState::Off)
+}
+
 /// When SLA was last turned back on in `workspace_id` after being off: a
 /// ticket created before then is untimed until someone turns its SLA on.
 /// `None` when it never was.

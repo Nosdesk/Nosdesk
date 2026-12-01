@@ -29,6 +29,7 @@ pub mod locale;
 pub mod location_gate;
 pub mod login_timing;
 pub mod mail_origin;
+pub mod map_tiles;
 pub mod markdown_export;
 pub mod mfa;
 pub mod money;
