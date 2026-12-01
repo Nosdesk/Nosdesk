@@ -4,7 +4,7 @@ import { EditorState, TextSelection, type Plugin } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { keymap } from 'prosemirror-keymap'
 import { baseKeymap } from 'prosemirror-commands'
-import { splitListItem } from 'prosemirror-schema-list'
+import { sinkListItem, splitListItem } from 'prosemirror-schema-list'
 import { ySyncPluginKey } from 'y-prosemirror'
 import type { Node as ProseMirrorNode } from 'prosemirror-model'
 
@@ -127,7 +127,10 @@ function mountNotes(doc: ProseMirrorNode = paragraphDoc()) {
                   onKeyDown: (k) => picker.value?.onKeyDown(k) ?? false,
                 }),
               ),
-              keymap({ Enter: splitListItem(schema.nodes.list_item) }),
+              keymap({
+                Enter: splitListItem(schema.nodes.list_item),
+                Tab: sinkListItem(schema.nodes.list_item),
+              }),
               keymap(baseKeymap),
             ],
           }),
@@ -163,11 +166,11 @@ describe('the ticket picker in notes', () => {
     wrapper.unmount()
   })
 
-  it('Enter links the suggested ticket in place of #query', async () => {
+  it.each(['Enter', 'Tab'])('%s links the suggested ticket in place of #query', async (key) => {
     const { view, wrapper } = mountNotes()
     type(view(), '#12')
     await nextTick()
-    press(view(), 'Enter')
+    press(view(), key)
     await nextTick()
 
     expect(ticketLinks(view().state.doc)).toEqual([{ ychange: null, ticketId: '42', href: '/tickets/12' }])
@@ -180,21 +183,28 @@ describe('the ticket picker in notes', () => {
     const { view, wrapper } = mountNotes()
     type(view(), '#print')
     await nextTick()
-    dropdown()!.querySelector('button')!.click()
+    const row = dropdown()!.querySelector('button')!
+    // Held, so the press doesn't blur the editor and close the picker first.
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    row.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    row.click()
     await nextTick()
 
     expect(ticketLinks(view().state.doc)).toEqual([{ ychange: null, ticketId: '42', href: '/tickets/12' }])
     wrapper.unmount()
   })
 
-  it('Enter picks inside a list item instead of splitting it', async () => {
+  it.each(['Enter', 'Tab'])('%s picks inside a list item instead of splitting or indenting it', async (key) => {
     const { view, wrapper } = mountNotes(listDoc())
     type(view(), '#12')
     await nextTick()
-    press(view(), 'Enter')
+    press(view(), key)
 
     expect(ticketLinks(view().state.doc)).toHaveLength(1)
-    expect(view().state.doc.child(0).childCount).toBe(1)
+    const list = view().state.doc.child(0)
+    expect(list.childCount).toBe(1)
+    expect(list.child(0).childCount).toBe(1)
     wrapper.unmount()
   })
 
