@@ -11609,3 +11609,14 @@ location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
 location-map-cluster = { $count } places close together. Zoom in to see each one.
 location-map-unavailable = The map background can't load right now.
 location-map-open-in-maps = Open in Maps
+
+## Location search: address packs on this server
+location-search-text-required = Enter an address to search for.
+location-search-text-too-long = An address can be at most { $max } characters.
+location-search-postal-address = A PO box is where mail is collected, not a place on a map. Search for the street address instead.
+location-search-not-found = No address matches. Check the street, town and postcode.
+location-search-unreadable = That doesn't read as an address. Try a street, a town and a postcode.
+location-search-country-not-covered = This server can't search addresses in that country.
+location-search-country-needed = Choose which country to search.
+location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
+location-search-off = Address search isn't set up on this server.
