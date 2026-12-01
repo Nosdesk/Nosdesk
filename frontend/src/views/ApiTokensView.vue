@@ -111,6 +111,7 @@ const SCOPE_DOMAINS: ScopeDomainCfg[] = [
   { key: 'projects', options: ['none', 'read', 'write'] },
   { key: 'users', options: ['none', 'read', 'write'] },
   { key: 'notifications', options: ['none', 'read', 'write'] },
+  { key: 'places', options: ['none', 'read', 'write'] },
   { key: 'analytics', options: ['none', 'read'] },
   { key: 'audit', options: ['none', 'read'] },
   { key: 'admin', options: ['none', 'manage'] },

@@ -8,10 +8,12 @@
 //!   as a bulk geocoder. Agents and up; API tokens need `places:read`.
 //!
 //! The route exists only while the operator has turned location on
-//! (`LOCATION_ENABLED`); off, it isn't mounted.
+//! (`LOCATION_ENABLED`); off, it isn't mounted. A workspace whose map is off
+//! (the `maps` engine) gets `off` and nothing is searched.
 //!
 //! A search runs in one country: the one named, else one the text ends with,
-//! else the workspace's default locale's region. The answer says which, and
+//! else the workspace's default locale's region if an admin chose it, else
+//! the only country this server has packs for. The answer says which, and
 //! lists the countries this instance can search, so a client can offer the
 //! others.
 
@@ -25,8 +27,10 @@ use tracing::error;
 
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
-use crate::repository::site_settings;
-use crate::services::location::{country_code, CountryHints, LocationService, Outcome, Reason};
+use crate::repository::{site_settings, workspace_features};
+use crate::services::location::{
+    country_code, CountryHints, Geocode, LocationService, Outcome, Reason,
+};
 use crate::utils::i18n;
 use crate::utils::locale::request_locale;
 
@@ -104,29 +108,45 @@ pub async fn search(
         );
     }
 
-    // The workspace's default locale is the weakest hint, read only when
-    // nothing stronger was given. Without it the search asks for a country.
-    let workspace_locale = if explicit.is_none() && location.geocoder().is_on() {
-        tc.run(site_settings::workspace_default_locale)
-            .unwrap_or_else(|e| {
-                error!(error = %e, "location search could not read the workspace locale");
-                None
-            })
-    } else {
-        None
-    };
-
-    let hints = CountryHints {
-        explicit: explicit.map(str::to_string),
-        address: None,
-        locale: workspace_locale,
-    };
-    let result = match location.search(text.to_string(), hints).await {
-        Ok(result) => result,
+    // The workspace's map: with it off, nothing is geocoded for the
+    // workspace. Its default locale is the weakest country hint, read only
+    // when nothing stronger was given.
+    let workspace_id = tc.workspace_id();
+    let read = tc.run(|conn| {
+        let maps_on = match workspace_id {
+            Some(ws) => workspace_features::maps_on(conn, ws)?,
+            None => false,
+        };
+        let workspace_locale = if maps_on && explicit.is_none() {
+            site_settings::workspace_default_locale(conn)?
+        } else {
+            None
+        };
+        Ok((maps_on, workspace_locale))
+    });
+    let (maps_on, workspace_locale) = match read {
+        Ok(read) => read,
         Err(e) => {
-            error!(error = %e, "location search failed");
+            error!(error = %e, "location search could not read the workspace's map setting");
             return errors::internal(i18n::tr(&locale, "backend-error-search-failed"));
         }
+    };
+
+    let result = if maps_on {
+        let hints = CountryHints {
+            explicit: explicit.map(str::to_string),
+            address: None,
+            locale: workspace_locale,
+        };
+        match location.search(text.to_string(), hints).await {
+            Ok(result) => result,
+            Err(e) => {
+                error!(error = %e, "location search failed");
+                return errors::internal(i18n::tr(&locale, "backend-error-search-failed"));
+            }
+        }
+    } else {
+        Geocode::off()
     };
 
     let (status, candidates, reason) = match result.outcome {

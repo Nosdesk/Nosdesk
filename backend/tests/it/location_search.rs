@@ -1,8 +1,10 @@
-//! `POST /api/location/search`: who may search, what a search answers, the
-//! country it runs in (named, typed, or the workspace's locale), and the
-//! reasons it gives for finding nothing. Packs are built here, tiny, with
-//! WoopWoop's own builder; the geocoder's grouping and ordering are covered
-//! by the unit tests in `services::location`.
+//! `POST /api/location/search` with location off for this process: who may
+//! search, the input it refuses, the route absent while the server's switch
+//! is off, and `off` for a workspace whose map is off. No test process here
+//! sets `LOCATION_ENABLED`, so no workspace's map can be on; searches that
+//! find places, through the real server with the switch on, are in
+//! `tests/location_enabled.rs`. Packs are built here, tiny, with WoopWoop's
+//! own builder.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +13,6 @@ use actix_web::dev::Service;
 use actix_web::http::StatusCode;
 use actix_web::test as http_test;
 use actix_web::{web, App, HttpMessage};
-use diesel::prelude::*;
 use serde_json::{json, Value};
 use uuid::Uuid;
 use woopwoop::{Country, PackBuilder, Record};
@@ -119,19 +120,6 @@ fn seed(db: &common::TestDb) -> Fixture {
     }
 }
 
-fn set_locale(f: &Fixture, locale: &str) {
-    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
-        diesel::sql_query(
-            "INSERT INTO site_settings DEFAULT VALUES ON CONFLICT (workspace_id) DO NOTHING",
-        )
-        .execute(c)?;
-        diesel::sql_query("UPDATE site_settings SET default_locale = $1")
-            .bind::<diesel::sql_types::Text, _>(locale)
-            .execute(c)
-    })
-    .expect("set the workspace locale");
-}
-
 async fn search(f: &Fixture, geocoder: Geocoder, viewer: Uuid, body: Value) -> (StatusCode, Value) {
     search_with(f, LocationService::new(geocoder), viewer, body).await
 }
@@ -206,127 +194,28 @@ async fn only_agents_and_up_may_search() {
     for who in [f.agent, f.ws.admin_uuid] {
         let (status, got) = search(&f, Geocoder::open_dir(f.packs.path()), who, body.clone()).await;
         assert_eq!(status, StatusCode::OK, "{got}");
-        assert_eq!(got["status"], "found");
     }
 }
 
+/// A workspace whose map is off searches nothing: `off`, with no country.
+/// Here that's every workspace, as the server's switch is off.
 #[actix_web::test]
-async fn a_found_place_says_how_exact_it_is_and_where_it_came_from() {
+async fn a_workspace_whose_map_is_off_searches_nothing() {
+    assert!(!backend::utils::location_gate::enabled());
     let db = common::TestDb::new();
     let f = seed(&db);
     let (status, got) = search(
         &f,
         Geocoder::open_dir(f.packs.path()),
-        f.agent,
-        json!({ "text": "100 St Georges Tce, Perth", "country": "au" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{got}");
-    assert_eq!(got["status"], "found");
-    assert_eq!(got["country"], "AU");
-    assert_eq!(got["country_from"], "request");
-    assert_eq!(got["countries"], json!(["AU", "US"]));
-    assert_eq!(got["reason"], Value::Null);
-    let first = &got["candidates"][0];
-    assert_eq!(first["precision"], "house");
-    assert_eq!(first["place_confirmed"], true);
-    assert_eq!(first["approximate"], false);
-    assert_eq!(first["source"], "Test G-NAF");
-    assert_eq!(first["region"], "WA");
-    assert_eq!(first["country"], "AU");
-    assert!(first["label"]
-        .as_str()
-        .is_some_and(|l| l.contains("St Georges")));
-    let lat = first["position"]["lat"].as_f64().expect("lat");
-    assert!((lat - -31.95448).abs() < 1e-4, "{lat}");
-    assert!(got["candidates"].as_array().is_some_and(|c| c.len() <= 5));
-}
-
-#[actix_web::test]
-async fn with_no_country_named_the_workspace_locale_picks_one() {
-    let db = common::TestDb::new();
-    let f = seed(&db);
-    let body = json!({ "text": "100 St Georges Tce, Perth" });
-
-    // Workspaces start on en-US, so the search runs in the US and finds
-    // Perth, New York, if anything: never Western Australia.
-    set_locale(&f, "en-US");
-    let (_, got) = search(
-        &f,
-        Geocoder::open_dir(f.packs.path()),
-        f.agent,
-        body.clone(),
-    )
-    .await;
-    assert_eq!(got["country"], "US", "{got}");
-    assert_eq!(got["country_from"], "locale");
-    if got["status"] == "found" {
-        let candidates = got["candidates"].as_array().expect("candidates");
-        assert!(candidates.iter().all(|c| c["region"] == "NY"), "{got}");
-    }
-
-    set_locale(&f, "en-AU");
-    let (_, got) = search(&f, Geocoder::open_dir(f.packs.path()), f.agent, body).await;
-    assert_eq!(got["country"], "AU", "{got}");
-    assert_eq!(got["candidates"][0]["region"], "WA");
-
-    // A country typed at the end beats the locale.
-    let (_, got) = search(
-        &f,
-        Geocoder::open_dir(f.packs.path()),
-        f.agent,
-        json!({ "text": "5 Main St, Perth NY 12010, USA" }),
-    )
-    .await;
-    assert_eq!(got["country"], "US", "{got}");
-    assert_eq!(got["country_from"], "text");
-}
-
-#[actix_web::test]
-async fn finding_nothing_says_why() {
-    let db = common::TestDb::new();
-    let f = seed(&db);
-    let open = || Geocoder::open_dir(f.packs.path());
-
-    let (status, got) = search(
-        &f,
-        open(),
-        f.agent,
-        json!({ "text": "PO Box 12, Perth WA 6000", "country": "AU" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(got["status"], "declined");
-    assert_eq!(got["reason"], "postal_address");
-    assert!(
-        got["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("PO box")),
-        "{got}"
-    );
-    assert_eq!(got["candidates"], json!([]));
-
-    let (_, got) = search(
-        &f,
-        open(),
-        f.agent,
-        json!({ "text": "1 Queen St, Auckland", "country": "NZ" }),
-    )
-    .await;
-    assert_eq!(got["reason"], "country_not_covered");
-    assert_eq!(got["country"], "NZ");
-    assert_eq!(got["countries"], json!(["AU", "US"]));
-
-    let (_, got) = search(
-        &f,
-        Geocoder::off(),
         f.agent,
         json!({ "text": "100 St Georges Tce, Perth", "country": "AU" }),
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(got["status"], "declined");
     assert_eq!(got["reason"], "off");
-    assert_eq!(got["countries"], json!([]));
+    assert_eq!(got["country"], Value::Null);
+    assert_eq!(got["candidates"], json!([]));
 }
 
 #[actix_web::test]
