@@ -3,6 +3,9 @@
 //! Map tiles are plain images the browser loads from `tile_base`, the
 //! `TILE_BASE` setting, `https://maps.nosdesk.com` unless set. An operator
 //! with their own tile server points it there; a blank value turns tiles off.
+//! Tile URLs carry the tile archive's version, `tile_archive_version`
+//! (`TILE_ARCHIVE_VERSION`), so a new archive is never mixed with tiles a
+//! browser cached from the old one.
 //!
 //! Tiles exist only while the operator has location on (`LOCATION_ENABLED`,
 //! `utils::location_gate`). Then the page's Content-Security-Policy adds the
@@ -15,6 +18,35 @@ pub const TILE_BASE_ENV: &str = "TILE_BASE";
 
 /// Where tiles come from when `TILE_BASE` is unset.
 pub const DEFAULT_TILE_BASE: &str = "https://maps.nosdesk.com";
+
+/// The setting naming the tile archive's version.
+pub const TILE_ARCHIVE_VERSION_ENV: &str = "TILE_ARCHIVE_VERSION";
+
+/// The tile archive `maps.nosdesk.com` serves, as its Worker names it.
+pub const DEFAULT_TILE_ARCHIVE_VERSION: &str = "20261103";
+
+/// The tile archive version from a `TILE_ARCHIVE_VERSION` value: the default
+/// when unset or blank. It lands in tile URLs, so only letters, digits, `.`,
+/// `_` and `-` pass, at most 64 of them; anything else is logged and the
+/// default is used.
+pub fn archive_version_from_setting(value: Option<&str>) -> String {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => DEFAULT_TILE_ARCHIVE_VERSION.to_string(),
+        Some(v)
+            if v.len() <= 64
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) =>
+        {
+            v.to_string()
+        }
+        Some(_) => {
+            tracing::error!(
+                "TILE_ARCHIVE_VERSION may hold only letters, digits, '.', '_' and '-', so the default is used"
+            );
+            DEFAULT_TILE_ARCHIVE_VERSION.to_string()
+        }
+    }
+}
 
 /// A parsed `tile_base`: the URL clients build tile paths on, and the origin
 /// (scheme, host and port only) the page's policy names.
@@ -104,11 +136,13 @@ impl TileBase {
     }
 }
 
-/// The server's map settings: whether location is on, and the tile host.
+/// The server's map settings: whether location is on, the tile host, and
+/// the tile archive's version.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapTiles {
     enabled: bool,
     base: Option<TileBase>,
+    archive_version: String,
 }
 
 impl MapTiles {
@@ -117,19 +151,31 @@ impl MapTiles {
         Self::default()
     }
 
-    /// Location on, with tiles from `base` (`None`: tiles off).
+    /// Location on, with tiles from `base` (`None`: tiles off) at the
+    /// default archive version.
     pub fn on(base: Option<TileBase>) -> Self {
         Self {
             enabled: true,
             base,
+            archive_version: DEFAULT_TILE_ARCHIVE_VERSION.to_string(),
         }
     }
 
-    /// From `LOCATION_ENABLED` and `TILE_BASE`. `TILE_BASE` isn't read at
-    /// all while location is off.
+    /// The same, with tiles from archive `version` (checked as
+    /// [`archive_version_from_setting`] checks it).
+    pub fn with_archive_version(self, version: Option<&str>) -> Self {
+        Self {
+            archive_version: archive_version_from_setting(version),
+            ..self
+        }
+    }
+
+    /// From `LOCATION_ENABLED`, `TILE_BASE` and `TILE_ARCHIVE_VERSION`.
+    /// Neither tile setting is read while location is off.
     pub fn from_env() -> Self {
         if crate::utils::location_gate::enabled() {
             Self::on(TileBase::from_env())
+                .with_archive_version(std::env::var(TILE_ARCHIVE_VERSION_ENV).ok().as_deref())
         } else {
             Self::off()
         }
@@ -143,6 +189,11 @@ impl MapTiles {
     /// Where tiles come from, while location is on and tiles aren't off.
     pub fn tile_base(&self) -> Option<&TileBase> {
         self.base.as_ref().filter(|_| self.enabled)
+    }
+
+    /// The tile archive's version, while location is on.
+    pub fn archive_version(&self) -> Option<&str> {
+        self.enabled.then_some(self.archive_version.as_str())
     }
 
     /// The origin the page's `img-src` adds: the tile host, or nothing.
@@ -213,5 +264,28 @@ mod tests {
         let no_tiles = MapTiles::on(None);
         assert!(no_tiles.enabled());
         assert_eq!(no_tiles.img_origin(), None);
+    }
+
+    #[test]
+    fn the_archive_version_defaults_and_refuses_what_a_url_cant_carry() {
+        assert_eq!(MapTiles::off().archive_version(), None);
+        assert_eq!(MapTiles::on(None).archive_version(), Some("20261103"));
+        for (setting, want) in [
+            (None, "20261103"),
+            (Some(""), "20261103"),
+            (Some(" 20270101 "), "20270101"),
+            (Some("v2.planet_2027-01"), "v2.planet_2027-01"),
+            (Some("../etc"), "20261103"),
+            (Some("2027 01"), "20261103"),
+            (Some("a/b"), "20261103"),
+        ] {
+            assert_eq!(archive_version_from_setting(setting), want, "{setting:?}");
+            let tiles = MapTiles::on(None).with_archive_version(setting);
+            assert_eq!(tiles.archive_version(), Some(want), "{setting:?}");
+        }
+        assert_eq!(
+            archive_version_from_setting(Some(&"9".repeat(65))),
+            "20261103"
+        );
     }
 }

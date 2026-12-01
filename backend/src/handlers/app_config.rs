@@ -36,9 +36,10 @@ const MIN_APP_VERSION: &str = "1.1.5";
 /// it can't work with, and tell an outdated app to update. The app is versioned
 /// apart from the server and talks to servers of many versions.
 ///
-/// `location_enabled` and `tile_base` appear only while the operator has
-/// location on (`LOCATION_ENABLED`): `tile_base` is where map tiles come from,
-/// or null when tiles are off. Location off, neither key is sent.
+/// `location_enabled`, `tile_base` and `tile_archive_version` appear only while
+/// the operator has location on (`LOCATION_ENABLED`): `tile_base` is where map
+/// tiles come from, or null when tiles are off, and `tile_archive_version` the
+/// version tile URLs carry. Location off, none of them is sent.
 pub async fn get_public_config(tiles: Option<web::Data<MapTiles>>) -> impl Responder {
     let workspace_routing = if crate::middleware::workspace_context::selection_resolution_enabled()
     {
@@ -100,6 +101,10 @@ pub async fn get_public_config(tiles: Option<web::Data<MapTiles>>) -> impl Respo
                 "tile_base".into(),
                 json!(tiles.tile_base().map(|t| t.base())),
             );
+            fields.insert(
+                "tile_archive_version".into(),
+                json!(tiles.archive_version()),
+            );
         }
     }
     HttpResponse::Ok().json(config)
@@ -137,6 +142,7 @@ mod tests {
         // Location off: nothing about it is sent.
         assert!(body.get("location_enabled").is_none());
         assert!(body.get("tile_base").is_none());
+        assert!(body.get("tile_archive_version").is_none());
     }
 
     async fn config_with(tiles: super::MapTiles) -> serde_json::Value {
@@ -160,10 +166,16 @@ mod tests {
         let off = config_with(super::MapTiles::off()).await;
         assert!(off.get("location_enabled").is_none());
         assert!(off.get("tile_base").is_none());
+        assert!(off.get("tile_archive_version").is_none());
 
         let on = config_with(super::MapTiles::on(TileBase::from_setting(None))).await;
         assert_eq!(on["location_enabled"], true);
         assert_eq!(on["tile_base"], "https://maps.nosdesk.com");
+        assert_eq!(on["tile_archive_version"], "20261103");
+
+        let newer = super::MapTiles::on(TileBase::from_setting(None))
+            .with_archive_version(Some("20270101"));
+        assert_eq!(config_with(newer).await["tile_archive_version"], "20270101");
 
         let no_tiles = config_with(super::MapTiles::on(None)).await;
         assert_eq!(no_tiles["location_enabled"], true);

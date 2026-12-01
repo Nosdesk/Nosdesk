@@ -26,12 +26,18 @@ describe('location in the instance config', () => {
     await serverConfig({})
     expect(config.isLocationEnabled()).toBe(false)
     expect(config.getTileBase()).toBeNull()
+    expect(config.getTileArchiveVersion()).toBeNull()
   })
 
-  it('takes the tile host when location is on', async () => {
-    await serverConfig({ location_enabled: true, tile_base: 'https://maps.nosdesk.com' })
+  it('takes the tile host and archive version when location is on', async () => {
+    await serverConfig({
+      location_enabled: true,
+      tile_base: 'https://maps.nosdesk.com',
+      tile_archive_version: '20261103',
+    })
     expect(config.isLocationEnabled()).toBe(true)
     expect(config.getTileBase()).toBe('https://maps.nosdesk.com')
+    expect(config.getTileArchiveVersion()).toBe('20261103')
   })
 
   it('keeps tiles off when the server turned them off', async () => {
@@ -40,12 +46,18 @@ describe('location in the instance config', () => {
     expect(config.getTileBase()).toBeNull()
   })
 
-  it('ignores a tile host sent without location on, and forgets it on reset', async () => {
-    await serverConfig({ tile_base: 'https://maps.nosdesk.com' })
+  it('ignores tile settings sent without location on, and forgets them on reset', async () => {
+    await serverConfig({ tile_base: 'https://maps.nosdesk.com', tile_archive_version: '20261103' })
     expect(config.getTileBase()).toBeNull()
-    await serverConfig({ location_enabled: true, tile_base: 'https://maps.nosdesk.com' })
+    expect(config.getTileArchiveVersion()).toBeNull()
+    await serverConfig({
+      location_enabled: true,
+      tile_base: 'https://maps.nosdesk.com',
+      tile_archive_version: '20261103',
+    })
     config.resetInstanceConfig()
     expect(config.isLocationEnabled()).toBe(false)
     expect(config.getTileBase()).toBeNull()
+    expect(config.getTileArchiveVersion()).toBeNull()
   })
 })

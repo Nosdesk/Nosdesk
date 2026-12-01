@@ -42,6 +42,9 @@ interface InstanceConfig {
   /** Where map tiles come from; null when tiles are off. Sent only with
    *  `location_enabled`. */
   tile_base?: string | null;
+  /** The tile archive version tile URLs carry. Sent only with
+   *  `location_enabled`. */
+  tile_archive_version?: string;
 }
 
 // Default 'host': the subdomain / self-hosted model every current deployment
@@ -94,6 +97,7 @@ let fileTokens = false;
 // neither key.
 let locationEnabled = false;
 let tileBase: string | null = null;
+let tileArchiveVersion: string | null = null;
 
 // Memoised so bootstrap and the router guard share one fetch. The guard awaits
 // this before reading the routing mode, so a cold load (hard refresh, deep link)
@@ -190,6 +194,12 @@ export function fetchInstanceConfig(): Promise<void> {
           locationEnabled && typeof data?.tile_base === 'string' && data.tile_base !== ''
             ? data.tile_base
             : null;
+        tileArchiveVersion =
+          locationEnabled &&
+          typeof data?.tile_archive_version === 'string' &&
+          data.tile_archive_version !== ''
+            ? data.tile_archive_version
+            : null;
         configResolved.value = true;
       } catch (e) {
         logger.error('Failed to fetch instance config; will retry on next call', e);
@@ -228,6 +238,7 @@ export function resetInstanceConfig(): void {
   fileTokens = false;
   locationEnabled = false;
   tileBase = null;
+  tileArchiveVersion = null;
 }
 
 /** Reactive: `true` once {@link fetchInstanceConfig} has settled (success or
@@ -282,6 +293,12 @@ export function isLocationEnabled(): boolean {
  *  off, tiles are off, or the config hasn't resolved. */
 export function getTileBase(): string | null {
   return tileBase;
+}
+
+/** The tile archive version tile URLs carry; null while location is off or the
+ *  config hasn't resolved. Tile URLs need it with {@link getTileBase}. */
+export function getTileArchiveVersion(): string | null {
+  return tileArchiveVersion;
 }
 
 /** The instance's deployment mode. 'self_hosted' until the config resolves. */
