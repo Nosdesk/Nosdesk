@@ -13453,6 +13453,26 @@ asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
 
+# Carte de localisation : la carte sous une adresse, sur un ticket ou sur un actif (machine, à relire par un locuteur natif).
+location-map-label = Carte
+location-map-zoom-in = Zoom avant
+location-map-zoom-out = Zoom arrière
+location-map-keyboard-hint = Utilisez les flèches pour déplacer la carte, et plus ou moins pour zoomer.
+location-map-center-pin-hint = L'épingle reste au centre. Déplacez la carte sous elle pour choisir l'endroit.
+location-map-wheel-hint = Maintenez { $key } et faites défiler pour zoomer sur la carte
+location-map-touch-hint = Utilisez deux doigts pour déplacer la carte
+location-map-approximate-street = Position approximative : la rue a été trouvée, pas le numéro
+location-map-approximate-locality = Position approximative : quelque part à { $place }
+location-map-approximate-town = Position approximative : la ville a été trouvée, pas l'adresse
+location-map-approximate-place = Position approximative : vérifiez le quartier
+location-map-approximate-unknown = Position approximative : l'adresse n'a pas été trouvée exactement
+location-map-pin-approximate = { $label }, position approximative
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches, pour la déplacer.
+location-map-cluster = { $count } lieux proches les uns des autres. Zoomez pour les voir un par un.
+location-map-unavailable = Le fond de carte ne peut pas se charger pour le moment.
+location-map-open-in-maps = Ouvrir dans Maps
+
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review
 location-search-text-required = Saisissez une adresse à rechercher.

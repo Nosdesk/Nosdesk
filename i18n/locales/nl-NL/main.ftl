@@ -13444,6 +13444,26 @@ asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
 
+# Locatiekaart: de kaart onder een adres, op een ticket of bij een asset (machine, nog na te kijken door moedertaalspreker).
+location-map-label = Kaart
+location-map-zoom-in = Inzoomen
+location-map-zoom-out = Uitzoomen
+location-map-keyboard-hint = Gebruik de pijltjestoetsen om de kaart te verplaatsen, en plus of min om te zoomen.
+location-map-center-pin-hint = De speld blijft in het midden. Verplaats de kaart eronder om de plek te kiezen.
+location-map-wheel-hint = Houd { $key } ingedrukt en scrol om op de kaart te zoomen
+location-map-touch-hint = Gebruik twee vingers om de kaart te verplaatsen
+location-map-approximate-street = Bij benadering: de straat is gevonden, niet het huisnummer
+location-map-approximate-locality = Bij benadering: ergens in { $place }
+location-map-approximate-town = Bij benadering: de plaats is gevonden, niet het adres
+location-map-approximate-place = Bij benadering: controleer de wijk
+location-map-approximate-unknown = Bij benadering: het adres is niet precies gevonden
+location-map-pin-approximate = { $label }, bij benadering
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om hem te verplaatsen.
+location-map-cluster = { $count } plaatsen dicht bij elkaar. Zoom in om ze afzonderlijk te zien.
+location-map-unavailable = De kaartachtergrond kan nu niet worden geladen.
+location-map-open-in-maps = Openen in Maps
+
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review
 location-search-text-required = Voer een adres in om te zoeken.
