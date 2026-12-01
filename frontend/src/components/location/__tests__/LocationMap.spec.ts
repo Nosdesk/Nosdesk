@@ -12,6 +12,12 @@ import { mountWithProviders } from '@/test/mountWithProviders'
 import LocationMap from '../LocationMap.vue'
 import type { MapPin } from '../types'
 import { SPIKE_TILE_SOURCE, landColour } from '@nosdesk/core/utils/mapTiles'
+import { openExternalUrl } from '@/platform'
+
+vi.mock(import('@/platform'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  openExternalUrl: vi.fn(async () => undefined),
+}))
 
 const SIZE = { width: 480, height: 270 }
 
@@ -29,6 +35,7 @@ let wrapper: VueWrapper | null = null
 
 beforeEach(() => {
   created = []
+  vi.mocked(openExternalUrl).mockClear()
   vi.stubGlobal('ResizeObserver', SizedResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 0) as unknown as number)
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
@@ -197,12 +204,71 @@ describe('LocationMap when tiles fail', () => {
   })
 
   it('with no tile source, shows the address and Open in Maps and asks for nothing', async () => {
-    const w = await mount({ pins: [pin({ precision: 'street', label: 'High St, Windsor VIC 3181' })], tileSource: null })
+    const w = await mount({
+      pins: [pin({ precision: 'street', label: 'Jane at home', address: 'High St, Windsor VIC 3181' })],
+      tileSource: null,
+    })
     const panel = w.find('[data-testid="location-map-panel"]')
     expect(panel.text()).toContain('High St, Windsor VIC 3181')
     // Approximate, so the maps app gets the text to look up, not a coarse pin.
     expect(panel.find('a').attributes('href')).toBe('https://www.google.com/maps/search/?api=1&query=High%20St%2C%20Windsor%20VIC%203181')
     expect(created).toHaveLength(0)
+  })
+
+  it('sends coordinates, not a site name, for an approximate pin with no address text', async () => {
+    const w = await mount({ pins: [pin({ precision: 'street', label: 'Head office' })], tileSource: null })
+    expect(w.find('[data-testid="location-map-panel"] a').attributes('href')).toBe(
+      'https://www.google.com/maps/search/?api=1&query=-37.817900,144.967100',
+    )
+  })
+
+  it('opens Open in Maps through the platform, so the phone app hands it to the system', async () => {
+    const w = await mount({ pins: [pin()], tileSource: null })
+    await w.find('[data-testid="location-map-panel"] a').trigger('click')
+    expect(openExternalUrl).toHaveBeenCalledWith('https://www.google.com/maps/search/?api=1&query=-37.817900,144.967100')
+  })
+})
+
+describe('LocationMap view', () => {
+  const office = pin({ id: 'a', label: 'Head office', lat: -37.8146, lon: 144.9703 })
+  const depot = pin({ id: 'b', label: 'Laverton depot', lat: -37.8357, lon: 144.7975 })
+
+  beforeEach(() => {
+    // Reduced motion, so a view change lands at once.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('reduced-motion'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }))
+  })
+
+  type Exposed = { view: () => { zoom: number } | null; setView: (c: { lat: number; lon: number }, z: number) => void }
+
+  it('keeps a zoomed-in view when the same pins arrive in a new array', async () => {
+    const w = await mount({ pins: [office, depot] })
+    const map = w.findComponent(LocationMap).vm as unknown as Exposed
+    const fitted = map.view()!.zoom
+    map.setView(office, 16)
+    await frames()
+    expect(map.view()!.zoom).toBe(16)
+    expect(fitted).toBeLessThan(16)
+    await w.setProps({ pins: [{ ...office }, { ...depot }] })
+    await frames()
+    expect(map.view()!.zoom).toBe(16)
+  })
+
+  it('looks again when a new pin lands out of view', async () => {
+    const w = await mount({ pins: [office] })
+    const map = w.findComponent(LocationMap).vm as unknown as Exposed
+    const before = map.view()!.zoom
+    await w.setProps({ pins: [office, depot] })
+    await frames()
+    expect(map.view()!.zoom).toBeLessThan(before)
   })
 })
 

@@ -241,7 +241,10 @@ export class MapEngine {
     this.invalidate()
   }
 
-  setView(center: LatLon, zoom: number, animate = false): void {
+  /** Moves the view. `byUser` marks it as the person's own choice (opening
+   *  a cluster, picking from a list), so a later resize keeps it. */
+  setView(center: LatLon, zoom: number, animate = false, byUser = false): void {
+    if (byUser) this.moved = true
     this.stopMotion()
     const w = project(center)
     const z = clamp(zoom, this.o.minZoom, this.o.maxZoom)

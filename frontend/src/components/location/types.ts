@@ -9,6 +9,9 @@ export interface MapPin extends LatLon {
   precision: GeocodePrecision | null
   /** False when the geocoder matched a neighbouring suburb. */
   placeConfirmed?: boolean | null
+  /** The address as text. Open in Maps sends it for an approximate pin,
+   *  so the maps app does its own lookup; without it, the coordinates go. */
+  address?: string | null
   /** The town, for "Approximate: somewhere in Windsor" on a town match. */
   locality?: string | null
   /** `manual` for a pin someone placed, which is always exact. */

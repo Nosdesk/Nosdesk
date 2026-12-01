@@ -260,14 +260,17 @@ function showLabel(p: MapPin): boolean {
 
 // ---- Open in Maps -----------------------------------------------------------
 
-const fallbackAddress = computed(() => props.address ?? focusPin.value?.label ?? '')
+const fallbackAddress = computed(() => props.address ?? focusPin.value?.address ?? focusPin.value?.label ?? '')
 const mapsUrl = computed(() => {
   const p = focusPin.value
   const point = p ?? props.center
   if (!point) return null
   const apple = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
   const approximate = p ? approximateReason(quality(p)) !== null : false
-  return openInMapsUrl(point, fallbackAddress.value, apple ? 'apple' : 'google', approximate)
+  // Only real address text goes as a query: a label can be a site's name,
+  // which the maps app would look up as something else.
+  const text = props.address ?? p?.address ?? ''
+  return openInMapsUrl(point, approximate ? text : (text || p?.label || ''), apple ? 'apple' : 'google', approximate)
 })
 
 function openMaps(): void {
@@ -338,15 +341,27 @@ function fit(animate = false): void {
     e.setView({ lat: 20, lon: 0 }, props.minZoom, animate)
   }
   placed = true
+  // Marks registered before the engine had a view; place them now rather
+  // than leave them in the corner for a frame.
+  placeMarks()
   if (props.centerPin) emit('center', e.view.center)
 }
 
-/** Pins changed: look again only if one is now out of view. A pin someone
- *  just dragged stays in view, so the map doesn't jump under them. */
+/** Where each pin was when the map last looked, to tell a new or moved pin
+ *  from the same pins handed over again in a fresh array. */
+let known = new Map<string, string>()
+const where = (p: MapPin) => `${p.lat},${p.lon}`
+
+/** Pins changed: look again only if a new or moved pin is out of view. The
+ *  same pins passed again leave the view alone, and a pin someone just
+ *  dragged stays in view, so the map doesn't jump under them. */
 function refitIfHidden(): void {
   const e = engine.value
+  const before = known
+  known = new Map(props.pins.map((p) => [p.id, where(p)]))
   if (!e || !placed || props.centerPin) return
-  if (props.pins.some((p) => !e.contains(p, 24))) fit(true)
+  const changed = props.pins.filter((p) => before.get(p.id) !== where(p))
+  if (changed.some((p) => !e.contains(p, 24))) fit(true)
 }
 
 /** A cluster opens onto its members; if they can't be told apart any
@@ -364,7 +379,7 @@ function openCluster(c: ClusterMark): void {
     singleZoom: props.maxZoom,
   })
   const z = f && f.zoom > now ? f.zoom : Math.min(now + 1, props.maxZoom)
-  e.setView(f?.center ?? c.center, z, true)
+  e.setView(f?.center ?? c.center, z, true, true)
 }
 
 // ---- Pointer and keys on pins -----------------------------------------------
@@ -497,6 +512,7 @@ function start(): void {
     onTap,
   })
   engine.value = e
+  known = new Map(props.pins.map((p) => [p.id, where(p)]))
   resizeObserver = new ResizeObserver((entries) => {
     const r = entries[entries.length - 1]?.contentRect
     if (!r) return
@@ -536,6 +552,16 @@ watch(noTiles, (none) => {
   else void nextTick(start)
 })
 watch(tileKey, () => engine.value?.setTileUrl(makeTileUrl()))
+// The engine takes its input listeners at start, so a card that becomes a
+// full map (or back) starts it again.
+watch(
+  () => props.interactive,
+  () => {
+    if (noTiles.value) return
+    stop()
+    void nextTick(start)
+  },
+)
 watch(
   () => props.cooperative,
   (on) => engine.value?.setCooperative(on),
@@ -556,7 +582,7 @@ watch(
   (id) => {
     const e = engine.value
     const pin = id ? props.pins.find((p) => p.id === id) : null
-    if (e && pin && !e.contains(pin, 48)) e.setView(pin, Math.max(Math.round(e.zoom), 12), true)
+    if (e && pin && !e.contains(pin, 48)) e.setView(pin, Math.max(Math.round(e.zoom), 12), true, true)
   },
 )
 
@@ -565,7 +591,9 @@ defineExpose({
   fit: () => fit(true),
   zoomIn: () => engine.value?.zoomIn(),
   zoomOut: () => engine.value?.zoomOut(),
-  setView: (center: LatLon, zoom: number) => engine.value?.setView(center, zoom, true),
+  setView: (center: LatLon, zoom: number) => engine.value?.setView(center, zoom, true, true),
+  /** The current centre and zoom, or `null` before the map has a size. */
+  view: (): MapView | null => (engine.value && placed ? engine.value.view : null),
 })
 </script>
 
@@ -743,9 +771,10 @@ defineExpose({
 
 <style scoped>
 .nd-location-map {
-  /* Every pin's fill. Selection is marked by size and a name, so this can
-     change for unselected pins without touching what "selected" means. */
-  --nd-map-pin: var(--color-accent);
+  /* Unselected marks' fill. The selected pin keeps the accent below, so
+     this one value can change (say, to a neutral) without touching what
+     "selected" looks like. */
+  --nd-map-pin-fill: var(--color-accent);
   /* A light edge around every mark, so a pin stays apart from the muted
      orange of a motorway in both themes. */
   --nd-map-halo: var(--color-surface);
@@ -810,6 +839,7 @@ defineExpose({
 
 /* A mark's element sits at its point; what's inside hangs off that point. */
 .nd-map-pin {
+  --nd-map-pin: var(--nd-map-pin-fill);
   position: absolute;
   left: 0;
   top: 0;
@@ -820,6 +850,9 @@ defineExpose({
 .nd-map-highlighted,
 .nd-map-dragging {
   z-index: 1;
+}
+.nd-map-selected {
+  --nd-map-pin: var(--color-accent);
 }
 .nd-map-hit {
   position: absolute;
@@ -968,6 +1001,7 @@ button.nd-map-hit {
 
 /* Drop a pin: fixed at the centre, lifted while the map moves under it. */
 .nd-map-center {
+  --nd-map-pin: var(--color-accent);
   position: absolute;
   left: 50%;
   top: 50%;
