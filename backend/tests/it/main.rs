@@ -165,6 +165,7 @@ mod libpq_entry_lint;
 mod lint_source;
 mod listen_tls;
 mod loans_survive_user_purge;
+mod location_search;
 mod logging_pii_guardrail;
 mod logout_ends_session;
 mod mail_loop_origin;

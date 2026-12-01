@@ -13450,3 +13450,15 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Saisissez une adresse à rechercher.
+location-search-text-too-long = Une adresse peut compter au plus { $max } caractères.
+location-search-postal-address = Une boîte postale est un lieu où le courrier est retiré, pas un lieu sur une carte. Recherchez plutôt l'adresse de la rue.
+location-search-not-found = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal.
+location-search-unreadable = Ce texte ne se lit pas comme une adresse. Essayez une rue, une ville et un code postal.
+location-search-country-not-covered = Ce serveur ne peut pas rechercher d'adresses dans ce pays.
+location-search-country-needed = Choisissez le pays dans lequel rechercher.
+location-search-unknown-country = Ce pays n'est pas reconnu par ce serveur. Utilisez un code à deux lettres, par exemple AU.
+location-search-off = La recherche d'adresses n'est pas configurée sur ce serveur.

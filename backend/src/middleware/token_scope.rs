@@ -140,6 +140,10 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
 
         "notifications" => (Domain::Notifications, Domain::Notifications),
 
+        // Places: sites and their locations, clients, and address search
+        // (`/location/search`, a read though it is a POST).
+        "places" | "location" | "clients" => (Domain::Places, Domain::Places),
+
         "dashboard" | "analytics" | "search" => (Domain::Analytics, Domain::Analytics),
 
         "audit" => (Domain::Audit, Domain::Audit),
@@ -545,6 +549,26 @@ mod tests {
         assert_eq!(
             req(Method::POST, "/api/search/rebuild"),
             Capability(Domain::Admin, Action::Write)
+        );
+    }
+
+    #[test]
+    fn address_search_is_a_places_read() {
+        assert_eq!(
+            req(Method::POST, "/api/location/search"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/places/sites"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/places/sites"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PATCH, "/api/clients/5"),
+            Capability(Domain::Places, Action::Write)
         );
     }
 

@@ -1,0 +1,145 @@
+//! Location search: free text to places on a map, from the address packs on
+//! this instance (`services::location`). The text never leaves the instance,
+//! and it isn't logged or kept.
+//!
+//! - `POST /api/location/search` takes `{ "text": "...", "country": "AU" }`,
+//!   `country` optional, and answers with up to five candidates, or the reason
+//!   there are none. Five at most is also what keeps the route from serving
+//!   as a bulk geocoder. Agents and up; API tokens need `places:read`.
+//!
+//! The route exists only while the operator has turned location on
+//! (`LOCATION_ENABLED`); off, it isn't mounted.
+//!
+//! A search runs in one country: the one named, else one the text ends with,
+//! else the workspace's default locale's region. The answer says which, and
+//! lists the countries this instance can search, so a client can offer the
+//! others.
+
+use std::sync::Arc;
+
+use actix_web::{web, HttpRequest, HttpResponse};
+use fluent_bundle::FluentValue;
+use serde::Deserialize;
+use serde_json::json;
+use tracing::error;
+
+use crate::errors;
+use crate::extractors::{AuthContext, TenantConn};
+use crate::repository::site_settings;
+use crate::services::location::{country_code, CountryHints, LocationService, Outcome, Reason};
+use crate::utils::i18n;
+use crate::utils::locale::request_locale;
+
+/// The longest text a search takes, in characters.
+pub const MAX_TEXT_CHARS: usize = 256;
+
+pub fn config(cfg: &mut web::ServiceConfig) {
+    cfg.route("/location/search", web::post().to(search));
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchBody {
+    pub text: String,
+    /// An ISO code (`AU`) or an English country name.
+    #[serde(default)]
+    pub country: Option<String>,
+}
+
+/// The message key for a reason a search found nothing.
+fn reason_key(reason: Reason) -> &'static str {
+    match reason {
+        Reason::PostalAddress => "location-search-postal-address",
+        Reason::NotFound => "location-search-not-found",
+        Reason::Unreadable => "location-search-unreadable",
+        Reason::CountryNotCovered => "location-search-country-not-covered",
+        Reason::CountryNeeded => "location-search-country-needed",
+        Reason::UnknownCountry => "location-search-unknown-country",
+        Reason::Off => "location-search-off",
+    }
+}
+
+/// POST /api/location/search
+pub async fn search(
+    auth: AuthContext,
+    mut tc: TenantConn,
+    location: web::Data<Arc<LocationService>>,
+    body: web::Json<SearchBody>,
+    req: HttpRequest,
+) -> HttpResponse {
+    // Off for this server: answer as the unmounted route would.
+    if !location.is_enabled() {
+        return errors::not_found_msg("No such API route");
+    }
+    let locale = request_locale(&req);
+    if !auth.can_handle_tickets() {
+        return errors::forbidden("Forbidden: technicians and administrators only");
+    }
+
+    let text = body.text.trim();
+    if text.is_empty() {
+        return errors::bad_request_with_code(
+            i18n::tr(&locale, "location-search-text-required"),
+            "text_required",
+        );
+    }
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return errors::bad_request_with_code(
+            i18n::tr_with(
+                &locale,
+                "location-search-text-too-long",
+                &[("max", FluentValue::from(MAX_TEXT_CHARS))],
+            ),
+            "text_too_long",
+        );
+    }
+    let explicit = body
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    if explicit.is_some_and(|c| country_code(c).is_none()) {
+        return errors::bad_request_with_code(
+            i18n::tr(&locale, reason_key(Reason::UnknownCountry)),
+            "unknown_country",
+        );
+    }
+
+    // The workspace's default locale is the weakest hint, read only when
+    // nothing stronger was given. Without it the search asks for a country.
+    let workspace_locale = if explicit.is_none() && location.geocoder().is_on() {
+        tc.run(site_settings::workspace_default_locale)
+            .unwrap_or_else(|e| {
+                error!(error = %e, "location search could not read the workspace locale");
+                None
+            })
+    } else {
+        None
+    };
+
+    let hints = CountryHints {
+        explicit: explicit.map(str::to_string),
+        address: None,
+        locale: workspace_locale,
+    };
+    let result = match location.search(text.to_string(), hints).await {
+        Ok(result) => result,
+        Err(e) => {
+            error!(error = %e, "location search failed");
+            return errors::internal(i18n::tr(&locale, "backend-error-search-failed"));
+        }
+    };
+
+    let (status, candidates, reason) = match result.outcome {
+        Outcome::Found(candidates) => ("found", candidates, None),
+        Outcome::Declined(reason) => ("declined", Vec::new(), Some(reason)),
+    };
+    HttpResponse::Ok().json(json!({
+        "status": status,
+        "candidates": candidates,
+        "reason": reason,
+        "message": reason.map(|r| i18n::tr(&locale, reason_key(r))),
+        "country": result.country,
+        "country_from": result.country_from,
+        "countries": location.geocoder().countries(),
+    }))
+}

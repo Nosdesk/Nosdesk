@@ -47,6 +47,9 @@ pub struct AppState {
     pub plugin_proxy_service: web::Data<crate::services::plugins::PluginProxyService>,
     pub registry_cache: web::Data<crate::services::plugins::registry::SharedCache>,
     pub search_service: web::Data<Arc<crate::services::search::SearchService>>,
+    /// Geocoding from the address packs in `LOCATION_PACKS_DIR`; off without
+    /// them.
+    pub location_service: web::Data<Arc<crate::services::location::LocationService>>,
     pub yjs_app_state: web::Data<crate::handlers::collaboration::YjsAppState>,
     pub system_state: web::Data<crate::handlers::system::SystemState>,
     pub public_limiter_data: web::Data<RequestLimiter>,
@@ -386,6 +389,11 @@ pub fn build_state(
         }
     };
 
+    // Address packs for geocoding, opened once. Missing packs leave it off.
+    let location_service = web::Data::new(Arc::new(
+        crate::services::location::LocationService::from_env(),
+    ));
+
     // Notifications derived from the event log. The trigger on sync_actions
     // enqueues the rows; this claims them (one instance at a time) and hands
     // the derived payloads to the notification service. Runs everywhere: it
@@ -585,6 +593,7 @@ pub fn build_state(
             plugin_proxy_service,
             registry_cache,
             search_service,
+            location_service,
             yjs_app_state,
             system_state,
             public_limiter_data,
@@ -835,6 +844,7 @@ pub fn configure_app(
     // Extractor failures (a body, query or path that doesn't parse) answer
     // with the `{error, code}` envelope, not actix's plain text.
     let json_config = crate::errors::json_config(config.max_payload_size);
+    let location_enabled = state.location_service.is_enabled();
     let multipart_config = crate::errors::form_config(config.max_payload_size);
     cfg.app_data(json_config)
         .app_data(multipart_config)
@@ -856,6 +866,7 @@ pub fn configure_app(
             .app_data(state.plugin_proxy_service.clone())
             .app_data(state.registry_cache.clone())
             .app_data(state.search_service.clone())
+            .app_data(state.location_service.clone())
             .app_data(state.analytics_cache.clone())
             .app_data(state.inbound_s3_data.clone())
 
@@ -1315,6 +1326,14 @@ pub fn configure_app(
                     // ===== SSE / SEARCH / NOTIFICATIONS / BUG REPORTS =====
                     .configure(crate::handlers::sse::config)
                     .configure(crate::handlers::search::config)
+                    // Geocoding: agents search the address packs on this
+                    // instance. Under this scope's limiter like /search. Not
+                    // mounted at all while LOCATION_ENABLED is off.
+                    .configure(|cfg| {
+                        if location_enabled {
+                            crate::handlers::location::config(cfg);
+                        }
+                    })
                     // Requester sign-in provider (workspace admins).
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)

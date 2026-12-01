@@ -11589,3 +11589,14 @@ asset-records-empty-description = Records are the work done on your assets: repa
 asset-records-no-match-title = No records match
 asset-records-no-match-description = Nothing fits this search and these filters.
 asset-records-clear-filters = Clear filters
+
+## Location search: address packs on this server
+location-search-text-required = Enter an address to search for.
+location-search-text-too-long = An address can be at most { $max } characters.
+location-search-postal-address = A PO box is where mail is collected, not a place on a map. Search for the street address instead.
+location-search-not-found = No address matches. Check the street, town and postcode.
+location-search-unreadable = That doesn't read as an address. Try a street, a town and a postcode.
+location-search-country-not-covered = This server can't search addresses in that country.
+location-search-country-needed = Choose which country to search.
+location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
+location-search-off = Address search isn't set up on this server.

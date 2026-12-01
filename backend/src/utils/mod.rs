@@ -26,6 +26,7 @@ pub mod i18n;
 pub mod image;
 pub mod jwt;
 pub mod locale;
+pub mod location_gate;
 pub mod login_timing;
 pub mod mail_origin;
 pub mod markdown_export;
