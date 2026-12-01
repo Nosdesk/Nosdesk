@@ -26,22 +26,22 @@ pub const TILE_ARCHIVE_VERSION_ENV: &str = "TILE_ARCHIVE_VERSION";
 pub const DEFAULT_TILE_ARCHIVE_VERSION: &str = "20261103";
 
 /// The tile archive version from a `TILE_ARCHIVE_VERSION` value: the default
-/// when unset or blank. It lands in tile URLs, so only letters, digits, `.`,
-/// `_` and `-` pass, at most 64 of them; anything else is logged and the
-/// default is used.
+/// when unset or blank. The tile service's own rule applies, as the version
+/// lands in tile URLs: lowercase letters and digits, 1 to 16 of them.
+/// Anything else is logged and the default is used.
 pub fn archive_version_from_setting(value: Option<&str>) -> String {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => DEFAULT_TILE_ARCHIVE_VERSION.to_string(),
         Some(v)
-            if v.len() <= 64
-                && v.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) =>
+            if v.len() <= 16
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()) =>
         {
             v.to_string()
         }
         Some(_) => {
             tracing::error!(
-                "TILE_ARCHIVE_VERSION may hold only letters, digits, '.', '_' and '-', so the default is used"
+                "TILE_ARCHIVE_VERSION may hold only lowercase letters and digits, at most 16, so the default is used"
             );
             DEFAULT_TILE_ARCHIVE_VERSION.to_string()
         }
@@ -274,7 +274,9 @@ mod tests {
             (None, "20261103"),
             (Some(""), "20261103"),
             (Some(" 20270101 "), "20270101"),
-            (Some("v2.planet_2027-01"), "v2.planet_2027-01"),
+            (Some("planet2027"), "planet2027"),
+            (Some("Planet2027"), "20261103"),
+            (Some("2027-01"), "20261103"),
             (Some("../etc"), "20261103"),
             (Some("2027 01"), "20261103"),
             (Some("a/b"), "20261103"),
@@ -284,7 +286,7 @@ mod tests {
             assert_eq!(tiles.archive_version(), Some(want), "{setting:?}");
         }
         assert_eq!(
-            archive_version_from_setting(Some(&"9".repeat(65))),
+            archive_version_from_setting(Some(&"9".repeat(17))),
             "20261103"
         );
     }
