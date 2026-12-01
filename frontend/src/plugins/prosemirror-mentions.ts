@@ -12,7 +12,7 @@ import { Decoration, DecorationSet } from 'prosemirror-view';
 import { keymap } from 'prosemirror-keymap';
 import type { EditorView } from 'prosemirror-view';
 import type { Node as ProseMirrorNode, NodeType } from 'prosemirror-model';
-import type { Command } from 'prosemirror-state';
+import type { Command, Transaction } from 'prosemirror-state';
 
 export interface MentionUser {
   uuid: string;
@@ -45,6 +45,12 @@ export interface MentionPluginOptions {
   onKeyDown?: (key: MentionKey) => boolean;
   /** Which triggers open a picker. Defaults to `@` only. */
   triggers?: MentionTrigger[];
+  /**
+   * True for a transaction someone else made (a collaborator's edit arriving
+   * over Yjs). It can move or close an open picker but never opens one, so
+   * another person's typing never pops a picker under your caret.
+   */
+  isRemote?: (tr: Transaction) => boolean;
 }
 
 export const mentionPluginKey = new PluginKey<MentionState>('mentions');
@@ -125,8 +131,15 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
         const { selection } = newState;
         const { $from } = selection;
 
-        // Only handle cursor (not range) selections in text nodes
-        if (!selection.empty || !$from.parent.isTextblock) {
+        // Someone else's edit never opens a picker; it only keeps an open
+        // one in step with the document.
+        if (!prev.active && options.isRemote?.(tr)) {
+          return prev;
+        }
+
+        // Only handle cursor (not range) selections in text nodes. A code
+        // block takes text only, and `#` there is code, not a reference.
+        if (!selection.empty || !$from.parent.isTextblock || $from.parent.type.spec.code) {
           return prev.active ? INACTIVE : prev;
         }
 
@@ -159,9 +172,14 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
 
           if (!prev || !next) return;
 
-          // Notify on state change
+          // Notify on state change. A view that can't be edited shows no
+          // picker, even with the caret after a `#`.
           if (prev.active !== next.active || prev.query !== next.query || prev.trigger !== next.trigger) {
-            const position = next.active ? getCursorPosition(view, next.to) : null;
+            if (!next.active || !view.editable) {
+              if (prev.active) options.onStateChange?.(INACTIVE);
+              return;
+            }
+            const position = getCursorPosition(view, next.to);
             options.onStateChange?.({ ...next, position });
           }
         },
@@ -180,6 +198,13 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
           }),
         ]);
       },
+      handleDOMEvents: {
+        // Clicking away closes the picker and leaves the text as typed.
+        blur(view) {
+          if (mentionPluginKey.getState(view.state)?.active) closeMention(view);
+          return false;
+        },
+      },
     },
   });
 }
@@ -189,9 +214,9 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
  * Returns false when mention is inactive so other handlers can process.
  */
 function createMentionKeymapPlugin(onKeyDown?: (key: MentionKey) => boolean): Plugin {
-  const createCommand = (key: MentionKey): Command => (state) => {
+  const createCommand = (key: MentionKey): Command => (state, _dispatch, view) => {
     const mentionState = mentionPluginKey.getState(state);
-    if (!mentionState?.active) return false;
+    if (!mentionState?.active || !view?.editable) return false;
     return onKeyDown?.(key) ?? false;
   };
 

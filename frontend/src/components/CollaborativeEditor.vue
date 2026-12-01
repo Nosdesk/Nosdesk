@@ -12,7 +12,6 @@ import { ref, shallowRef, onMounted, onBeforeUnmount, watch, computed, nextTick 
 import { useRouter } from "vue-router";
 import { ticketPathForId } from "@/utils/ticketNumbers";
 import { useFluent } from "fluent-vue";
-import Spinner from "@/components/common/Spinner.vue";
 import Icon from "@/components/common/Icon.vue";
 import ResponsiveMenu from "@/components/common/ResponsiveMenu.vue";
 import MenuList, { type MenuItem } from "@/components/common/MenuList.vue";
@@ -99,15 +98,10 @@ import { useToastStore } from "@nosdesk/core/stores/toast";
 import { syntaxHighlightPlugin } from "./editor/syntaxHighlightPlugin";
 import { twemojiPlugin } from "@/plugins/prosemirror-twemoji";
 import { createTicketDropIndicatorPlugin } from "./editor/ticketDropIndicatorPlugin";
-import {
-    createMentionPlugins,
-    insertMention,
-    closeMention,
-    type MentionState,
-    type MentionUser,
-} from "@/plugins/prosemirror-mentions";
+import { createMentionPlugins } from "@/plugins/prosemirror-mentions";
 import { createMentionViewPlugin } from "@/plugins/prosemirror-mention-view";
-import { useUserMentionSearch } from "@/composables/useUserMentionSearch";
+import MentionPicker from "./editor/MentionPicker.vue";
+import { collabMentionOptions } from "./editor/collabMentions";
 // Same identity colour the workspace/user marks use, so one person reads as one
 // colour wherever they appear.
 import { monogramColor, monogramHex } from "@/utils/monogram";
@@ -342,33 +336,9 @@ const reloadPage = () => window.location.reload();
 // State for connected users
 const connectedUsers = ref<{ id: string; user: AwarenessUser }[]>([]);
 
-// Mention state
 const editorWrapper = ref<HTMLElement | null>(null);
-const mentionDropdownRef = ref<HTMLElement | null>(null);
-const mentionState = ref<MentionState>({
-    active: false,
-    trigger: '@',
-    query: '',
-    from: 0,
-    to: 0,
-    position: null,
-});
-const mentionSelectedIndex = ref(0);
-
-// Reactive query: empty while no `@` mention is active, otherwise the
-// running query the ProseMirror plugin tracks. The composable watches
-// this ref and runs (with debounce + AbortController cancellation)
-// only when the value changes, so an idle editor costs nothing.
-const mentionQuery = computed(() =>
-    mentionState.value.active ? mentionState.value.query : '',
-);
-const { users: mentionUsers, isLoading: isMentionSearching } = useUserMentionSearch(
-    mentionQuery,
-    { limit: 8 },
-);
-watch(mentionUsers, () => {
-    mentionSelectedIndex.value = 0;
-});
+// The `@` / `#` picker, shared with the comment composer.
+const mentionPicker = ref<InstanceType<typeof MentionPicker> | null>(null);
 
 // Remove save status tracking since backend handles saves automatically
 
@@ -505,90 +475,12 @@ const linkTooltipState = ref<LinkTooltipState>({
     to: 0,
 });
 
-// Mention dropdown position using fixed positioning for viewport awareness
-const mentionDropdownStyle = computed<Partial<Record<string, string>>>(() => {
-    if (!mentionState.value.active || !mentionState.value.position) {
-        return { display: 'none' };
-    }
-
-    const { top, left } = mentionState.value.position;
-    const dropdownHeight = 280;
-    const dropdownWidth = 300;
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-    const padding = 8;
-
-    // Check if dropdown would overflow bottom of viewport
-    const wouldOverflowBottom = top + dropdownHeight + padding > viewportHeight;
-
-    // Calculate left position, ensuring it doesn't overflow right edge
-    const adjustedLeft = Math.min(left, viewportWidth - dropdownWidth - padding);
-
-    return {
-        display: 'block',
-        position: 'fixed',
-        top: wouldOverflowBottom ? 'auto' : `${top + padding}px`,
-        bottom: wouldOverflowBottom ? `${viewportHeight - top + padding}px` : 'auto',
-        left: `${Math.max(padding, adjustedLeft)}px`,
-    };
-});
-
-// Mention handlers. Updating mentionState reactively drives the
-// `mentionQuery` computed, which the composable watches; no explicit
-// fetch call needed here.
-const handleMentionStateChange = (state: MentionState) => {
-    mentionState.value = state;
-};
-
-const selectMentionUser = (user: MentionUser) => {
-    if (!editorView) return;
-    insertMention(editorView, user, schema.nodes.mention);
-};
-
-// Handle keyboard navigation in mention dropdown (called by ProseMirror plugin)
-// Returns true if the key was handled to prevent default ProseMirror behavior
-const handleMentionKeyDown = (key: 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Tab' | 'Escape'): boolean => {
-    if (!mentionState.value.active || !editorView) return false;
-
-    switch (key) {
-        case 'ArrowDown':
-            mentionSelectedIndex.value = Math.min(mentionSelectedIndex.value + 1, mentionUsers.value.length - 1);
-            scrollMentionToSelected();
-            return true;
-        case 'ArrowUp':
-            mentionSelectedIndex.value = Math.max(mentionSelectedIndex.value - 1, 0);
-            scrollMentionToSelected();
-            return true;
-        case 'Enter':
-        case 'Tab':
-            if (mentionUsers.value.length > 0) {
-                selectMentionUser(mentionUsers.value[mentionSelectedIndex.value]);
-                return true;
-            }
-            return false;
-        case 'Escape':
-            closeMention(editorView);
-            return true;
-    }
-    return false;
-};
-
-const scrollMentionToSelected = () => {
-    nextTick(() => {
-        const dropdown = mentionDropdownRef.value;
-        if (!dropdown) return;
-        const selected = dropdown.querySelector('.selected') as HTMLElement;
-        if (selected) {
-            selected.scrollIntoView({ block: 'nearest' });
-        }
-    });
-};
-
 // Global variables - mirroring the demo approach exactly
 let ydoc: Y.Doc | null = null;
 let provider: WebsocketProvider | null = null;
 let yXmlFragment: Y.XmlFragment | null = null;
 let editorView: EditorView | null = null;
+const getEditorView = () => editorView;
 let permanentUserData: SafePermanentUserData | null = null;
 /**
  * Diagnostic update listener attached per editor mount. Tracked
@@ -962,6 +854,15 @@ const initEditor = async () => {
                     createPasteLinkPlugin(), // before ticket-link: URL over selection = link it
                     createTicketLinkPlugin(),
                     createEmbeddedDocumentPlugin(),
+                    // Before every keymap: while a picker is open, Enter and
+                    // Tab pick (not split or indent a list item). Ticket
+                    // notes suggest tickets on `#`; nothing converts on its own.
+                    ...createMentionPlugins(
+                        collabMentionOptions(docKind.value, {
+                            onStateChange: (state) => mentionPicker.value?.onStateChange(state),
+                            onKeyDown: (key) => mentionPicker.value?.onKeyDown(key) ?? false,
+                        }),
+                    ),
                     keymap({
                         "Mod-z": undo,
                         "Mod-y": redo,
@@ -1095,11 +996,6 @@ const initEditor = async () => {
                     keymap(createListKeymap(schema)),
                     // Add individual plugins instead of exampleSetup
                     buildInputRules(schema), // Custom markdown input rules
-                    // Mention plugins must come BEFORE baseKeymap to intercept Enter/Tab/Arrow keys
-                    ...createMentionPlugins({
-                        onStateChange: handleMentionStateChange,
-                        onKeyDown: handleMentionKeyDown,
-                    }),
                     tables.keymap, // After lists and mentions, before baseKeymap
                     keymap(baseKeymap), // Basic key bindings
                     dropCursor(), // Shows cursor when dragging
@@ -2426,71 +2322,7 @@ defineExpose({
             </div>
         </div>
 
-        <!-- Mention Dropdown (teleported to body for proper positioning) -->
-        <Teleport to="body">
-            <Transition
-                enter-active-class="transition ease-out duration-100"
-                enter-from-class="transform opacity-0 scale-95"
-                enter-to-class="transform opacity-100 scale-100"
-                leave-active-class="transition ease-in duration-75"
-                leave-from-class="transform opacity-100 scale-100"
-                leave-to-class="transform opacity-0 scale-95"
-            >
-                <div
-                    v-if="mentionState.active"
-                    ref="mentionDropdownRef"
-                    class="mention-dropdown"
-                    :style="mentionDropdownStyle"
-                >
-                    <!-- Search indicator -->
-                    <div v-if="mentionState.query" class="px-3 py-2 text-xs text-tertiary border-b border-default bg-surface-alt">
-                        {{ $t('editor-mention-searching', { query: mentionState.query }) }}
-                    </div>
-
-                    <!-- Loading -->
-                    <div v-if="isMentionSearching" class="px-3 py-4 flex items-center justify-center text-accent">
-                        <Spinner />
-                    </div>
-
-                    <!-- User list -->
-                    <div v-else-if="mentionUsers.length > 0" class="max-h-48 overflow-y-auto">
-                        <button
-                            v-for="(user, index) in mentionUsers"
-                            :key="user.uuid"
-                            type="button"
-                            @click="selectMentionUser(user)"
-                            @mouseenter="mentionSelectedIndex = index"
-                            class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
-                            :class="{ 'bg-surface-alt selected': index === mentionSelectedIndex }"
-                        >
-                            <UserAvatar
-                                :uuid="user.uuid"
-                                :fallbackName="user.name"
-                                :fallbackAvatar="user.avatar_thumb || user.avatar_url"
-                                size="sm"
-                                :showName="false"
-                            />
-                            <div class="flex-1 min-w-0">
-                                <p class="text-sm font-medium text-primary truncate">{{ user.name }}</p>
-                                <p v-if="user.email" class="text-xs text-tertiary truncate">{{ user.email }}</p>
-                            </div>
-                        </button>
-                    </div>
-
-                    <!-- No results -->
-                    <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
-                        {{ $t('editor-mention-no-results') }}
-                    </div>
-
-                    <!-- Hint -->
-                    <div class="px-3 py-2 text-xs text-tertiary border-t border-default bg-surface-alt flex items-center gap-4">
-                        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">↑↓</kbd> {{ $t('editor-mention-hint-navigate') }}</span>
-                        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Enter</kbd> {{ $t('editor-mention-hint-select') }}</span>
-                        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Esc</kbd> {{ $t('editor-mention-hint-close') }}</span>
-                    </div>
-                </div>
-            </Transition>
-        </Teleport>
+        <MentionPicker ref="mentionPicker" :view="getEditorView" />
 
         <!-- Table menus and the selection bar -->
         <TableControls
@@ -2789,17 +2621,6 @@ defineExpose({
 .revision-overlay .revision-view-content {
     padding: 1rem;
     outline: none;
-}
-
-.mention-dropdown {
-    z-index: 300; /* z-overlay */
-    min-width: 250px;
-    max-width: 350px;
-    background-color: var(--color-surface);
-    border: 1px solid var(--color-default);
-    border-radius: 0.5rem;
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-    overflow: hidden;
 }
 
 /* Mention typing highlight */

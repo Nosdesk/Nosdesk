@@ -9,30 +9,18 @@
  * - Ticket reference support (paste URLs or drag tickets)
  * - v-model binding
  */
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
-import { useFluent } from 'fluent-vue';
+import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue';
 import { EditorView } from 'prosemirror-view';
-
-const fluent = useFluent();
-const t = (k: string, args?: Record<string, string | number>) => fluent.$t(k, args);
 import { EditorState } from 'prosemirror-state';
 import { commentSchema as schema } from '@/components/editor/schema';
 import { tablesToTextHtml } from '@/components/editor/tableText';
-import Spinner from '@/components/common/Spinner.vue';
 import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, toggleMark } from 'prosemirror-commands';
 import { history, undo, redo } from 'prosemirror-history';
 import { twemojiPlugin } from '@/plugins/prosemirror-twemoji';
 import { createPlaceholderPlugin } from '@/plugins/prosemirror-placeholder';
-import {
-  createMentionPlugins,
-  insertMention,
-  insertTicketReference,
-  closeMention,
-  type MentionKey,
-  type MentionState,
-  type MentionUser,
-} from '@/plugins/prosemirror-mentions';
+import { createMentionPlugins } from '@/plugins/prosemirror-mentions';
+import MentionPicker from '@/components/editor/MentionPicker.vue';
 import { createMentionViewPlugin } from '@/plugins/prosemirror-mention-view';
 import {
   createTicketLinkPlugin,
@@ -52,14 +40,6 @@ import {
 } from 'prosemirror-inputrules';
 import { DOMSerializer, DOMParser } from 'prosemirror-model';
 import { parseInertHtml } from '@nosdesk/core/utils/inertHtml';
-import { useUserMentionSearch } from '@/composables/useUserMentionSearch';
-import { useTicketReferenceSearch } from '@/composables/useTicketReferenceSearch';
-import { useWorkflowStatesStore } from '@nosdesk/core/stores/workflowStates';
-import { shareableTicketUrl } from '@/utils/shareUrl';
-import { ticketNumber } from '@/utils/ticketNumbers';
-import type { SyncTicket } from '@/sync/stores/tickets';
-import UserAvatar from '@/components/UserAvatar.vue';
-import StatusBadge from '@/components/StatusBadge.vue';
 
 const props = withDefaults(defineProps<{
   modelValue: string;
@@ -118,141 +98,9 @@ function extractPastedImageFiles(event: ClipboardEvent): File[] {
 
 const editorElement = ref<HTMLElement | null>(null);
 const editorWrapper = ref<HTMLElement | null>(null);
-const dropdownRef = ref<HTMLElement | null>(null);
+const mentionPicker = ref<InstanceType<typeof MentionPicker> | null>(null);
 let view: EditorView | null = null;
-
-// Picker state: one plugin tracks both triggers, `trigger` says which.
-const mentionState = ref<MentionState>({
-  active: false,
-  trigger: '@',
-  query: '',
-  from: 0,
-  to: 0,
-  position: null,
-});
-const selectedIndex = ref(0);
-const pickingTickets = computed(() => mentionState.value.active && mentionState.value.trigger === '#');
-
-// Reactive query: empty while no `@` mention is active, otherwise the
-// running query the ProseMirror plugin tracks. The composable watches
-// this ref and runs (with debounce + AbortController cancellation)
-// only when the value changes, so an idle dropdown costs nothing.
-const mentionQuery = computed(() =>
-  mentionState.value.active && mentionState.value.trigger === '@' ? mentionState.value.query : '',
-);
-const { users, isLoading: isSearching } = useUserMentionSearch(mentionQuery, {
-  limit: 8,
-});
-// `#` searches the workspace pool synchronously; nothing to await.
-const tickets = useTicketReferenceSearch(() =>
-  pickingTickets.value ? mentionState.value.query : '',
-);
-const workflowStates = useWorkflowStatesStore();
-const resultCount = computed(() =>
-  pickingTickets.value ? tickets.value.length : users.value.length,
-);
-watch([users, tickets], () => {
-  selectedIndex.value = 0;
-});
-
-// Dropdown position using fixed positioning for viewport awareness
-const dropdownStyle = computed<Partial<Record<string, string>>>(() => {
-  if (!mentionState.value.active || !mentionState.value.position) {
-    return { display: 'none' };
-  }
-
-  const { top, left } = mentionState.value.position;
-  const dropdownHeight = 280; // Approximate max height of dropdown
-  const dropdownWidth = 300;
-  const viewportHeight = window.innerHeight;
-  const viewportWidth = window.innerWidth;
-  const padding = 8;
-
-  // Check if dropdown would overflow bottom of viewport
-  const wouldOverflowBottom = top + dropdownHeight + padding > viewportHeight;
-
-  // Calculate left position, ensuring it doesn't overflow right edge
-  const adjustedLeft = Math.min(left, viewportWidth - dropdownWidth - padding);
-
-  return {
-    display: 'block',
-    position: 'fixed',
-    top: wouldOverflowBottom ? 'auto' : `${top + padding}px`,
-    bottom: wouldOverflowBottom ? `${viewportHeight - top + padding}px` : 'auto',
-    left: `${Math.max(padding, adjustedLeft)}px`,
-  };
-});
-
-// Handle mention state changes from plugin. Updating mentionState
-// reactively drives the `mentionQuery` computed, which the composable
-// watches; no explicit fetch call needed.
-const handleMentionStateChange = (state: MentionState) => {
-  mentionState.value = state;
-};
-
-// Select a user from the dropdown
-const selectUser = (user: MentionUser) => {
-  if (!view) return;
-  insertMention(view, user, schema.nodes.mention);
-};
-
-// Select a ticket: the same `ticket_link` node paste and drop insert.
-const selectTicket = (ticket: SyncTicket) => {
-  if (!view) return;
-  insertTicketReference(
-    view,
-    { id: ticket.id, href: shareableTicketUrl(ticket) },
-    schema.nodes.ticket_link,
-  );
-};
-
-const selectCurrent = (): boolean => {
-  if (pickingTickets.value) {
-    const ticket = tickets.value[selectedIndex.value];
-    if (!ticket) return false;
-    selectTicket(ticket);
-    return true;
-  }
-  const user = users.value[selectedIndex.value];
-  if (!user) return false;
-  selectUser(user);
-  return true;
-};
-
-// Handle keyboard navigation in dropdown (called by ProseMirror plugin)
-// Returns true if the key was handled to prevent default ProseMirror behavior
-const handleMentionKeyDown = (key: MentionKey): boolean => {
-  if (!mentionState.value.active || !view) return false;
-
-  switch (key) {
-    case 'ArrowDown':
-      selectedIndex.value = Math.max(0, Math.min(selectedIndex.value + 1, resultCount.value - 1));
-      scrollToSelected();
-      return true;
-    case 'ArrowUp':
-      selectedIndex.value = Math.max(selectedIndex.value - 1, 0);
-      scrollToSelected();
-      return true;
-    case 'Enter':
-    case 'Tab':
-      return selectCurrent();
-    case 'Escape':
-      closeMention(view);
-      return true;
-  }
-  return false;
-};
-
-const scrollToSelected = () => {
-  nextTick(() => {
-    const dropdown = dropdownRef.value;
-    if (!dropdown) return;
-    const selected = dropdown.querySelector('.selected') as HTMLElement;
-    if (selected) {
-      selected.scrollIntoView({ block: 'nearest' });
-    }
-  });
-};
+const getView = () => view;
 
 // Build input rules for markdown-like shortcuts
 function buildInputRules() {
@@ -331,8 +179,8 @@ onMounted(() => {
       }),
       // Mention plugins must come BEFORE baseKeymap to intercept Enter/Tab/Arrow keys
       ...createMentionPlugins({
-        onStateChange: handleMentionStateChange,
-        onKeyDown: handleMentionKeyDown,
+        onStateChange: (state) => mentionPicker.value?.onStateChange(state),
+        onKeyDown: (key) => mentionPicker.value?.onKeyDown(key) ?? false,
         triggers: ['@', '#'],
       }),
       keymap(baseKeymap),
@@ -447,101 +295,7 @@ defineExpose({ focus, clear });
       }"
     />
 
-    <!-- Mention Dropdown (teleported to body for proper positioning) -->
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition ease-out duration-100"
-        enter-from-class="transform opacity-0 scale-95"
-        enter-to-class="transform opacity-100 scale-100"
-        leave-active-class="transition ease-in duration-75"
-        leave-from-class="transform opacity-100 scale-100"
-        leave-to-class="transform opacity-0 scale-95"
-      >
-        <div
-          v-if="mentionState.active"
-          ref="dropdownRef"
-          class="mention-dropdown"
-          :style="dropdownStyle"
-        >
-          <!-- Search indicator -->
-          <div v-if="mentionState.query" class="px-3 py-2 text-xs text-tertiary border-b border-default bg-surface-alt">
-            Searching for "<span class="text-primary font-medium">{{ mentionState.query }}</span>"
-          </div>
-
-          <!-- Ticket list (`#`): from the workspace pool, so never loading -->
-          <template v-if="pickingTickets">
-            <div v-if="!mentionState.query" class="px-3 py-4 text-center text-sm text-tertiary">
-              {{ t('editor-ticket-picker-prompt') }}
-            </div>
-            <div v-else-if="tickets.length > 0" class="max-h-48 overflow-y-auto">
-              <button
-                v-for="(ticket, index) in tickets"
-                :key="ticket.id"
-                type="button"
-                @click="selectTicket(ticket)"
-                @mouseenter="selectedIndex = index"
-                class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
-                :class="{ 'bg-surface-alt selected': index === selectedIndex }"
-              >
-                <span class="text-xs text-tertiary tabular-nums shrink-0">#{{ ticketNumber(ticket) }}</span>
-                <span class="flex-1 min-w-0 text-sm font-medium text-primary truncate">{{ ticket.title }}</span>
-                <StatusBadge
-                  type="status"
-                  :workflow-state="workflowStates.findById(ticket.workflow_state_id) ?? null"
-                  custom-classes="text-xs px-1.5 py-0.5 rounded border whitespace-nowrap"
-                  :compact="true"
-                />
-              </button>
-            </div>
-            <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
-              {{ t('editor-ticket-picker-empty') }}
-            </div>
-          </template>
-
-          <!-- Loading -->
-          <div v-else-if="isSearching" class="px-3 py-4 flex items-center justify-center text-accent">
-            <Spinner />
-          </div>
-
-          <!-- User list -->
-          <div v-else-if="users.length > 0" class="max-h-48 overflow-y-auto">
-            <button
-              v-for="(user, index) in users"
-              :key="user.uuid"
-              type="button"
-              @click="selectUser(user)"
-              @mouseenter="selectedIndex = index"
-              class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
-              :class="{ 'bg-surface-alt selected': index === selectedIndex }"
-            >
-              <UserAvatar
-                :uuid="user.uuid"
-                :fallbackName="user.name"
-                :fallbackAvatar="user.avatar_thumb || user.avatar_url"
-                size="sm"
-                :showName="false"
-              />
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium text-primary truncate">{{ user.name }}</p>
-                <p v-if="user.email" class="text-xs text-tertiary truncate">{{ user.email }}</p>
-              </div>
-            </button>
-          </div>
-
-          <!-- No results -->
-          <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
-            No users found
-          </div>
-
-          <!-- Hint -->
-          <div class="px-3 py-2 text-xs text-tertiary border-t border-default bg-surface-alt flex items-center gap-4">
-            <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">↑↓</kbd> Navigate</span>
-            <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Enter</kbd> {{ t('editor-mentions-hint-select') }}</span>
-            <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Esc</kbd> {{ t('editor-mentions-hint-close') }}</span>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <MentionPicker ref="mentionPicker" :view="getView" />
   </div>
 </template>
 
@@ -750,19 +504,5 @@ defineExpose({ focus, clear });
 @keyframes ticket-drop-skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
-}
-</style>
-
-<!-- Global styles for teleported dropdown -->
-<style>
-.mention-dropdown {
-  z-index: 300; /* z-overlay */
-  min-width: 250px;
-  max-width: 350px;
-  background-color: var(--color-surface);
-  border: 1px solid var(--color-default);
-  border-radius: 0.5rem;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-  overflow: hidden;
 }
 </style>
