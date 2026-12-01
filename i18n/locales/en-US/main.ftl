@@ -11589,3 +11589,19 @@ asset-records-empty-description = Records are the work done on your assets: repa
 asset-records-no-match-title = No records match
 asset-records-no-match-description = Nothing fits this search and these filters.
 asset-records-clear-filters = Clear filters
+
+## Location map: the map under an address, on a ticket or on an asset.
+location-map-label = Map
+location-map-zoom-in = Zoom in
+location-map-zoom-out = Zoom out
+location-map-keyboard-hint = Use the arrow keys to move the map, and plus or minus to zoom.
+location-map-wheel-hint = Hold { $key } and scroll to zoom the map
+location-map-approximate = Approximate
+location-map-approximate-street = The pin marks the street, not the building.
+location-map-approximate-locality = The pin marks the town, not the address.
+location-map-approximate-place = The address matched a nearby suburb or town. Check it before you rely on the pin.
+location-map-approximate-unknown = The address couldn't be matched exactly.
+location-map-pin-approximate = { $label }, approximate
+location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
+location-map-unavailable = The map couldn't load.
+location-map-open-in-maps = Open in Maps

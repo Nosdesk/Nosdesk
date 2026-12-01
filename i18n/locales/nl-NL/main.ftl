@@ -13441,3 +13441,19 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
+
+# Locatiekaart: de kaart onder een adres, op een ticket of bij een asset (machine, nog na te kijken door moedertaalspreker).
+location-map-label = Kaart
+location-map-zoom-in = Inzoomen
+location-map-zoom-out = Uitzoomen
+location-map-keyboard-hint = Gebruik de pijltjestoetsen om de kaart te verplaatsen, en plus of min om te zoomen.
+location-map-wheel-hint = Houd { $key } ingedrukt en scrol om op de kaart te zoomen
+location-map-approximate = Bij benadering
+location-map-approximate-street = De speld wijst de straat aan, niet het gebouw.
+location-map-approximate-locality = De speld wijst de plaats aan, niet het adres.
+location-map-approximate-place = Het adres kwam overeen met een naburige wijk of plaats. Controleer het voordat u op de speld vertrouwt.
+location-map-approximate-unknown = Het adres kon niet precies worden gevonden.
+location-map-pin-approximate = { $label }, bij benadering
+location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om hem te verplaatsen.
+location-map-unavailable = De kaart kon niet worden geladen.
+location-map-open-in-maps = Openen in Maps

@@ -13450,3 +13450,19 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
+
+# Carte de localisation : la carte sous une adresse, sur un ticket ou sur un actif (machine, à relire par un locuteur natif).
+location-map-label = Carte
+location-map-zoom-in = Zoom avant
+location-map-zoom-out = Zoom arrière
+location-map-keyboard-hint = Utilisez les flèches pour déplacer la carte, et plus ou moins pour zoomer.
+location-map-wheel-hint = Maintenez { $key } et faites défiler pour zoomer sur la carte
+location-map-approximate = Position approximative
+location-map-approximate-street = L'épingle indique la rue, pas le bâtiment.
+location-map-approximate-locality = L'épingle indique la ville, pas l'adresse.
+location-map-approximate-place = L'adresse correspond à un quartier ou une ville voisine. Vérifiez-la avant de vous fier à l'épingle.
+location-map-approximate-unknown = L'adresse n'a pas pu être localisée précisément.
+location-map-pin-approximate = { $label }, position approximative
+location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches, pour la déplacer.
+location-map-unavailable = La carte n'a pas pu se charger.
+location-map-open-in-maps = Ouvrir dans Maps
