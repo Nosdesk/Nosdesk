@@ -12,42 +12,54 @@ import LocationMap from '@/components/location/LocationMap.vue'
 import type { MapPin } from '@/components/location/types'
 import type { MapStatus } from '@/components/location/mapEngine'
 import { useThemeStore } from '@/stores/theme'
-import { SPIKE_TILE_SOURCE, type TileSource } from '@nosdesk/core/utils/mapTiles'
+import { SPIKE_TILE_SOURCE, type LatLon, type TileSource } from '@nosdesk/core/utils/mapTiles'
 
 const theme = useThemeStore()
 const source = SPIKE_TILE_SOURCE
 /** A host that can't resolve: `.invalid` never does. */
 const deadSource: TileSource = { scheme: 'spike', base: 'https://tiles.example.invalid' }
 
-const single: MapPin[] = [
+const card: MapPin[] = [
   { id: 'office', label: '2 Swanston St, Melbourne VIC 3000', lat: -37.8179, lon: 144.9671, precision: 'house', placeConfirmed: true },
+]
+const street: MapPin[] = [
+  { id: 'street', label: 'Collins St, Melbourne VIC', lat: -37.815, lon: 144.966, precision: 'street', placeConfirmed: true },
+]
+const town: MapPin[] = [
+  { id: 'town', label: 'Windsor VIC 3181', lat: -37.8559, lon: 144.9925, precision: 'locality', locality: 'Windsor' },
 ]
 
 const sites: MapPin[] = [
   { id: 'hq', label: 'Head office, 120 Collins St', lat: -37.8146, lon: 144.9703, precision: 'house', placeConfirmed: true },
+  { id: 'annex', label: 'Annex, 101 Collins St', lat: -37.8141, lon: 144.9712, precision: 'house', placeConfirmed: true },
+  { id: 'studio', label: 'Studio B, 90 Flinders Ln', lat: -37.8158, lon: 144.9697, precision: 'house', placeConfirmed: true },
   { id: 'docklands', label: 'Docklands depot', lat: -37.8166, lon: 144.9458, precision: 'house', placeConfirmed: true },
   { id: 'southbank', label: 'Southbank store', lat: -37.823, lon: 144.965, precision: 'house', placeConfirmed: true },
   { id: 'carlton', label: 'Carlton clinic', lat: -37.8001, lon: 144.9671, precision: 'street', placeConfirmed: true },
-  { id: 'richmond', label: 'Richmond office', lat: -37.8183, lon: 144.998, precision: 'locality', placeConfirmed: true },
+  { id: 'fitzroy', label: 'Fitzroy workshop', lat: -37.7984, lon: 144.9785, precision: 'house', placeConfirmed: false },
+  { id: 'richmond', label: 'Richmond', lat: -37.8183, lon: 144.998, precision: 'locality', locality: 'Richmond' },
+  { id: 'laverton', label: 'Warehouse, Laverton North', lat: -37.8357, lon: 144.7975, precision: 'house', placeConfirmed: true },
 ]
-const selected = ref<string | null>('hq')
-const selectedLabel = computed(() => sites.find((s) => s.id === selected.value)?.label ?? 'None')
+const selected = ref<string | null>(null)
+const highlighted = ref<string | null>(null)
+
+const drop = ref<LatLon | null>(null)
+const dropAt = computed(() => (drop.value ? `${drop.value.lat.toFixed(5)}, ${drop.value.lon.toFixed(5)}` : 'none yet'))
 
 const movable = ref<MapPin[]>([
-  { id: 'entrance', label: 'Site entrance', lat: -37.8136, lon: 144.9631, precision: 'house', source: 'manual', draggable: true },
+  { id: 'entrance', label: 'Site entrance', lat: -37.8136, lon: 144.9631, precision: null, source: 'manual', draggable: true },
 ])
 function onMove(p: { id: string; lat: number; lon: number }): void {
   movable.value = movable.value.map((m) => (m.id === p.id ? { ...m, lat: p.lat, lon: p.lon } : m))
 }
 const movedTo = computed(() => `${movable.value[0].lat.toFixed(5)}, ${movable.value[0].lon.toFixed(5)}`)
 
-const approximate: MapPin[] = [
-  { id: 'street', label: 'Collins St, Melbourne VIC', lat: -37.815, lon: 144.966, precision: 'street', placeConfirmed: true },
-]
-
-const failing: MapPin[] = [
+const perth: MapPin[] = [
   { id: 'perth', label: '100 St Georges Tce, Perth WA 6000', lat: -31.9559, lon: 115.8573, precision: 'house', placeConfirmed: true },
+  { id: 'subiaco', label: 'Subiaco branch', lat: -31.9485, lon: 115.8247, precision: 'house', placeConfirmed: true },
+  { id: 'fremantle', label: 'Fremantle', lat: -32.0569, lon: 115.7439, precision: 'locality', locality: 'Fremantle' },
 ]
+const failSelected = ref<string | null>('perth')
 const failStatus = ref<MapStatus>('loading')
 </script>
 
@@ -67,31 +79,69 @@ const failStatus = ref<MapStatus>('loading')
         </header>
 
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <section class="flex flex-col gap-2" data-demo="single">
-            <h2 class="text-sm font-semibold">One pin</h2>
-            <div class="h-60 overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="single" :tile-source="source" label="Map of 2 Swanston St" cooperative />
+          <section class="flex flex-col gap-2" data-demo="card">
+            <h2 class="text-sm font-semibold">One pin, static card</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="card" :tile-source="source" :interactive="false" label="Map of 2 Swanston St" />
             </div>
           </section>
 
-          <section class="flex flex-col gap-2" data-demo="approximate">
-            <h2 class="text-sm font-semibold">Approximate pin</h2>
-            <div class="h-60 overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="approximate" :tile-source="source" cooperative />
+          <section class="flex flex-col gap-2" data-demo="street">
+            <h2 class="text-sm font-semibold">Approximate, street (hollow pin)</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="street" :tile-source="source" cooperative />
             </div>
           </section>
 
-          <section class="flex flex-col gap-2 lg:col-span-2" data-demo="many">
-            <h2 class="text-sm font-semibold">Many pins, selectable</h2>
-            <div class="h-72 overflow-hidden rounded-lg border border-default">
-              <LocationMap v-model:selected="selected" :pins="sites" :tile-source="source" selectable label="Sites" />
+          <section class="flex flex-col gap-2" data-demo="town">
+            <h2 class="text-sm font-semibold">Approximate, town (circle, no pin)</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="town" :tile-source="source" cooperative />
             </div>
-            <p class="text-xs text-secondary">Selected: {{ selectedLabel }}</p>
+          </section>
+
+          <section class="flex flex-col gap-2" data-demo="drop">
+            <h2 class="text-sm font-semibold">Drop a pin (fixed centre)</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :tile-source="source" center-pin :center="{ lat: -37.8136, lon: 144.9631 }" :zoom="16" cooperative @center="drop = $event" />
+            </div>
+            <p class="text-xs text-secondary" data-testid="drop-at">Centre: {{ dropAt }}</p>
+          </section>
+
+          <section class="flex flex-col gap-2 lg:col-span-2" data-demo="places">
+            <h2 class="text-sm font-semibold">Places: clusters, selection and a linked list</h2>
+            <div class="flex flex-col gap-3 md:flex-row">
+              <ul class="flex flex-col gap-0.5 md:w-64" aria-label="Sites">
+                <li v-for="s in sites" :key="s.id">
+                  <button
+                    type="button"
+                    class="w-full rounded-md px-2 py-1 text-left text-sm"
+                    :class="[s.id === selected ? 'bg-surface-hover font-semibold' : '', s.id === highlighted ? 'bg-surface-alt' : '']"
+                    :data-site="s.id"
+                    @click="selected = s.id"
+                    @pointerenter="highlighted = s.id"
+                    @pointerleave="highlighted = null"
+                  >
+                    {{ s.label }}
+                  </button>
+                </li>
+              </ul>
+              <div class="h-80 overflow-hidden rounded-lg border border-default md:flex-1">
+                <LocationMap
+                  v-model:selected="selected"
+                  v-model:highlighted="highlighted"
+                  :pins="sites"
+                  :tile-source="source"
+                  selectable
+                  label="Sites"
+                />
+              </div>
+            </div>
           </section>
 
           <section class="flex flex-col gap-2" data-demo="draggable">
-            <h2 class="text-sm font-semibold">Draggable pin</h2>
-            <div class="h-60 overflow-hidden rounded-lg border border-default">
+            <h2 class="text-sm font-semibold">Draggable pin (desktop)</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
               <LocationMap :pins="movable" :tile-source="source" cooperative @move="onMove" />
             </div>
             <p class="text-xs text-secondary" data-testid="moved-to">{{ movedTo }}</p>
@@ -99,8 +149,15 @@ const failStatus = ref<MapStatus>('loading')
 
           <section class="flex flex-col gap-2" data-demo="failure">
             <h2 class="text-sm font-semibold">Tile host unreachable</h2>
-            <div class="h-60 overflow-hidden rounded-lg border border-default">
-              <LocationMap :pins="failing" :tile-source="deadSource" cooperative @status="failStatus = $event" />
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap
+                v-model:selected="failSelected"
+                :pins="perth"
+                :tile-source="deadSource"
+                selectable
+                cooperative
+                @status="failStatus = $event"
+              />
             </div>
             <p class="text-xs text-secondary">Status: {{ failStatus }}</p>
           </section>

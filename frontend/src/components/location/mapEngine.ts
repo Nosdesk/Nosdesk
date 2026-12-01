@@ -62,12 +62,17 @@ export interface MapEngineOptions {
   /** Plain wheel scrolls the page; Ctrl or Cmd with the wheel, or a
    *  trackpad pinch, zooms the map. */
   cooperative?: boolean
+  /** False for a static map: no gestures and no keys, so the page scrolls
+   *  over it and a tap goes to whatever holds it. */
+  interactive?: boolean
   reducedMotion?: boolean
   /** After every frame that moved the map. */
   onFrame?: () => void
   onStatus?: (status: MapStatus) => void
   /** When the map comes to rest after moving. */
   onRest?: (view: MapView) => void
+  /** When the map starts moving (`true`) and comes to rest (`false`). */
+  onMotion?: (moving: boolean) => void
   /** A plain wheel turned over a cooperative map. */
   onWheelPassed?: () => void
   /** A single tap or click that didn't move the map, after the double-tap
@@ -77,6 +82,9 @@ export interface MapEngineOptions {
   firstLoadTimeoutMs?: number
   /** How long the host check waits. */
   probeTimeoutMs?: number
+  /** After the host is found unreachable, the first quiet retry; each
+   *  later one waits twice as long, up to five minutes. */
+  retryMs?: number
   // Seams for tests.
   requestFrame?: (cb: (now: number) => void) => number
   cancelFrame?: (id: number) => void
@@ -125,7 +133,7 @@ const KEY_PAN = 96
 
 export class MapEngine {
   private readonly o: Required<
-    Pick<MapEngineOptions, 'minZoom' | 'maxZoom' | 'maxDataZoom' | 'firstLoadTimeoutMs' | 'probeTimeoutMs'>
+    Pick<MapEngineOptions, 'minZoom' | 'maxZoom' | 'maxDataZoom' | 'firstLoadTimeoutMs' | 'probeTimeoutMs' | 'retryMs'>
   > &
     MapEngineOptions
 
@@ -160,13 +168,15 @@ export class MapEngine {
   private rect: { left: number; top: number } = { left: 0, top: 0 }
   private wheelEnd: ReturnType<typeof setTimeout> | null = null
 
-  private status: MapStatus = 'loading'
+  private state: MapStatus = 'loading'
   private everLoaded = false
   private baseRequested = 0
   private baseFailed = 0
   private firstLoadTimer: ReturnType<typeof setTimeout> | null = null
   private probe: HTMLImageElement | null = null
   private probeTimer: ReturnType<typeof setTimeout> | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryDelay = 0
 
   constructor(options: MapEngineOptions) {
     this.o = {
@@ -175,8 +185,10 @@ export class MapEngine {
       maxDataZoom: MAX_DATA_ZOOM,
       firstLoadTimeoutMs: 10_000,
       probeTimeoutMs: 8_000,
+      retryMs: 15_000,
       ...options,
     }
+    if (this.o.interactive === false) return
     const v = this.o.viewport
     v.addEventListener('pointerdown', this.onPointerDown)
     v.addEventListener('pointermove', this.onPointerMove)
@@ -187,6 +199,15 @@ export class MapEngine {
   }
 
   // ---- Public ---------------------------------------------------------------
+
+  /** The view's zoom, fractional while a gesture runs. */
+  get zoom(): number {
+    return this.zf
+  }
+
+  get status(): MapStatus {
+    return this.state
+  }
 
   get view(): MapView {
     return { center: unproject({ x: this.wx, y: this.wy }), zoom: this.zf }
@@ -320,7 +341,7 @@ export class MapEngine {
     v.removeEventListener('keydown', this.onKeyDown)
     if (this.frameId) (this.o.cancelFrame ?? cancelAnimationFrame)(this.frameId)
     this.frameId = 0
-    for (const t of [this.tapTimer, this.wheelEnd, this.firstLoadTimer, this.probeTimer]) if (t) clearTimeout(t)
+    for (const t of [this.tapTimer, this.wheelEnd, this.firstLoadTimer, this.probeTimer, this.retryTimer]) if (t) clearTimeout(t)
     if (this.probe) this.cancelImage(this.probe)
     for (const l of [...this.levels.values()]) this.dropLevel(l)
   }
@@ -472,7 +493,7 @@ export class MapEngine {
   }
 
   private fill(L: Level): void {
-    if (this.status === 'unavailable') return
+    if (this.state === 'unavailable') return
     const range = visibleTiles({ x: this.wx, y: this.wy }, this.zf, L.z, this.W, this.H)
     if (!range) return
     for (const { x, y } of tilesOf(range)) {
@@ -596,6 +617,7 @@ export class MapEngine {
       l.label.classList.add('nd-map-rest')
     }
     this.dirty = true
+    this.o.onMotion?.(false)
   }
 
   private beginMove(): void {
@@ -605,6 +627,7 @@ export class MapEngine {
       l.base.classList.remove('nd-map-rest')
       l.label.classList.remove('nd-map-rest')
     }
+    this.o.onMotion?.(true)
   }
 
   private stopMotion(): void {
@@ -647,8 +670,8 @@ export class MapEngine {
   // ---- Tile host health -----------------------------------------------------
 
   private setStatus(s: MapStatus): void {
-    if (s === this.status) return
-    this.status = s
+    if (s === this.state) return
+    this.state = s
     this.o.onStatus?.(s)
   }
 
@@ -656,8 +679,35 @@ export class MapEngine {
     if (this.everLoaded) return
     this.everLoaded = true
     if (this.firstLoadTimer) clearTimeout(this.firstLoadTimer)
-    this.firstLoadTimer = null
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.firstLoadTimer = this.retryTimer = null
+    this.retryDelay = 0
+    if (this.state === 'unavailable') {
+      // The host is back. Tiles that failed are marked done and would never
+      // be asked for again, so the layers start over.
+      for (const l of [...this.levels.values()]) this.dropLevel(l)
+      this.cur = null
+      this.baseFailed = 0
+    }
     this.setStatus('ready')
+    this.invalidate()
+  }
+
+  /** Check the host again now (the browser came back online). */
+  retry(): void {
+    if (this.state !== 'unavailable' || this.probe) return
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+    this.checkHost()
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer || this.destroyed) return
+    this.retryDelay = this.retryDelay ? Math.min(this.retryDelay * 2, 300_000) : this.o.retryMs
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.checkHost()
+    }, this.retryDelay)
   }
 
   /** A missing tile and a dead host look the same to an `<img>`. Before any
@@ -673,15 +723,20 @@ export class MapEngine {
     if (this.probe || this.everLoaded || this.destroyed) return
     const img = this.makeImage(0, 0, 1)
     this.probe = img
-    const fail = () => {
+    const done = () => {
       this.cancelImage(img)
       if (this.probeTimer) clearTimeout(this.probeTimer)
       this.probeTimer = null
-      if (!this.everLoaded) this.setStatus('unavailable')
+      this.probe = null
+    }
+    const fail = () => {
+      done()
+      if (this.everLoaded) return
+      this.setStatus('unavailable')
+      this.scheduleRetry()
     }
     img.onload = () => {
-      if (this.probeTimer) clearTimeout(this.probeTimer)
-      this.probeTimer = null
+      done()
       this.loaded()
     }
     img.onerror = fail

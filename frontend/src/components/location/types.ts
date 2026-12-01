@@ -9,6 +9,8 @@ export interface MapPin extends LatLon {
   precision: GeocodePrecision | null
   /** False when the geocoder matched a neighbouring suburb. */
   placeConfirmed?: boolean | null
+  /** The town, for "Approximate: somewhere in Windsor" on a town match. */
+  locality?: string | null
   /** `manual` for a pin someone placed, which is always exact. */
   source?: string | null
   /** The person can drag this pin, or move it with the arrow keys. */

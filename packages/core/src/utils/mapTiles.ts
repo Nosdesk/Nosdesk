@@ -244,6 +244,23 @@ export function supportsCustomPalettes(source: TileSource): boolean {
   return source.scheme === 'versioned'
 }
 
+/** The palette the source will actually draw: the one asked for, or `light`
+ *  or `dark` by `dark` when the source can't draw it. */
+export function resolvePalette(source: TileSource, palette: PaletteText, dark: boolean): PaletteText {
+  if (palette === 'light' || palette === 'dark') return palette
+  return supportsCustomPalettes(source) && HEX_PALETTE.test(palette) ? palette : dark ? 'dark' : 'light'
+}
+
+/** The land colour of the tile host's named palettes (woopwoop-tiles `Theme`). */
+export const NAMED_LAND: Readonly<Record<'light' | 'dark', string>> = { light: '#f4f1ea', dark: '#0e0f11' }
+
+/** A palette's land colour as `#rrggbb`: what the map shows before tiles
+ *  arrive, and instead of them when the host can't be reached. */
+export function landColour(palette: PaletteText): string {
+  if (palette === 'light' || palette === 'dark') return NAMED_LAND[palette]
+  return HEX_PALETTE.test(palette) ? `#${palette.slice(0, 6)}` : NAMED_LAND.light
+}
+
 /**
  * One tile's URL. A palette the source can't draw falls back to `light` or
  * `dark` by `dark`, so the URL is always one the host serves.
@@ -258,9 +275,7 @@ export function tileUrl(
   kind: TileKind,
 ): string {
   const base = source.base.replace(/\/+$/, '')
-  const named = dark ? 'dark' : 'light'
-  const usable = palette === 'light' || palette === 'dark' || (supportsCustomPalettes(source) && HEX_PALETTE.test(palette))
-  const p = usable ? palette : named
+  const p = resolvePalette(source, palette, dark)
   // Integers in their one spelling: one tile, one cache entry.
   const n = (v: number) => String(Math.trunc(v))
   const path = `${n(z)}/${n(x)}/${n(y)}.${kind}.svg`
@@ -303,6 +318,18 @@ export function isApproximate(q: PlaceQuality): boolean {
   return approximateReason(q) !== null
 }
 
+/**
+ * How a pin is drawn, one mark per meaning: a solid pin for an exact point,
+ * a hollow pin for a street match or an unconfirmed one, and a shaded
+ * circle with no pin for a town, since a pin would claim a spot it can't.
+ */
+export type MarkerKind = 'solid' | 'hollow' | 'area'
+
+export function markerKind(q: PlaceQuality): MarkerKind {
+  const r = approximateReason(q)
+  return r === null ? 'solid' : r === 'locality' ? 'area' : 'hollow'
+}
+
 /** The zoom a single point opens at: closer for a house than for a town.
  *  Never more than one level past the tile host's data, where labels are
  *  already drawn at twice their size. */
@@ -327,12 +354,85 @@ export const LABEL_OVERZOOM_LIMIT = 1.5
 
 export type MapsProvider = 'apple' | 'google'
 
-/** A link that opens the point in Apple Maps or Google Maps. */
-export function openInMapsUrl(point: LatLon, label: string, provider: MapsProvider): string {
+/**
+ * A link that opens a place in Apple Maps or Google Maps. An exact point
+ * goes as coordinates. An approximate one goes as its address text, so the
+ * maps app does its own lookup instead of inheriting a coarse pin; with no
+ * text, the coordinates are all there is.
+ */
+export function openInMapsUrl(
+  point: LatLon,
+  label: string,
+  provider: MapsProvider,
+  approximate = false,
+): string {
+  const text = label.trim()
   const ll = `${point.lat.toFixed(6)},${point.lon.toFixed(6)}`
-  if (provider === 'apple') {
-    const q = label.trim() ? `&q=${encodeURIComponent(label.trim())}` : ''
-    return `https://maps.apple.com/?ll=${ll}${q}`
+  if (approximate && text) {
+    return provider === 'apple'
+      ? `https://maps.apple.com/?q=${encodeURIComponent(text)}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`
   }
+  if (provider === 'apple') return `https://maps.apple.com/?ll=${ll}${text ? `&q=${encodeURIComponent(text)}` : ''}`
   return `https://www.google.com/maps/search/?api=1&query=${ll}`
+}
+
+// ---- Clusters --------------------------------------------------------------
+
+export interface ClusterInput extends LatLon {
+  id: string
+}
+
+export interface Cluster {
+  /** Member ids, in input order. */
+  ids: string[]
+  /** The members' middle, where the cluster's mark sits. */
+  center: LatLon
+}
+
+/**
+ * Groups points that would sit within `radius` pixels of each other at
+ * integer zoom `zoom`. Greedy and in input order, so the same points give
+ * the same groups every time; a group holds the points within `radius` of
+ * its first member. A point on its own is a group of one.
+ */
+export function clusterPoints(points: ClusterInput[], zoom: number, radius: number): Cluster[] {
+  const size = worldSize(zoom)
+  const at = points.map((p) => {
+    const w = project(p)
+    return { p, x: w.x * size, y: w.y * size }
+  })
+  const grid = new Map<string, number[]>()
+  const cell = (x: number, y: number) => `${Math.floor(x / radius)},${Math.floor(y / radius)}`
+  at.forEach((a, i) => {
+    const k = cell(a.x, a.y)
+    const list = grid.get(k)
+    if (list) list.push(i)
+    else grid.set(k, [i])
+  })
+  const taken = new Array<boolean>(at.length).fill(false)
+  const out: Cluster[] = []
+  at.forEach((seed, i) => {
+    if (taken[i]) return
+    taken[i] = true
+    const members = [i]
+    const cx = Math.floor(seed.x / radius)
+    const cy = Math.floor(seed.y / radius)
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const j of grid.get(`${cx + dx},${cy + dy}`) ?? []) {
+          if (taken[j]) continue
+          if (Math.hypot(at[j].x - seed.x, at[j].y - seed.y) <= radius) {
+            taken[j] = true
+            members.push(j)
+          }
+        }
+      }
+    }
+    members.sort((a, b) => a - b)
+    const mx = members.reduce((t, j) => t + at[j].x, 0) / members.length
+    const my = members.reduce((t, j) => t + at[j].y, 0) / members.length
+    out.push({ ids: members.map((j) => at[j].p.id), center: unproject({ x: mx / size, y: my / size }) })
+  })
+  return out
 }
