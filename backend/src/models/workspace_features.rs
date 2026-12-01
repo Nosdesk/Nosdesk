@@ -11,6 +11,11 @@
 //!   nothing it computes or sends changes;
 //! - an **engine** is On or Off. Off stops what it does on its own. On is
 //!   stored as `shown`, the table's fully present state.
+//!
+//! Some features exist only on a server whose operator has turned them on.
+//! `maps` and `places` need location (`LOCATION_ENABLED`): without it they
+//! aren't offered, so they aren't in the map, the admin view or the API,
+//! and read as withheld (an engine off, an area tucked away).
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -31,6 +36,10 @@ pub enum Feature {
     Sizes,
     Recurrence,
     Costs,
+    /// The map: geocoding and tile requests for this workspace. Off stops
+    /// both; stored pins are kept, and hidden.
+    Maps,
+    /// The Places area: where its link sits. Places exist either way.
     Places,
 }
 
@@ -81,7 +90,7 @@ const ENGINE_STATES: &[FeatureState] = &[FeatureState::Shown, FeatureState::Off]
 
 impl Feature {
     /// Every feature, in the order the admin page lists them.
-    pub const ALL: [Feature; 8] = [
+    pub const ALL: [Feature; 9] = [
         Feature::Sla,
         Feature::Projects,
         Feature::Assets,
@@ -90,6 +99,7 @@ impl Feature {
         Feature::Recurrence,
         Feature::Costs,
         Feature::Places,
+        Feature::Maps,
     ];
 
     pub fn key(self) -> &'static str {
@@ -101,6 +111,7 @@ impl Feature {
             Self::Sizes => "sizes",
             Self::Recurrence => "recurrence",
             Self::Costs => "costs",
+            Self::Maps => "maps",
             Self::Places => "places",
         }
     }
@@ -111,7 +122,7 @@ impl Feature {
 
     pub fn kind(self) -> FeatureKind {
         match self {
-            Self::Sla => FeatureKind::Engine,
+            Self::Sla | Self::Maps => FeatureKind::Engine,
             Self::Projects
             | Self::Assets
             | Self::Docs
@@ -119,6 +130,27 @@ impl Feature {
             | Self::Recurrence
             | Self::Costs
             | Self::Places => FeatureKind::Area,
+        }
+    }
+
+    /// Whether the feature needs location on for the server
+    /// (`LOCATION_ENABLED`).
+    pub fn needs_location(self) -> bool {
+        matches!(self, Self::Maps | Self::Places)
+    }
+
+    /// Whether this server offers the feature: always, unless it needs
+    /// location and the operator hasn't turned location on.
+    pub fn offered(self) -> bool {
+        !self.needs_location() || crate::utils::location_gate::enabled()
+    }
+
+    /// The state of a feature the server doesn't offer: an engine is off,
+    /// an area tucked away.
+    pub fn withheld_state(self) -> FeatureState {
+        match self.kind() {
+            FeatureKind::Engine => FeatureState::Off,
+            FeatureKind::Area => FeatureState::Tucked,
         }
     }
 
@@ -136,13 +168,14 @@ impl Feature {
 
     /// The state with no row. Every feature that existed before the table
     /// defaults to what workspaces already had, so an upgrade moves nothing.
-    /// Costs is new and starts tucked away. Places is new and starts shown:
-    /// what it puts in view appears from data (a place on a job, a named
-    /// site), so a workspace with no places sees no new chrome. New
-    /// workspaces are seeded with SLA off by a row, not by this default.
+    /// Costs is new and starts tucked away. The map starts off until it is
+    /// generally available, so an operator turns it on workspace by
+    /// workspace. New workspaces are seeded with SLA off by a row, not by
+    /// this default.
     pub fn default_state(self) -> FeatureState {
         match self {
             Self::Costs => FeatureState::Tucked,
+            Self::Maps => FeatureState::Off,
             Self::Sla
             | Self::Projects
             | Self::Assets
@@ -178,19 +211,26 @@ pub struct NewWorkspaceFeature<'a> {
     pub updated_by: Option<Uuid>,
 }
 
-/// One workspace's effective shape: every feature in the registry, each in
-/// its chosen state or its default.
+/// One workspace's effective shape: every feature the server offers, each in
+/// its chosen state or its default. A feature it doesn't offer is left out,
+/// and reads as withheld.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureMap {
     states: BTreeMap<Feature, FeatureState>,
 }
 
 impl FeatureMap {
-    /// The defaults, before any choice.
+    /// The defaults, before any choice, of the features this server offers.
     pub fn defaults() -> Self {
+        Self::defaults_offering(Feature::offered)
+    }
+
+    /// The defaults of the features `offered` accepts.
+    pub fn defaults_offering(offered: impl Fn(Feature) -> bool) -> Self {
         Self {
             states: Feature::ALL
                 .into_iter()
+                .filter(|f| offered(*f))
                 .map(|f| (f, f.default_state()))
                 .collect(),
         }
@@ -198,26 +238,40 @@ impl FeatureMap {
 
     /// The defaults with the stored choices applied. A stored row naming a
     /// feature the registry no longer has, or a state the feature doesn't
-    /// take, is ignored: the feature reads as its default.
+    /// take, is ignored: the feature reads as its default. A row for a
+    /// feature the server doesn't offer is ignored too.
     pub fn from_rows<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
-        let mut map = Self::defaults();
+        Self::from_rows_offering(rows, Feature::offered)
+    }
+
+    /// [`from_rows`](Self::from_rows) for the features `offered` accepts.
+    pub fn from_rows_offering<'a>(
+        rows: impl IntoIterator<Item = (&'a str, &'a str)>,
+        offered: impl Fn(Feature) -> bool,
+    ) -> Self {
+        let mut map = Self::defaults_offering(&offered);
         for (key, state) in rows {
             let (Some(feature), Some(state)) = (Feature::parse(key), FeatureState::parse(state))
             else {
                 continue;
             };
-            if feature.allows(state) {
+            if offered(feature) && feature.allows(state) {
                 map.states.insert(feature, state);
             }
         }
         map
     }
 
+    /// Whether the map holds the feature: whether the server offers it.
+    pub fn offers(&self, feature: Feature) -> bool {
+        self.states.contains_key(&feature)
+    }
+
     pub fn state(&self, feature: Feature) -> FeatureState {
         self.states
             .get(&feature)
             .copied()
-            .unwrap_or_else(|| feature.default_state())
+            .unwrap_or_else(|| feature.withheld_state())
     }
 
     /// Whether an engine runs: anything but off.
@@ -268,7 +322,7 @@ mod tests {
     fn areas_tuck_and_engines_turn_off() {
         assert!(Feature::Sla.allows(FeatureState::Off));
         assert!(!Feature::Sla.allows(FeatureState::Tucked));
-        for area in [Feature::Projects, Feature::Costs, Feature::Places] {
+        for area in [Feature::Projects, Feature::Costs] {
             assert!(area.allows(FeatureState::Tucked));
             assert!(!area.allows(FeatureState::Off), "{area:?} has no off");
         }
@@ -281,7 +335,6 @@ mod tests {
         assert!(map.is_running(Feature::Sla));
         assert_eq!(map.state(Feature::Projects), FeatureState::Shown);
         assert_eq!(map.state(Feature::Costs), FeatureState::Tucked);
-        assert_eq!(map.state(Feature::Places), FeatureState::Shown);
     }
 
     #[test]
@@ -306,10 +359,55 @@ mod tests {
 
     #[test]
     fn serializes_as_a_key_to_state_map() {
-        let map = FeatureMap::from_rows([("sla", "off")]);
+        let map = FeatureMap::from_rows_offering([("sla", "off")], |_| true);
         let json = serde_json::to_value(&map).expect("json");
         assert_eq!(json["sla"], "off");
         assert_eq!(json["costs"], "tucked");
         assert_eq!(json.as_object().map(|o| o.len()), Some(Feature::ALL.len()));
+    }
+
+    /// Without location on, the map, places and their stored choices are
+    /// absent, and the shape is exactly the one before they existed.
+    #[test]
+    fn location_features_are_withheld_while_location_is_off() {
+        let without = |f: Feature| !f.needs_location();
+        let map = FeatureMap::from_rows_offering([("maps", "shown"), ("places", "shown")], without);
+        assert!(!map.offers(Feature::Maps));
+        assert!(!map.offers(Feature::Places));
+        assert_eq!(map.state(Feature::Maps), FeatureState::Off);
+        assert!(!map.is_running(Feature::Maps));
+        assert_eq!(map.state(Feature::Places), FeatureState::Tucked);
+        let json = serde_json::to_value(&map).expect("json");
+        let keys: Vec<&String> = json.as_object().expect("object").keys().collect();
+        assert_eq!(
+            keys,
+            [
+                "assets",
+                "costs",
+                "docs",
+                "projects",
+                "recurrence",
+                "sizes",
+                "sla"
+            ]
+        );
+    }
+
+    /// With location on, the map starts off and places shown, and an admin's
+    /// choice applies.
+    #[test]
+    fn with_location_on_the_map_starts_off() {
+        let map = FeatureMap::from_rows_offering([], |_| true);
+        assert_eq!(map.state(Feature::Maps), FeatureState::Off);
+        assert_eq!(map.state(Feature::Places), FeatureState::Shown);
+        assert_eq!(Feature::Maps.kind(), FeatureKind::Engine);
+        assert_eq!(Feature::Places.kind(), FeatureKind::Area);
+
+        let map =
+            FeatureMap::from_rows_offering([("maps", "shown"), ("places", "tucked")], |_| true);
+        assert!(map.is_running(Feature::Maps));
+        assert_eq!(map.state(Feature::Places), FeatureState::Tucked);
+        assert!(!Feature::Maps.allows(FeatureState::Tucked));
+        assert!(!Feature::Places.allows(FeatureState::Off));
     }
 }

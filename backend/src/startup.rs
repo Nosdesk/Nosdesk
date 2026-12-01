@@ -47,6 +47,9 @@ pub struct AppState {
     pub plugin_proxy_service: web::Data<crate::services::plugins::PluginProxyService>,
     pub registry_cache: web::Data<crate::services::plugins::registry::SharedCache>,
     pub search_service: web::Data<Arc<crate::services::search::SearchService>>,
+    /// Geocoding from the address packs in `LOCATION_PACKS_DIR`; off without
+    /// them.
+    pub location_service: web::Data<Arc<crate::services::location::LocationService>>,
     pub yjs_app_state: web::Data<crate::handlers::collaboration::YjsAppState>,
     pub system_state: web::Data<crate::handlers::system::SystemState>,
     pub public_limiter_data: web::Data<RequestLimiter>,
@@ -56,6 +59,10 @@ pub struct AppState {
     pub frontend_logs_limiter_data: web::Data<RequestLimiter>,
     pub client_errors_limiter_data: web::Data<RequestLimiter>,
     pub storage_data: web::Data<Arc<dyn crate::utils::storage::Storage>>,
+    /// Whether location is on for this server (`LOCATION_ENABLED`) and where
+    /// map tiles come from (`TILE_BASE`), for the security headers and
+    /// `/api/config`.
+    pub map_tiles_data: web::Data<crate::utils::map_tiles::MapTiles>,
     pub inbound_s3_data: web::Data<Option<crate::services::inbound_email::s3_fetch::InboundS3>>,
     pub channel_control_data: web::Data<crate::services::channels::supervisor::ChannelControl>,
     pub scheduler_status_data: web::Data<crate::services::scheduler::StatusRegistry>,
@@ -361,6 +368,10 @@ pub fn build_state(
         info!("NOSDESK_REGISTRY_URL is empty; registry sync disabled");
     }
 
+    // Map tiles: with LOCATION_ENABLED on, the tile host (TILE_BASE) joins the
+    // page's img-src and the client learns it from /api/config.
+    let map_tiles_data = web::Data::new(crate::utils::map_tiles::MapTiles::from_env());
+
     // Initialize search service for full-text search
     let search_service = {
         use std::path::Path;
@@ -385,6 +396,11 @@ pub fn build_state(
             }
         }
     };
+
+    // Address packs for geocoding, opened once. Missing packs leave it off.
+    let location_service = web::Data::new(Arc::new(
+        crate::services::location::LocationService::from_env(),
+    ));
 
     // Notifications derived from the event log. The trigger on sync_actions
     // enqueues the rows; this claims them (one instance at a time) and hands
@@ -585,6 +601,7 @@ pub fn build_state(
             plugin_proxy_service,
             registry_cache,
             search_service,
+            location_service,
             yjs_app_state,
             system_state,
             public_limiter_data,
@@ -593,6 +610,7 @@ pub fn build_state(
             frontend_logs_limiter_data,
             client_errors_limiter_data,
             storage_data,
+            map_tiles_data,
             inbound_s3_data,
             channel_control_data,
             scheduler_status_data,
@@ -835,6 +853,7 @@ pub fn configure_app(
     // Extractor failures (a body, query or path that doesn't parse) answer
     // with the `{error, code}` envelope, not actix's plain text.
     let json_config = crate::errors::json_config(config.max_payload_size);
+    let location_enabled = state.location_service.is_enabled();
     let multipart_config = crate::errors::form_config(config.max_payload_size);
     cfg.app_data(json_config)
         .app_data(multipart_config)
@@ -848,6 +867,7 @@ pub fn configure_app(
             .app_data(state.push_sender_data.clone())
             .app_data(state.push_mode_data.clone())
             .app_data(state.storage_data.clone())
+            .app_data(state.map_tiles_data.clone())
             .app_data(state.notification_service.clone())
             .app_data(state.outbound_resolver_data.clone())
             .app_data(state.channel_control_data.clone())
@@ -856,6 +876,7 @@ pub fn configure_app(
             .app_data(state.plugin_proxy_service.clone())
             .app_data(state.registry_cache.clone())
             .app_data(state.search_service.clone())
+            .app_data(state.location_service.clone())
             .app_data(state.analytics_cache.clone())
             .app_data(state.inbound_s3_data.clone())
 
@@ -1320,6 +1341,14 @@ pub fn configure_app(
                     // ===== SSE / SEARCH / NOTIFICATIONS / BUG REPORTS =====
                     .configure(crate::handlers::sse::config)
                     .configure(crate::handlers::search::config)
+                    // Geocoding: agents search the address packs on this
+                    // instance. Under this scope's limiter like /search. Not
+                    // mounted at all while LOCATION_ENABLED is off.
+                    .configure(|cfg| {
+                        if location_enabled {
+                            crate::handlers::location::config(cfg);
+                        }
+                    })
                     // Requester sign-in provider (workspace admins).
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)
@@ -2171,7 +2200,11 @@ pub async fn build_server(
 
         App::new()
             .wrap(cors)
-            .wrap(crate::middleware::SecurityHeaders) // Apply security headers globally
+            // Apply security headers globally. The map tile host joins img-src
+            // while location is on for this server (LOCATION_ENABLED).
+            .wrap(crate::middleware::SecurityHeaders::with_map_tiles(
+                state.map_tiles_data.get_ref().clone(),
+            ))
             .wrap(crate::utils::csrf::CsrfProtection)
             // Workspace context resolution. Sits before the auth
             // middlewares because authenticated routes need the

@@ -22,6 +22,8 @@ pub enum Domain {
     Users,
     Analytics,
     Notifications,
+    /// Places: sites, locations, clients and address search.
+    Places,
     Audit,
     Admin,
 }
@@ -38,6 +40,7 @@ impl Domain {
             "users" => Self::Users,
             "analytics" => Self::Analytics,
             "notifications" => Self::Notifications,
+            "places" => Self::Places,
             "audit" => Self::Audit,
             "admin" => Self::Admin,
             _ => return None,
@@ -70,6 +73,8 @@ pub const VALID_TOKEN_SCOPES: &[&str] = &[
     "analytics:read",
     "notifications:read",
     "notifications:write",
+    "places:read",
+    "places:write",
     "audit:read",
     "admin",
 ];
@@ -157,7 +162,15 @@ mod tests {
 
     #[test]
     fn valid_token_scopes_allowlist() {
-        for s in ["full", "*:read", "tickets:write", "audit:read", "admin"] {
+        for s in [
+            "full",
+            "*:read",
+            "tickets:write",
+            "places:read",
+            "places:write",
+            "audit:read",
+            "admin",
+        ] {
             assert!(is_valid_token_scope(s), "{s} should be valid");
         }
         for s in [

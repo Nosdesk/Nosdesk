@@ -65,6 +65,15 @@ pub fn workspace_timezone(conn: &mut DbConnection) -> QueryResult<chrono_tz::Tz>
     ))
 }
 
+/// The pinned workspace's default locale (`default_locale`), as stored.
+/// `None` when it has no settings row. Reads without creating one.
+pub fn workspace_default_locale(conn: &mut DbConnection) -> QueryResult<Option<String>> {
+    site_settings::table
+        .select(site_settings::default_locale)
+        .first(conn)
+        .optional()
+}
+
 /// The domains the pinned workspace knows as its organisation's: those an
 /// admin listed (`organisation_domains`) and those its enabled requester
 /// sign-in provider allows, lowercased and de-duplicated. Reads without

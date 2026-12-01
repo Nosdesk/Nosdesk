@@ -36,6 +36,15 @@ async fn email_stop_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn location_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::location::config,
+        &[("POST", "/location/search")],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn sse_config_routes_registered() {
     assert_config_registers(crate::handlers::sse::config, &[("POST", "/events/token")]).await;
 }

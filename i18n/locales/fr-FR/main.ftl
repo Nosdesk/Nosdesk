@@ -2230,6 +2230,8 @@ admin-api-tokens-scope-domain-docs = Documentation
 admin-api-tokens-scope-domain-projects = Projets
 admin-api-tokens-scope-domain-users = Utilisateurs
 admin-api-tokens-scope-domain-notifications = Notifications
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Lieux
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
@@ -13450,3 +13452,35 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
+
+# Carte de localisation : la carte sous une adresse, sur un ticket ou sur un actif (machine, à relire par un locuteur natif).
+location-map-label = Carte
+location-map-zoom-in = Zoom avant
+location-map-zoom-out = Zoom arrière
+location-map-keyboard-hint = Utilisez les flèches pour déplacer la carte, et plus ou moins pour zoomer.
+location-map-center-pin-hint = L'épingle reste au centre. Déplacez la carte sous elle pour choisir l'endroit.
+location-map-wheel-hint = Maintenez { $key } et faites défiler pour zoomer sur la carte
+location-map-touch-hint = Utilisez deux doigts pour déplacer la carte
+location-map-approximate-street = Position approximative : la rue a été trouvée, pas le numéro
+location-map-approximate-locality = Position approximative : quelque part à { $place }
+location-map-approximate-town = Position approximative : la ville a été trouvée, pas l'adresse
+location-map-approximate-place = Position approximative : vérifiez le quartier
+location-map-approximate-unknown = Position approximative : l'adresse n'a pas été trouvée exactement
+location-map-pin-approximate = { $label }, position approximative
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches, pour la déplacer.
+location-map-cluster = { $count } lieux proches les uns des autres. Zoomez pour les voir un par un.
+location-map-unavailable = Le fond de carte ne peut pas se charger pour le moment.
+location-map-open-in-maps = Ouvrir dans Maps
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Saisissez une adresse à rechercher.
+location-search-text-too-long = Une adresse peut compter au plus { $max } caractères.
+location-search-postal-address = Une boîte postale est un lieu où le courrier est retiré, pas un lieu sur une carte. Recherchez plutôt l'adresse de la rue.
+location-search-not-found = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal.
+location-search-unreadable = Ce texte ne se lit pas comme une adresse. Essayez une rue, une ville et un code postal.
+location-search-country-not-covered = Ce serveur ne peut pas rechercher d'adresses dans ce pays.
+location-search-country-needed = Choisissez le pays dans lequel rechercher.
+location-search-unknown-country = Ce pays n'est pas reconnu par ce serveur. Utilisez un code à deux lettres, par exemple AU.
+location-search-off = La recherche d'adresses n'est pas activée ici.

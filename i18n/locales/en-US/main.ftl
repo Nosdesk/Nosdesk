@@ -2102,6 +2102,7 @@ admin-api-tokens-scope-domain-docs = Documentation
 admin-api-tokens-scope-domain-projects = Projects
 admin-api-tokens-scope-domain-users = Users
 admin-api-tokens-scope-domain-notifications = Notifications
+admin-api-tokens-scope-domain-places = Places
 admin-api-tokens-scope-domain-analytics = Analytics
 admin-api-tokens-scope-domain-admin = Admin settings
 admin-api-tokens-scope-domain-audit = Audit log
@@ -11589,3 +11590,34 @@ asset-records-empty-description = Records are the work done on your assets: repa
 asset-records-no-match-title = No records match
 asset-records-no-match-description = Nothing fits this search and these filters.
 asset-records-clear-filters = Clear filters
+
+## Location map: the map under an address, on a ticket or on an asset.
+location-map-label = Map
+location-map-zoom-in = Zoom in
+location-map-zoom-out = Zoom out
+location-map-keyboard-hint = Use the arrow keys to move the map, and plus or minus to zoom.
+location-map-center-pin-hint = The pin stays in the middle. Move the map under it to choose the spot.
+location-map-wheel-hint = Hold { $key } and scroll to zoom the map
+location-map-touch-hint = Use two fingers to move the map
+location-map-approximate-street = Approximate: matched the street, not the house
+location-map-approximate-locality = Approximate: somewhere in { $place }
+location-map-approximate-town = Approximate: matched the town, not the address
+location-map-approximate-place = Approximate: check the suburb
+location-map-approximate-unknown = Approximate: the address wasn't matched exactly
+location-map-pin-approximate = { $label }, approximate
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
+location-map-cluster = { $count } places close together. Zoom in to see each one.
+location-map-unavailable = The map background can't load right now.
+location-map-open-in-maps = Open in Maps
+
+## Location search: address packs on this server
+location-search-text-required = Enter an address to search for.
+location-search-text-too-long = An address can be at most { $max } characters.
+location-search-postal-address = A PO box is where mail is collected, not a place on a map. Search for the street address instead.
+location-search-not-found = No address matches. Check the street, town and postcode.
+location-search-unreadable = That doesn't read as an address. Try a street, a town and a postcode.
+location-search-country-not-covered = This server can't search addresses in that country.
+location-search-country-needed = Choose which country to search.
+location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
+location-search-off = Address search isn't turned on here.

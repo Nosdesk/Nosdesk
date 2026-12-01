@@ -2226,6 +2226,8 @@ admin-api-tokens-scope-domain-docs = Documentatie
 admin-api-tokens-scope-domain-projects = Projecten
 admin-api-tokens-scope-domain-users = Gebruikers
 admin-api-tokens-scope-domain-notifications = Meldingen
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Locaties
 admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
@@ -13441,3 +13443,35 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
+
+# Locatiekaart: de kaart onder een adres, op een ticket of bij een asset (machine, nog na te kijken door moedertaalspreker).
+location-map-label = Kaart
+location-map-zoom-in = Inzoomen
+location-map-zoom-out = Uitzoomen
+location-map-keyboard-hint = Gebruik de pijltjestoetsen om de kaart te verplaatsen, en plus of min om te zoomen.
+location-map-center-pin-hint = De speld blijft in het midden. Verplaats de kaart eronder om de plek te kiezen.
+location-map-wheel-hint = Houd { $key } ingedrukt en scrol om op de kaart te zoomen
+location-map-touch-hint = Gebruik twee vingers om de kaart te verplaatsen
+location-map-approximate-street = Bij benadering: de straat is gevonden, niet het huisnummer
+location-map-approximate-locality = Bij benadering: ergens in { $place }
+location-map-approximate-town = Bij benadering: de plaats is gevonden, niet het adres
+location-map-approximate-place = Bij benadering: controleer de wijk
+location-map-approximate-unknown = Bij benadering: het adres is niet precies gevonden
+location-map-pin-approximate = { $label }, bij benadering
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om hem te verplaatsen.
+location-map-cluster = { $count } plaatsen dicht bij elkaar. Zoom in om ze afzonderlijk te zien.
+location-map-unavailable = De kaartachtergrond kan nu niet worden geladen.
+location-map-open-in-maps = Openen in Maps
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Voer een adres in om te zoeken.
+location-search-text-too-long = Een adres mag hoogstens { $max } tekens lang zijn.
+location-search-postal-address = Een postbus is een plek waar post wordt opgehaald, geen plek op de kaart. Zoek in plaats daarvan op het straatadres.
+location-search-not-found = Geen adres gevonden. Controleer de straat, de plaats en de postcode.
+location-search-unreadable = Dit lijkt geen adres. Probeer een straat, een plaats en een postcode.
+location-search-country-not-covered = Deze server kan geen adressen in dat land zoeken.
+location-search-country-needed = Kies in welk land u wilt zoeken.
+location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
+location-search-off = Zoeken op adres staat hier niet aan.
