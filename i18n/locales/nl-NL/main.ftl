@@ -13441,3 +13441,15 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Voer een adres in om te zoeken.
+location-search-text-too-long = Een adres mag hoogstens { $max } tekens lang zijn.
+location-search-postal-address = Een postbus is een plek waar post wordt opgehaald, geen plek op de kaart. Zoek in plaats daarvan op het straatadres.
+location-search-not-found = Geen adres gevonden. Controleer de straat, de plaats en de postcode.
+location-search-unreadable = Dit lijkt geen adres. Probeer een straat, een plaats en een postcode.
+location-search-country-not-covered = Deze server kan geen adressen in dat land zoeken.
+location-search-country-needed = Kies in welk land u wilt zoeken.
+location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
+location-search-off = Zoeken op adres is op deze server niet ingesteld.
