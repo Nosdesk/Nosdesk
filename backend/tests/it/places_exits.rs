@@ -9,6 +9,9 @@
 //! nothing of either site, the 404 bodies included, while staff get them, so
 //! each exit is known to work. Notes reach no one through sync.
 //!
+//! API tokens are a row of their own: the places routes are the Places
+//! scope's, so a token scoped to tickets reads no place.
+//!
 //! One test per row of the table. A row whose exit doesn't exist yet is an
 //! ignored test naming the PR that brings the exit; that PR fills it in.
 //! When P14 and P16 open a client's own sites to its requesters, the
@@ -614,6 +617,161 @@ async fn the_live_stream_gives_a_requester_no_place() {
     assert_eq!(staff.len(), actions.len(), "staff get every place action");
     let requester = stream(&f, f.requester, actions).await;
     assert_eq!(requester, Vec::<Value>::new());
+}
+
+fn workspace_context(ws: &WorkspaceSeed) -> WorkspaceContext {
+    WorkspaceContext {
+        workspace_id: ws.workspace_id,
+        workspace_uuid: ws.workspace_uuid,
+        slug: ws.slug.clone(),
+        name: ws.slug.clone(),
+        organisation_id: None,
+        custom_domain: None,
+    }
+}
+
+/// An API token for `user` with `scopes`, minted by the workspace's admin.
+async fn mint(pool: &TestPool, ws: &WorkspaceSeed, user: Uuid, scopes: &[&str]) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let claims = Claims {
+        sub: ws.admin_uuid.to_string(),
+        name: "Admin".to_string(),
+        email: "admin@example.com".to_string(),
+        platform_role: "user".to_string(),
+        scope: "full".to_string(),
+        sid: None,
+        workspace_uuid: None,
+        exp: (now + 3600) as usize,
+        iat: now as usize,
+        file_path: None,
+    };
+    let workspace = workspace_context(ws);
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(ws.admin_uuid, Some(corr)).with_workspace(ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(claims.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::api_tokens::config)),
+    )
+    .await;
+    let resp = http_test::call_service(
+        &app,
+        http_test::TestRequest::post()
+            .uri("/api/admin/api-tokens")
+            .set_json(json!({ "name": "places", "user_uuid": user, "scopes": scopes }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = http_test::read_body_json(resp).await;
+    body["token"].as_str().expect("token").to_string()
+}
+
+/// `method uri` with `token`, through the real auth middleware, which holds
+/// a narrowed token to its scopes: status and raw body.
+async fn with_token(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    token: &str,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let workspace = workspace_context(ws);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .wrap(actix_web::middleware::from_fn(
+                backend::middleware::dual_auth_middleware,
+            ))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::places::config)),
+    )
+    .await;
+    let mut req = http_test::TestRequest::default()
+        .method(method)
+        .uri(uri)
+        .insert_header(("Authorization", format!("Bearer {token}")));
+    if let Some(body) = body {
+        req = req.set_json(body);
+    }
+    match http_test::try_call_service(&app, req.to_request()).await {
+        Ok(resp) => {
+            let status = resp.status();
+            let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+            (status, raw)
+        }
+        Err(e) => (e.as_response_error().status_code(), String::new()),
+    }
+}
+
+/// Exit: API tokens. The places routes are the Places scope's: a
+/// `places:read` token reads sites and writes none, `places:write` writes,
+/// and a token scoped to tickets gets nothing.
+#[actix_web::test]
+async fn a_token_reaches_places_only_with_the_places_scope() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let pool = db.runtime_pool(4);
+    let site = f.site_ids[0];
+
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    for uri in [
+        "/api/places/sites".to_string(),
+        format!("/api/places/sites/{site}"),
+        format!("/api/places/sites/{site}/locations"),
+    ] {
+        let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+        assert!(body.contains("Acme"), "GET {uri}: {body}");
+    }
+    let new_site = json!({ "name": "Made by a token" });
+    let (status, _) = with_token(
+        &pool,
+        &f.ws,
+        &reader,
+        Method::POST,
+        "/api/places/sites",
+        Some(new_site.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a read token writes nothing");
+
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read"]).await;
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &tickets,
+        Method::GET,
+        "/api/places/sites",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+
+    let writer = mint(&pool, &f.ws, f.agent, &["places:write"]).await;
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        "/api/places/sites",
+        Some(new_site),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body.contains("\"source\":\"api\""), "{body}");
 }
 
 // The exits that arrive with later PRs. Each fills its test in with the

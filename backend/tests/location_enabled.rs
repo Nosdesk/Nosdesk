@@ -15,6 +15,8 @@
 //!   the workspace locale an admin set, or asks; PO boxes and countries with
 //!   no packs say why;
 //! - a requester is refused, and an API token needs `places:read`;
+//! - a site saved with an address is placed while the workspace's map is
+//!   on, and not while it is off;
 //! - no search reaches the network: every HTTP client that honours the proxy
 //!   settings is pointed at a trap that counts connections.
 //!
@@ -137,6 +139,26 @@ struct Client {
 }
 
 impl Client {
+    /// `method path` with `bearer`: status and body.
+    async fn call(
+        &self,
+        bearer: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .bearer_auth(bearer);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let resp = req.send().await.expect("request");
+        let status = resp.status().as_u16();
+        (status, resp.json().await.unwrap_or(Value::Null))
+    }
+
     async fn search(&self, bearer: &str, body: Value) -> (u16, Value) {
         let resp = self
             .http
@@ -277,6 +299,24 @@ async fn location_through_the_real_server() {
     assert_eq!(status, 200, "{got}");
     assert_eq!(got["status"], "declined");
     assert_eq!(got["reason"], "off");
+    // A site saved while the map is off isn't placed.
+    let (status, depot) = client
+        .call(
+            &agent_s,
+            reqwest::Method::POST,
+            "/api/places/sites",
+            Some(json!({
+                "name": "Perth depot",
+                "street": "102 St Georges Tce",
+                "city": "Perth",
+                "region": "WA",
+                "postal_code": "6000",
+                "country": "Australia",
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{depot}");
+    assert_eq!(depot["has_pin"], false, "{depot}");
 
     // An admin turns it on.
     let resp = client
@@ -301,6 +341,39 @@ async fn location_through_the_real_server() {
     assert_eq!(first["approximate"], false);
     assert_eq!(first["region"], "WA");
     assert!(got["candidates"].as_array().is_some_and(|c| c.len() <= 5));
+
+    // With the map on, a site saved with an address is placed as it saves.
+    let (status, office) = client
+        .call(
+            &agent_s,
+            reqwest::Method::POST,
+            "/api/places/sites",
+            Some(json!({
+                "name": "Perth office",
+                "street": "100 St Georges Terrace",
+                "city": "Perth",
+                "region": "WA",
+                "postal_code": "6000",
+                "country": "Australia",
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{office}");
+    assert_eq!(office["has_pin"], true, "{office}");
+    assert_eq!(office["precision"], "house");
+    assert_eq!(office["latitude"], -31.95448);
+    // Clearing the depot's pin places it from its address now.
+    let (status, depot) = client
+        .call(
+            &agent_s,
+            reqwest::Method::DELETE,
+            &format!("/api/places/sites/{}/pin", depot["id"]),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{depot}");
+    assert_eq!(depot["precision"], "house", "{depot}");
+    assert_eq!(depot["latitude"], -31.95452);
 
     // With no country named, the locale every workspace starts on says
     // nothing, and with two countries loaded the search asks.

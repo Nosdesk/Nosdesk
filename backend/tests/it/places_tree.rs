@@ -410,3 +410,122 @@ fn the_audit_log_records_that_an_address_changed_not_what_it_says() {
         "the audit says the street changed"
     );
 }
+
+fn site_row(pool: &TestPool, ws: i32, id: i32) -> backend::models::Site {
+    in_ws(pool, ws, |c| Ok(sites::get(c, &PlaceReader::Staff, id)?))
+        .expect("read")
+        .expect("the site")
+}
+
+fn edit_street(pool: &TestPool, ws: i32, id: i32, street: &str) {
+    in_ws(pool, ws, |c| {
+        sites::update(
+            c,
+            &PlaceReader::Staff,
+            id,
+            SiteEdit {
+                street: Some(Some(street.into())),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("edit the street");
+}
+
+fn record(
+    pool: &TestPool,
+    ws: i32,
+    id: i32,
+    hash: &str,
+    answer: sites::GeocodeAnswer,
+) -> Option<backend::models::Site> {
+    in_ws(pool, ws, |c| {
+        sites::record_geocode(c, &PlaceReader::Staff, id, hash, answer)
+    })
+    .expect("record")
+}
+
+fn house(latitude: f64) -> sites::GeocodeAnswer {
+    sites::GeocodeAnswer::Pin {
+        latitude,
+        longitude: 144.99,
+        precision: "house",
+        source: "Test G-NAF".into(),
+        place_confirmed: true,
+    }
+}
+
+/// The address hash is the shared normaliser's: writing an address the same
+/// way twice changes nothing, and a new address drops the pin, a hand-set
+/// one included. The geocoder's answer is kept only for the address it was
+/// asked about, never over a pin set by hand, and once per address.
+#[test]
+fn the_address_hash_decides_when_a_pin_moves_on() {
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(2);
+    let ws = common::seed_two_workspaces(&mut pool.get().expect("conn"))
+        .a
+        .workspace_id;
+    let s = site(&pool, ws, "Head office");
+    let first = site_row(&pool, ws, s);
+    let hash = first.address_hash.clone().expect("an address has a hash");
+    assert!(hash.starts_with("v1:"), "{hash}");
+
+    let placed = record(&pool, ws, s, &hash, house(-37.82)).expect("placed");
+    assert_eq!(placed.latitude, Some(-37.82));
+    assert_eq!(placed.precision(), Some("house"));
+    assert_eq!(placed.geocoded_hash.as_deref(), Some(hash.as_str()));
+    assert!(
+        record(&pool, ws, s, &hash, house(-37.9)).is_none(),
+        "answered once per address"
+    );
+
+    // The same address written differently keeps the pin.
+    edit_street(&pool, ws, s, "  14 CHURCH STREET ");
+    let same = site_row(&pool, ws, s);
+    assert_eq!(same.address_hash.as_deref(), Some(hash.as_str()));
+    assert_eq!(same.latitude, Some(-37.82));
+
+    // A new address drops it, and an answer about the old one is stale.
+    edit_street(&pool, ws, s, "99 Swan St");
+    let moved = site_row(&pool, ws, s);
+    let new_hash = moved.address_hash.clone().expect("hash");
+    assert_ne!(new_hash, hash);
+    assert_eq!((moved.latitude, moved.geocoded_hash.clone()), (None, None));
+    assert!(
+        record(&pool, ws, s, &hash, house(-37.82)).is_none(),
+        "stale"
+    );
+
+    // Nothing found is remembered for this address without a pin, until the
+    // pin is cleared.
+    let tried = record(&pool, ws, s, &new_hash, sites::GeocodeAnswer::NothingFound).expect("tried");
+    assert_eq!(tried.latitude, None);
+    assert_eq!(tried.geocoded_hash.as_deref(), Some(new_hash.as_str()));
+    let cleared = in_ws(&pool, ws, |c| sites::clear_pin(c, &PlaceReader::Staff, s)).expect("clear");
+    assert_eq!(cleared.geocoded_hash, None);
+
+    // A pin set by hand wins over the geocoder, and a new address drops it.
+    in_ws(&pool, ws, |c| {
+        sites::set_pin(c, &PlaceReader::Staff, s, -37.81, 144.98)
+    })
+    .expect("pin by hand");
+    assert!(record(&pool, ws, s, &new_hash, house(-37.7)).is_none());
+    assert_eq!(site_row(&pool, ws, s).precision(), Some("manual"));
+    edit_street(&pool, ws, s, "1 Bridge Rd");
+    assert_eq!(site_row(&pool, ws, s).latitude, None);
+
+    // A site with no fixed address has no hash.
+    let van = in_ws(&pool, ws, |c| {
+        sites::create(
+            c,
+            &PlaceReader::Staff,
+            SiteInput {
+                name: "Van 3".into(),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("a van");
+    assert_eq!(van.address_hash, None);
+}

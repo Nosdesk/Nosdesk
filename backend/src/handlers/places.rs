@@ -20,6 +20,15 @@
 //! Every route reads through `repository::places` with the caller's
 //! `PlaceReader`. A place the caller can't see answers exactly as one that
 //! doesn't exist: the same 404 and body, and an empty list.
+//!
+//! A site saved with a new address, or whose pin was cleared, is placed
+//! once its write commits: while the server has location on
+//! (`LOCATION_ENABLED`) and the workspace's map is on, `geocode_now` searches
+//! the address within its time budget and the answer is recorded
+//! (`services::places::geocode`). Otherwise, or past the budget, the site
+//! keeps no pin until a backfill or a person places it.
+
+use std::sync::Arc;
 
 use actix_web::http::{header, StatusCode};
 use actix_web::{web, HttpRequest, HttpResponse};
@@ -31,15 +40,17 @@ use uuid::Uuid;
 
 use crate::errors;
 use crate::extractors::{is_api_token, AuthContext, TenantConn};
-use crate::models::{SiteSource, SiteStatus};
+use crate::models::{Site, SiteSource, SiteStatus, MANUAL_PIN_SOURCE};
 use crate::repository::places::contacts::{self, ContactInput};
 use crate::repository::places::locations::{self, LocationEdit, LocationInput, Placed};
 use crate::repository::places::sites::{
     self, BoundingBox, SiteCursor, SiteEdit, SiteFilter, SiteInput,
 };
 use crate::repository::places::{suggestions, PlaceError, PlaceReader};
-use crate::services::places::export;
+use crate::repository::{site_settings, workspace_features};
+use crate::services::location::{GeocodeNow, LocationService};
 use crate::services::places::outline::{self, OutlineError};
+use crate::services::places::{export, geocode};
 
 pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/places/sites", web::get().to(list_sites))
@@ -162,6 +173,72 @@ fn place_error(e: PlaceError) -> HttpResponse {
 
 fn reader(auth: &AuthContext) -> PlaceReader {
     PlaceReader::from_auth(auth)
+}
+
+/// The geocoder, when the server has location on.
+type Location = Option<web::Data<Arc<LocationService>>>;
+
+/// Place `site` from its address, after the write that saved it committed:
+/// only with location on for the server and the workspace's map on, for an
+/// address with text, no pin set by hand, and no answer yet. Answers the
+/// site as it now stands; a search or write that fails leaves it unplaced.
+async fn place_saved(
+    tc: &mut TenantConn,
+    location: &Location,
+    reader: &PlaceReader,
+    site: Site,
+) -> Site {
+    let Some(location) = location.as_ref().filter(|l| l.is_enabled()) else {
+        return site;
+    };
+    let Some(hash) = site.address_hash.clone() else {
+        return site;
+    };
+    if site.geocode_source.as_deref() == Some(MANUAL_PIN_SOURCE)
+        || site.geocoded_hash.as_deref() == Some(hash.as_str())
+    {
+        return site;
+    }
+    let Some(workspace_id) = tc.workspace_id() else {
+        return site;
+    };
+    let read = tc.run(|conn| {
+        if !workspace_features::maps_on(conn, workspace_id)? {
+            return Ok(None);
+        }
+        Ok(Some(site_settings::workspace_default_locale(conn)?))
+    });
+    let locale = match read {
+        Ok(Some(locale)) => locale,
+        Ok(None) => return site,
+        Err(e) => {
+            error!(error = %e, "placing a site could not read the workspace's map");
+            return site;
+        }
+    };
+    let answer = match location
+        .geocode_now(sites::address_fields(&site), locale)
+        .await
+    {
+        Ok(GeocodeNow::Done(found)) => geocode::answer(&found),
+        Ok(GeocodeNow::Pending) => None,
+        Err(e) => {
+            error!(error = %e, "placing a site failed");
+            None
+        }
+    };
+    let Some(answer) = answer else {
+        return site;
+    };
+    let id = site.id;
+    match tc.run_result(|conn| sites::record_geocode(conn, reader, id, &hash, answer)) {
+        Ok(Some(placed)) => placed,
+        Ok(None) => site,
+        Err(e) => {
+            error!(error = ?e, "recording a site's place failed");
+            site
+        }
+    }
 }
 
 /// What wrote a site over HTTP: an API token, or someone in the app.
@@ -312,6 +389,7 @@ pub async fn create_site(
     req: HttpRequest,
     mut tc: TenantConn,
     auth: AuthContext,
+    location: Location,
     body: web::Json<CreateSiteBody>,
 ) -> HttpResponse {
     let b = body.into_inner();
@@ -336,7 +414,10 @@ pub async fn create_site(
     };
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::create(conn, &reader, input)) {
-        Ok(site) => HttpResponse::Created().json(sites::rest_json(&site)),
+        Ok(site) => {
+            let site = place_saved(&mut tc, &location, &reader, site).await;
+            HttpResponse::Created().json(sites::rest_json(&site))
+        }
         Err(e) => place_error(e),
     }
 }
@@ -388,6 +469,7 @@ pub struct UpdateSiteBody {
 pub async fn update_site(
     mut tc: TenantConn,
     auth: AuthContext,
+    location: Location,
     path: web::Path<i32>,
     body: web::Json<UpdateSiteBody>,
 ) -> HttpResponse {
@@ -410,7 +492,10 @@ pub async fn update_site(
     };
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::update(conn, &reader, id, edit)) {
-        Ok(site) => HttpResponse::Ok().json(sites::rest_json(&site)),
+        Ok(site) => {
+            let site = place_saved(&mut tc, &location, &reader, site).await;
+            HttpResponse::Ok().json(sites::rest_json(&site))
+        }
         Err(e) => place_error(e),
     }
 }
@@ -468,16 +553,21 @@ pub async fn set_site_pin(
     }
 }
 
-/// `DELETE /api/places/sites/{id}/pin`
+/// `DELETE /api/places/sites/{id}/pin`: back to the geocoded pin, placed
+/// again from the address while the workspace's map is on.
 pub async fn clear_site_pin(
     mut tc: TenantConn,
     auth: AuthContext,
+    location: Location,
     path: web::Path<i32>,
 ) -> HttpResponse {
     let id = path.into_inner();
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::clear_pin(conn, &reader, id)) {
-        Ok(site) => HttpResponse::Ok().json(sites::rest_json(&site)),
+        Ok(site) => {
+            let site = place_saved(&mut tc, &location, &reader, site).await;
+            HttpResponse::Ok().json(sites::rest_json(&site))
+        }
         Err(e) => place_error(e),
     }
 }

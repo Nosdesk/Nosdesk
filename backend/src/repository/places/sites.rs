@@ -20,8 +20,10 @@ use super::{CODE_MAX, KIND_MAX, NOTES_MAX, SITE_NAME_MAX};
 use crate::db::DbConnection;
 use crate::models::{
     NewSite, Site, SiteChanges, SitePin, SiteSource, SiteStatus, SyncAggregate, SyncOp,
+    MANUAL_PIN_SOURCE,
 };
 use crate::schema::{site_locations, sites};
+use crate::services::location::AddressFields;
 use crate::sync::emit::{self, SyncEmit};
 use crate::sync::groups;
 
@@ -197,13 +199,34 @@ fn emit_site(
     Ok(())
 }
 
-/// The geocoding seam: reached in the same transaction after a write saves
-/// a site's address text, with the site as saved. The geocoder sets
-/// `address_hash` here from the shared normaliser and, while maps are on,
-/// fills the pin within its time budget, keeping a pin set by hand while the
-/// hash is unchanged. Until it lands a site keeps only a hand-set pin.
-fn address_saved(_conn: &mut DbConnection, site: Site) -> Result<Site, PlaceError> {
-    Ok(site)
+/// A site's address as the geocoder and the normaliser read it.
+pub fn address_fields(site: &Site) -> AddressFields {
+    let text = |s: &Option<String>| s.clone().unwrap_or_default();
+    AddressFields {
+        street: text(&site.street),
+        locality: text(&site.city),
+        region: text(&site.region),
+        postcode: text(&site.postal_code),
+        country: site.country.clone(),
+    }
+}
+
+/// Reached in the same transaction by every write that saves a site's
+/// address text, with the site as saved. The address's hash (the shared
+/// normaliser's, `services::location::address`) decides whether the address
+/// changed: when it did, the hash is stored and the pin, which marked the
+/// old address, is dropped, a pin set by hand included. Spelling, case and
+/// spacing the normaliser folds change nothing. Placing the new address is
+/// the handler's (`handlers::places`), once this transaction commits.
+fn address_saved(conn: &mut DbConnection, site: Site) -> Result<Site, PlaceError> {
+    let hash = address_fields(&site).address_hash();
+    if hash == site.address_hash {
+        return Ok(site);
+    }
+    Ok(diesel::update(sites::table.find(site.id))
+        .set((sites::address_hash.eq(hash), &SitePin::none()))
+        .returning(Site::as_returning())
+        .get_result(conn)?)
 }
 
 fn optional_text(
@@ -298,17 +321,6 @@ impl SiteEdit {
             archived_at: None,
         })
     }
-}
-
-/// The address text a pin was placed for, part by part.
-fn address_text(site: &Site) -> [Option<&str>; 5] {
-    [
-        site.street.as_deref(),
-        site.city.as_deref(),
-        site.region.as_deref(),
-        site.postal_code.as_deref(),
-        site.country.as_deref(),
-    ]
 }
 
 /// Refuse a person who isn't one of this workspace's people.
@@ -444,8 +456,8 @@ pub fn create(
     })
 }
 
-/// Edit a site. A change to the address text drops the pin, which marked
-/// the old address, and reaches the geocoding seam. Turning a site
+/// Edit a site. A new address (by its hash) drops the pin, which marked the
+/// old address. Turning a site
 /// residential, or back, sends its locations' own pins again with or without
 /// their coordinates. An edit that changes nothing writes nothing.
 pub fn update(
@@ -461,19 +473,11 @@ pub fn update(
         if changes.is_empty() {
             return Ok(before);
         }
-        let mut site: Site = diesel::update(sites::table.find(id))
+        let site: Site = diesel::update(sites::table.find(id))
             .set(&changes)
             .returning(Site::as_returning())
             .get_result(conn)?;
-        if address_text(&site) != address_text(&before) {
-            if site.latitude.is_some() {
-                site = diesel::update(sites::table.find(id))
-                    .set(&SitePin::none())
-                    .returning(Site::as_returning())
-                    .get_result(conn)?;
-            }
-            site = address_saved(conn, site)?;
-        }
+        let site = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
         // A home's pins stay out of the pool: its locations' own pins go
@@ -542,8 +546,9 @@ pub fn set_pin(
     })
 }
 
-/// Drop a site's pin. With geocoding, the seam places it again from the
-/// address; until then the site has no pin.
+/// Drop a site's pin, and what the geocoder tried for this address, so the
+/// handler places it again from the address while the workspace's map is
+/// on; otherwise the site has no pin.
 pub fn clear_pin(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -551,17 +556,92 @@ pub fn clear_pin(
 ) -> Result<Site, PlaceError> {
     conn.transaction(|conn| {
         let before = locked(conn, reader, id)?;
-        if before.latitude.is_none() && before.geocode_source.is_none() {
+        if before.latitude.is_none()
+            && before.geocode_source.is_none()
+            && before.geocoded_hash.is_none()
+        {
             return Ok(before);
         }
         let site: Site = diesel::update(sites::table.find(id))
             .set(&SitePin::none())
             .returning(Site::as_returning())
             .get_result(conn)?;
-        let site = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
         Ok(site)
+    })
+}
+
+/// What the geocoder made of a site's address.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GeocodeAnswer {
+    /// One place, unambiguous.
+    Pin {
+        latitude: f64,
+        longitude: f64,
+        /// `house`, `street` or `locality`.
+        precision: &'static str,
+        /// The dataset it came from.
+        source: String,
+        /// False when it sits in another suburb or postcode than asked.
+        place_confirmed: bool,
+    },
+    /// Nothing to place: the address isn't tried again until it changes or
+    /// someone clears the pin.
+    NothingFound,
+}
+
+/// Record what the geocoder made of the address hashed `hash`. Nothing is
+/// written when the site has moved on since (another address, or a pin set
+/// by hand) or already has an answer for this address. Answers the site
+/// when it wrote.
+pub fn record_geocode(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    id: i32,
+    hash: &str,
+    answer: GeocodeAnswer,
+) -> Result<Option<Site>, PlaceError> {
+    conn.transaction(|conn| {
+        let before = locked(conn, reader, id)?;
+        if before.address_hash.as_deref() != Some(hash)
+            || before.geocode_source.as_deref() == Some(MANUAL_PIN_SOURCE)
+            || before.geocoded_hash.as_deref() == Some(hash)
+        {
+            return Ok(None);
+        }
+        let pin = match answer {
+            GeocodeAnswer::Pin {
+                latitude,
+                longitude,
+                precision,
+                source,
+                place_confirmed,
+            } => {
+                check_coordinates(latitude, longitude)?;
+                SitePin {
+                    latitude: Some(latitude),
+                    longitude: Some(longitude),
+                    geocode_precision: Some(precision.to_string()),
+                    geocode_source: Some(source),
+                    geocode_place_confirmed: Some(place_confirmed),
+                    geocoded_at: Some(Utc::now()),
+                    geocoded_hash: Some(hash.to_string()),
+                }
+            }
+            GeocodeAnswer::NothingFound => SitePin {
+                geocoded_at: Some(Utc::now()),
+                geocoded_hash: Some(hash.to_string()),
+                ..SitePin::none()
+            },
+        };
+        let site: Site = diesel::update(sites::table.find(id))
+            .set(&pin)
+            .returning(Site::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_site.
+        emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        Ok(Some(site))
     })
 }
 
