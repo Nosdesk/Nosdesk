@@ -95,6 +95,13 @@ const DELETE_CASCADES: Partial<
     { child: 'cycle_ticket', field: 'ticket_id' },
   ],
   comment: [{ child: 'attachment', field: 'comment_id' }],
+  site: [
+    { child: 'site_location', field: 'site_id' },
+    { child: 'site_contact', field: 'site_id' },
+  ],
+  // The server sends each deleted location's own delete too; this keeps a
+  // pool that missed one from holding a child of a deleted parent.
+  site_location: [{ child: 'site_location', field: 'parent_id' }],
 }
 
 /** Aggregates whose row stands behind a sync group named after it (`ticket:N`). */

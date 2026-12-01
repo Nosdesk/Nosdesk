@@ -738,6 +738,31 @@ pub fn list_asset_locations(conn: &mut DbConnection) -> QueryResult<Vec<AssetLoc
     .load(conn)
 }
 
+/// The assets whose location text, trimmed, is one of `texts` in any case,
+/// as (their text trimmed, asset id), by id.
+pub fn ids_by_location_text(
+    conn: &mut DbConnection,
+    texts: &[String],
+) -> QueryResult<Vec<(String, i32)>> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lowered: Vec<String> = texts.iter().map(|t| t.trim().to_lowercase()).collect();
+    let rows: Vec<(Option<String>, i32)> = assets::table
+        .filter(
+            diesel::dsl::sql::<diesel::sql_types::Bool>("lower(btrim(location)) = ANY(")
+                .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(lowered)
+                .sql(")"),
+        )
+        .select((assets::location, assets::id))
+        .order(assets::id)
+        .load(conn)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(text, id)| text.map(|t| (t.trim().to_string(), id)))
+        .collect())
+}
+
 /// Every location spelling assets hold, trimmed, each once.
 pub fn distinct_locations(conn: &mut DbConnection) -> QueryResult<Vec<String>> {
     let rows: Vec<Option<String>> = assets::table

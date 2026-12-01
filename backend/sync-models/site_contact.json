@@ -1,0 +1,25 @@
+{
+  "name": "site_contact",
+  "schema_version": 1,
+  "audience": "staff",
+  "note": "A delete names only the id.",
+  "fields": {
+    "id": { "rust": "i32", "ts": "number", "primary": true },
+    "site_id": { "rust": "i32", "ts": "number" },
+    "user_uuid": { "rust": "Uuid", "ts": "string" },
+    "role": { "rust": "Option<String>", "ts": "string | null" },
+    "priority": { "rust": "i16", "ts": "number" }
+  },
+  "events": [
+    { "type": "site_contact.added", "op": "I" },
+    { "type": "site_contact.updated", "op": "U" },
+    { "type": "site_contact.removed", "op": "D" }
+  ],
+  "groups": [
+    "workspace:1"
+  ],
+  "references": [
+    { "field": "site_id", "aggregate": "site" },
+    { "field": "user_uuid", "aggregate": "user" }
+  ]
+}

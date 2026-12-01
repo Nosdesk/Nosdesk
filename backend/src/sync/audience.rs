@@ -28,6 +28,9 @@ pub enum Audience {
     Addressee,
     /// Staff, and the person the record is addressed to.
     StaffAndAddressee,
+    /// Whoever the place is open to: the reader's
+    /// `repository::places::PlaceReader` decides, row by row.
+    Place,
 }
 
 impl Audience {
@@ -41,6 +44,7 @@ impl Audience {
             Audience::Docs => "docs",
             Audience::Addressee => "self",
             Audience::StaffAndAddressee => "staff+self",
+            Audience::Place => "place",
         }
     }
 }
@@ -99,5 +103,12 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::Notification => Audience::Addressee,
         // The borrower follows their own loan.
         SyncAggregate::AssetLoan => Audience::StaffAndAddressee,
+
+        // Sites and the locations inside them reach whoever the place is
+        // open to (`repository::places::access`): staff, and in 1.2.0 no one
+        // else. Who to contact at a site is staff only whatever the place.
+        SyncAggregate::Site => Audience::Place,
+        SyncAggregate::SiteLocation => Audience::Place,
+        SyncAggregate::SiteContact => Audience::Staff,
     }
 }

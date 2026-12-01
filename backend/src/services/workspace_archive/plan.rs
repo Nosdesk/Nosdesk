@@ -3302,6 +3302,8 @@ mod tests {
             ("rule_applications", "correlation_id"),
             ("rule_applications", "originating_event_id"),
             ("site_settings", "approval_skip_by"),
+            // A site's CSV import, cleared by `refs` as the records' is.
+            ("sites", "import_job_id"),
             ("workspace_identity_providers", "teams_app_id"),
         ];
         run(|c| {

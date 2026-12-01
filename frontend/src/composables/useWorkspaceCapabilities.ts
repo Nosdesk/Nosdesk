@@ -28,6 +28,11 @@ interface CapabilityState {
    * unless the workspace shows requesters none. On by default, so staff
    * never lose asset chrome while the first sync is in flight. */
   assetsVisible: boolean
+  /** The viewer sees a live site: the Sites tree, site pages and sites in
+   * pickers appear. */
+  hasSites: boolean
+  /** The viewer sees a live location inside a live site. */
+  hasSiteLocations: boolean
 }
 
 const DEFAULT_STATE: CapabilityState = {
@@ -35,6 +40,8 @@ const DEFAULT_STATE: CapabilityState = {
   approvalsEnabled: false,
   approvalsHeld: false,
   assetsVisible: true,
+  hasSites: false,
+  hasSiteLocations: false,
 }
 
 const state: Ref<CapabilityState> = ref({ ...DEFAULT_STATE })
@@ -47,6 +54,8 @@ export function applyWorkspaceCapabilities(meta: {
   approvals_enabled?: boolean
   approvals_held?: boolean
   assets_visible?: boolean
+  has_sites?: boolean
+  has_site_locations?: boolean
 }): void {
   const next: CapabilityState = {
     slaEnabled: meta.sla_enabled ?? false,
@@ -54,6 +63,8 @@ export function applyWorkspaceCapabilities(meta: {
     approvalsHeld: meta.approvals_held ?? false,
     // Absent only from an older backend, which shows everyone assets.
     assetsVisible: meta.assets_visible ?? true,
+    hasSites: meta.has_sites ?? false,
+    hasSiteLocations: meta.has_site_locations ?? false,
   }
   // Flags now arrive on every delta poll; only swap the ref when a flag
   // actually changed so watchers don't fire every 10 seconds.
@@ -61,7 +72,9 @@ export function applyWorkspaceCapabilities(meta: {
     next.slaEnabled === state.value.slaEnabled &&
     next.approvalsEnabled === state.value.approvalsEnabled &&
     next.approvalsHeld === state.value.approvalsHeld &&
-    next.assetsVisible === state.value.assetsVisible
+    next.assetsVisible === state.value.assetsVisible &&
+    next.hasSites === state.value.hasSites &&
+    next.hasSiteLocations === state.value.hasSiteLocations
   )
     return
   state.value = next
@@ -83,6 +96,10 @@ export interface UseWorkspaceCapabilities {
   approvalsHeld: ComputedRef<boolean>
   /** The viewer sees the workspace's assets. */
   assetsVisible: ComputedRef<boolean>
+  /** The viewer sees a live site. */
+  hasSites: ComputedRef<boolean>
+  /** The viewer sees a live location inside a live site. */
+  hasSiteLocations: ComputedRef<boolean>
   /** Read-only access to the underlying state for cases that
    * need to watch / react to multi-flag changes at once. */
   capabilities: Readonly<Ref<Readonly<CapabilityState>>>
@@ -94,6 +111,8 @@ export function useWorkspaceCapabilities(): UseWorkspaceCapabilities {
     approvalsEnabled: computed(() => state.value.approvalsEnabled),
     approvalsHeld: computed(() => state.value.approvalsHeld),
     assetsVisible: computed(() => state.value.assetsVisible),
+    hasSites: computed(() => state.value.hasSites),
+    hasSiteLocations: computed(() => state.value.hasSiteLocations),
     capabilities: readonly(state),
   }
 }

@@ -166,6 +166,20 @@ pub enum SyncAggregate {
     /// event.
     #[serde(rename = "asset_record")]
     AssetRecord,
+    /// A named place (`sites`): an address and a pin, or neither. Op Insert
+    /// and Update (archiving is an update). Pool-materialised. The payload
+    /// carries no notes, and no address or coordinates for a residential
+    /// site (`repository::places::sites::sync_payload`).
+    #[serde(rename = "site")]
+    Site,
+    /// A named spot inside a site (`site_locations`), nested. Op Insert,
+    /// Update and Delete. Pool-materialised, without notes.
+    #[serde(rename = "site_location")]
+    SiteLocation,
+    /// Someone to contact at a site (`site_contacts`). Op Insert, Update and
+    /// Delete. Pool-materialised, for staff.
+    #[serde(rename = "site_contact")]
+    SiteContact,
 }
 
 impl SyncAggregate {
@@ -200,6 +214,9 @@ impl SyncAggregate {
             Self::AssetAudit => "asset_audit",
             Self::AssetLoan => "asset_loan",
             Self::AssetRecord => "asset_record",
+            Self::Site => "site",
+            Self::SiteLocation => "site_location",
+            Self::SiteContact => "site_contact",
         }
     }
 }
@@ -243,6 +260,9 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"asset_audit" => Ok(Self::AssetAudit),
             b"asset_loan" => Ok(Self::AssetLoan),
             b"asset_record" => Ok(Self::AssetRecord),
+            b"site" => Ok(Self::Site),
+            b"site_location" => Ok(Self::SiteLocation),
+            b"site_contact" => Ok(Self::SiteContact),
             other => {
                 Err(format!("unknown sync_aggregate: {}", String::from_utf8_lossy(other)).into())
             }

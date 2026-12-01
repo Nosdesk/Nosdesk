@@ -1,0 +1,219 @@
+// Places over REST (`/api/places`). Sites, their locations and contacts also
+// reach the sync pool; these routes carry what the pool leaves out (notes,
+// residential addresses) and the writes.
+import apiClient from '../apiClient';
+import type {
+  LocationSuggestion,
+  Site,
+  SiteContactRow,
+  SiteLocation,
+  SitePage,
+  SiteStatus,
+} from '../types/places';
+
+/** Pinia Colada cache keys. */
+export const placesKeys = {
+  site: (id: number) => ['places', 'site', id] as const,
+  locations: (siteId: number) => ['places', 'site', siteId, 'locations'] as const,
+  contacts: (siteId: number) => ['places', 'site', siteId, 'contacts'] as const,
+  suggestions: ['places', 'location-suggestions'] as const,
+};
+
+export interface SiteListParams {
+  /** Part of a name, code or town. */
+  q?: string;
+  status?: SiteStatus;
+  kind?: string;
+  has_pin?: boolean;
+  /** `west,south,east,north` in degrees. */
+  bbox?: string;
+  include_archived?: boolean;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface SiteBody {
+  name: string;
+  code?: string | null;
+  kind?: string | null;
+  status?: SiteStatus;
+  street?: string | null;
+  city?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  time_zone?: string | null;
+  notes?: string | null;
+  residential?: boolean;
+  /** Whose address the site is made from. */
+  origin_person_uuid?: string | null;
+  external_ref?: string | null;
+}
+
+/** A field left out keeps its value; `null` clears one that may be empty. */
+export type SiteEdit = Partial<SiteBody>;
+
+export interface LocationBody {
+  name: string;
+  parent_id?: number | null;
+  kind?: string | null;
+  sort_order?: number;
+  latitude?: number | null;
+  longitude?: number | null;
+  notes?: string | null;
+}
+
+/** `parent_id: null` moves the location to the top of its site. */
+export interface LocationEdit {
+  parent_id?: number | null;
+  name?: string;
+  kind?: string | null;
+  sort_order?: number;
+  notes?: string | null;
+}
+
+export interface ContactBody {
+  user_uuid: string;
+  role?: string | null;
+  priority?: number;
+}
+
+export type PlacedLocation = SiteLocation & { created: boolean };
+
+export interface LocationFromText {
+  text: string;
+  location: SiteLocation;
+  created: boolean;
+  /** The assets whose location text is this string. */
+  asset_ids: number[];
+}
+
+export const placesService = {
+  async listSites(params: SiteListParams = {}): Promise<SitePage> {
+    const { data } = await apiClient.get<SitePage>('/places/sites', { params });
+    return data;
+  },
+
+  async getSite(id: number): Promise<Site> {
+    const { data } = await apiClient.get<Site>(`/places/sites/${id}`);
+    return data;
+  },
+
+  async createSite(body: SiteBody): Promise<Site> {
+    const { data } = await apiClient.post<Site>('/places/sites', body);
+    return data;
+  },
+
+  async updateSite(id: number, edit: SiteEdit): Promise<Site> {
+    const { data } = await apiClient.patch<Site>(`/places/sites/${id}`, edit);
+    return data;
+  },
+
+  async archiveSite(id: number): Promise<Site> {
+    const { data } = await apiClient.post<Site>(`/places/sites/${id}/archive`);
+    return data;
+  },
+
+  async restoreSite(id: number): Promise<Site> {
+    const { data } = await apiClient.post<Site>(`/places/sites/${id}/restore`);
+    return data;
+  },
+
+  /** A pin set by hand: exact, kept until the address text changes. */
+  async setSitePin(id: number, latitude: number, longitude: number): Promise<Site> {
+    const { data } = await apiClient.put<Site>(`/places/sites/${id}/pin`, { latitude, longitude });
+    return data;
+  },
+
+  async clearSitePin(id: number): Promise<Site> {
+    const { data } = await apiClient.delete<Site>(`/places/sites/${id}/pin`);
+    return data;
+  },
+
+  /** The site's locations in outline order. */
+  async listLocations(siteId: number, includeArchived = false): Promise<SiteLocation[]> {
+    const { data } = await apiClient.get<{ locations: SiteLocation[] }>(
+      `/places/sites/${siteId}/locations`,
+      { params: { include_archived: includeArchived } },
+    );
+    return data.locations;
+  },
+
+  async createLocation(siteId: number, body: LocationBody): Promise<SiteLocation> {
+    const { data } = await apiClient.post<SiteLocation>(`/places/sites/${siteId}/locations`, body);
+    return data;
+  },
+
+  /** Many locations from one per line, indented to nest. A name already at
+   *  its place in the tree is reused (`created: false`). */
+  async createLocationsFromOutline(
+    siteId: number,
+    text: string,
+    parentId: number | null = null,
+  ): Promise<PlacedLocation[]> {
+    const { data } = await apiClient.post<{ locations: PlacedLocation[] }>(
+      `/places/sites/${siteId}/locations`,
+      { text, parent_id: parentId },
+    );
+    return data.locations;
+  },
+
+  async updateLocation(id: number, edit: LocationEdit): Promise<SiteLocation> {
+    const { data } = await apiClient.patch<SiteLocation>(`/places/locations/${id}`, edit);
+    return data;
+  },
+
+  /** Deletes the location and the ones inside it; answers their ids. */
+  async deleteLocation(id: number): Promise<number[]> {
+    const { data } = await apiClient.delete<{ deleted: number[] }>(`/places/locations/${id}`);
+    return data.deleted;
+  },
+
+  /** A location's own pin; `null` clears it so it reads as the site's. */
+  async setLocationPin(
+    id: number,
+    pin: { latitude: number; longitude: number } | null,
+  ): Promise<SiteLocation> {
+    const { data } = await apiClient.put<SiteLocation>(
+      `/places/locations/${id}/pin`,
+      pin ?? { latitude: null, longitude: null },
+    );
+    return data;
+  },
+
+  async listContacts(siteId: number): Promise<SiteContactRow[]> {
+    const { data } = await apiClient.get<{ contacts: SiteContactRow[] }>(
+      `/places/sites/${siteId}/contacts`,
+    );
+    return data.contacts;
+  },
+
+  /** The site's whole contact list, in order. */
+  async replaceContacts(siteId: number, contacts: ContactBody[]): Promise<SiteContactRow[]> {
+    const { data } = await apiClient.put<{ contacts: SiteContactRow[] }>(
+      `/places/sites/${siteId}/contacts`,
+      { contacts },
+    );
+    return data.contacts;
+  },
+
+  /** The location strings assets carry, with how many carry each. */
+  async locationSuggestions(): Promise<LocationSuggestion[]> {
+    const { data } = await apiClient.get<{ suggestions: LocationSuggestion[] }>(
+      '/places/location-suggestions',
+    );
+    return data.suggestions;
+  },
+
+  async locationsFromText(
+    siteId: number,
+    texts: string[],
+    parentId: number | null = null,
+  ): Promise<LocationFromText[]> {
+    const { data } = await apiClient.post<{ locations: LocationFromText[] }>(
+      `/places/sites/${siteId}/locations/from-text`,
+      { texts, parent_id: parentId },
+    );
+    return data.locations;
+  },
+};

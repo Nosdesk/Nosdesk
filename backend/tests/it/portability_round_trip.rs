@@ -1877,3 +1877,119 @@ async fn a_source_on_the_default_shape_turns_the_targets_seeded_sla_back_on() {
         "the target takes the source's shape: no choices, SLA on"
     );
 }
+
+/// A site with a two-level tree of locations, its contact and someone who
+/// works there ride the archive: each lands on the target's new ids, the
+/// tree keeps its shape and depths, and the CSV import the site named stays
+/// behind.
+#[actix_web::test]
+async fn places_ride_the_archive() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(6);
+    fresh_workspace_ids(&mut pool.get().expect("conn"));
+    let seed = import_workspaces(&pool).a;
+    let ws = seed.workspace_id;
+    let mut conn = pool.get().expect("conn");
+    let site = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO sites (workspace_id, name, code, street, notes, latitude, longitude, \
+               geocode_source, source, import_job_id, external_ref) \
+             VALUES ($1, 'Head office', 'HQ', '14 Church St', 'Ask Sam', -37.81, 144.96, \
+               'manual', 'import', '{}', 'crm-42') RETURNING id",
+            Uuid::now_v7()
+        ),
+        ws,
+    );
+    let floor = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, name) \
+             VALUES ($1, {site}, 'Level 2') RETURNING id"
+        ),
+        ws,
+    );
+    let desk = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, parent_id, name) \
+             VALUES ($1, {site}, {floor}, 'Desk 4') RETURNING id"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_contacts (workspace_id, site_id, user_uuid, role) \
+             VALUES ($1, {site}, '{}', 'keys')",
+            seed.admin_uuid
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO user_profiles (workspace_id, user_uuid, site_id, location_id) \
+             VALUES ($1, '{}', {site}, {desk}) \
+             ON CONFLICT (workspace_id, user_uuid) \
+             DO UPDATE SET site_id = EXCLUDED.site_id, location_id = EXCLUDED.location_id",
+            seed.admin_uuid
+        ),
+        ws,
+    );
+    drop(conn);
+
+    let archive = export(&pool, &seed, ws).await;
+    let contents = read_archive(&archive, Some(PASSWORD)).expect("read the archive");
+    let target = fresh_target(&pool);
+    let (applied, _) = import(&pool, &contents, &target).await;
+    assert!(
+        applied.report.refusals.is_empty(),
+        "{:?}",
+        applied.report.refusals
+    );
+    let t = target.id;
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', name, code, street, notes, latitude, external_ref, \
+               import_job_id IS NULL) AS value FROM sites WHERE workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Head office HQ 14 Church St Ask Sam -37.81 crm-42 t")
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT string_agg(concat_ws(' ', l.name, l.depth, p.name, l.site_id = s.id), ', ' \
+               ORDER BY l.depth) AS value \
+             FROM site_locations l JOIN sites s ON s.id = l.site_id \
+             LEFT JOIN site_locations p ON p.id = l.parent_id \
+             WHERE l.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Level 2 1 t, Desk 4 2 Level 2 t")
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) AS n FROM site_contacts c JOIN sites s ON s.id = c.site_id \
+             WHERE c.workspace_id = $1 AND c.role = 'keys'",
+            t
+        ),
+        1
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', s.name, l.name) AS value FROM user_profiles p \
+             JOIN sites s ON s.id = p.site_id JOIN site_locations l ON l.id = p.location_id \
+             WHERE p.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Head office Desk 4")
+    );
+}

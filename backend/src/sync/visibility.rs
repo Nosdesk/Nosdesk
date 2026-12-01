@@ -9,8 +9,10 @@
 //! workspace's sessions only when it is about one of its people
 //! (`repository::directory`) and carries only the fields the viewer may see
 //! ([`crate::sync::user_projection`]), a knowledge gap is left out for a
-//! viewer who can't open a page it names, and a requester gets no asset
-//! record when the workspace shows requesters no assets. It is the single place that
+//! viewer who can't open a page it names, a requester gets no asset
+//! record when the workspace shows requesters no assets, and a site or a
+//! location inside one reaches whoever `repository::places::access` opens it
+//! to. It is the single place that
 //! decides "can THIS viewer see THIS row", shared by all three read paths:
 //!
 //! - **bootstrap** (snapshot): filters at the query level via
@@ -40,6 +42,7 @@ use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::{PlatformRole, SyncAggregate, SyncOp, User};
+use crate::repository::places::{self, PlaceReader};
 use crate::repository::ticket_visibility::{self, VisibilityContext};
 use crate::repository::{comments, directory, documentation, knowledge_gaps, user_helpers};
 use crate::schema::tickets;
@@ -84,6 +87,11 @@ impl SyncViewer {
             uuid: self.ctx.user_uuid,
             is_staff: self.sees_all(),
         }
+    }
+
+    /// The places reader this viewer is.
+    pub fn places(&self) -> PlaceReader {
+        PlaceReader::for_person(self.ctx.user_uuid, self.sees_all())
     }
 
     /// The documentation reader this viewer is.
@@ -469,6 +477,8 @@ fn action_is_visible(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> bool 
             !r.doc_fail && v.aggregate_id.is_none_or(|id| !hidden.contains(&id))
         }
         Audience::Ticket => ticket_row_is_visible(v, agg, r, addressed_to_me),
+        // The places rule, which needs no lookup for the rows 1.2.0 sends.
+        Audience::Place => places::access::sees_row(&viewer.places(), agg),
     }
 }
 
@@ -844,7 +854,7 @@ pub fn wire_aggregate_is_gated(wire: &str, viewer: &SyncViewer) -> bool {
         // open.
         Audience::Staff => !viewer.sees_all() || agg == SyncAggregate::KnowledgeGap,
         Audience::Admin => !viewer.is_admin,
-        Audience::StaffAndAddressee | Audience::Ticket => !viewer.sees_all(),
+        Audience::StaffAndAddressee | Audience::Ticket | Audience::Place => !viewer.sees_all(),
         Audience::Addressee | Audience::Docs => true,
     }
 }
@@ -1167,12 +1177,29 @@ mod tests {
             SyncAggregate::Assignment,
             SyncAggregate::GroupMembership,
             SyncAggregate::KnowledgeGap,
+            SyncAggregate::SiteContact,
             SyncAggregate::TicketReference,
         ] {
             let row = view(agg, false);
             assert!(!check(&row, &member()), "{agg:?} hidden from a member");
             assert!(check(&row, &staff()), "{agg:?} reaches an agent");
             assert!(check(&row, &admin()), "{agg:?} reaches an admin");
+        }
+    }
+
+    /// Sites and the locations inside them reach staff; in 1.2.0 a
+    /// requester gets none, a delete included, and none fails closed.
+    #[test]
+    fn place_records_reach_staff_and_no_requester() {
+        for agg in [SyncAggregate::Site, SyncAggregate::SiteLocation] {
+            for is_delete in [false, true] {
+                let row = view(agg, is_delete);
+                assert!(!check(&row, &member()), "{agg:?} hidden from a member");
+                assert!(check(&row, &staff()), "{agg:?} reaches an agent");
+                assert!(check(&row, &admin()), "{agg:?} reaches an admin");
+                let failed = Resolved::failed(&staff());
+                assert!(action_is_visible(&row, &staff(), &failed), "{agg:?}");
+            }
         }
     }
 
@@ -1428,6 +1455,9 @@ mod tests {
         assert!(wire_aggregate_is_gated("group_membership", &member()));
         assert!(!wire_aggregate_is_gated("group_membership", &staff()));
         assert!(wire_aggregate_is_gated("knowledge_gap", &staff()));
+        // Places: gated for anyone but staff.
+        assert!(wire_aggregate_is_gated("site", &member()));
+        assert!(!wire_aggregate_is_gated("site_location", &staff()));
         // Addressed records and documentation always.
         assert!(wire_aggregate_is_gated("notification", &admin()));
         assert!(wire_aggregate_is_gated("documentation_page", &admin()));

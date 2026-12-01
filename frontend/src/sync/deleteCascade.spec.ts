@@ -286,6 +286,23 @@ describe('applyActions on a delete', () => {
     expect(deletedKeys()).toEqual(['attachment:500', 'comment:50'])
   })
 
+  it('removes a deleted location with the ones inside it, and nothing of its site', () => {
+    pool.upsert('site', 1, { id: 1 }, owned)
+    pool.upsert('site_location', 10, { id: 10, site_id: 1, parent_id: null }, owned)
+    pool.upsert('site_location', 11, { id: 11, site_id: 1, parent_id: 10 }, owned)
+    pool.upsert('site_location', 12, { id: 12, site_id: 1, parent_id: 11 }, owned)
+    pool.upsert('site_location', 20, { id: 20, site_id: 1, parent_id: null }, owned)
+    pool.upsert('site_contact', 30, { id: 30, site_id: 1 }, owned)
+    applyActions([action('site_location', 10, { id: 10 })])
+    expect(pool.has('site_location', 10)).toBe(false)
+    expect(pool.has('site_location', 11)).toBe(false)
+    expect(pool.has('site_location', 12)).toBe(false)
+    expect(pool.has('site_location', 20)).toBe(true)
+    expect(pool.has('site', 1)).toBe(true)
+    expect(pool.has('site_contact', 30)).toBe(true)
+    expect(deletedKeys()).toEqual(['site_location:10', 'site_location:11', 'site_location:12'])
+  })
+
   it('removes only the row for an aggregate with no cascade', () => {
     seedTickets()
     applyActions([action('project_ticket', '1:5', { project_id: 1, ticket_id: 5 })])

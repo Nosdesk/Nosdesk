@@ -5,7 +5,7 @@
  * change reaches running clients within one poll.
  *
  * Two kinds of feature. An area (projects, assets, docs, sizes, recurrence,
- * costs) is `shown` or `tucked`; tucked changes chrome only. An engine (SLA)
+ * costs, places) is `shown` or `tucked`; tucked changes chrome only. An engine (SLA)
  * is `shown`, meaning on, or `off`. Off stops the engine on the server.
  *
  * Lives beside `useWorkspaceCapabilities`, not inside it: capabilities say
@@ -15,7 +15,15 @@
  */
 import { computed, readonly, ref, type ComputedRef, type Ref } from 'vue'
 
-export type FeatureKey = 'sla' | 'projects' | 'assets' | 'docs' | 'sizes' | 'recurrence' | 'costs'
+export type FeatureKey =
+  | 'sla'
+  | 'projects'
+  | 'assets'
+  | 'docs'
+  | 'sizes'
+  | 'recurrence'
+  | 'costs'
+  | 'places'
 export type FeatureState = 'shown' | 'tucked' | 'off'
 export type FeatureMap = Record<FeatureKey, FeatureState>
 
@@ -28,6 +36,7 @@ export const FEATURE_DEFAULTS: Readonly<FeatureMap> = Object.freeze({
   sizes: 'shown',
   recurrence: 'shown',
   costs: 'tucked',
+  places: 'shown',
 })
 
 const STATES: ReadonlySet<string> = new Set<FeatureState>(['shown', 'tucked', 'off'])

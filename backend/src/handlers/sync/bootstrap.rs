@@ -10,8 +10,8 @@
 //! The bootstrap streams the bounded, every-view-needs-it aggregates
 //! up front: `workflow_state`, `user` (the workspace's people) and
 //! `asset` (always), plus `documentation_collection` /
-//! `documentation_page` and `project` / `project_ticket` when the
-//! workspace grant is present. Documentation
+//! `documentation_page`, `site` / `site_location` / `site_contact` and
+//! `project` / `project_ticket` when the workspace grant is present. Documentation
 //! rows are visibility-filtered per caller (they are emitted to the
 //! workspace group but readable per page/collection grant). Tickets,
 //! comments, and attachments stay lazy-loaded through `useReference`
@@ -238,6 +238,8 @@ fn stream_bootstrap_inner(
                 "approvals_held": capabilities.approvals_held,
                 "assets_visible": capabilities.assets_visible,
                 "features": capabilities.features,
+                "has_sites": capabilities.has_sites,
+                "has_site_locations": capabilities.has_site_locations,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),
@@ -457,6 +459,35 @@ fn stream_bootstrap_inner(
                     "updated_at": p.updated_at,
                 }),
             )?;
+        }
+    }
+
+    // Places: every site and location the viewer's places reader opens to
+    // them, and the site contacts for staff, with the workspace grant. The
+    // rows are the live emits' payloads: no notes, and no address or pin of
+    // a residential site.
+    if want_all {
+        let places = viewer.places();
+        for (model, rows) in [
+            (
+                "site",
+                crate::repository::places::sites::snapshot_rows(conn, &places)?,
+            ),
+            (
+                "site_location",
+                crate::repository::places::locations::snapshot_rows(conn, &places)?,
+            ),
+            (
+                "site_contact",
+                crate::repository::places::contacts::snapshot_rows(conn, &places)?,
+            ),
+        ] {
+            for mut row in rows {
+                if let Some(fields) = row.as_object_mut() {
+                    fields.insert("__model__".into(), json!(model));
+                }
+                send(tx, row)?;
+            }
         }
     }
 

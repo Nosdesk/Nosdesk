@@ -31,6 +31,7 @@ pub enum Feature {
     Sizes,
     Recurrence,
     Costs,
+    Places,
 }
 
 /// Whether a feature is chrome that can be put aside, or work that runs.
@@ -80,7 +81,7 @@ const ENGINE_STATES: &[FeatureState] = &[FeatureState::Shown, FeatureState::Off]
 
 impl Feature {
     /// Every feature, in the order the admin page lists them.
-    pub const ALL: [Feature; 7] = [
+    pub const ALL: [Feature; 8] = [
         Feature::Sla,
         Feature::Projects,
         Feature::Assets,
@@ -88,6 +89,7 @@ impl Feature {
         Feature::Sizes,
         Feature::Recurrence,
         Feature::Costs,
+        Feature::Places,
     ];
 
     pub fn key(self) -> &'static str {
@@ -99,6 +101,7 @@ impl Feature {
             Self::Sizes => "sizes",
             Self::Recurrence => "recurrence",
             Self::Costs => "costs",
+            Self::Places => "places",
         }
     }
 
@@ -114,7 +117,8 @@ impl Feature {
             | Self::Docs
             | Self::Sizes
             | Self::Recurrence
-            | Self::Costs => FeatureKind::Area,
+            | Self::Costs
+            | Self::Places => FeatureKind::Area,
         }
     }
 
@@ -132,8 +136,10 @@ impl Feature {
 
     /// The state with no row. Every feature that existed before the table
     /// defaults to what workspaces already had, so an upgrade moves nothing.
-    /// Costs is new and starts tucked away. New workspaces are seeded with SLA
-    /// off by a row, not by this default.
+    /// Costs is new and starts tucked away. Places is new and starts shown:
+    /// what it puts in view appears from data (a place on a job, a named
+    /// site), so a workspace with no places sees no new chrome. New
+    /// workspaces are seeded with SLA off by a row, not by this default.
     pub fn default_state(self) -> FeatureState {
         match self {
             Self::Costs => FeatureState::Tucked,
@@ -142,7 +148,8 @@ impl Feature {
             | Self::Assets
             | Self::Docs
             | Self::Sizes
-            | Self::Recurrence => FeatureState::Shown,
+            | Self::Recurrence
+            | Self::Places => FeatureState::Shown,
         }
     }
 }
@@ -261,7 +268,7 @@ mod tests {
     fn areas_tuck_and_engines_turn_off() {
         assert!(Feature::Sla.allows(FeatureState::Off));
         assert!(!Feature::Sla.allows(FeatureState::Tucked));
-        for area in [Feature::Projects, Feature::Costs] {
+        for area in [Feature::Projects, Feature::Costs, Feature::Places] {
             assert!(area.allows(FeatureState::Tucked));
             assert!(!area.allows(FeatureState::Off), "{area:?} has no off");
         }
@@ -274,6 +281,7 @@ mod tests {
         assert!(map.is_running(Feature::Sla));
         assert_eq!(map.state(Feature::Projects), FeatureState::Shown);
         assert_eq!(map.state(Feature::Costs), FeatureState::Tucked);
+        assert_eq!(map.state(Feature::Places), FeatureState::Shown);
     }
 
     #[test]

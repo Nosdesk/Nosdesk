@@ -1297,6 +1297,11 @@ pub fn configure_app(
                     // admins.
                     .configure(crate::handlers::workspace_features::config)
 
+                    // Places: sites, the locations inside them and who to
+                    // contact there. Every route reads through the caller's
+                    // PlaceReader.
+                    .configure(crate::handlers::places::config)
+
                     // Backup and restore (admin only)
                     .configure(crate::handlers::backup::config)
 

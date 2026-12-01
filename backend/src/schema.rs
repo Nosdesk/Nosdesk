@@ -1734,6 +1734,42 @@ diesel::table! {
 }
 
 diesel::table! {
+    site_contacts (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Int4,
+        user_uuid -> Uuid,
+        #[max_length = 32]
+        role -> Nullable<Varchar>,
+        priority -> Int2,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
+    site_locations (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Int4,
+        parent_id -> Nullable<Int4>,
+        #[max_length = 120]
+        name -> Varchar,
+        #[max_length = 32]
+        kind -> Nullable<Varchar>,
+        depth -> Int2,
+        sort_order -> Int4,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        notes -> Nullable<Text>,
+        archived_at -> Nullable<Timestamptz>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     site_settings (id) {
         id -> Int4,
         #[max_length = 255]
@@ -1781,6 +1817,57 @@ diesel::table! {
         requester_ack_enabled -> Bool,
         requester_ack_template -> Nullable<Text>,
         organisation_domains -> Array<Nullable<Text>>,
+    }
+}
+
+diesel::table! {
+    sites (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        #[max_length = 200]
+        name -> Varchar,
+        #[max_length = 32]
+        code -> Nullable<Varchar>,
+        #[max_length = 32]
+        kind -> Nullable<Varchar>,
+        #[max_length = 16]
+        status -> Varchar,
+        #[max_length = 255]
+        street -> Nullable<Varchar>,
+        #[max_length = 128]
+        city -> Nullable<Varchar>,
+        #[max_length = 128]
+        region -> Nullable<Varchar>,
+        #[max_length = 32]
+        postal_code -> Nullable<Varchar>,
+        #[max_length = 128]
+        country -> Nullable<Varchar>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
+        #[max_length = 64]
+        time_zone -> Nullable<Varchar>,
+        notes -> Nullable<Text>,
+        residential -> Bool,
+        origin_person_uuid -> Nullable<Uuid>,
+        #[max_length = 255]
+        external_ref -> Nullable<Varchar>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
+        archived_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2275,6 +2362,8 @@ diesel::table! {
         #[max_length = 2048]
         avatar_url -> Nullable<Varchar>,
         manager_uuid -> Nullable<Uuid>,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
     }
 }
 
@@ -2847,8 +2936,12 @@ diesel::joinable!(saved_views -> workspaces (workspace_id));
 diesel::joinable!(search_query_log -> users (user_uuid));
 diesel::joinable!(search_query_log -> workspaces (workspace_id));
 diesel::joinable!(security_events -> users (user_uuid));
+diesel::joinable!(site_contacts -> workspaces (workspace_id));
+diesel::joinable!(site_locations -> users (created_by));
+diesel::joinable!(site_locations -> workspaces (workspace_id));
 diesel::joinable!(site_settings -> users (updated_by));
 diesel::joinable!(site_settings -> workspaces (workspace_id));
+diesel::joinable!(sites -> workspaces (workspace_id));
 diesel::joinable!(sla_policies -> users (created_by));
 diesel::joinable!(sla_policies -> workspaces (workspace_id));
 diesel::joinable!(support_access_log -> workspaces (workspace_id));
@@ -3007,7 +3100,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     search_index_state,
     search_query_log,
     security_events,
+    site_contacts,
+    site_locations,
     site_settings,
+    sites,
     sla_policies,
     support_access_log,
     sync_actions,

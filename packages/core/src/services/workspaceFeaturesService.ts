@@ -9,6 +9,7 @@ export type WorkspaceFeatureKey =
   | 'sizes'
   | 'recurrence'
   | 'costs'
+  | 'places'
 
 /** `shown` (for an engine, on), `tucked` (an area put aside) or `off` (an
  *  engine stopped). */

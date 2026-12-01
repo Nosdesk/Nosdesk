@@ -53,6 +53,10 @@ pub enum Entity {
     AssetRecord,
     /// A named asset status.
     AssetStatus,
+    /// A site, for values such as a rule condition naming one.
+    Site,
+    /// A location inside a site.
+    SiteLocation,
     /// A documentation page by its `id`.
     Page,
     /// A documentation page by its `uuid`.
@@ -84,6 +88,8 @@ impl Entity {
             Entity::AssetLoan => ("asset_loans", "id"),
             Entity::AssetRecord => ("asset_records", "id"),
             Entity::AssetStatus => ("asset_statuses", "id"),
+            Entity::Site => ("sites", "id"),
+            Entity::SiteLocation => ("site_locations", "id"),
             Entity::Page => ("documentation_pages", "id"),
             Entity::PageUuid => ("documentation_pages", "uuid"),
             Entity::CollectionUuid => ("documentation_collections", "uuid"),
@@ -121,6 +127,8 @@ impl Entity {
         Entity::AssetLoan,
         Entity::AssetRecord,
         Entity::AssetStatus,
+        Entity::Site,
+        Entity::SiteLocation,
         Entity::Page,
         Entity::PageUuid,
         Entity::CollectionUuid,
@@ -428,6 +436,13 @@ pub const REFERENCES: &[Reference] = &[
         Shape::Text(Ref(E::ImportJob)),
         Missing::Clear,
     ),
+    // A site's CSV import, which never moves.
+    r(
+        "sites",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
     r(
         "assets",
         "attributes",
@@ -648,6 +663,11 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
         "asset_records",
         "source_ref",
         "the id the record had in the system it came from",
+    ),
+    (
+        "sites",
+        "external_ref",
+        "the id the site had in the system it came from",
     ),
     (
         "asset_records",
