@@ -13,9 +13,10 @@
 //!   stored as `shown`, the table's fully present state.
 //!
 //! Some features exist only on a server whose operator has turned them on.
-//! `maps` and `places` need location (`LOCATION_ENABLED`): without it they
-//! aren't offered, so they aren't in the map, the admin view or the API,
-//! and read as withheld (an engine off, an area tucked away).
+//! `maps` needs location (`LOCATION_ENABLED`): without it the map isn't
+//! offered, so it isn't in the feature map, the admin view or the API, and
+//! reads as withheld (an engine off, an area tucked away). `places` is
+//! offered either way: places, moves and stand-ins work with no map.
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -39,7 +40,8 @@ pub enum Feature {
     /// The map: geocoding and tile requests for this workspace. Off stops
     /// both; stored pins are kept, and hidden.
     Maps,
-    /// The Places area: where its link sits. Places exist either way.
+    /// The Places area: where its link sits. Places exist either way, and
+    /// the area is offered whether or not location is on.
     Places,
 }
 
@@ -134,9 +136,9 @@ impl Feature {
     }
 
     /// Whether the feature needs location on for the server
-    /// (`LOCATION_ENABLED`).
+    /// (`LOCATION_ENABLED`): only the map, which geocodes and draws tiles.
     pub fn needs_location(self) -> bool {
-        matches!(self, Self::Maps | Self::Places)
+        matches!(self, Self::Maps)
     }
 
     /// Whether this server offers the feature: always, unless it needs
@@ -366,17 +368,16 @@ mod tests {
         assert_eq!(json.as_object().map(|o| o.len()), Some(Feature::ALL.len()));
     }
 
-    /// Without location on, the map, places and their stored choices are
-    /// absent, and the shape is exactly the one before they existed.
+    /// Without location on, the map and its stored choice are absent, and
+    /// the map reads off. Places are offered either way.
     #[test]
-    fn location_features_are_withheld_while_location_is_off() {
+    fn the_map_is_withheld_while_location_is_off() {
+        assert!(Feature::Maps.needs_location());
         let without = |f: Feature| !f.needs_location();
-        let map = FeatureMap::from_rows_offering([("maps", "shown"), ("places", "shown")], without);
+        let map = FeatureMap::from_rows_offering([("maps", "shown")], without);
         assert!(!map.offers(Feature::Maps));
-        assert!(!map.offers(Feature::Places));
         assert_eq!(map.state(Feature::Maps), FeatureState::Off);
         assert!(!map.is_running(Feature::Maps));
-        assert_eq!(map.state(Feature::Places), FeatureState::Tucked);
         let json = serde_json::to_value(&map).expect("json");
         let keys: Vec<&String> = json.as_object().expect("object").keys().collect();
         assert_eq!(
@@ -385,12 +386,29 @@ mod tests {
                 "assets",
                 "costs",
                 "docs",
+                "places",
                 "projects",
                 "recurrence",
                 "sizes",
                 "sla"
             ]
         );
+    }
+
+    /// Places ship with no map (decision G4): with location off the area is
+    /// offered, starts shown, and an admin's choice applies.
+    #[test]
+    fn places_are_offered_and_shown_while_location_is_off() {
+        assert!(!Feature::Places.needs_location());
+        let without = |f: Feature| !f.needs_location();
+        let map = FeatureMap::from_rows_offering([], without);
+        assert!(map.offers(Feature::Places));
+        assert_eq!(map.state(Feature::Places), FeatureState::Shown);
+        let json = serde_json::to_value(&map).expect("json");
+        assert_eq!(json["places"], "shown");
+
+        let map = FeatureMap::from_rows_offering([("places", "tucked")], without);
+        assert_eq!(map.state(Feature::Places), FeatureState::Tucked);
     }
 
     /// With location on, the map starts off and places shown, and an admin's

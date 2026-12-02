@@ -13472,6 +13472,7 @@ location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches
 location-map-cluster = { $count } lieux proches les uns des autres. Zoomez pour les voir un par un.
 location-map-unavailable = Le fond de carte ne peut pas se charger pour le moment.
 location-map-open-in-maps = Ouvrir dans Maps
+location-map-credits = Crédits de la carte
 
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review

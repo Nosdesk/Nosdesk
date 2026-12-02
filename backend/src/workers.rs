@@ -14,6 +14,7 @@ use actix_web::web;
 use tracing::info;
 
 use crate::db::Pool;
+use crate::services::location::LocationService;
 use crate::services::notifications::NotificationService;
 use crate::services::scheduler::StatusRegistry;
 use crate::services::search::SearchService;
@@ -53,6 +54,7 @@ pub fn spawn_scheduled_jobs(
     pool: Pool,
     search_service: web::Data<Arc<SearchService>>,
     notification_service: web::Data<NotificationService>,
+    location_service: web::Data<Arc<LocationService>>,
     scheduler_shutdown: tokio_util::sync::CancellationToken,
     frontend_url: String,
 ) -> StatusRegistry {
@@ -61,6 +63,7 @@ pub fn spawn_scheduled_jobs(
         pool,
         search_service.get_ref().clone(),
         notification_service.into_inner(),
+        location_service.get_ref().clone(),
         frontend_url,
     ) {
         crate::services::scheduler::spawn_periodic(
@@ -81,6 +84,7 @@ pub fn scheduled_jobs(
     pool: Pool,
     search_service: Arc<SearchService>,
     notification_service: Arc<NotificationService>,
+    location_service: Arc<LocationService>,
     frontend_url: String,
 ) -> Vec<ScheduledJob> {
     use crate::services::scheduled_jobs as jobs;
@@ -404,6 +408,17 @@ pub fn scheduled_jobs(
         "rules.elapsed_reconcile",
         Duration::from_secs(24 * 60 * 60),
         move || jobs::reconcile_elapsed_rules(p.clone()),
+    ));
+
+    // Every 60s: place people's addresses and sites on the map, those a save
+    // or a directory sync left waiting, and every one in a workspace whose
+    // map just came on. Does nothing while location is off for the server.
+    let p = pool.clone();
+    let l = location_service.clone();
+    registry.push(ScheduledJob::new(
+        "location.address_pins",
+        Duration::from_secs(60),
+        move || jobs::place_address_pins(p.clone(), l.clone()),
     ));
 
     // Hourly: approve requests nobody answered within their workspace's

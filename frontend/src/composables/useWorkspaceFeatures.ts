@@ -9,8 +9,9 @@
  * (SLA, maps) is `shown`, meaning on, or `off`. Off stops the engine on the
  * server.
  *
- * `maps` and `places` come only from a server whose operator turned location
- * on (`LOCATION_ENABLED`). Without them the map is off and places tucked away.
+ * `maps` comes only from a server whose operator turned location on
+ * (`LOCATION_ENABLED`); without it the map is off. `places` comes either way:
+ * places work with no map, and start shown.
  *
  * Lives beside `useWorkspaceCapabilities`, not inside it: capabilities say
  * whether a feature has anything to show (SLA needs a policy) or who may see
@@ -32,9 +33,8 @@ export type FeatureKey =
 export type FeatureState = 'shown' | 'tucked' | 'off'
 export type FeatureMap = Record<FeatureKey, FeatureState>
 
-/** The server's defaults: what a workspace with no choices has. `maps` and
- * `places` hold what a server that doesn't offer them means: the map off,
- * places tucked away. */
+/** The server's defaults: what a workspace with no choices has. `maps` also
+ * holds what a server that doesn't offer the map means: off. */
 export const FEATURE_DEFAULTS: Readonly<FeatureMap> = Object.freeze({
   sla: 'shown',
   projects: 'shown',
@@ -44,7 +44,7 @@ export const FEATURE_DEFAULTS: Readonly<FeatureMap> = Object.freeze({
   recurrence: 'shown',
   costs: 'tucked',
   maps: 'off',
-  places: 'tucked',
+  places: 'shown',
 })
 
 const STATES: ReadonlySet<string> = new Set<FeatureState>(['shown', 'tucked', 'off'])

@@ -143,6 +143,16 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             "/users/{uuid}/addresses/{id}",
             web::delete().to(crate::handlers::user_contact::delete_user_address),
         )
+        // An address's pin, set by hand (location 1.2; absent while location
+        // is off for the server).
+        .route(
+            "/users/{uuid}/addresses/{id}/pin",
+            web::put().to(crate::handlers::user_contact::set_user_address_pin),
+        )
+        .route(
+            "/users/{uuid}/addresses/{id}/pin",
+            web::delete().to(crate::handlers::user_contact::clear_user_address_pin),
+        )
         // Workspace user custom-field schema (read staff, write admin).
         .route(
             "/admin/user-fields",

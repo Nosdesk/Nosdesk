@@ -8,6 +8,7 @@ import {
   TILE_SIZE,
   approximateReason,
   clusterPoints,
+  fanOut,
   dataZoomFor,
   fitBounds,
   isApproximate,
@@ -291,5 +292,100 @@ describe('clusterPoints', () => {
     const ids = clusterPoints(many, 13, 36).flatMap((c) => c.ids)
     expect(ids).toHaveLength(200)
     expect(new Set(ids).size).toBe(200)
+  })
+})
+
+describe('fanOut', () => {
+  /** A pin's number box (head) at zoom `z`, after its offset. */
+  const head = (p: LatLon, o: { x: number; y: number } | undefined, z: number) => {
+    const at = toPixel(p, z)
+    return { x: at.x + (o?.x ?? 0), y: at.y - 22 + (o?.y ?? 0) }
+  }
+  const clear = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) >= 30 || Math.abs(a.y - b.y) >= 38
+
+  it('moves two overlapping pins apart along the line between them, just far enough', () => {
+    const a = { id: 'a', lat: -37.8183, lon: 144.9969, shape: 'pin' as const }
+    const b = { id: 'b', lat: -37.8172, lon: 144.9985, shape: 'pin' as const }
+    const z = 13
+    const out = fanOut([a, b], z)
+    const oa = out.get('a')!
+    const ob = out.get('b')!
+    // b is up and to the right of a, so b moves that way and a the other.
+    expect(ob.x).toBeGreaterThan(0)
+    expect(ob.y).toBeLessThan(0)
+    expect(oa.x).toBeLessThan(0)
+    expect(oa.y).toBeGreaterThan(0)
+    const ha = head(a, oa, z)
+    const hb = head(b, ob, z)
+    // Parted to the edge of overlapping, give or take the rounding to whole pixels.
+    expect(Math.hypot((hb.x - ha.x) / 32, (hb.y - ha.y) / 40)).toBeGreaterThan(0.93)
+    expect(Math.hypot(oa.x, oa.y)).toBeLessThan(20)
+  })
+
+  it('leaves pins with room alone', () => {
+    const out = fanOut(
+      [
+        { id: 'a', lat: -37.8183, lon: 144.9969, shape: 'pin' },
+        { id: 'b', lat: -37.8506, lon: 144.9927, shape: 'pin' },
+      ],
+      14,
+    )
+    expect(out.size).toBe(0)
+  })
+
+  it('sets jobs at one address side by side in order, at every zoom', () => {
+    const spot = { lat: -37.8559, lon: 144.9925 }
+    for (const z of [10, 14, 18]) {
+      const out = fanOut(
+        [
+          { id: 'one', ...spot, shape: 'pin' },
+          { id: 'two', ...spot, shape: 'pin' },
+          { id: 'three', ...spot, shape: 'pin' },
+        ],
+        z,
+      )
+      const xs = ['one', 'two', 'three'].map((id) => out.get(id)?.x ?? 0)
+      expect(xs[0]).toBeLessThan(xs[1])
+      expect(xs[1]).toBeLessThan(xs[2])
+      expect(xs[0] + xs[2]).toBe(0)
+      expect(xs[1] - xs[0]).toBeGreaterThanOrEqual(30)
+      expect(['one', 'two', 'three'].every((id) => (out.get(id)?.y ?? 0) === 0)).toBe(true)
+    }
+  })
+
+  it('parts a crowd so no two numbers overlap', () => {
+    const crowd = Array.from({ length: 6 }, (_, i) => ({
+      id: String(i),
+      lat: -37.8183 + (i % 3) * 0.0004,
+      lon: 144.9969 + Math.floor(i / 3) * 0.0005,
+      shape: 'pin' as const,
+    }))
+    const z = 13
+    const out = fanOut(crowd, z)
+    const heads = crowd.map((p) => head(p, out.get(p.id), z))
+    for (let i = 0; i < heads.length; i++) {
+      for (let j = i + 1; j < heads.length; j++) expect(clear(heads[i], heads[j]) || Math.hypot((heads[i].x - heads[j].x) / 32, (heads[i].y - heads[j].y) / 40) > 0.9).toBe(true)
+    }
+  })
+
+  it('keeps a town circle\'s number clear of a pin at the same place', () => {
+    const spot = { lat: -37.8676, lon: 144.9809 }
+    const out = fanOut(
+      [
+        { id: 'town', ...spot, shape: 'area' },
+        { id: 'pin', ...spot, shape: 'pin' },
+      ],
+      12,
+    )
+    expect(out.size).toBe(2)
+    expect((out.get('town')?.x ?? 0) < (out.get('pin')?.x ?? 0)).toBe(true)
+  })
+
+  it('gives the same offsets every time', () => {
+    const pts = [
+      { id: 'a', lat: -37.8183, lon: 144.9969, shape: 'pin' as const },
+      { id: 'b', lat: -37.8172, lon: 144.9985, shape: 'pin' as const },
+    ]
+    expect(fanOut(pts, 12)).toEqual(fanOut(pts, 12))
   })
 })

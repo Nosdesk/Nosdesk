@@ -11610,6 +11610,7 @@ location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
 location-map-cluster = { $count } places close together. Zoom in to see each one.
 location-map-unavailable = The map background can't load right now.
 location-map-open-in-maps = Open in Maps
+location-map-credits = Map credits
 
 ## Location search: address packs on this server
 location-search-text-required = Enter an address to search for.

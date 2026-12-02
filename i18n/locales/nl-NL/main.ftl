@@ -13463,6 +13463,7 @@ location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om h
 location-map-cluster = { $count } plaatsen dicht bij elkaar. Zoom in om ze afzonderlijk te zien.
 location-map-unavailable = De kaartachtergrond kan nu niet worden geladen.
 location-map-open-in-maps = Openen in Maps
+location-map-credits = Kaartbronnen
 
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review
