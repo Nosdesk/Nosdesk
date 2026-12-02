@@ -11,7 +11,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import LocationMap from '../LocationMap.vue'
 import type { MapPin } from '../types'
-import { DEFAULT_TILE_SOURCE, SPIKE_TILE_SOURCE, landColour } from '@nosdesk/core/utils/mapTiles'
+import { DEFAULT_TILE_SOURCE, SPIKE_TILE_SOURCE, landColour, project, unproject, worldSize } from '@nosdesk/core/utils/mapTiles'
 import { openExternalUrl } from '@/platform'
 
 vi.mock(import('@/platform'), async (importOriginal) => ({
@@ -21,10 +21,25 @@ vi.mock(import('@/platform'), async (importOriginal) => ({
 
 const SIZE = { width: 480, height: 270 }
 
+/** What the stand-in observer reports: the map's size for the map, and
+ *  plausible sizes for the overlays it measures. `credit` is the full
+ *  credit's width on one line. */
+const overlays = { credit: 220, foot: 18, controls: { width: 34, height: 66 }, chip: { width: 160, height: 24 } }
+
+function sizeOf(target: Element): { width: number; height: number } {
+  if (target.classList.contains('nd-map-viewport')) return SIZE
+  if (target.classList.contains('nd-map-credit-measure')) return { width: overlays.credit, height: 14 }
+  if (target.classList.contains('nd-map-foot')) return { width: SIZE.width, height: overlays.foot }
+  if (target.classList.contains('nd-map-controls')) return overlays.controls
+  if (target.matches('[data-testid="location-map-approximate"]')) return overlays.chip
+  return { width: 0, height: 0 }
+}
+
 class SizedResizeObserver {
   constructor(private cb: ResizeObserverCallback) {}
   observe(target: Element) {
-    this.cb([{ target, contentRect: { ...SIZE, x: 0, y: 0, top: 0, left: 0, right: SIZE.width, bottom: SIZE.height } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+    const { width, height } = sizeOf(target)
+    this.cb([{ target, contentRect: { width, height, x: 0, y: 0, top: 0, left: 0, right: width, bottom: height } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
   }
   unobserve() {}
   disconnect() {}
@@ -35,6 +50,7 @@ let wrapper: VueWrapper | null = null
 
 beforeEach(() => {
   created = []
+  overlays.credit = 220
   vi.mocked(openExternalUrl).mockClear()
   vi.stubGlobal('ResizeObserver', SizedResizeObserver)
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 0) as unknown as number)
@@ -288,15 +304,19 @@ function sizedLabels() {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20)
 }
 
+const TRANSLATE = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/
+
 /** A placed name's box in map pixels, or null when hidden. */
 function labelBox(label: HTMLElement) {
   if (label.style.visibility === 'hidden') return null
   const mark = label.closest('[data-map-pin]') as HTMLElement
   const at = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(mark.style.transform)!
-  const off = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(label.style.transform)!
-  const x = Number(at[1]) + Number(off[1])
-  const y = Number(at[2]) + Number(off[2])
-  return { x, y, w: 100, h: 20, dx: Number(off[1]) }
+  // A fanned pin's name hangs off the moved pin.
+  const fan = TRANSLATE.exec((label.closest('.nd-map-fan') as HTMLElement | null)?.style.transform ?? '')
+  const off = TRANSLATE.exec(label.style.transform)!
+  const x = Number(at[1]) + Number(fan?.[1] ?? 0) + Number(off[1])
+  const y = Number(at[2]) + Number(fan?.[2] ?? 0) + Number(off[2])
+  return { x, y, w: 100, h: 20, dx: Number(off[1]), dy: Number(off[2]) }
 }
 
 describe('LocationMap names beside pins', () => {
@@ -432,5 +452,305 @@ describe('LocationMap modes', () => {
     expect(moved.id).toBe('m')
     expect(moved.lon).toBeGreaterThan(144.9671)
     expect(moved.lat).toBeCloseTo(-37.8179, 6)
+  })
+})
+
+/** Reduced motion, so a view change lands at once. */
+function reducedMotion() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('reduced-motion'),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }))
+}
+
+type Placer = { setView: (c: { lat: number; lon: number }, z: number) => void }
+
+/** A view at zoom 15 and the point under each map pixel in it, so a spec
+ *  can put pins exactly where it wants them on screen. */
+const VIEW = { center: { lat: -37.8146, lon: 144.9703 }, zoom: 15 }
+function under(x: number, y: number) {
+  const c = project(VIEW.center)
+  const s = worldSize(VIEW.zoom)
+  return unproject({ x: c.x + (x - SIZE.width / 2) / s, y: c.y + (y - SIZE.height / 2) / s })
+}
+
+async function placeView(w: VueWrapper) {
+  ;(w.findComponent(LocationMap).vm as unknown as Placer).setView(VIEW.center, VIEW.zoom)
+  await frames()
+}
+
+/** The zoom buttons' box, from the sizes the stand-in observer reports. */
+const CONTROLS = [SIZE.width - 8 - overlays.controls.width, 8, overlays.controls.width, overlays.controls.height] as const
+
+describe('LocationMap with a card that shows the address itself', () => {
+  it('keeps the land colour and the pins when tiles fail, with no second address line', async () => {
+    const w = await mount({ pins: [pin()], interactive: false, fallbackFoot: false })
+    await failTiles()
+    expect(w.findComponent(LocationMap).emitted('status')).toContainEqual(['unavailable'])
+    expect(w.find('.nd-location-map').attributes('data-status')).toBe('unavailable')
+    expect(w.find('[data-testid="location-map-unavailable"]').exists()).toBe(false)
+    expect(w.findAll('a').map((a) => a.text())).not.toContain('location-map-open-in-maps')
+    expect(w.findAll('[data-map-pin]')).toHaveLength(1)
+    expect((w.find('.nd-location-map').element as HTMLElement).style.backgroundColor).toBe('rgb(244, 241, 234)')
+    // The credit stays.
+    expect(w.find('[data-testid="location-map-credit"]').text()).toContain('OpenStreetMap contributors')
+  })
+
+  it.each([
+    ['a street match', pin({ precision: 'street' }), 'hollow'],
+    ['a town', pin({ precision: 'locality', locality: 'Windsor' }), 'area'],
+  ])('can leave out the Approximate chip for %s, and the mark and its name still say so', async (_name, p, kind) => {
+    const w = await mount({ pins: [p], approximateChip: false })
+    expect(w.find('[data-testid="location-map-approximate"]').exists()).toBe(false)
+    expect(w.find('[data-map-pin]').attributes('data-kind')).toBe(kind)
+    expect(w.find('[data-map-pin] [aria-label]').attributes('aria-label')).toBe('location-map-pin-approximate')
+  })
+})
+
+describe('LocationMap selected name by the zoom buttons', () => {
+  beforeEach(() => {
+    reducedMotion()
+    sizedLabels()
+  })
+
+  it('tucks the name in beside the zoom buttons when the middle spot is under them', async () => {
+    // The pin sits left of the buttons; a neighbour holds its left side.
+    const w = await mount({
+      selectable: true,
+      selected: 'near',
+      zoom: VIEW.zoom,
+      pins: [pin({ id: 'near', label: 'North yard', ...under(400, 70) }), pin({ id: 'west', label: 'West yard', ...under(330, 70) })],
+    })
+    await placeView(w)
+    const label = w.find('.nd-map-selected .nd-map-label').element as HTMLElement
+    const box = labelBox(label)!
+    expect(box).not.toBeNull()
+    expect(label.classList.contains('nd-map-label-bar')).toBe(false)
+    // Below the pin, and clear of the buttons on their left.
+    expect(box.dy).toBe(6)
+    expect(box.x + box.w).toBeLessThanOrEqual(CONTROLS[0] - 4)
+    expect(box.x).toBeLessThanOrEqual(400)
+    expect(box.x + box.w).toBeGreaterThanOrEqual(400)
+  })
+
+  it('puts the name in a bar inside the top edge when there is no room beside the pin', async () => {
+    const w = await mount({
+      selectable: true,
+      selected: 'near',
+      zoom: VIEW.zoom,
+      pins: [pin({ id: 'near', label: 'North yard', ...under(450, 60) }), pin({ id: 'west', label: 'West yard', ...under(370, 60) })],
+    })
+    await placeView(w)
+    const label = w.find('.nd-map-selected .nd-map-label').element as HTMLElement
+    const box = labelBox(label)!
+    expect(box).not.toBeNull()
+    expect(label.classList.contains('nd-map-label-bar')).toBe(true)
+    expect([box.x, box.y]).toEqual([8, 8])
+    // Left of the zoom buttons, however long the name.
+    expect(Number.parseFloat(label.style.maxWidth)).toBeLessThanOrEqual(CONTROLS[0] - 8 - 8)
+  })
+
+  it('puts the bar under the Approximate chip when the chip shows', async () => {
+    const w = await mount({
+      selectable: true,
+      selected: 'near',
+      zoom: VIEW.zoom,
+      pins: [
+        pin({ id: 'near', label: 'North yard', precision: 'street', ...under(450, 60) }),
+        pin({ id: 'west', label: 'West yard', ...under(370, 60) }),
+      ],
+    })
+    await placeView(w)
+    expect(w.find('[data-testid="location-map-approximate"]').exists()).toBe(true)
+    const label = w.find('.nd-map-selected .nd-map-label').element as HTMLElement
+    const box = labelBox(label)!
+    expect(label.classList.contains('nd-map-label-bar')).toBe(true)
+    expect([box.x, box.y]).toEqual([8, 8 + overlays.chip.height + 4])
+  })
+
+  it('draws no bar for a selected pin out of view', async () => {
+    const w = await mount({
+      selectable: true,
+      selected: 'away',
+      zoom: VIEW.zoom,
+      pins: [pin({ id: 'away', label: 'Far yard', ...under(700, 60) }), pin({ id: 'west', label: 'West yard', ...under(370, 60) })],
+    })
+    // Selecting brings a pin into view; move away from it again.
+    await placeView(w)
+    const label = w.find('.nd-map-selected .nd-map-label').element as HTMLElement
+    expect(label.style.visibility).toBe('hidden')
+  })
+})
+
+describe('LocationMap credit when it will not fit on one line', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    overlays.credit = 600
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const toggle = (w: VueWrapper) => w.find('[data-testid="location-map-credit-toggle"]')
+  const text = (w: VueWrapper) => w.find('[data-testid="location-map-credit"] > span')
+  const visible = (w: VueWrapper) => (text(w).element as HTMLElement).style.display !== 'none'
+
+  it('stays in full while it fits', async () => {
+    overlays.credit = 220
+    const w = await mount({ pins: [pin()], interactive: false })
+    vi.advanceTimersByTime(6000)
+    await frames()
+    expect(toggle(w).exists()).toBe(false)
+    expect(visible(w)).toBe(true)
+  })
+
+  it('shows in full first, then folds into a © button after five seconds', async () => {
+    const w = await mount({ pins: [pin()], interactive: false })
+    expect(toggle(w).exists()).toBe(false)
+    expect(text(w).find('a[href="https://www.openstreetmap.org/copyright"]').exists()).toBe(true)
+    expect(visible(w)).toBe(true)
+    vi.advanceTimersByTime(5000)
+    await frames()
+    expect(toggle(w).exists()).toBe(true)
+    expect(toggle(w).attributes('aria-label')).toBe('location-map-credits')
+    expect(toggle(w).attributes('aria-expanded')).toBe('false')
+    expect(toggle(w).attributes('aria-controls')).toBe(text(w).attributes('id'))
+    expect(visible(w)).toBe(false)
+  })
+
+  it('opens and folds again on a tap, keeping the links and wording', async () => {
+    const w = await mount({ pins: [pin()], interactive: false })
+    vi.advanceTimersByTime(5000)
+    await frames()
+    await toggle(w).trigger('pointerdown')
+    await toggle(w).trigger('click')
+    expect(toggle(w).attributes('aria-expanded')).toBe('true')
+    expect(visible(w)).toBe(true)
+    expect(text(w).find('a[href="https://www.openstreetmap.org/copyright"]').text()).toBe('OpenStreetMap contributors')
+    expect(text(w).text()).toContain('Protomaps')
+    await toggle(w).trigger('click')
+    expect(toggle(w).attributes('aria-expanded')).toBe('false')
+    expect(visible(w)).toBe(false)
+  })
+
+  it('opens on keyboard focus, stays open while focus is inside, and folds on Escape', async () => {
+    const w = await mount({ pins: [pin()], interactive: false })
+    vi.advanceTimersByTime(5000)
+    await frames()
+    const credit = w.find('[data-testid="location-map-credit"]')
+    // A static card's credit button is still a focus stop.
+    expect(toggle(w).element.tagName).toBe('BUTTON')
+    expect(toggle(w).attributes('tabindex')).toBeUndefined()
+    await credit.trigger('focusin')
+    expect(visible(w)).toBe(true)
+    const link = text(w).find('a').element
+    await toggle(w).trigger('focusout', { relatedTarget: link })
+    expect(visible(w)).toBe(true)
+    await credit.trigger('keydown', { key: 'Escape' })
+    expect(visible(w)).toBe(false)
+    await credit.trigger('focusin')
+    await credit.trigger('focusout', { relatedTarget: document.body })
+    expect(visible(w)).toBe(false)
+  })
+
+  it('starts the five seconds when the credit comes on screen, not at mount', async () => {
+    let seen: IntersectionObserverCallback | null = null
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          seen = cb
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const w = await mount({ pins: [pin()], interactive: false })
+    // Below the fold for a while: still in full.
+    vi.advanceTimersByTime(8000)
+    await frames()
+    expect(toggle(w).exists()).toBe(false)
+    seen!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    vi.advanceTimersByTime(4000)
+    await frames()
+    expect(toggle(w).exists()).toBe(false)
+    vi.advanceTimersByTime(1000)
+    await frames()
+    expect(toggle(w).exists()).toBe(true)
+  })
+
+  it('keeps a tap on the credit from reaching the card that holds the map', async () => {
+    const w = await mount({ pins: [pin()], interactive: false })
+    vi.advanceTimersByTime(5000)
+    await frames()
+    const host = vi.fn()
+    document.body.addEventListener('click', host)
+    await toggle(w).trigger('click')
+    document.body.removeEventListener('click', host)
+    expect(host).not.toHaveBeenCalled()
+    expect(visible(w)).toBe(true)
+  })
+
+  it('folds as soon as someone moves the map', async () => {
+    reducedMotion()
+    const w = await mount({ pins: [pin()] })
+    expect(toggle(w).exists()).toBe(false)
+    w.find('.nd-map-viewport').element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await frames()
+    expect(toggle(w).exists()).toBe(true)
+    expect(visible(w)).toBe(false)
+  })
+})
+
+describe('LocationMap numbered pins that would overlap', () => {
+  const sameAddress = [
+    pin({ id: 'a', label: 'Leaking tap', order: 1 }),
+    pin({ id: 'b', label: 'Hot water', order: 2 }),
+  ]
+
+  const fanned = (w: VueWrapper, id: string) => {
+    const mark = w.findAll('[data-map-pin]').find((m) => m.find('[aria-label]').attributes('aria-label') === 'location-map-pin-numbered' && m.find('.nd-map-order').text() === id)!
+    const t = TRANSLATE.exec((mark.find('.nd-map-fan').element as HTMLElement).style.transform)
+    return t ? { x: Number(t[1]), y: Number(t[2]), leader: mark.find('[data-testid="location-map-leader"]').exists() } : null
+  }
+
+  it('fans two jobs at one address apart in order, each with a leader to the address', async () => {
+    const w = await mount({ pins: sameAddress, zoom: 16 })
+    const one = fanned(w, '1')!
+    const two = fanned(w, '2')!
+    expect(one.x).toBeLessThan(0)
+    expect(two.x).toBeGreaterThan(0)
+    expect(two.x - one.x).toBeGreaterThanOrEqual(28)
+    expect(one.leader && two.leader).toBe(true)
+  })
+
+  it('leaves numbered pins with room where they are', async () => {
+    const apart = [pin({ id: 'a', order: 1 }), pin({ id: 'b', order: 2, lon: 144.99 })]
+    const w = await mount({ pins: apart, zoom: 16 })
+    expect(fanned(w, '1')).toBeNull()
+    expect(fanned(w, '2')).toBeNull()
+    expect(w.find('[data-testid="location-map-leader"]').exists()).toBe(false)
+  })
+
+  it('keeps each name readable when tiles fail', async () => {
+    sizedLabels()
+    const w = await mount({ pins: sameAddress, zoom: 16 })
+    await failTiles()
+    const boxes = w.findAll('.nd-map-label').map((l) => labelBox(l.element as HTMLElement))
+    expect(boxes).toHaveLength(2)
+    expect(boxes.every((b) => b !== null)).toBe(true)
+    const [a, b] = boxes as Array<NonNullable<(typeof boxes)[number]>>
+    expect(a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y).toBe(false)
+  })
+
+  it('never moves a pin someone can drag', async () => {
+    const w = await mount({ pins: [pin({ id: 'a', order: 1, draggable: true }), pin({ id: 'b', order: 2 })], zoom: 16 })
+    expect(w.find('[data-fanned]').exists()).toBe(false)
   })
 })

@@ -462,3 +462,84 @@ export function clusterPoints(points: ClusterInput[], zoom: number, radius: numb
   })
   return out
 }
+
+// ---- Fanning numbered marks apart -------------------------------------------
+
+/** A numbered mark. A pin's number sits in its head, above its point; a
+ *  town circle's sits at its centre. */
+export interface FanInput extends LatLon {
+  id: string
+  shape: 'pin' | 'area'
+}
+
+/** Where a mark's number sits from its point, and half its size, in pixels. */
+const FAN_CORE: Record<FanInput['shape'], { dy: number; hx: number; hy: number }> = {
+  pin: { dy: -22, hx: 15, hy: 19 },
+  area: { dy: 0, hx: 11, hy: 10 },
+}
+
+const FAN_PASSES = 8
+
+/**
+ * Pixel offsets that part numbered marks which would cover each other's
+ * number at integer zoom `zoom`. Numbered marks never cluster, so where two
+ * overlap they move apart along the line between them, just far enough, and
+ * the map draws a leader back to each true point. Marks at the same
+ * coordinates (two jobs at one address) never part with zoom, so they sit
+ * side by side in input order. A mark with room has no entry.
+ */
+export function fanOut(points: FanInput[], zoom: number): Map<string, { x: number; y: number }> {
+  const size = worldSize(zoom)
+  const marks = points.map((p) => {
+    const w = project(p)
+    const core = FAN_CORE[p.shape]
+    return { id: p.id, key: `${p.lat},${p.lon}`, x: w.x * size, y: w.y * size + core.dy, core, ox: 0, oy: 0 }
+  })
+  // Same coordinates: a row in input order, centred on the point.
+  const same = new Map<string, typeof marks>()
+  for (const m of marks) {
+    const row = same.get(m.key)
+    if (row) row.push(m)
+    else same.set(m.key, [m])
+  }
+  for (const row of same.values()) {
+    if (row.length < 2) continue
+    let run = 0
+    const at = row.map((m, i) => (run += i ? row[i - 1].core.hx + m.core.hx + 2 : 0))
+    row.forEach((m, i) => (m.ox = at[i] - run / 2))
+  }
+  // Then push apart any pair still covering each other, a few passes over.
+  for (let pass = 0; pass < FAN_PASSES; pass++) {
+    let moved = false
+    for (let i = 0; i < marks.length; i++) {
+      for (let j = i + 1; j < marks.length; j++) {
+        const a = marks[i]
+        const b = marks[j]
+        const sx = a.core.hx + b.core.hx + 2
+        const sy = a.core.hy + b.core.hy + 2
+        const dx = b.x + b.ox - (a.x + a.ox)
+        const dy = b.y + b.oy - (a.y + a.oy)
+        if (Math.abs(dx) >= sx || Math.abs(dy) >= sy) continue
+        const nx = dx / sx
+        const ny = dy / sy
+        const d = Math.hypot(nx, ny)
+        if (d >= 1) continue
+        const [ux, uy] = d > 1e-6 ? [nx / d, ny / d] : [1, 0]
+        const push = (1 - d) / 2
+        a.ox -= ux * push * sx
+        a.oy -= uy * push * sy
+        b.ox += ux * push * sx
+        b.oy += uy * push * sy
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+  const out = new Map<string, { x: number; y: number }>()
+  for (const m of marks) {
+    const x = Math.round(m.ox)
+    const y = Math.round(m.oy)
+    if (x || y) out.set(m.id, { x, y })
+  }
+  return out
+}
