@@ -12115,3 +12115,19 @@ places-timeline-standin-left-for-repair = { $original } left for repair. { $stan
 places-timeline-standin-became-replacement = { $standin } became the replacement for { $original }
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+# Location 1.2, P12: the map surfaces. The map under a person's address, and My day beside its map.
+user-addresses-show-map = Show map
+user-addresses-hide-map = Hide map
+user-addresses-not-placed = Couldn’t place this address on the map.
+user-addresses-drop-pin = Drop a pin
+user-addresses-pin-failed = That pin couldn’t be saved. Try again.
+plan-day-show-map = Show the day on a map
+plan-day-show-list = Show the day as a list only
+plan-day-map-label = The day’s jobs, numbered in the day’s order
+plan-row-pin = Pin { $order } on the map
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 job has no pin on the map.
+       *[other] { $count } jobs have no pin on the map.
+    }
+# End of location 1.2, P12.

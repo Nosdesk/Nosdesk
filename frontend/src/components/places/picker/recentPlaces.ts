@@ -12,7 +12,7 @@ import type { RecentPlace } from './pickerModel'
 const PREFIX = 'nosdesk.places.'
 const KEEP = 8
 
-function key(part: 'recent' | 'country' | 'kept'): string {
+function key(part: 'recent' | 'country'): string {
   return `${PREFIX}${part}.${activeWorkspaceSlug() ?? 'host'}`
 }
 
@@ -77,22 +77,4 @@ export function clearRecentPlaces(): void {
   } catch {
     // Nothing to clear.
   }
-}
-
-// ---- "Keep" on a ticket whose site has moved --------------------------------
-
-/**
- * Whether this person answered Keep to "the site moved, update this job?"
- * for the move dated `at`. A later move has another date, so it asks again.
- *
- * Kept on the device for now: the server has nowhere to store the answer
- * yet, so another agent still sees the question. The one function to change
- * when it does.
- */
-export function siteMoveKept(ticketId: number, at: string): boolean {
-  return read(`${key('kept')}.${ticketId}`) === at
-}
-
-export function keepSiteMove(ticketId: number, at: string): void {
-  write(`${key('kept')}.${ticketId}`, at)
 }

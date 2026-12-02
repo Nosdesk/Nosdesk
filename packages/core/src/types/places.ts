@@ -168,6 +168,73 @@ export interface TicketPlace extends TicketPlaceRow {
   created_at: string;
 }
 
+// ---- Map pins (`repository::places::pins`) -----------------------------------
+
+/** A site's pin on a map of the workspace. Staff only. */
+export interface SiteMapPin {
+  id: number;
+  name: string;
+  client_id: number | null;
+  latitude: number;
+  longitude: number;
+  precision: PlacePrecision | null;
+  place_confirmed: boolean | null;
+  address: string | null;
+  city: string | null;
+  residential: boolean;
+  /** Metres from the point asked about; `nearby` only. */
+  distance_m?: number;
+}
+
+/** A location's own pin. */
+export interface LocationMapPin {
+  id: number;
+  site_id: number;
+  name: string;
+  latitude: number;
+  longitude: number;
+}
+
+/** The open jobs at one place: a site, an unnamed address or a dropped pin.
+ *  An unnamed address is personal location, so it is read here, over REST,
+ *  and never from the sync pool. */
+export interface JobMapPin {
+  /** `site:{id}`, `address:{hash}` or `ticket:{id}`: one per place. */
+  key: string;
+  site_id: number | null;
+  address_hash: string | null;
+  /** Null until the address has been placed, or with the pin unknown. */
+  latitude: number | null;
+  longitude: number | null;
+  precision: PlacePrecision | null;
+  place_confirmed: boolean | null;
+  address: string | null;
+  street: string | null;
+  city: string | null;
+  residential: boolean;
+  /** The jobs here, lowest ticket first. */
+  jobs: { ticket_id: number; location_id: number | null }[];
+  /** Metres from the point asked about; `nearby` only. */
+  distance_m?: number;
+}
+
+export type MapPinLayer = 'sites' | 'locations' | 'jobs';
+
+/** `GET /api/places/pins`. */
+export interface MapPins {
+  sites: SiteMapPin[];
+  locations: LocationMapPin[];
+  jobs: JobMapPin[];
+  /** A layer held more than the server reads at once: ask for a smaller box. */
+  truncated: boolean;
+}
+
+/** `GET /api/places/nearby`: nearest first. */
+export interface NearbyPlaces {
+  sites: SiteMapPin[];
+  jobs: JobMapPin[];
+}
+
 // ---- Briefs and timelines (`handlers::place_brief`) -------------------------
 
 /** How close a pin is, in a word: `exact` for a pin set by hand or a

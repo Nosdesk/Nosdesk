@@ -969,6 +969,136 @@ async fn an_address_change_asks_and_update_copies_the_site_again() {
     assert_eq!(got["code"], "NOT_LINKED");
 }
 
+/// Keep is the ticket's answer, not one browser's: once anyone answers it,
+/// the place stops asking every agent, nothing of the copy changes, and the
+/// cards hear a quiet event. A later move asks again, and Update after a
+/// Keep copies the site and clears the answer.
+#[actix_web::test]
+async fn keep_answers_a_sites_move_for_everyone_until_it_moves_again() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let open = ticket(&f, Some(f.requester), false);
+    let typed = ticket(&f, Some(f.requester), false);
+    let closed = ticket(&f, Some(f.requester), false);
+    set(&f, open, at_site(&f, Some(f.level.id)));
+    set(&f, closed, at_site(&f, None));
+    close(&f, closed);
+    set(
+        &f,
+        typed,
+        PlaceSource::Pin {
+            latitude: -37.0,
+            longitude: 145.0,
+        },
+    );
+    let keep = format!("/api/tickets/{open}/place/keep");
+    let read = format!("/api/tickets/{open}/place");
+
+    // Nothing to answer yet: the place reads as it is and nothing is written.
+    let before = stored(&f, open).expect("open");
+    let (status, got) = call(&f, f.agent, Method::POST, &keep, None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["site_moved"], Value::Null);
+    let untouched = stored(&f, open).expect("open");
+    assert_eq!(untouched.site_move_kept_at, None);
+    assert_eq!(untouched.updated_at, before.updated_at);
+    assert!(events_named(&f, ticket_places::SITE_MOVE_KEPT).is_empty());
+
+    let move_to = |street: &'static str| {
+        places(&f.pool, f.ws.workspace_id, |c| {
+            sites::update(
+                c,
+                &PlaceReader::Staff,
+                f.site.id,
+                SiteEdit {
+                    street: Some(Some(street.into())),
+                    ..Default::default()
+                },
+            )
+        })
+    };
+    let first = move_to("200 Swan St");
+    let (_, got) = call(&f, f.agent, Method::GET, &read, None).await;
+    assert!(got["site_moved"]["at"].is_string(), "{got}");
+
+    let (status, got) = call(&f, f.agent, Method::POST, &keep, None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got["site_moved"],
+        Value::Null,
+        "the answer stops the question"
+    );
+    assert_eq!(got["street"], "14 Church St", "and the copy stays");
+    let kept = stored(&f, open).expect("open");
+    assert_eq!(kept.site_move_kept_at, first.address_changed_at);
+    assert_eq!(kept.address_hash, before.address_hash);
+    assert_eq!(events_named(&f, ticket_places::SITE_MOVE_KEPT), vec![open]);
+
+    // Another agent reading the ticket isn't asked either.
+    let other = common::insert_plain_user(&mut f.pool.get().expect("conn"), "Second Agent");
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        add_membership(
+            c,
+            f.ws.workspace_id,
+            other,
+            "agent",
+            SeatWriteAuthority::ControlPlane,
+        )
+    })
+    .expect("a second agent");
+    let (status, got) = call(&f, other, Method::GET, &read, None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["site_moved"], Value::Null, "{got}");
+
+    // Keep twice writes once.
+    call(&f, other, Method::POST, &keep, None).await;
+    assert_eq!(events_named(&f, ticket_places::SITE_MOVE_KEPT), vec![open]);
+
+    // The site moves again: a later move, so the question comes back.
+    let second = move_to("9 Bridge Rd");
+    assert!(second.address_changed_at > first.address_changed_at);
+    let (_, got) = call(&f, other, Method::GET, &read, None).await;
+    let at: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(got["site_moved"]["at"].clone()).expect("site_moved.at");
+    assert_eq!(Some(at), second.address_changed_at);
+
+    // Keep, then Update: the copy is the site's again and the answer is gone.
+    call(&f, f.agent, Method::POST, &keep, None).await;
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/tickets/{open}/place/refresh"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["street"], "9 Bridge Rd");
+    assert_eq!(stored(&f, open).expect("open").site_move_kept_at, None);
+
+    // No site to follow, and a closed ticket's place never changes.
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/tickets/{typed}/place/keep"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(got["code"], "NOT_LINKED");
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/tickets/{closed}/place/keep"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+    assert_eq!(got["code"], "TICKET_CLOSED");
+}
+
 #[actix_web::test]
 async fn a_deleted_location_leaves_the_copy_and_its_path() {
     let db = common::TestDb::new();
@@ -1526,6 +1656,11 @@ async fn a_requester_reads_and_writes_no_tickets_place() {
         (
             Method::POST,
             format!("/api/tickets/{placed}/place/refresh"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/tickets/{placed}/place/keep"),
             None,
         ),
     ] {

@@ -14018,3 +14018,19 @@ places-timeline-standin-left-for-repair = { $original } is weg voor reparatie. {
 places-timeline-standin-became-replacement = { $standin } is de definitieve vervanger van { $original } geworden
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+# Plaatsen: de kaarten. De kaart onder iemands adres, en Mijn dag naast de kaart (location 1.2, P12) (machine, na te lezen door een moedertaalspreker).
+user-addresses-show-map = Kaart tonen
+user-addresses-hide-map = Kaart verbergen
+user-addresses-not-placed = Dit adres kon niet op de kaart worden gezet.
+user-addresses-drop-pin = Een speld zetten
+user-addresses-pin-failed = Die speld kon niet worden opgeslagen. Probeer het opnieuw.
+plan-day-show-map = De dag op een kaart tonen
+plan-day-show-list = De dag alleen als lijst tonen
+plan-day-map-label = De taken van de dag, genummerd in de volgorde van de dag
+plan-row-pin = Speld { $order } op de kaart
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 taak heeft geen speld op de kaart.
+       *[other] { $count } taken hebben geen speld op de kaart.
+    }
+# End of location 1.2, P12.

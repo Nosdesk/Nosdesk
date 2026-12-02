@@ -470,6 +470,9 @@ pub struct TicketPlace {
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The date of the site's move someone answered Keep to: the card stops
+    /// asking every agent until the site moves again. Any new copy clears it.
+    pub site_move_kept_at: Option<DateTime<Utc>>,
 }
 
 impl AddressText for TicketPlace {

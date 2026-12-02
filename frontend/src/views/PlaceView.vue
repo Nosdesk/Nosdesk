@@ -52,6 +52,7 @@ import {
   insideRows,
   locationPath,
   parseKey,
+  pinOf,
   withinLocation,
   type Translate,
 } from '@/components/places/placesModel'
@@ -148,6 +149,21 @@ const pin = computed<MapPin | null>(() => {
     locality: where.city,
   }
 })
+/** The site's map also marks the locations inside that have a pin of their
+ *  own (a campus's buildings), each by name. Narrowed to a location, the
+ *  map is that location's alone. */
+const mapPins = computed<MapPin[]>(() => {
+  if (!pin.value) return []
+  if (locId.value != null) return [pin.value]
+  const inside = siteLocations.value.flatMap((l) => {
+    // A location's own pin is always set by hand.
+    const own = pinOf(`loc:${l.id}`, l.name, { ...l, precision: 'manual' })
+    return own ? [own] : []
+  })
+  return [pin.value, ...inside]
+})
+/** With locations marked too, the accent says which pin is the place itself. */
+const mapSelected = computed(() => (mapPins.value.length > 1 ? 'place' : null))
 /** The location's own pin, when it has one; otherwise the map shows its site's. */
 const ownPin = computed(() => location.value?.latitude != null)
 
@@ -479,7 +495,7 @@ function deleteLocation(): Promise<void> {
         <!-- 1. Where it is. -->
         <section class="flex flex-col gap-3" :aria-label="$t('places-section-where')">
           <div v-if="narrow && mapOn && pin" class="aspect-video overflow-hidden rounded-xl border border-default" data-testid="place-map">
-            <LocationMap :pins="[pin]" :interactive="false" :tile-source="tileSource" :fallback-foot="false" :approximate-chip="false" :label="$t('places-map-of', { name })" />
+            <LocationMap :pins="mapPins" :selected="mapSelected" :interactive="false" :tile-source="tileSource" :fallback-foot="false" :approximate-chip="false" :label="$t('places-map-of', { name })" />
           </div>
           <div class="flex flex-col gap-0.5">
             <p v-if="address" class="text-base text-primary [overflow-wrap:anywhere]" data-testid="place-address">{{ address }}</p>
@@ -612,7 +628,7 @@ function deleteLocation(): Promise<void> {
       <aside v-if="!narrow" class="flex w-[340px] shrink-0 flex-col gap-5" data-testid="place-rail">
         <div v-if="mapOn && (pin || (canEdit && !noAddress))" class="flex flex-col gap-2">
           <div v-if="pin" class="aspect-[4/3] overflow-hidden rounded-xl border border-default" data-testid="place-map">
-            <LocationMap :pins="[pin]" :tile-source="tileSource" :fallback-foot="false" :approximate-chip="false" :label="$t('places-map-of', { name })" />
+            <LocationMap :pins="mapPins" :selected="mapSelected" :tile-source="tileSource" :fallback-foot="false" :approximate-chip="false" :label="$t('places-map-of', { name })" />
           </div>
           <button v-if="canEdit && !noAddress" type="button" class="self-start text-sm" :class="TEXT_ACTION" data-testid="place-move-pin" @click="pinOpen = true">
             {{ pin ? $t('places-move-pin') : $t('places-set-pin') }}

@@ -6,22 +6,19 @@
  * and follow the live stream. The pool leaves out what purge must be able to
  * reach (a home's address and pin, a ticket's copied address), and a site's
  * town: those are read over REST, cached by Pinia Colada, and merged in.
+ * Where the open jobs are comes from one read of the map's jobs layer
+ * (`useJobPins`), which groups the jobs at one unnamed address by its hash.
  */
 import { computed, watch, type ComputedRef } from 'vue'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
 import { useAggregate } from '@nosdesk/core/sync/composables'
 import { placesService } from '@nosdesk/core/services/placesService'
-import type {
-  Site,
-  SiteLocationRow,
-  SiteRow,
-  TicketPlace,
-  TicketPlaceRow,
-} from '@nosdesk/core/types/places'
+import type { Site, SiteLocationRow, SiteRow, TicketPlaceRow } from '@nosdesk/core/types/places'
 import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import { planDay } from '@nosdesk/core/utils/ticketDates'
 import type { SyncTicket } from '@/sync/stores/tickets'
 import type { MapPin } from '@/components/location/types'
+import { useJobPins } from '@/composables/useJobPins'
 import {
   countPlaces,
   jobKey,
@@ -60,9 +57,6 @@ async function loadSites(): Promise<Site[]> {
   }
   return sites
 }
-
-/** The most jobs at an unnamed address whose address is read for the list. */
-const JOB_ADDRESSES_MAX = 60
 
 function isOpen(ticket: SyncTicket): boolean {
   const category = ticket.workflow_state?.category
@@ -129,29 +123,9 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
 
   const openPlaces = computed(() => ticketPlaces.value.filter((p) => openTickets.value.has(p.ticket_id)))
 
-  // A job at an unnamed address: the pool has its ids only (A16), so the
-  // copied address and pin are read per job, for a bounded number of them.
-  const unnamedIds = computed(() =>
-    openPlaces.value
-      .filter((p) => p.site_id == null)
-      .map((p) => p.ticket_id)
-      .sort((a, b) => a - b)
-      .slice(0, JOB_ADDRESSES_MAX),
-  )
-  const addressQuery = useWorkspaceQuery({
-    key: () => ['places', 'jobs', 'addresses', unnamedIds.value],
-    query: async () => {
-      const found = await Promise.all(
-        unnamedIds.value.map((id) => placesService.getTicketPlace(id).catch(() => null)),
-      )
-      return found.filter((p): p is TicketPlace => p !== null)
-    },
-    enabled: () => enabled() && unnamedIds.value.length > 0,
-  })
-  const addresses = computed(() => {
-    const list = Array.isArray(addressQuery.data.value) ? addressQuery.data.value : []
-    return new Map(list.map((p) => [p.ticket_id, p]))
-  })
+  // A job at an unnamed address: the pool has its ids only (A16), so where
+  // it is comes from the map's jobs layer, one read for all of them.
+  const { byTicket: jobPlaces } = useJobPins(enabled)
 
   const siteById = computed(() => new Map(sites.value.map((s) => [s.id, s])))
 
@@ -159,10 +133,10 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     openPlaces.value.map((place) => {
       const ticket = openTickets.value.get(place.ticket_id)!
       const site = place.site_id == null ? undefined : siteById.value.get(place.site_id)
-      const copy = addresses.value.get(place.ticket_id)
+      const at = jobPlaces.value.get(place.ticket_id)
       const where = site
         ? [site.name, ...locationPath(place.location_id, locations.value).map((l) => l.name)].join(' › ')
-        : (copy?.city ?? copy?.address ?? null)
+        : (at?.city ?? at?.address ?? null)
       return {
         ticketId: ticket.id,
         number: ticket.number,
@@ -180,8 +154,9 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     const pins = new Map<string, MapPin>()
     const ids = new Map<number, string>()
     // A site's jobs share the site's pin. Jobs at one unnamed address share
-    // the pin of the first of them, found by where it is.
-    const byPoint = new Map<string, string>()
+    // one pin too: the server groups them by the address's hash, so two
+    // spellings of one address are one place.
+    const byPlace = new Map<string, string>()
     for (const place of [...openPlaces.value].sort((a, b) => a.ticket_id - b.ticket_id)) {
       const ticket = openTickets.value.get(place.ticket_id)!
       const site = place.site_id == null ? undefined : siteById.value.get(place.site_id)
@@ -192,17 +167,18 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
         ids.set(ticket.id, pin.id)
         continue
       }
-      const copy = addresses.value.get(place.ticket_id)
-      const pin = copy ? pinOf(jobKey(ticket.id), copy.address ?? ticket.title, copy, copy.address, copy.city) : null
-      if (!pin) continue
-      const point = `${pin.lat},${pin.lon}`
-      const shared = byPoint.get(point)
-      if (shared) ids.set(ticket.id, shared)
-      else {
-        byPoint.set(point, pin.id)
-        pins.set(pin.id, pin)
-        ids.set(ticket.id, pin.id)
+      const at = jobPlaces.value.get(place.ticket_id)
+      if (!at) continue
+      const shared = byPlace.get(at.key)
+      if (shared) {
+        ids.set(ticket.id, shared)
+        continue
       }
+      const pin = pinOf(jobKey(ticket.id), at.address ?? ticket.title, at, at.address, at.city)
+      if (!pin) continue
+      byPlace.set(at.key, pin.id)
+      pins.set(pin.id, pin)
+      ids.set(ticket.id, pin.id)
     }
     return { pins: [...pins.values()], ids }
   })

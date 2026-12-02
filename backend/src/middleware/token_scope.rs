@@ -578,6 +578,8 @@ mod tests {
             "/api/places/sites/3/timeline?sources=move",
             "/api/places/locations/9/brief",
             "/api/places/locations/9/timeline",
+            "/api/places/pins?bbox=144,-38,146,-37&layers=sites,jobs",
+            "/api/places/nearby?lat=-37.8&lon=144.9",
         ] {
             assert_eq!(
                 req(Method::GET, brief),
@@ -612,6 +614,10 @@ mod tests {
         assert_eq!(
             req(Method::GET, "/api/tickets/7/place/brief"),
             Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/tickets/7/place/keep"),
+            Capability(Domain::Places, Action::Write)
         );
         assert_eq!(
             req(Method::GET, "/api/tickets/7"),

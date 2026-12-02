@@ -29,6 +29,7 @@ import FormInput from '@/components/common/FormInput.vue'
 import Icon from '@/components/common/Icon.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
 import { usePlacesMap } from '@/composables/usePlacesMap'
+import { useWhereIAm } from '@/composables/useWhereIAm'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { extractErrorMessage } from '@/utils/errors'
 import { PLACES_SITE_LIST_KEY } from '@/composables/usePlaces'
@@ -221,29 +222,17 @@ const where = computed(() =>
 const map = ref<InstanceType<typeof LocationMap> | null>(null)
 const start = computed(() => pinStart(props.current, addresses.value, sites.value))
 const point = ref<LatLon | null>(start.value)
-const locating = ref(false)
-const locateError = ref('')
-/** Offered on a phone that can say where it is. */
-const canLocate = computed(() => props.phone && typeof navigator !== 'undefined' && 'geolocation' in navigator)
-
-/** Centre the map on the device, once. The position goes nowhere but the
- *  map: it isn't kept, and it's sent only as the pin the person confirms. */
-function useWhereIAm(): void {
-  if (!canLocate.value || locating.value) return
-  locating.value = true
-  locateError.value = ''
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      locating.value = false
-      map.value?.setView({ lat: position.coords.latitude, lon: position.coords.longitude }, 17)
-    },
-    () => {
-      locating.value = false
-      locateError.value = t('place-picker-locate-failed')
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
-  )
-}
+/** Offered on a phone that can say where it is. The position goes nowhere
+ *  but the map: it isn't kept, and it's sent only as the pin the person
+ *  confirms. */
+const whereIAm = useWhereIAm(
+  () => props.phone,
+  (at) => map.value?.setView(at, 17),
+)
+const canLocate = whereIAm.available
+const locating = whereIAm.locating
+const locateError = computed(() => (whereIAm.failed.value ? t('place-picker-locate-failed') : ''))
+const useWhereIAmNow = whereIAm.locate
 
 // ---- A name -----------------------------------------------------------------
 
@@ -302,7 +291,7 @@ function pick(row: PickerRow): void {
   }
   if (row.action === 'pin') {
     point.value = start.value
-    locateError.value = ''
+    whereIAm.reset()
     step.value = 'pin'
     return
   }
@@ -473,7 +462,7 @@ watch(step, async () => {
             :class="TEXT_ACTION"
             :disabled="locating"
             data-testid="place-picker-locate"
-            @click="useWhereIAm"
+            @click="useWhereIAmNow"
           >
             {{ $t('place-picker-use-where-i-am') }}
           </button>
