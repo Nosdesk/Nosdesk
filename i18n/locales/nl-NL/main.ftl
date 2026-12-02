@@ -5504,6 +5504,14 @@ import-field-assets-purchase-cost = Aankoopprijs
 # MT: pending native review (nl-NL)
 import-field-assets-purchase-currency = Valuta van aankoop
 # MT: pending native review (nl-NL)
+import-field-assets-site = Locatie
+# MT: pending native review (nl-NL)
+import-field-assets-site-location = Plek op de locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site = Vaste locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site-location = Vaste plek op de locatie
+# MT: pending native review (nl-NL)
 import-field-assets-primary-user = Primaire gebruiker
 # MT: pending native review (nl-NL)
 import-field-assets-manufacturer = Fabrikant

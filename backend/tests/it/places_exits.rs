@@ -774,6 +774,30 @@ async fn a_token_reaches_places_only_with_the_places_scope() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert!(body.contains("\"source\":\"api\""), "{body}");
+
+    // Locations from text are a places write; moving the assets that carry
+    // the text into them is an assets write the places scope doesn't hold.
+    let uri = format!("/api/places/sites/{site}/locations/from-text");
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        &uri,
+        Some(json!({ "texts": ["Token room"], "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        &uri,
+        Some(json!({ "texts": ["Token room"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 // The exits that arrive with later PRs. Each fills its test in with the

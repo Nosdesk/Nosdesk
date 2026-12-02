@@ -4,9 +4,9 @@
 //!   it is away, since when, and its latest moves;
 //! - `GET /api/assets/{id}/moves`: its moves, newest first (`before`, a move
 //!   id, pages back; `limit`, 1 to 500);
-//! - `POST /api/assets/{id}/moves`: move it (`site_id`, `location_id`, both
-//!   null for no recorded place; `occurred_at`, now when left out;
-//!   `sets_home`; `note`; `ticket_id`);
+//! - `POST /api/assets/{id}/moves`: move it (`site_id`, required, `null`
+//!   for no recorded place; `location_id`; `occurred_at`, now when left
+//!   out; `sets_home`; `note`; `ticket_id`);
 //! - `POST /api/assets/moves`: move several (`asset_ids` and the same
 //!   fields), every one or none.
 //!
@@ -30,22 +30,30 @@ use crate::repository::asset_places::{self as repo, MoveError, MoveInput, Moved,
 use crate::repository::places::{access, PlaceError, PlaceReader};
 use crate::repository::{assets as assets_repo, ticket_visibility};
 
-/// Where to move an asset, as a body names it.
+/// Where to move an asset, as a body names it. `site_id` must be there:
+/// `null` is no recorded place, and a body that leaves it out is refused
+/// rather than read as clearing the place.
 #[derive(Debug, Default, Deserialize)]
 pub struct PlaceBody {
-    #[serde(default)]
-    pub site_id: Option<i32>,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub site_id: Option<Option<i32>>,
     #[serde(default)]
     pub location_id: Option<i32>,
 }
 
 impl PlaceBody {
-    pub fn place(&self) -> Place {
-        Place {
-            site_id: self.site_id,
+    /// The place the body names, or `None` when it names no `site_id`.
+    pub fn place(&self) -> Option<Place> {
+        self.site_id.map(|site_id| Place {
+            site_id,
             location_id: self.location_id,
-        }
+        })
     }
+}
+
+/// The refusal of a body that names no `site_id`.
+pub(crate) fn site_required() -> HttpResponse {
+    errors::bad_request("site_id is required; null moves the asset to no recorded place")
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,16 +170,22 @@ fn check_ticket(
     }
 }
 
-fn input_from(body: &MoveBody, asset_id: i32, source: MoveSource, auth: &AuthContext) -> MoveInput {
-    MoveInput {
+/// The move a body asks for; `None` when it names no `site_id`.
+fn input_from(
+    body: &MoveBody,
+    asset_id: i32,
+    source: MoveSource,
+    auth: &AuthContext,
+) -> Option<MoveInput> {
+    Some(MoveInput {
         occurred_at: body.occurred_at,
         sets_home: body.sets_home,
         note: body.note.clone(),
         ticket_id: body.ticket_id,
         source,
         recorded_by: Some(auth.user_uuid),
-        ..MoveInput::new(asset_id, body.to.place(), MoveReason::Move)
-    }
+        ..MoveInput::new(asset_id, body.to.place()?, MoveReason::Move)
+    })
 }
 
 /// `GET /api/assets/{id}/place`.
@@ -267,7 +281,9 @@ pub async fn create(
     let asset_id = path.into_inner();
     let body = body.into_inner();
     let reader = PlaceReader::from_auth(&auth);
-    let input = input_from(&body, asset_id, source_of(&req), &auth);
+    let Some(input) = input_from(&body, asset_id, source_of(&req), &auth) else {
+        return site_required();
+    };
     answer(tc.run_result(|conn| -> Result<HttpResponse, Refused> {
         check_ticket(conn, &auth, body.ticket_id).map_err(Refused::Response)?;
         let moved = repo::move_asset(conn, &reader, input)?;
@@ -296,7 +312,9 @@ pub async fn bulk(
     }
     let BulkMoveBody { asset_ids, details } = body.into_inner();
     let reader = PlaceReader::from_auth(&auth);
-    let template = input_from(&details, 0, source_of(&req), &auth);
+    let Some(template) = input_from(&details, 0, source_of(&req), &auth) else {
+        return site_required();
+    };
     answer(tc.run_result(|conn| -> Result<HttpResponse, Refused> {
         check_ticket(conn, &auth, details.ticket_id).map_err(Refused::Response)?;
         match repo::move_assets(conn, &reader, &asset_ids, &template) {

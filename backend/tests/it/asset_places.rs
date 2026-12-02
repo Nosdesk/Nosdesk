@@ -880,6 +880,25 @@ async fn the_routes_move_and_read_for_staff_and_give_a_requester_no_place() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
 
+    // A body that names no site_id is refused, never read as clearing the
+    // place.
+    for (uri, body) in [
+        (format!("/api/assets/{camera}/moves"), json!({})),
+        (
+            "/api/assets/moves".to_string(),
+            json!({ "asset_ids": [camera, tripod] }),
+        ),
+        (
+            format!("/api/assets/{tripod}/lifecycle"),
+            json!({ "to_status": "in_repair", "move_to": {} }),
+        ),
+    ] {
+        let (status, refused) = call(&f, f.agent, Method::POST, &uri, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {refused}");
+    }
+    assert_eq!(read(&f, camera).site_id, Some(f.hq));
+    assert_eq!(read(&f, tripod).status, "in_service");
+
     let (status, bulk) = call(
         &f,
         f.agent,
@@ -1167,5 +1186,53 @@ fn the_import_places_assets_and_the_export_names_their_places() {
     assert!(
         row.ends_with("Workshop,,Head office,Level 2 › Studio B"),
         "{row}"
+    );
+}
+
+/// A file's Site column is the site once the workspace has one, and stays
+/// the location text while it has none.
+#[test]
+fn a_site_column_maps_to_the_site_only_once_there_is_one() {
+    use backend::services::imports::mapping::{self, HeaderMemory, SourceHeader};
+    use backend::services::imports::{importer_for, ImportType};
+    let headers: Vec<SourceHeader> = ["Name", "Site", "Room"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| SourceHeader {
+            index,
+            name: name.to_string(),
+            samples: Vec::new(),
+        })
+        .collect();
+    let suggested = |pool: &TestPool, ws: i32| {
+        run_in_workspace(pool, REF, ws, |c| {
+            let importer = importer_for(ImportType::Assets);
+            let fields = importer.fields(c)?;
+            Ok::<_, diesel::result::Error>(mapping::suggest(
+                &headers,
+                &fields,
+                importer.synonyms(),
+                &HeaderMemory::default(),
+            ))
+        })
+        .expect("suggest")
+        .into_iter()
+        .find(|s| s.index == 1)
+        .and_then(|s| s.field)
+    };
+
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    assert_eq!(
+        suggested(&f.pool, f.ws.workspace_id).as_deref(),
+        Some("asset:site")
+    );
+
+    let bare = common::TestDb::new();
+    let pool = bare.pool_with_size(2);
+    let ws = common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
+    assert_eq!(
+        suggested(&pool, ws.workspace_id).as_deref(),
+        Some("location")
     );
 }

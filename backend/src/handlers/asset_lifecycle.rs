@@ -69,9 +69,10 @@ pub struct TransitionBody {
     /// Complete the open record of the type the current status opens with.
     #[serde(default)]
     pub complete_record: Option<CompleteRecordBody>,
-    /// Move the asset here too ("Where is it going?"): a site and a location
-    /// inside it, at the moment of the move. A move into `in_repair` is a
-    /// repair trip and leaves the usual place as it is.
+    /// Move the asset here too ("Where is it going?"): a site (required;
+    /// `null` for no recorded place) and a location inside it, at the moment
+    /// of the move. A move into `in_repair` is a repair trip and leaves the
+    /// usual place as it is.
     #[serde(default)]
     pub move_to: Option<crate::handlers::asset_places::PlaceBody>,
 }
@@ -247,6 +248,13 @@ pub async fn create_transition(
         body.metadata
     };
     let actor_uuid = Some(auth.user_uuid);
+    let move_to = match &body.move_to {
+        Some(to) => match to.place() {
+            Some(place) => Some(place),
+            None => return crate::handlers::asset_places::site_required(),
+        },
+        None => None,
+    };
 
     // The status rules (terminal `disposed`, loan-owned `on_loan`, the
     // disposal record) and the record rules are checked by the repository
@@ -322,8 +330,8 @@ pub async fn create_transition(
                 }),
                 record,
                 complete_record,
-                places: body.move_to.as_ref().map(|to| TransitionPlaces {
-                    move_to: Some(to.place()),
+                places: move_to.map(|to| TransitionPlaces {
+                    move_to: Some(to),
                     ..TransitionPlaces::new(PlaceReader::from_auth(&auth))
                 }),
             },

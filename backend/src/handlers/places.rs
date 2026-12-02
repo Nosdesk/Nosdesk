@@ -721,12 +721,30 @@ impl From<diesel::result::Error> for FromTextRefusal {
     }
 }
 
+/// Whether the request's credential may move assets, as the asset side's
+/// own move route asks. Sessions and unnarrowed tokens may; a token
+/// narrowed to `places:write` may not.
+fn moves_assets(req: &HttpRequest) -> bool {
+    use actix_web::HttpMessage;
+    req.extensions()
+        .get::<crate::models::Claims>()
+        .is_some_and(|c| {
+            crate::middleware::token_scope::claims_may_call(
+                c,
+                &actix_web::http::Method::POST,
+                "/api/assets/1/moves",
+            )
+        })
+}
+
 /// `POST /api/places/sites/{id}/locations/from-text`: a location for each
 /// chosen string, with the assets that carry it and, with `move_assets`,
-/// the ones moved there.
+/// the ones moved there. Moving them needs a credential that may move
+/// assets.
 pub async fn locations_from_text(
     mut tc: TenantConn,
     auth: AuthContext,
+    req: HttpRequest,
     path: web::Path<i32>,
     body: web::Json<FromTextBody>,
 ) -> HttpResponse {
@@ -736,6 +754,9 @@ pub async fn locations_from_text(
         parent_id,
         move_assets,
     } = body.into_inner();
+    if move_assets && !moves_assets(&req) {
+        return errors::forbidden("This credential can't move assets");
+    }
     let reader = reader(&auth);
     let created_by = Some(auth.user_uuid);
     match tc.run_result(|conn| -> Result<_, FromTextRefusal> {

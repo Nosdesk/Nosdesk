@@ -5514,6 +5514,14 @@ import-field-assets-purchase-cost = Coût d'achat
 # MT: pending native review (fr-FR)
 import-field-assets-purchase-currency = Devise d'achat
 # MT: pending native review (fr-FR)
+import-field-assets-site = Site
+# MT: pending native review (fr-FR)
+import-field-assets-site-location = Emplacement dans le site
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site = Site habituel
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site-location = Emplacement habituel dans le site
+# MT: pending native review (fr-FR)
 import-field-assets-primary-user = Utilisateur principal
 # MT: pending native review (fr-FR)
 import-field-assets-manufacturer = Fabricant
