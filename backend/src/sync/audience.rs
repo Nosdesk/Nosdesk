@@ -75,6 +75,9 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::AssetRecord => Audience::Staff,
         // Where assets went is staff's in 1.2: a requester sees no place.
         SyncAggregate::AssetMove => Audience::Staff,
+        // Which asset stood in for which, and where: staff's in 1.2, as
+        // moves are.
+        SyncAggregate::AssetStandin => Audience::Staff,
         // Nothing records it yet; staff until something does.
         SyncAggregate::Assignment => Audience::Staff,
         SyncAggregate::GroupMembership => Audience::Staff,

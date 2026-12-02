@@ -132,6 +132,9 @@ pub struct MoveInput {
     pub sets_home: bool,
     pub reason: MoveReason,
     pub note: Option<String>,
+    /// The stand-in span the move started or ended, or the original's move
+    /// made with it.
+    pub standin_id: Option<i32>,
     pub ticket_id: Option<i32>,
     pub record_id: Option<i32>,
     pub loan_id: Option<i32>,
@@ -151,6 +154,7 @@ impl MoveInput {
             sets_home: false,
             reason,
             note: None,
+            standin_id: None,
             ticket_id: None,
             record_id: None,
             loan_id: None,
@@ -367,6 +371,7 @@ fn write_move(
             occurred_at,
             sets_home: input.sets_home,
             reason: input.reason.as_str().to_string(),
+            standin_id: input.standin_id,
             ticket_id: input.ticket_id,
             record_id: input.record_id,
             loan_id: input.loan_id,

@@ -71,6 +71,35 @@ describe('a place timeline entry in words', () => {
     )
   })
 
+  it('says who stood in for whom, and for how long once it ended', () => {
+    const span = (kind: 'started' | 'ended', standin: { id: number; name: string } | null): PlaceTimelineEntry => ({
+      ...base,
+      source: 'standin',
+      kind,
+      data: {
+        id: 5,
+        original: { id: 7, name: 'Camera 2' },
+        standin,
+        standin_label: standin?.name ?? 'Rental from Videocraft',
+        described: standin === null,
+        place: { site_id: 1, location_id: 13, label: 'Head office › Studio B' },
+        started_at: '2026-03-03T00:00:00Z',
+        ended_at: kind === 'ended' ? '2026-03-17T00:00:00Z' : null,
+        end_reason: kind === 'ended' ? 'returned' : null,
+        days: 14,
+        ticket_id: null,
+        record_id: null,
+        loan_id: null,
+      },
+    })
+    const started = timelineLine(span('started', { id: 21, name: 'Loaner camera 4' }), t, 'Head office')
+    expect([started.text, started.to]).toEqual(['places-timeline-standin-started(Loaner camera 4,Camera 2)', '/assets/21'])
+    expect(started.facts.map((f) => f.text)).toEqual(['Studio B'])
+    const ended = timelineLine(span('ended', null), t, 'Head office')
+    expect([ended.text, ended.to]).toEqual(['places-timeline-standin-ended(Rental from Videocraft,Camera 2)', '/assets/7'])
+    expect(ended.facts.map((f) => f.text)).toEqual(['Studio B', 'places-timeline-standin-days(14)'])
+  })
+
   it('links a ticket by its number', () => {
     const line = timelineLine(
       { ...base, source: 'ticket', data: { id: 400, number: 412, title: 'Lens fault', state: { id: 1, name: 'Open', category: 'backlog' }, place: { site_id: 1, location_id: 13, label: 'Head office › Studio B' } } },

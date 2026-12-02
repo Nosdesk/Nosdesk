@@ -12955,6 +12955,17 @@ asset-timeline-show-older-than = Items vóór { $date } tonen
 # MT: pending native review (nl-NL)
 asset-timeline-someone = iemand
 # MT: pending native review (nl-NL)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } dag
+   *[other] { $count } dagen
+}
+# MT: pending native review (nl-NL)
+asset-timeline-standin-ended = Vervanging beëindigd
+# MT: pending native review (nl-NL)
+asset-timeline-standin-for = Vervangt tijdelijk { $original }
+# MT: pending native review (nl-NL)
+asset-timeline-standin-started = { $standin } vervangt tijdelijk
+# MT: pending native review (nl-NL)
 asset-timeline-status-moved = Naar { $status }
 # MT: pending native review (nl-NL)
 asset-timeline-ticket-closed = Gesloten op { $date }
@@ -13689,6 +13700,8 @@ places-notes-hint = Parkeren, receptie, sleutels, wie je moet vragen. Alleen voo
 places-notes-add = Notities over de toegang toevoegen
 places-standins = Vervangers hier
 places-standin-since = sinds { $date }
+# MT: pending native review (nl-NL)
+places-standin-for = voor { $original }
 places-open-tickets = Open tickets
 places-assets = Assets
 places-assets-all = Alle
@@ -13770,6 +13783,8 @@ places-timeline = Tijdlijn
 places-timeline-filter = Tonen in de tijdlijn
 places-timeline-filter-all = Alles
 places-timeline-filter-moves = Verplaatsingen
+# MT: pending native review (nl-NL)
+places-timeline-filter-standins = Vervangers
 places-timeline-filter-tickets = Tickets
 places-timeline-filter-work = Werk
 places-timeline-filter-changes = Wijzigingen
@@ -13789,6 +13804,15 @@ places-timeline-added = Toegevoegd aan Nosdesk
 places-timeline-location-added = { $name } toegevoegd
 places-timeline-archived = Gearchiveerd
 places-timeline-restored = Hersteld
+# MT: pending native review (nl-NL)
+places-timeline-standin-started = { $standin } vervangt { $original }
+# MT: pending native review (nl-NL)
+places-timeline-standin-ended = { $standin } vervangt { $original } niet meer
+# MT: pending native review (nl-NL)
+places-timeline-standin-days = { $count ->
+    [one] { $count } dag
+   *[other] { $count } dagen
+}
 places-timeline-edited = Gegevens gewijzigd
 places-timeline-changed = Gewijzigd: { $what }
 places-change-name = naam

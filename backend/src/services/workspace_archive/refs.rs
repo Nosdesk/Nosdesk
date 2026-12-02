@@ -51,6 +51,8 @@ pub enum Entity {
     AssetGroup,
     AssetLoan,
     AssetRecord,
+    /// A stand-in span, as a stand-in's status change names it.
+    AssetStandin,
     /// A named asset status.
     AssetStatus,
     /// A site, for values such as a rule condition naming one.
@@ -89,6 +91,7 @@ impl Entity {
             Entity::AssetGroup => ("asset_groups", "id"),
             Entity::AssetLoan => ("asset_loans", "id"),
             Entity::AssetRecord => ("asset_records", "id"),
+            Entity::AssetStandin => ("asset_standins", "id"),
             Entity::AssetStatus => ("asset_statuses", "id"),
             Entity::Site => ("sites", "id"),
             Entity::SiteLocation => ("site_locations", "id"),
@@ -129,6 +132,7 @@ impl Entity {
         Entity::AssetGroup,
         Entity::AssetLoan,
         Entity::AssetRecord,
+        Entity::AssetStandin,
         Entity::AssetStatus,
         Entity::Site,
         Entity::SiteLocation,
@@ -425,6 +429,7 @@ pub const REFERENCES: &[Reference] = &[
             ("import_job_id", Ref(E::ImportJob)),
             ("loan_id", Ref(E::AssetLoan)),
             ("record_id", Ref(E::AssetRecord)),
+            ("standin_id", Ref(E::AssetStandin)),
         ]),
         Missing::Clear,
     ),
@@ -698,11 +703,6 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
         "asset_records",
         "schedule_id",
         "nothing writes it before service schedules, which bring its foreign key",
-    ),
-    (
-        "asset_moves",
-        "standin_id",
-        "nothing writes it before stand-ins, which bring its foreign key",
     ),
     ("outbound_emails", "message_id", "an RFC Message-ID"),
     (

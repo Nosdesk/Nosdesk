@@ -12964,6 +12964,17 @@ asset-timeline-show-older-than = Afficher les entrées avant { $date }
 # MT: pending native review (fr-FR)
 asset-timeline-someone = quelqu'un
 # MT: pending native review (fr-FR)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } jour
+   *[other] { $count } jours
+}
+# MT: pending native review (fr-FR)
+asset-timeline-standin-ended = Remplacement temporaire terminé
+# MT: pending native review (fr-FR)
+asset-timeline-standin-for = Remplace temporairement { $original }
+# MT: pending native review (fr-FR)
+asset-timeline-standin-started = { $standin } en remplacement temporaire
+# MT: pending native review (fr-FR)
 asset-timeline-status-moved = Passé à { $status }
 # MT: pending native review (fr-FR)
 asset-timeline-ticket-closed = Fermé le { $date }
@@ -13698,6 +13709,8 @@ places-notes-hint = Stationnement, accueil, clés, personne à contacter. Réser
 places-notes-add = Ajouter des notes sur l’accès
 places-standins = Remplaçants ici
 places-standin-since = depuis le { $date }
+# MT: pending native review (fr-FR)
+places-standin-for = pour { $original }
 places-open-tickets = Tickets ouverts
 places-assets = Équipements
 places-assets-all = Tous
@@ -13779,6 +13792,8 @@ places-timeline = Chronologie
 places-timeline-filter = Afficher dans la chronologie
 places-timeline-filter-all = Tout
 places-timeline-filter-moves = Déplacements
+# MT: pending native review (fr-FR)
+places-timeline-filter-standins = Remplaçants
 places-timeline-filter-tickets = Tickets
 places-timeline-filter-work = Travaux
 places-timeline-filter-changes = Modifications
@@ -13798,6 +13813,15 @@ places-timeline-added = Ajouté à Nosdesk
 places-timeline-location-added = { $name } ajouté
 places-timeline-archived = Archivé
 places-timeline-restored = Restauré
+# MT: pending native review (fr-FR)
+places-timeline-standin-started = { $standin } remplace { $original }
+# MT: pending native review (fr-FR)
+places-timeline-standin-ended = { $standin } ne remplace plus { $original }
+# MT: pending native review (fr-FR)
+places-timeline-standin-days = { $count ->
+    [one] { $count } jour
+   *[other] { $count } jours
+}
 places-timeline-edited = Détails modifiés
 places-timeline-changed = Modifié : { $what }
 places-change-name = nom

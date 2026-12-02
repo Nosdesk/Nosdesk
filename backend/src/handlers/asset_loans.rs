@@ -46,7 +46,7 @@ pub struct EditBody {
     pub notes: Option<String>,
 }
 
-fn map_loan_err(asset_id: i32, e: LoanError) -> HttpResponse {
+pub(crate) fn map_loan_err(asset_id: i32, e: LoanError) -> HttpResponse {
     match e {
         LoanError::AssetNotFound => errors::not_found_msg(format!("Asset {asset_id} not found")),
         LoanError::LoanNotFound => errors::not_found_msg("Loan not found"),

@@ -2,7 +2,7 @@
 // site. The pool rows mirror `backend/sync-models/site*.json`; the REST
 // shapes mirror `handlers::places`.
 
-import type { AssetMove, AssetRecord } from './asset';
+import type { AssetMove, AssetRecord, AssetStandinEntry } from './asset';
 import type { WorkflowStateCategory } from './workflow';
 
 /** How close a pin is: `manual` for one set by hand (exact), else what the
@@ -278,13 +278,22 @@ export interface PlaceBrief {
       created_at: string | null;
       location_id: number | null;
     }[];
+    /** Live stand-ins, newest first. Names are null for a credential that
+     *  can't read assets, except a described item's line. */
     standins: {
       id: number;
       original_asset_id: number;
+      original: string | null;
+      original_asset_tag: string | null;
       standin_asset_id: number | null;
-      label: string;
+      /** The stand-in's name, or the described item's line. */
+      label: string | null;
+      described: boolean;
       location_id: number | null;
+      /** Where inside the site, by name. */
+      location: string | null;
       since: string;
+      ticket_id: number | null;
     }[];
   };
   before: {
@@ -314,7 +323,7 @@ export interface PlaceBrief {
 
 /** Where a place's timeline entry comes from. `record` is staff only and
  *  `edit` reaches readers of the audit log. */
-export type PlaceTimelineSource = 'move' | 'record' | 'ticket' | 'marker' | 'edit';
+export type PlaceTimelineSource = 'move' | 'record' | 'ticket' | 'marker' | 'edit' | 'standin';
 
 /** A field an edit changed. Values are never carried. */
 export type PlaceEditChange =
@@ -380,6 +389,7 @@ export type PlaceTimelineEntry = PlaceTimelineEntryBase &
     | { source: 'ticket'; data: PlaceTimelineTicket }
     | { source: 'marker'; kind: 'added'; data: { location_id: number | null; name: string } }
     | { source: 'edit'; data: { location_id: number | null; changes: PlaceEditChange[] } }
+    | { source: 'standin'; kind: 'started' | 'ended'; data: AssetStandinEntry }
   );
 
 /** A page of a place's timeline, newest first. */

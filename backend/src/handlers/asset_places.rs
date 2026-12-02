@@ -1,7 +1,8 @@
 //! Where an asset is and its moves over REST (location 1.2, P6):
 //!
 //! - `GET /api/assets/{id}/place`: where it is and usually lives, whether
-//!   it is away, since when, and its latest moves;
+//!   it is away, since when, its latest moves, and for staff its live
+//!   stand-in (`standin`, on either side);
 //! - `GET /api/assets/{id}/moves`: its moves, newest first (`before`, a move
 //!   id, pages back; `limit`, 1 to 500);
 //! - `POST /api/assets/{id}/moves`: move it (`site_id`, required, `null`
@@ -180,6 +181,39 @@ fn input_from(
     })
 }
 
+/// The asset's live stand-in span, for staff: the one standing in for it
+/// (`role` `original`), else the one it stands in on (`standin`), when the
+/// reader sees the span's site.
+fn live_standin(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+    reader: &PlaceReader,
+    asset_id: i32,
+) -> diesel::QueryResult<serde_json::Value> {
+    use crate::repository::asset_standins as standins;
+    if !auth.can_handle_tickets() {
+        return Ok(serde_json::Value::Null);
+    }
+    let (span, role) = match standins::live_for_original(conn, asset_id)? {
+        Some(s) => (s, "original"),
+        None => match standins::live_for_standin(conn, asset_id)? {
+            Some(s) => (s, "standin"),
+            None => return Ok(serde_json::Value::Null),
+        },
+    };
+    if !standins::sees_span(&access::site_sight(conn, reader)?, &span) {
+        return Ok(serde_json::Value::Null);
+    }
+    let named = standins::named_assets(conn, std::slice::from_ref(&span))?;
+    Ok(crate::handlers::asset_standins::entry_data(
+        &span,
+        named.get(&span.original_asset_id),
+        span.standin_asset_id.and_then(|id| named.get(&id)),
+        Some(role),
+        true,
+    ))
+}
+
 /// `GET /api/assets/{id}/place`.
 pub async fn place(mut tc: TenantConn, auth: AuthContext, path: web::Path<i32>) -> HttpResponse {
     let asset_id = path.into_inner();
@@ -187,15 +221,17 @@ pub async fn place(mut tc: TenantConn, auth: AuthContext, path: web::Path<i32>) 
     match tc.run(|conn| {
         crate::handlers::assets::require_assets_visible(conn, &auth)?;
         let asset = assets_repo::get_device_by_id(conn, asset_id)?;
-        repo::whereabouts(conn, &reader, &asset)
+        let standin = live_standin(conn, &auth, &reader, asset_id)?;
+        Ok((repo::whereabouts(conn, &reader, &asset)?, standin))
     }) {
-        Ok(w) => HttpResponse::Ok().json(json!({
+        Ok((w, standin)) => HttpResponse::Ok().json(json!({
             "asset_id": w.asset_id,
             "current": w.current,
             "usual": w.usual,
             "away": w.away,
             "since": w.since,
             "moves": w.moves.iter().map(move_json).collect::<Vec<_>>(),
+            "standin": standin,
         })),
         Err(diesel::result::Error::NotFound) => errors::not_found_msg("Asset not found"),
         Err(e) => {

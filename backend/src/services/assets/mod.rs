@@ -14,6 +14,7 @@ pub mod projection;
 pub mod purchase_cost;
 pub mod record_catalogue;
 pub mod rollout;
+pub mod standins_export;
 pub mod status_rules;
 
 use chrono::NaiveDate;

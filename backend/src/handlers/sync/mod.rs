@@ -56,6 +56,9 @@ pub struct CapabilityFlags {
     /// The viewer sees a live client: client labels and the client level of
     /// the tree appear. A requester sees their own.
     pub has_clients: bool,
+    /// The viewer sees a stand-in, live or ended: the Stand-ins chip on
+    /// timelines appears.
+    pub has_standins: bool,
 }
 
 pub fn capability_flags(
@@ -107,6 +110,8 @@ pub fn capability_flags(
         crate::repository::places::ticket_places::has_ticket_places(conn, &places).unwrap_or(false);
     let has_clients =
         crate::repository::places::clients::has_clients(conn, &places).unwrap_or(false);
+    let has_standins =
+        crate::repository::asset_standins::has_standins(conn, &places).unwrap_or(false);
     CapabilityFlags {
         sla_enabled: features.is_running(crate::models::Feature::Sla) && n > 0,
         approvals_enabled,
@@ -117,6 +122,7 @@ pub fn capability_flags(
         has_site_locations,
         has_ticket_places,
         has_clients,
+        has_standins,
     }
 }
 

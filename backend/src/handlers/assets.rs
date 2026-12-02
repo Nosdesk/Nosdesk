@@ -159,6 +159,16 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             "/assets/moves",
             web::post().to(crate::handlers::asset_places::bulk),
         )
+        // Stand-ins: the swap history and a span's end. Literal, so
+        // `{id:\d+}` can't take them.
+        .route(
+            "/assets/standins",
+            web::get().to(crate::handlers::asset_standins::list),
+        )
+        .route(
+            "/assets/standins/{sid:\\d+}/end",
+            web::post().to(crate::handlers::asset_standins::end),
+        )
         .route(
             "/assets/grouping-dataset",
             web::get().to(crate::handlers::assets::asset_grouping_dataset),
@@ -344,6 +354,10 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             web::post().to(crate::handlers::asset_places::create),
         )
         .route(
+            "/assets/{id:\\d+}/standins",
+            web::post().to(crate::handlers::asset_standins::start),
+        )
+        .route(
             "/assets/{id:\\d+}/timeline",
             web::get().to(crate::handlers::asset_timeline::list_for_asset),
         )
@@ -464,7 +478,8 @@ pub struct AssetExportQuery {
     /// lifecycle event log (one row per transition, ticket-correlated);
     /// `records` one row per asset record (staff only); `timeline` one row
     /// per timeline entry; `moves` one row per move between places the
-    /// reader may see.
+    /// reader may see; `standins` one row per stand-in span, the swap
+    /// history (staff only).
     scope: Option<String>,
     /// `records` and `timeline`: records of this type only, by slug or id.
     /// A `records` export of one type has a column per type field.
@@ -1144,6 +1159,7 @@ pub async fn export_assets(
         Some("records") => ExportScope::Records,
         Some("timeline") => ExportScope::Timeline,
         Some("moves") => ExportScope::Moves,
+        Some("standins") => ExportScope::Standins,
         _ => ExportScope::Snapshot,
     };
     let mut sources = match crate::handlers::asset_timeline::parse_sources(query.sources.as_deref())
@@ -1206,6 +1222,20 @@ pub async fn export_assets(
                 ExportExtra::Moves(crate::repository::asset_places::moves_for_export(
                     conn, &sight, &ids,
                 )?)
+            }
+            // The swap history is staff's: anyone else gets the columns.
+            ExportScope::Standins if !auth.can_handle_tickets() => ExportExtra::Standins {
+                spans: Vec::new(),
+                named: HashMap::new(),
+            },
+            ExportScope::Standins => {
+                let sight = crate::repository::places::access::site_sight(
+                    conn,
+                    &PlaceReader::from_auth(&auth),
+                )?;
+                let spans = crate::repository::asset_standins::for_export(conn, &sight, &ids)?;
+                let named = crate::repository::asset_standins::named_assets(conn, &spans)?;
+                ExportExtra::Standins { spans, named }
             }
             ExportScope::Timeline => {
                 // Only staff see records, so only theirs read the type.
@@ -1289,6 +1319,7 @@ pub async fn export_assets(
         ExportExtra::Records { .. } => "asset-records",
         ExportExtra::Timeline(_) => "asset-timeline",
         ExportExtra::Moves(_) => "asset-moves",
+        ExportExtra::Standins { .. } => "asset-standins",
     };
     // The snapshot's `status_label` column and the timeline's status details
     // name each named status.
@@ -1332,6 +1363,17 @@ pub async fn export_assets(
         ExportExtra::Moves(moves) => {
             let headers = crate::services::assets::moves_export::headers();
             let cells = crate::services::assets::moves_export::rows(&moves, &by_id);
+            if json {
+                serde_json::to_vec(&imports_assets::cells_json(&headers, &cells))
+                    .map_err(|e| e.to_string())
+            } else {
+                imports_assets::write_cells_csv(&headers, &cells).map_err(|e| e.to_string())
+            }
+        }
+        ExportExtra::Standins { spans, named } => {
+            let headers = crate::services::assets::standins_export::headers();
+            let cells =
+                crate::services::assets::standins_export::rows(&spans, &named, chrono::Utc::now());
             if json {
                 serde_json::to_vec(&imports_assets::cells_json(&headers, &cells))
                     .map_err(|e| e.to_string())
@@ -1410,6 +1452,7 @@ enum ExportScope {
     Records,
     Timeline,
     Moves,
+    Standins,
 }
 
 /// What the records export reads besides the assets and records.
@@ -1434,6 +1477,11 @@ enum ExportExtra {
     Timeline(Vec<crate::handlers::asset_timeline::Projected>),
     /// The moves of the exported assets the reader may see.
     Moves(Vec<crate::models::AssetMove>),
+    /// The stand-in spans of the exported assets, and both sides' names.
+    Standins {
+        spans: Vec<crate::models::AssetStandin>,
+        named: HashMap<i32, crate::repository::asset_timeline::AssetRef>,
+    },
     /// The timeline export named field changes and there are more than
     /// [`FIELD_EXPORT_CAP`] of them in its window.
     TooManyFieldChanges,

@@ -14,6 +14,11 @@
 //!   ([`asset_lifecycle::transition`]), completing the one open record of
 //!   the stay it leaves.
 //!
+//! When the new asset is the old one's live stand-in ("Keep Loaner 4 as the
+//! replacement"), its span ends as `became_replacement` whatever is asked
+//! ([`asset_standins::end_for_replacement`]): it is staying, so nothing goes
+//! back and its status, holder and any loan stay as they are.
+//!
 //! Nothing runs unless asked. Everything asked runs in one transaction, so
 //! a refusal by any part leaves every part undone. A retry adds no second
 //! link, copies nothing already there and moves nothing already moved.
@@ -34,6 +39,7 @@ use crate::repository::asset_lifecycle::{
     self, CompleteRecordInput, DisposalInput, TransitionError, TransitionInput,
 };
 use crate::repository::asset_places::{self, MoveError, MoveInput, Place};
+use crate::repository::asset_standins;
 use crate::repository::places::PlaceReader;
 use crate::repository::ticket_visibility::{self, VisibilityContext};
 use crate::repository::{
@@ -112,6 +118,12 @@ pub struct CarryOverResult {
     pub tickets: Option<TicketsCarried>,
     pub assignment: Option<AssignmentCopied>,
     pub old_asset: Option<OldAssetMoved>,
+    /// The stand-in span this ended, when the new asset was the old one's
+    /// live stand-in.
+    pub standin_ended: Option<i32>,
+    /// A loan the ended stand-in is still out on, for the dialog to offer
+    /// returning.
+    pub standin_loan_open: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -202,6 +214,16 @@ pub fn carry_over(
             Err(e) => return Err(e.into()),
         };
 
+        // A stand-in kept as the replacement stays where it is: its span
+        // ends before anything moves it, and a retry finds none live.
+        let ended = asset_standins::end_for_replacement(conn, old.id, new.id, actor)?;
+        let standin_loan_open = match ended.as_ref().and_then(|s| s.loan_id) {
+            Some(loan_id) => crate::repository::asset_loans::active_for_asset(conn, new.id)?
+                .filter(|l| l.id == loan_id)
+                .map(|l| l.id),
+            None => None,
+        };
+
         let tickets = if input.link_open_tickets {
             Some(link_open_tickets(conn, old.id, new.id, viewer)?)
         } else {
@@ -224,6 +246,8 @@ pub fn carry_over(
             tickets,
             assignment,
             old_asset,
+            standin_ended: ended.map(|s| s.id),
+            standin_loan_open,
         })
     })
 }

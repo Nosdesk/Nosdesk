@@ -171,6 +171,12 @@ pub enum SyncAggregate {
     /// event; the asset's own row carries where it is now.
     #[serde(rename = "asset_move")]
     AssetMove,
+    /// An asset, or a described item, standing in for another asset while
+    /// it is away (`asset_standins`): ids, the place's ids and the dates,
+    /// no free text. Op Insert (started) and Update
+    /// (ended). Pool-materialised for the live spans ("Stand-ins here").
+    #[serde(rename = "asset_standin")]
+    AssetStandin,
     /// A named place (`sites`): an address and a pin, or neither. Op Insert
     /// and Update (archiving is an update). Pool-materialised. The payload
     /// carries no notes, and no address or coordinates for a residential
@@ -233,6 +239,7 @@ impl SyncAggregate {
             Self::AssetLoan => "asset_loan",
             Self::AssetRecord => "asset_record",
             Self::AssetMove => "asset_move",
+            Self::AssetStandin => "asset_standin",
             Self::Site => "site",
             Self::SiteLocation => "site_location",
             Self::SiteContact => "site_contact",
@@ -282,6 +289,7 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"asset_loan" => Ok(Self::AssetLoan),
             b"asset_record" => Ok(Self::AssetRecord),
             b"asset_move" => Ok(Self::AssetMove),
+            b"asset_standin" => Ok(Self::AssetStandin),
             b"site" => Ok(Self::Site),
             b"site_location" => Ok(Self::SiteLocation),
             b"site_contact" => Ok(Self::SiteContact),
