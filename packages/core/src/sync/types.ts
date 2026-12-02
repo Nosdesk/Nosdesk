@@ -37,6 +37,7 @@ export type SyncAggregate =
   | 'site_location'
   | 'site_contact'
   | 'ticket_place'
+  | 'client'
   | 'cycle'
   | 'notification'
   | 'documentation_page'

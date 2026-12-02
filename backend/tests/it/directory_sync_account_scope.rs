@@ -1222,6 +1222,7 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
         [
             "avatar_thumb",
             "avatar_url",
+            "client_id",
             "deleted_at",
             "email",
             "name",
@@ -1229,7 +1230,7 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
             "uuid",
             "workspace_role"
         ],
-        "every field but the platform role and dashboard layout"
+        "every field staff see, so no platform role or dashboard layout"
     );
     assert_eq!(data["email"], json!(person.primary));
 }

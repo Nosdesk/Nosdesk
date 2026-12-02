@@ -415,6 +415,13 @@ pub struct UserProfile {
     pub site_id: Option<i32>,
     #[serde(skip)]
     pub location_id: Option<i32>,
+    /// The client they belong to here, and how they came to (`manual`,
+    /// `domain`, `import`, `directory`). Read and written through
+    /// `repository::places::clients`, so the profile routes leave them out.
+    #[serde(skip)]
+    pub client_id: Option<i32>,
+    #[serde(skip)]
+    pub client_source: Option<String>,
 }
 
 /// Insert form for a profile row (workspace_id defaults from the GUC).

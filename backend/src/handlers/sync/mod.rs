@@ -53,6 +53,9 @@ pub struct CapabilityFlags {
     /// The viewer sees a ticket's place: the Jobs segment and place counts
     /// appear.
     pub has_ticket_places: bool,
+    /// The viewer sees a live client: client labels and the client level of
+    /// the tree appear. A requester sees their own.
+    pub has_clients: bool,
     /// The viewer sees a stand-in, live or ended: the Stand-ins chip on
     /// timelines appears.
     pub has_standins: bool,
@@ -105,6 +108,8 @@ pub fn capability_flags(
         && crate::repository::places::sites::has_site_locations(conn, &places).unwrap_or(false);
     let has_ticket_places =
         crate::repository::places::ticket_places::has_ticket_places(conn, &places).unwrap_or(false);
+    let has_clients =
+        crate::repository::places::clients::has_clients(conn, &places).unwrap_or(false);
     let has_standins =
         crate::repository::asset_standins::has_standins(conn, &places).unwrap_or(false);
     CapabilityFlags {
@@ -116,6 +121,7 @@ pub fn capability_flags(
         has_sites,
         has_site_locations,
         has_ticket_places,
+        has_clients,
         has_standins,
     }
 }

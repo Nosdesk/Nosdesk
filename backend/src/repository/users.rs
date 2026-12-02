@@ -77,6 +77,14 @@ fn emit_user_event(
         let dashboard_layout = crate::repository::user_preferences::get(conn, user.uuid)
             .ok()
             .and_then(|p| p.dashboard_layout);
+        // Their client in the workspace the event is recorded in (staff and
+        // the person themselves see it: `sync::user_projection`).
+        let client_id = crate::repository::places::clients::client_of(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            user.uuid,
+        )?
+        .map(|(id, _)| id);
         json!({
             "uuid": user.uuid,
             "name": user.name,
@@ -88,6 +96,7 @@ fn emit_user_event(
             "avatar_thumb": user.avatar_thumb,
             "deleted_at": user.deleted_at,
             "dashboard_layout": dashboard_layout,
+            "client_id": client_id,
         })
     };
     emit::record(

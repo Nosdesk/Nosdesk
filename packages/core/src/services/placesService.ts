@@ -93,6 +93,8 @@ export type TicketPlaceBody = (
 export interface SiteListParams {
   /** Part of a name, code or town. */
   q?: string;
+  /** One client's sites, or `none` for the workspace's own. */
+  client?: number | 'none';
   status?: SiteStatus;
   kind?: string;
   has_pin?: boolean;
@@ -119,6 +121,8 @@ export interface SiteBody {
   /** Whose address the site is made from. */
   origin_person_uuid?: string | null;
   external_ref?: string | null;
+  /** The client whose site it is; null for the workspace's own. */
+  client_id?: number | null;
 }
 
 /** A field left out keeps its value; `null` clears one that may be empty. */

@@ -281,6 +281,26 @@ pub struct LoadReport {
     /// People brought across before whom the source has changed since,
     /// left as they are.
     pub changed_at_source: Vec<String>,
+    /// What became of the bundle's organizations: each a client.
+    pub clients: ClientsWritten,
+}
+
+/// The bundle's organizations, brought across as clients (location 1.2,
+/// P14). Their domains are stored and bring people in only once the
+/// workspace trusts their address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ClientsWritten {
+    /// Clients made by this run.
+    pub created: u64,
+    /// Organizations found as a client already, by reference or name.
+    pub matched: u64,
+    pub domains_added: u64,
+    /// Domains not kept, and why.
+    pub domains_refused: Vec<String>,
+    /// People at an added domain the workspace already trusts, who joined.
+    pub joined_by_domain: u64,
+    /// Organizations that couldn't become a client, and why.
+    pub problems: Vec<String>,
 }
 
 /// Why a bundle lacks someone its tickets name.
@@ -1053,11 +1073,13 @@ pub async fn plan(pool: &Pool, bundle: &Bundle, opts: &LoadOptions) -> Result<Pl
             .filter(|g| g.shared())
             .map(|g| (g.members.len() + g.others.len()) as u64)
             .sum();
+        let no_clients = HashMap::new();
         let popts = PeopleOptions {
             scope,
             job_id: o.job_id,
             agent_map: &o.agent_map,
             create_agents: o.create_agents,
+            clients: &no_clients,
         };
         let people_plan = people::plan(conn, &groups, &popts)?;
         plan.notes.extend(people_plan.warnings);
@@ -1467,6 +1489,8 @@ async fn close_job(
         })),
         "gone_people": report.gone_people.as_ref().map(|m| m.people),
         "organizations_filled": report.profile.organizations,
+        "clients_created": report.clients.created,
+        "clients_joined": report.profile.clients_joined,
         "phones_added": report.profile.phones,
         "profile_problems": report.profile_problems.len(),
         "changed_at_source": report.changed_at_source.len(),
@@ -1577,12 +1601,16 @@ pub async fn sample(
         let keep = number_decision(conn, scope, o.numbers, found.numbers_ok)?.0;
         let absent = absent_of(&manifest, missing, bad_people);
         let mut rendered: Option<Vec<serde_json::Value>> = None;
+        // A preview brings no organization across, so its tickets and
+        // people take no client from one.
+        let no_clients = HashMap::new();
         let rolled_back = conn.transaction::<(), LoadError, _>(|conn| {
             let popts = PeopleOptions {
                 scope,
                 job_id: o.job_id,
                 agent_map: &o.agent_map,
                 create_agents: o.create_agents,
+                clients: &no_clients,
             };
             let placeholder = people::placeholder(conn, &popts)?;
             let mut named = HashSet::new();
@@ -1601,6 +1629,7 @@ pub async fn sample(
                 scope,
                 opts: &o,
                 people: &people_map,
+                clients: &no_clients,
                 placeholder,
                 states: &states,
                 absent: &absent,
@@ -1721,12 +1750,35 @@ async fn write_all(
         let (ws, s, i) = scope_parts.clone();
         let o = opts.clone();
         db(pool, opts.actor_context(), move |conn| {
-            let popts = people_options(&o, ws, &s, &i);
+            let no_clients = HashMap::new();
+            let popts = people_options(&o, ws, &s, &i, &no_clients);
             idmap::lock_source(conn, popts.scope)?;
             Ok(people::placeholder(conn, &popts)?)
         })
         .await?
     };
+    // Clients next: each live organization the bundle holds, so people and
+    // tickets can be put in theirs. The organization ids they became, for
+    // the people and tickets below.
+    let organizations = bundle.organizations(&opts.limits)?;
+    let mut client_map: HashMap<String, i32> = HashMap::new();
+    if !organizations.is_empty() {
+        let (ws, s, i) = scope_parts.clone();
+        let o = opts.clone();
+        let (written, map) = db(pool, opts.actor_context(), move |conn| {
+            let scope = Scope {
+                workspace_id: ws,
+                source: &s,
+                instance: &i,
+            };
+            idmap::lock_source(conn, scope)?;
+            clients_from_organizations(conn, &o, scope, &organizations)
+        })
+        .await?;
+        report.clients = written;
+        client_map = map;
+    }
+    let client_map = Arc::new(client_map);
     let mut resolved: HashMap<String, Resolved> = HashMap::new();
     for chunk in group_batches(&groups, opts.people_batch_size.max(1)) {
         if opts.cancel.is_cancelled() {
@@ -1735,8 +1787,9 @@ async fn write_all(
         let (ws, s, i) = scope_parts.clone();
         let o = opts.clone();
         let chunk = chunk.to_vec();
+        let clients = Arc::clone(&client_map);
         let done = db(pool, opts.actor_context(), move |conn| {
-            let popts = people_options(&o, ws, &s, &i);
+            let popts = people_options(&o, ws, &s, &i, &clients);
             idmap::lock_source(conn, popts.scope)?;
             Ok(people::apply(conn, &chunk, &popts, placeholder)?)
         })
@@ -1786,6 +1839,7 @@ async fn write_all(
             &instance,
             keep_numbers,
             &people_map,
+            &client_map,
             placeholder,
             &absent,
             batch.clone(),
@@ -1826,6 +1880,53 @@ async fn write_all(
     Ok(())
 }
 
+/// Each live organization of the bundle as a client, kept under its import
+/// reference so a rerun finds it again (`places::clients::import_organization`).
+fn clients_from_organizations(
+    conn: &mut DbConnection,
+    opts: &LoadOptions,
+    scope: Scope<'_>,
+    organizations: &[bundle::Organization],
+) -> Result<(ClientsWritten, HashMap<String, i32>), LoadError> {
+    use crate::repository::places::{clients, PlaceReader};
+    let mut out = ClientsWritten::default();
+    let mut map = HashMap::new();
+    for org in organizations.iter().filter(|o| !o.deleted) {
+        let import = clients::OrganizationImport {
+            external_ref: clients::import_ref(scope.source, scope.instance, &org.source_id),
+            name: org
+                .name
+                .trim()
+                .chars()
+                .take(clients::CLIENT_NAME_MAX)
+                .collect(),
+            domains: org.domain_names.clone(),
+            import_job_id: opts.job_id,
+            created_by: Some(opts.actor),
+        };
+        match clients::import_organization(conn, &PlaceReader::System, &import) {
+            Ok(done) => {
+                map.insert(org.source_id.clone(), done.client_id);
+                if done.created {
+                    out.created += 1;
+                } else {
+                    out.matched += 1;
+                }
+                out.domains_added += done.domains_added as u64;
+                out.joined_by_domain += done.joined as u64;
+                out.domains_refused.extend(
+                    done.domains_refused
+                        .into_iter()
+                        .map(|(d, why)| format!("{} ({}): {why}", d, org.name)),
+                );
+            }
+            Err(crate::repository::places::PlaceError::Db(e)) => return Err(e.into()),
+            Err(e) => out.problems.push(format!("{}: {e:?}", org.name)),
+        }
+    }
+    Ok((out, map))
+}
+
 /// `groups` in batches of about `size` people, never splitting a group.
 fn group_batches(groups: &[people::AddressGroup], size: usize) -> Vec<&[people::AddressGroup]> {
     let mut out = Vec::new();
@@ -1848,6 +1949,7 @@ fn people_options<'a>(
     workspace_id: i32,
     source: &'a str,
     instance: &'a str,
+    clients: &'a HashMap<String, i32>,
 ) -> PeopleOptions<'a> {
     PeopleOptions {
         scope: Scope {
@@ -1858,6 +1960,7 @@ fn people_options<'a>(
         job_id: o.job_id,
         agent_map: &o.agent_map,
         create_agents: o.create_agents,
+        clients,
     }
 }
 
@@ -1903,15 +2006,17 @@ async fn write_batch(
     instance: &str,
     keep_numbers: bool,
     people: &Arc<HashMap<String, Resolved>>,
+    clients: &Arc<HashMap<String, i32>>,
     placeholder: Uuid,
     absent: &Arc<Absent>,
     batch: Vec<bundle::Ticket>,
 ) -> Result<BatchWritten, LoadError> {
-    let (s, i, o, people, absent) = (
+    let (s, i, o, people, clients, absent) = (
         source.to_string(),
         instance.to_string(),
         opts.clone(),
         Arc::clone(people),
+        Arc::clone(clients),
         Arc::clone(absent),
     );
     db(pool, opts.actor_context(), move |conn| {
@@ -1946,6 +2051,7 @@ async fn write_batch(
                 scope,
                 opts: &o,
                 people: &people,
+                clients: &clients,
                 placeholder,
                 states: &states,
                 absent: &absent,
@@ -2103,6 +2209,8 @@ struct TicketCtx<'a> {
     scope: Scope<'a>,
     opts: &'a LoadOptions,
     people: &'a HashMap<String, Resolved>,
+    /// Organization source id to the client it became this run.
+    clients: &'a HashMap<String, i32>,
     placeholder: Uuid,
     states: &'a StateMap,
     /// Why someone the ticket names isn't among `people`, in words.
@@ -2232,6 +2340,7 @@ fn write_ticket(
         scope,
         opts,
         people,
+        clients: organization_clients,
         placeholder,
         states,
         absent,
@@ -2239,6 +2348,21 @@ fn write_ticket(
     let who = |id: &Option<String>| id.as_ref().and_then(|i| people.get(i));
     let requester = who(&t.requester);
     let assignee = who(&t.assignee);
+    // Who the job was for: the client the ticket's organization became,
+    // else the requester's (`places::clients::for_new_ticket`).
+    let client_id = match t
+        .organization_id
+        .as_deref()
+        .and_then(|org| organization_clients.get(org))
+    {
+        Some(id) => Some(*id),
+        None => crate::repository::places::clients::for_new_ticket(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            requester.map(|r| r.uuid),
+            None,
+        )?,
+    };
     // Only staff can be assigned here. A source assignee without a seat is
     // named in the import note instead.
     let assignee_uuid = assignee.filter(|r| r.staff).map(|r| r.uuid);
@@ -2308,6 +2432,7 @@ fn write_ticket(
             closed_by: closed_at.and(assignee_uuid),
             first_response_at: first_response,
             sla_override: crate::models::initial_sla_override(Some(HELPDESK_IMPORT)).to_string(),
+            client_id,
         },
         scope.source,
     )?;

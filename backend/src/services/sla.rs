@@ -1647,6 +1647,7 @@ mod tests {
             sla_clock_started_at: None,
             sla_paused_at: None,
             sla_timed_from: None,
+            client_id: None,
             sla_override: "auto".to_string(),
             approval_state: None,
             number: 1,

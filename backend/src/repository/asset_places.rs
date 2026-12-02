@@ -597,7 +597,10 @@ pub fn moves_for_asset(
         .limit(limit.clamp(1, 500))
         .select(AssetMove::as_select())
         .load(conn)?;
-    Ok(rows.into_iter().filter(|m| sees_move(sight, m)).collect())
+    Ok(rows
+        .into_iter()
+        .filter_map(|m| move_for(sight, m))
+        .collect())
 }
 
 /// Every move of `asset_ids` that `sight` lets name every site, by asset and
@@ -619,13 +622,35 @@ pub fn moves_for_export(
         ))
         .select(AssetMove::as_select())
         .load(conn)?;
-    Ok(rows.into_iter().filter(|m| sees_move(sight, m)).collect())
+    Ok(rows
+        .into_iter()
+        .filter_map(|m| move_for(sight, m))
+        .collect())
 }
 
 /// Whether a move may reach a reader with `sight`: every site it names is
 /// one they see.
 pub fn sees_move(sight: &SiteSight, mv: &AssetMove) -> bool {
     sight.sees_all_of(&[mv.from_site_id, mv.to_site_id])
+}
+
+/// A move as a reader with `sight` is given it: `None` when it names a site
+/// they can't see, and for anyone but staff (who see every site) without
+/// its note, staff's words, and without the stand-in, ticket, record, loan
+/// and rule it links, which are staff's or the ticket's to show.
+pub fn move_for(sight: &SiteSight, mut mv: AssetMove) -> Option<AssetMove> {
+    if !sees_move(sight, &mv) {
+        return None;
+    }
+    if *sight != SiteSight::All {
+        mv.note = None;
+        mv.standin_id = None;
+        mv.ticket_id = None;
+        mv.record_id = None;
+        mv.loan_id = None;
+        mv.rule_id = None;
+    }
+    Some(mv)
 }
 
 /// An asset at a place now, as a place's brief lists it.

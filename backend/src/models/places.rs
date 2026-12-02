@@ -99,6 +99,8 @@ pub struct Site {
     /// When the address text last changed (by its hash). `None` for a site
     /// whose address hasn't changed since the column arrived.
     pub address_changed_at: Option<DateTime<Utc>>,
+    /// The client whose site it is; `None` for the workspace's own.
+    pub client_id: Option<i32>,
 }
 
 /// An address split into its parts, as sites and ticket places hold one.
@@ -228,6 +230,7 @@ pub struct NewSite {
     pub source: String,
     pub import_job_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
+    pub client_id: Option<i32>,
 }
 
 /// An edit to a site. `None` leaves a column; `Some(None)` clears it.
@@ -248,6 +251,7 @@ pub struct SiteChanges {
     pub residential: Option<bool>,
     pub external_ref: Option<Option<String>>,
     pub archived_at: Option<Option<DateTime<Utc>>>,
+    pub client_id: Option<Option<i32>>,
 }
 
 impl SiteChanges {
@@ -267,6 +271,7 @@ impl SiteChanges {
             && self.residential.is_none()
             && self.external_ref.is_none()
             && self.archived_at.is_none()
+            && self.client_id.is_none()
     }
 }
 
@@ -601,6 +606,7 @@ mod tests {
             updated_at: Utc::now(),
             archived_at: None,
             address_changed_at: None,
+            client_id: None,
         }
     }
 

@@ -59,6 +59,8 @@ pub enum Entity {
     Site,
     /// A location inside a site.
     SiteLocation,
+    /// A client, for a rule condition naming one.
+    Client,
     /// A documentation page by its `id`.
     Page,
     /// A documentation page by its `uuid`.
@@ -93,6 +95,7 @@ impl Entity {
             Entity::AssetStatus => ("asset_statuses", "id"),
             Entity::Site => ("sites", "id"),
             Entity::SiteLocation => ("site_locations", "id"),
+            Entity::Client => ("clients", "id"),
             Entity::Page => ("documentation_pages", "id"),
             Entity::PageUuid => ("documentation_pages", "uuid"),
             Entity::CollectionUuid => ("documentation_collections", "uuid"),
@@ -133,6 +136,7 @@ impl Entity {
         Entity::AssetStatus,
         Entity::Site,
         Entity::SiteLocation,
+        Entity::Client,
         Entity::Page,
         Entity::PageUuid,
         Entity::CollectionUuid,
@@ -250,6 +254,8 @@ const RULE_CONDITIONS: Shape = Shape::Conditions(&[
     ("ticket.tag_ids", E::Tag),
     ("ticket.requester_uuid", E::User),
     ("ticket.assignee_uuid", E::User),
+    ("ticket.client", E::Client),
+    ("ticket.requester.client", E::Client),
 ]);
 
 /// A rule's trigger settings: a plugin event rule names its plugin. An
@@ -451,6 +457,13 @@ pub const REFERENCES: &[Reference] = &[
     // A site's CSV import, which never moves.
     r(
         "sites",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
+    // A client's import, which never moves.
+    r(
+        "clients",
         "import_job_id",
         Shape::Text(Ref(E::ImportJob)),
         Missing::Clear,
@@ -680,6 +693,11 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
         "sites",
         "external_ref",
         "the id the site had in the system it came from",
+    ),
+    (
+        "clients",
+        "external_ref",
+        "the id the client had in the system it came from",
     ),
     (
         "asset_records",

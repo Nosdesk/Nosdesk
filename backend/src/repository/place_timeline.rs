@@ -25,9 +25,11 @@
 //!   its start (staff only). Appended to [`Source`] and [`Rank`], so cursors
 //!   written before it read the same.
 //!
-//! **Who.** The place is resolved through the viewer's [`PlaceReader`]: a
-//! place the reader can't see is [`PlaceError::NotFound`], and a requester
-//! sees none in 1.2.0. Timelines name places, never addresses: a move
+//! **Who.** A timeline is staff only in 1.2, whatever the reader (a
+//! requester who sees their client's site still reads no timeline of it):
+//! anyone else is answered "not found". The place is resolved through the
+//! viewer's [`PlaceReader`]: a place the reader can't see is
+//! [`PlaceError::NotFound`]. Timelines name places, never addresses: a move
 //! carries the names-only path it was written with, a ticket its link and
 //! name path, an edit the names of the fields it changed.
 
@@ -357,6 +359,9 @@ pub fn page(
     after: Option<EntryKey>,
     limit: Option<i64>,
 ) -> Result<Page, PlaceError> {
+    if !viewer.staff() {
+        return Err(PlaceError::NotFound);
+    }
     let place = resolve(conn, &viewer.places, scope)?;
     Ok(page_of(conn, &place, viewer, filter, after, limit, None)?)
 }

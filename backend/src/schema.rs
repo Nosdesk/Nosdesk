@@ -561,6 +561,7 @@ diesel::table! {
         location_id -> Nullable<Int4>,
         home_site_id -> Nullable<Int4>,
         home_location_id -> Nullable<Int4>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -746,6 +747,39 @@ diesel::table! {
         updated_at -> Timestamptz,
         last_polled_at -> Nullable<Timestamptz>,
         workspace_id -> Int4,
+    }
+}
+
+diesel::table! {
+    client_domains (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        client_id -> Int4,
+        #[max_length = 253]
+        domain -> Varchar,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
+    clients (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        #[max_length = 200]
+        name -> Varchar,
+        #[max_length = 32]
+        code -> Nullable<Varchar>,
+        notes -> Nullable<Text>,
+        #[max_length = 255]
+        external_ref -> Nullable<Varchar>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        archived_at -> Nullable<Timestamptz>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
     }
 }
 
@@ -1934,6 +1968,7 @@ diesel::table! {
         updated_at -> Timestamptz,
         archived_at -> Nullable<Timestamptz>,
         address_changed_at -> Nullable<Timestamptz>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -2325,6 +2360,7 @@ diesel::table! {
         rank -> Nullable<Text>,
         estimate_minutes -> Nullable<Int4>,
         sla_timed_from -> Nullable<Timestamptz>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -2484,6 +2520,9 @@ diesel::table! {
         manager_uuid -> Nullable<Uuid>,
         site_id -> Nullable<Int4>,
         location_id -> Nullable<Int4>,
+        client_id -> Nullable<Int4>,
+        #[max_length = 16]
+        client_source -> Nullable<Varchar>,
     }
 }
 
@@ -2981,6 +3020,10 @@ diesel::joinable!(channel_credentials -> workspaces (workspace_id));
 diesel::joinable!(channel_messages -> users (author_user_uuid));
 diesel::joinable!(channel_messages -> workspaces (workspace_id));
 diesel::joinable!(channels -> workspaces (workspace_id));
+diesel::joinable!(client_domains -> users (created_by));
+diesel::joinable!(client_domains -> workspaces (workspace_id));
+diesel::joinable!(clients -> users (created_by));
+diesel::joinable!(clients -> workspaces (workspace_id));
 diesel::joinable!(comment_ticket_references -> workspaces (workspace_id));
 diesel::joinable!(comments -> users (user_uuid));
 diesel::joinable!(comments -> workspaces (workspace_id));
@@ -3166,6 +3209,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     channel_credentials,
     channel_messages,
     channels,
+    client_domains,
+    clients,
     comment_ticket_references,
     comments,
     credential_epochs,

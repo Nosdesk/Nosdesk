@@ -46,9 +46,9 @@ pub fn reach(field: &str) -> Reach {
         // the person's data.
         "editable" => Reach::Everyone,
         // What staff work with: how to reach someone, their role here, their
-        // load, and who manages their account.
+        // load, who manages their account, and the client they belong to.
         "email" | "workspace_role" | "created_at" | "updated_at" | "open_ticket_count"
-        | "device_count" | "managed_by" | "microsoft_uuid" => Reach::Staff,
+        | "device_count" | "managed_by" | "microsoft_uuid" | "client_id" => Reach::Staff,
         // Platform role, preferences and anything not named above.
         _ => Reach::Owner,
     }

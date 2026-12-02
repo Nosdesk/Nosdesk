@@ -24,7 +24,8 @@
     "site_id": { "rust": "Option<i32>", "ts": "number | null" },
     "location_id": { "rust": "Option<i32>", "ts": "number | null" },
     "home_site_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "home_location_id": { "rust": "Option<i32>", "ts": "number | null" }
+    "home_location_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null" }
   },
   "events": [
     { "type": "asset.created", "op": "I" },

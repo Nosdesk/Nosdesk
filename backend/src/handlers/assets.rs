@@ -561,6 +561,9 @@ pub struct AssetResponse {
     pub location_id: Option<i32>,
     pub home_site_id: Option<i32>,
     pub home_location_id: Option<i32>,
+    /// Whose equipment it is: a client. Null for a reader who isn't staff
+    /// unless they see the site it stands at.
+    pub client_id: Option<i32>,
 }
 
 /// A row of the paginated list: the asset, its open loan and its newest
@@ -661,6 +664,7 @@ impl AssetResponse {
             location_id: device.location_id,
             home_site_id: device.home_site_id,
             home_location_id: device.home_location_id,
+            client_id: device.client_id,
             primary_user,
             groups: groups.into_iter().map(GroupInfo::from).collect(),
             // Enriched by the list / detail callers; empty by default.

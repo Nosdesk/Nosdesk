@@ -2,8 +2,10 @@
 //! site, location strings assets already carry, and the sites export.
 //!
 //! - `GET  /api/places/sites` (`q`, `status`, `kind`, `has_pin`,
-//!   `bbox=west,south,east,north`, `include_archived`, `cursor`, `limit`):
-//!   a page of sites by name, and `next_cursor`.
+//!   `bbox=west,south,east,north`, `client` (an id, or `none`),
+//!   `include_archived`, `cursor`, `limit`): a page of sites by name, and
+//!   `next_cursor`. A requester gets their client's sites and their own
+//!   home, without notes or provenance (`sites::requester_json`).
 //! - `POST /api/places/sites`; `GET|PATCH /api/places/sites/{id}`;
 //!   `POST /api/places/sites/{id}/archive|restore`.
 //! - `PUT /api/places/sites/{id}/pin` sets a pin by hand; `DELETE` drops it.
@@ -23,7 +25,9 @@
 //!
 //! Every route reads through `repository::places` with the caller's
 //! `PlaceReader`. A place the caller can't see answers exactly as one that
-//! doesn't exist: the same 404 and body, and an empty list.
+//! doesn't exist: the same 404 and body, and an empty list. Contacts,
+//! suggestions, the export, briefs and timelines are staff's whatever the
+//! reader, and every write is staff's.
 //!
 //! A site saved with a new address, or whose pin was cleared, is placed
 //! once its write commits: while the server has location on
@@ -287,7 +291,7 @@ async fn place_saved(
 }
 
 /// What wrote a site over HTTP: an API token, or someone in the app.
-fn source_of(req: &HttpRequest) -> SiteSource {
+pub(crate) fn source_of(req: &HttpRequest) -> SiteSource {
     if is_api_token(req) {
         SiteSource::Api
     } else {
@@ -338,6 +342,9 @@ pub struct SiteListQuery {
     pub status: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
+    /// A client's id, or `none` for the workspace's own sites.
+    #[serde(default)]
+    pub client: Option<String>,
     #[serde(default)]
     pub has_pin: Option<bool>,
     #[serde(default)]
@@ -378,12 +385,21 @@ pub async fn list_sites(
             None => return errors::bad_request("cursor isn't one this list gave"),
         },
     };
+    let client = match query.client.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some("none") => Some(None),
+        Some(c) => match c.parse::<i32>() {
+            Ok(id) => Some(Some(id)),
+            Err(_) => return errors::bad_request("client is a client's id, or none"),
+        },
+    };
     let filter = SiteFilter {
         q: query.q,
         status,
         kind: query.kind,
         has_pin: query.has_pin,
         bbox,
+        client,
         include_archived: query.include_archived,
         after,
         limit: query.limit,
@@ -391,7 +407,7 @@ pub async fn list_sites(
     let reader = reader(&auth);
     match tc.run(|conn| sites::list(conn, &reader, &filter)) {
         Ok(page) => HttpResponse::Ok().json(json!({
-            "sites": page.sites.iter().map(sites::rest_json).collect::<Vec<_>>(),
+            "sites": page.sites.iter().map(|s| sites::json_for(s, &reader)).collect::<Vec<_>>(),
             "next_cursor": page.next.as_ref().and_then(encode_cursor),
         })),
         Err(e) => place_error(e.into()),
@@ -427,6 +443,9 @@ pub struct CreateSiteBody {
     pub origin_person_uuid: Option<Uuid>,
     #[serde(default)]
     pub external_ref: Option<String>,
+    /// The client whose site it is; none for the workspace's own.
+    #[serde(default)]
+    pub client_id: Option<i32>,
 }
 
 /// `POST /api/places/sites`: 201 with the site.
@@ -457,6 +476,7 @@ pub async fn create_site(
         source: Some(source_of(&req)),
         import_job_id: None,
         created_by: Some(auth.user_uuid),
+        client_id: b.client_id,
     };
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::create(conn, &reader, input)) {
@@ -474,7 +494,7 @@ pub async fn get_site(mut tc: TenantConn, auth: AuthContext, path: web::Path<i32
     let id = path.into_inner();
     let reader = reader(&auth);
     match tc.run(|conn| sites::get(conn, &reader, id)) {
-        Ok(Some(site)) => HttpResponse::Ok().json(sites::rest_json(&site)),
+        Ok(Some(site)) => HttpResponse::Ok().json(sites::json_for(&site, &reader)),
         Ok(None) => not_found(),
         Err(e) => place_error(e.into()),
     }
@@ -510,6 +530,9 @@ pub struct UpdateSiteBody {
     pub residential: Option<bool>,
     #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
     pub external_ref: Option<Option<String>>,
+    /// Another client, or `null` for the workspace's own.
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub client_id: Option<Option<i32>>,
 }
 
 /// `PATCH /api/places/sites/{id}`
@@ -537,6 +560,7 @@ pub async fn update_site(
         notes: b.notes,
         residential: b.residential,
         external_ref: b.external_ref,
+        client_id: b.client_id,
     };
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::update(conn, &reader, id, edit)) {
@@ -648,7 +672,7 @@ pub async fn list_locations(
     let reader = reader(&auth);
     match tc.run_result(|conn| locations::tree(conn, &reader, site_id, include_archived)) {
         Ok(rows) => HttpResponse::Ok().json(json!({
-            "locations": rows.iter().map(locations::rest_json).collect::<Vec<_>>(),
+            "locations": rows.iter().map(|l| locations::json_for(l, &reader)).collect::<Vec<_>>(),
         })),
         Err(e) => place_error(e),
     }

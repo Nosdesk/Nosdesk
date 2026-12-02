@@ -3305,6 +3305,8 @@ mod tests {
             ("site_settings", "approval_skip_by"),
             // A site's CSV import, cleared by `refs` as the records' is.
             ("sites", "import_job_id"),
+            // A client's import, likewise.
+            ("clients", "import_job_id"),
             ("workspace_identity_providers", "teams_app_id"),
         ];
         run(|c| {

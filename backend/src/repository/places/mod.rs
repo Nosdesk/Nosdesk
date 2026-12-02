@@ -1,5 +1,7 @@
 //! Places: sites, the locations nested inside them, who to contact at a
-//! site (location 1.2, P5), and the place a ticket's job is at (P7).
+//! site (location 1.2, P5), the place a ticket's job is at (P7), and the
+//! clients the workspace serves, whose sites their people see (P14,
+//! [`clients`]).
 //!
 //! Every function here takes a [`PlaceReader`], reads and writes, so the one
 //! rule in [`access`] answers every exit: the REST routes, the sync snapshot,
@@ -19,6 +21,7 @@
 //! places tied to them.
 
 pub mod access;
+pub mod clients;
 pub mod contacts;
 pub mod erasure;
 pub mod locations;
@@ -28,7 +31,7 @@ pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;
 
-pub use access::{ClientSet, PlaceReader, SiteSight};
+pub use access::{PlaceReader, SiteSight};
 
 use diesel::result::{DatabaseErrorKind, Error};
 

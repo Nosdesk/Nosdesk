@@ -12,6 +12,7 @@
     "requester_uuid": { "rust": "Option<Uuid>", "ts": "string | null" },
     "assignee_uuid": { "rust": "Option<Uuid>", "ts": "string | null" },
     "category_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null" },
     "submitted_via": { "rust": "Option<String>", "ts": "string | null" },
     "origin_channel_id": { "rust": "Option<i32>", "ts": "number | null" },
     "verification_state": { "rust": "Option<String>", "ts": "string | null" },
@@ -58,6 +59,7 @@
   ],
   "references": [
     { "field": "workflow_state_id", "aggregate": "workflow_state" },
-    { "field": "category_id", "aggregate": null, "note": "ticket_categories isn't a sync aggregate today" }
+    { "field": "category_id", "aggregate": null, "note": "ticket_categories isn't a sync aggregate today" },
+    { "field": "client_id", "aggregate": "client" }
   ]
 }

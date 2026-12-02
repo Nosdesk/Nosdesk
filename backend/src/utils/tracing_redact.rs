@@ -193,10 +193,11 @@ const ALLOWED_FIELDS: &[&str] = &[
     "backup_from_version",
     "backup_migration",
     "scratch_database",
-    // Search rebuilds: how many site and location documents were written.
-    // Counts, prefixed so a bare `sites` elsewhere stays redacted.
+    // Search rebuilds: how many site, location and client documents were
+    // written. Counts, prefixed so a bare `sites` elsewhere stays redacted.
     "indexed_sites",
     "indexed_site_locations",
+    "indexed_clients",
     // notification outbox: per-row intent and recipient counts.
     "intents",
     "recipients",

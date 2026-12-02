@@ -4706,6 +4706,7 @@ mod export_tests {
             location_id: None,
             home_site_id: None,
             home_location_id: None,
+            client_id: None,
         }
     }
 

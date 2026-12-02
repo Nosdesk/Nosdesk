@@ -138,6 +138,9 @@ fn seed(db: &common::TestDb) -> Fixture {
                 ..Default::default()
             },
         )?;
+        // Sites with no client are staff's once the workspace has a client
+        // (decision A8), and the requester is in none: they see no place.
+        common::serve_a_client(c);
         let staff = PlaceReader::Staff;
         let ids = (|| -> Result<[i32; 6], PlaceError> {
             let site = |c: &mut DbConnection, name: &str| {

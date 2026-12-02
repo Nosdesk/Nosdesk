@@ -6,8 +6,8 @@
 //! from appearing:
 //!
 //! - **The tables are fenced.** Across `src/`, outside test code and the
-//!   files below, nothing names `sites`, `site_locations`, `site_contacts`
-//!   or `ticket_places`:
+//!   files below, nothing names `sites`, `site_locations`, `site_contacts`,
+//!   `ticket_places`, `clients` or `client_domains`:
 //!   no Diesel path into them through `schema` (`crate::schema::sites`,
 //!   `schema::{sites, ..}`), no table item (`sites::table`, `site_contacts::dsl`),
 //!   and no SQL that reads or writes one (`FROM sites`, `JOIN
@@ -33,6 +33,7 @@ use crate::lint_source::{mask, rust_sources, test_only_files, test_regions};
 /// registries, which name every workspace table to classify it.
 const OWNERS: &[&str] = &[
     "models/places.rs",
+    "models/clients.rs",
     "schema.rs",
     "schema_joins.rs",
     "services/workspace_archive/policy.rs",
@@ -42,7 +43,7 @@ const OWNERS: &[&str] = &[
 /// The directory whose files own the rule.
 const RULE_DIR: &str = "repository/places/";
 
-const TABLES: &str = r"(?:sites|site_locations|site_contacts|ticket_places)";
+const TABLES: &str = r"(?:sites|site_locations|site_contacts|ticket_places|clients|client_domains)";
 const MARKER: &str = "place-rules:";
 const EXEMPT: &str = "// place-reader-exempt:";
 

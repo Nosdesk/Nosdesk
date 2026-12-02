@@ -324,6 +324,9 @@ pub struct PeopleOptions<'a> {
     pub agent_map: &'a HashMap<String, String>,
     /// Create unmatched active source staff as agents. Refused on Cloud.
     pub create_agents: bool,
+    /// Organization source id to the client it became this run (location
+    /// 1.2, P14). Empty in a plan or a preview, which bring none across.
+    pub clients: &'a HashMap<String, i32>,
 }
 
 /// A planned decision, before anything is written.
@@ -459,6 +462,14 @@ pub struct ProfileTally {
     pub phones: u64,
     /// Phones not added: the person has one here already.
     pub phones_kept: u64,
+    /// People put in the client their organization became.
+    pub clients_joined: u64,
+    /// People left in the client they had here already.
+    pub clients_kept: u64,
+    /// People whose address is at their organization's domain and isn't
+    /// trusted here yet: they join once it is (the source may have joined
+    /// them on an unverified sender).
+    pub clients_waiting: u64,
 }
 
 impl ProfileTally {
@@ -468,6 +479,9 @@ impl ProfileTally {
         self.directory_synced += o.directory_synced;
         self.phones += o.phones;
         self.phones_kept += o.phones_kept;
+        self.clients_joined += o.clients_joined;
+        self.clients_kept += o.clients_kept;
+        self.clients_waiting += o.clients_waiting;
     }
 }
 
@@ -1011,6 +1025,27 @@ fn write_profile(
     let synced = user_contact::contact_standing(conn, &[account])?
         .get(&account)
         .is_some_and(|s| s.directory_synced);
+    // Their organization's client, which the run made from the bundle's
+    // organizations before anyone was brought across.
+    if let Some(client) = g
+        .rep
+        .organization_id
+        .as_deref()
+        .and_then(|org| opts.clients.get(org))
+    {
+        use crate::repository::places::{clients, PlaceReader};
+        match clients::import_membership(conn, &PlaceReader::System, account, *client) {
+            Ok(clients::ImportedMembership::Joined) => tally.clients_joined += 1,
+            Ok(clients::ImportedMembership::Kept) => tally.clients_kept += 1,
+            Ok(clients::ImportedMembership::Waiting) => tally.clients_waiting += 1,
+            Err(crate::repository::places::PlaceError::Db(e)) => return Err(e),
+            Err(e) => {
+                return Err(diesel::result::Error::QueryBuilderError(
+                    format!("client not set: {e:?}").into(),
+                ))
+            }
+        }
+    }
     if synced {
         // A directory sync owns it and would overwrite it anyway.
         tally.directory_synced += 1;
@@ -1343,6 +1378,8 @@ mod tests {
     }
 
     fn opts(map: &HashMap<String, String>, create: bool) -> PeopleOptions<'_> {
+        static NO_CLIENTS: std::sync::LazyLock<HashMap<String, i32>> =
+            std::sync::LazyLock::new(HashMap::new);
         PeopleOptions {
             scope: Scope {
                 workspace_id: 1,
@@ -1352,6 +1389,7 @@ mod tests {
             job_id: Uuid::nil(),
             agent_map: map,
             create_agents: create,
+            clients: &NO_CLIENTS,
         }
     }
 

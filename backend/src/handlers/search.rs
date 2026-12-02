@@ -27,9 +27,9 @@ fn hit_ticket_id(r: &crate::services::search::types::SearchResult) -> Option<i32
     }
 }
 
-/// Whether a hit is a place: a site, or a location inside one.
+/// Whether a hit is a place: a site, a location inside one, or a client.
 fn is_place_hit(r: &crate::services::search::types::SearchResult) -> bool {
-    matches!(r.entity_type.as_str(), "site" | "site_location")
+    matches!(r.entity_type.as_str(), "site" | "site_location" | "client")
 }
 
 /// Whether the request's credential may read places. Sessions and
@@ -52,28 +52,42 @@ fn reads_places(req: &HttpRequest) -> bool {
 /// slot from their tickets and list a row they can't open.
 fn asks_for_places(query: &SearchQuery) -> bool {
     query.entity_types().is_some_and(|types| {
-        types
-            .iter()
-            .any(|t| matches!(t, EntityType::Site | EntityType::SiteLocation))
+        types.iter().any(|t| {
+            matches!(
+                t,
+                EntityType::Site | EntityType::SiteLocation | EntityType::Client
+            )
+        })
     })
 }
 
 /// The reader place hits are filtered with: the caller's `PlaceReader`, when
 /// the search asks for places, on a credential that may read them, and the
-/// reader sees any place at all. `None` for anyone else (a search that
-/// doesn't ask, a requester in 1.2.0, an `analytics:read` token), whose query
-/// then leaves place documents out.
+/// reader sees any place or client at all. `None` for anyone else (a search
+/// that doesn't ask, a requester with no client, an `analytics:read`
+/// token), whose query then leaves place documents out.
 fn place_reader(
     req: &HttpRequest,
     auth: &AuthContext,
     query: &SearchQuery,
-) -> Option<crate::repository::places::PlaceReader> {
+    pool: &web::Data<Pool>,
+    workspace_id: i32,
+) -> Result<Option<crate::repository::places::PlaceReader>, ApiError> {
     use crate::repository::places::{access, PlaceReader};
     if !asks_for_places(query) || !reads_places(req) {
-        return None;
+        return Ok(None);
     }
     let reader = PlaceReader::from_auth(auth);
-    access::sees_any_place(&reader).then_some(reader)
+    if reader.sees_everything() {
+        return Ok(Some(reader));
+    }
+    let mut conn = helpers::db_conn(pool)?;
+    helpers::pin_workspace(&mut conn, workspace_id);
+    let sees = access::sees_any_place(&mut conn, &reader).map_err(|e| {
+        error!(error = ?e, "search place reader failed");
+        ApiError::Internal("Search failed".into())
+    })?;
+    Ok(sees.then_some(reader))
 }
 
 /// Keep the place hits `reader` may be given, by the place rule
@@ -95,18 +109,20 @@ fn filter_place_hits(
             .filter_map(|r| i32::try_from(r.entity_id).ok())
             .collect()
     };
-    let (site_ids, location_ids) = (ids("site"), ids("site_location"));
-    if site_ids.is_empty() && location_ids.is_empty() {
+    let (site_ids, location_ids, client_ids) = (ids("site"), ids("site_location"), ids("client"));
+    if site_ids.is_empty() && location_ids.is_empty() && client_ids.is_empty() {
         return Ok(0);
     }
     let visible = match reader {
         Some(reader) => {
             let mut conn = helpers::db_conn(pool)?;
             helpers::pin_workspace(&mut conn, workspace_id);
-            search::visible(&mut conn, reader, &site_ids, &location_ids).map_err(|e| {
-                error!(error = ?e, "search place filter failed");
-                ApiError::Internal("Search failed".into())
-            })?
+            search::visible(&mut conn, reader, &site_ids, &location_ids, &client_ids).map_err(
+                |e| {
+                    error!(error = ?e, "search place filter failed");
+                    ApiError::Internal("Search failed".into())
+                },
+            )?
         }
         None => search::Visible::default(),
     };
@@ -116,6 +132,7 @@ fn filter_place_hits(
         match r.entity_type.as_str() {
             "site" => id.is_some_and(|id| visible.sites.contains(&id)),
             "site_location" => id.is_some_and(|id| visible.locations.contains(&id)),
+            "client" => id.is_some_and(|id| visible.clients.contains(&id)),
             _ => true,
         }
     });
@@ -244,10 +261,14 @@ pub async fn search(
     // Place documents are searched only when the search asks for them and
     // the caller can be given one; otherwise they are left out of the query,
     // so they take none of the result slots.
-    let place_reader = place_reader(&req, &auth, &query);
+    let place_reader = place_reader(&req, &auth, &query, &pool, ws.workspace_id)?;
     let exclude: &[EntityType] = match place_reader {
         Some(_) => &[],
-        None => &[EntityType::Site, EntityType::SiteLocation],
+        None => &[
+            EntityType::Site,
+            EntityType::SiteLocation,
+            EntityType::Client,
+        ],
     };
 
     match search_service.search_excluding(&query, include_internal, ws.workspace_id as i64, exclude)
@@ -269,10 +290,11 @@ pub async fn search(
                 response.results.insert(0, hit);
             }
 
-            // Places (a site, a location inside one) reach every caller,
-            // staff included, only through the place rule, only when asked
-            // for and only on a credential that may read places. The total
-            // counts only what is left. A requester sees no place in 1.2.0.
+            // Places (a site, a location inside one, a client) reach every
+            // caller, staff included, only through the place rule, only when
+            // asked for and only on a credential that may read places. The
+            // total counts only what is left. A requester finds only their
+            // own client's.
             let dropped = filter_place_hits(
                 &pool,
                 ws.workspace_id,
@@ -323,7 +345,7 @@ pub async fn search(
                                 // Documentation is filtered below for everyone.
                                 "documentation" => true,
                                 // Places passed the place rule above.
-                                "site" | "site_location" => true,
+                                "site" | "site_location" | "client" => true,
                                 // Assets, people and projects are staff views.
                                 _ => false,
                             });

@@ -7,6 +7,7 @@
     "id": { "rust": "i32", "ts": "number", "primary": true },
     "name": { "rust": "String", "ts": "string" },
     "code": { "rust": "Option<String>", "ts": "string | null" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null" },
     "kind": { "rust": "Option<String>", "ts": "string | null" },
     "status": { "rust": "String", "ts": "'planned' | 'active' | 'closed'" },
     "residential": { "rust": "bool", "ts": "boolean" },
@@ -25,10 +26,13 @@
     { "type": "site.updated", "op": "U" },
     { "type": "site.archived", "op": "U" },
     { "type": "site.restored", "op": "U" },
-    { "type": "site.erased", "op": "U", "note": "purge coarsened a residential site made from the purged person's home to its suburb and postcode" }
+    { "type": "site.erased", "op": "U", "note": "purge coarsened a residential site made from the purged person's home to its suburb and postcode" },
+    { "type": "site.deleted", "op": "D", "note": "never recorded: the delta and the live stream send it, naming only the id, in place of a row the viewer can no longer see (a site moved to another client)" }
   ],
   "groups": [
     "workspace:1"
   ],
-  "references": []
+  "references": [
+    { "field": "client_id", "aggregate": "client" }
+  ]
 }

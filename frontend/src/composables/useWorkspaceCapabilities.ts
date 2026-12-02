@@ -36,6 +36,9 @@ interface CapabilityState {
   /** The viewer sees a ticket's place: the Jobs segment and place counts
    * appear. */
   hasTicketPlaces: boolean
+  /** The viewer sees a live client: client labels appear. A requester sees
+   * their own. */
+  hasClients: boolean
   /** The viewer sees a stand-in, live or ended: the Stand-ins chip on
    * timelines appears. */
   hasStandins: boolean
@@ -49,6 +52,7 @@ const DEFAULT_STATE: CapabilityState = {
   hasSites: false,
   hasSiteLocations: false,
   hasTicketPlaces: false,
+  hasClients: false,
   hasStandins: false,
 }
 
@@ -65,6 +69,7 @@ export function applyWorkspaceCapabilities(meta: {
   has_sites?: boolean
   has_site_locations?: boolean
   has_ticket_places?: boolean
+  has_clients?: boolean
   has_standins?: boolean
 }): void {
   const next: CapabilityState = {
@@ -76,6 +81,7 @@ export function applyWorkspaceCapabilities(meta: {
     hasSites: meta.has_sites ?? false,
     hasSiteLocations: meta.has_site_locations ?? false,
     hasTicketPlaces: meta.has_ticket_places ?? false,
+    hasClients: meta.has_clients ?? false,
     hasStandins: meta.has_standins ?? false,
   }
   // Flags now arrive on every delta poll; only swap the ref when a flag
@@ -88,6 +94,7 @@ export function applyWorkspaceCapabilities(meta: {
     next.hasSites === state.value.hasSites &&
     next.hasSiteLocations === state.value.hasSiteLocations &&
     next.hasTicketPlaces === state.value.hasTicketPlaces &&
+    next.hasClients === state.value.hasClients &&
     next.hasStandins === state.value.hasStandins
   )
     return
@@ -116,6 +123,8 @@ export interface UseWorkspaceCapabilities {
   hasSiteLocations: ComputedRef<boolean>
   /** The viewer sees a ticket's place. */
   hasTicketPlaces: ComputedRef<boolean>
+  /** The viewer sees a live client. */
+  hasClients: ComputedRef<boolean>
   /** The viewer sees a stand-in. */
   hasStandins: ComputedRef<boolean>
   /** Read-only access to the underlying state for cases that
@@ -132,6 +141,7 @@ export function useWorkspaceCapabilities(): UseWorkspaceCapabilities {
     hasSites: computed(() => state.value.hasSites),
     hasSiteLocations: computed(() => state.value.hasSiteLocations),
     hasTicketPlaces: computed(() => state.value.hasTicketPlaces),
+    hasClients: computed(() => state.value.hasClients),
     hasStandins: computed(() => state.value.hasStandins),
     capabilities: readonly(state),
   }

@@ -310,8 +310,11 @@ fn each_workspace_sees_only_its_own_places() {
     assert!(matches!(edit, Err(PlaceError::NotFound)), "{edit:?}");
 }
 
+/// A requester reads the workspace's own sites, and the locations inside
+/// them, only while it has no clients (decision A8), never the export, and
+/// writes no place either way.
 #[test]
-fn a_requester_reader_reads_and_writes_no_place() {
+fn a_requester_reader_reads_the_workspaces_own_places_until_it_has_clients_and_writes_none() {
     let db = common::TestDb::new();
     let pool = db.pool_with_size(2);
     let seeded = common::seed_two_workspaces(&mut pool.get().expect("conn"));
@@ -320,21 +323,23 @@ fn a_requester_reader_reads_and_writes_no_place() {
     let l = location(&pool, ws, s, None, "Level 1");
     let requester = PlaceReader::for_person(seeded.a.member_uuid, false);
 
-    let seen = in_ws(&pool, ws, |c| {
-        Ok((
-            sites::list(c, &requester, &SiteFilter::default())?
-                .sites
-                .len(),
-            sites::get(c, &requester, s)?.is_some(),
-            locations::get(c, &requester, l)?.is_some(),
-            sites::has_sites(c, &requester)?,
-            sites::snapshot_rows(c, &requester)?.len(),
-            locations::snapshot_rows(c, &requester)?.len(),
-            sites::export_rows(c, &requester)?.len(),
-        ))
-    })
-    .expect("reads");
-    assert_eq!(seen, (0, false, false, false, 0, 0, 0));
+    let reads = || {
+        in_ws(&pool, ws, |c| {
+            Ok((
+                sites::list(c, &requester, &SiteFilter::default())?
+                    .sites
+                    .len(),
+                sites::get(c, &requester, s)?.is_some(),
+                locations::get(c, &requester, l)?.is_some(),
+                sites::has_sites(c, &requester)?,
+                sites::snapshot_rows(c, &requester)?.len(),
+                locations::snapshot_rows(c, &requester)?.len(),
+                sites::export_rows(c, &requester)?.len(),
+            ))
+        })
+        .expect("reads")
+    };
+    assert_eq!(reads(), (1, true, true, true, 1, 1, 0), "no clients yet");
     for refused in [
         in_ws(&pool, ws, |c| {
             sites::create(
@@ -349,14 +354,26 @@ fn a_requester_reader_reads_and_writes_no_place() {
         }),
         in_ws(&pool, ws, |c| sites::archive(c, &requester, s).map(|_| ())),
         in_ws(&pool, ws, |c| {
-            locations::tree(c, &requester, s, true).map(|_| ())
-        }),
-        in_ws(&pool, ws, |c| {
             locations::delete(c, &requester, l).map(|_| ())
         }),
     ] {
         assert!(matches!(refused, Err(PlaceError::NotFound)), "{refused:?}");
     }
+
+    in_ws(&pool, ws, |c| {
+        common::serve_a_client(c);
+        Ok(())
+    })
+    .expect("a client");
+    assert_eq!(
+        reads(),
+        (0, false, false, false, 0, 0, 0),
+        "a client exists"
+    );
+    let tree = in_ws(&pool, ws, |c| {
+        locations::tree(c, &requester, s, true).map(|_| ())
+    });
+    assert!(matches!(tree, Err(PlaceError::NotFound)), "{tree:?}");
 }
 
 #[derive(QueryableByName)]
