@@ -2009,11 +2009,11 @@ pub fn people_with_address_like(
     })
 }
 
-/// The people of `workspace_id` whose mail address there is at `domain` or
-/// a subdomain of it, each with whether the workspace trusts that address at
-/// `vouched` or better: who a client's domain brings in, and who waits for
-/// trust. `domain` is a checked domain (letters, digits, hyphens and dots),
-/// so it holds no pattern character.
+/// The people of `workspace_id` whose mail address there is at `domain`
+/// exactly (as share-by-domain compares them), each with whether the
+/// workspace trusts that address at `vouched` or better: who a client's
+/// domain brings in, and who waits for trust. `domain` is a checked domain
+/// (letters, digits, hyphens and dots), so it holds no pattern character.
 pub fn people_at_domain(
     conn: &mut DbConnection,
     workspace_id: i32,
@@ -2024,11 +2024,7 @@ pub fn people_at_domain(
         let rows: Vec<(Option<Uuid>, String)> = person_addresses::table
             .filter(person_addresses::workspace_id.eq(workspace_id))
             .filter(person_addresses::is_mail_address.eq(true))
-            .filter(
-                person_addresses::email_key
-                    .like(format!("%@{domain}"))
-                    .or(person_addresses::email_key.like(format!("%@%.{domain}"))),
-            )
+            .filter(person_addresses::email_key.like(format!("%@{domain}")))
             .select((person_addresses::user_uuid, person_addresses::trust))
             .load(conn)?;
         Ok(rows

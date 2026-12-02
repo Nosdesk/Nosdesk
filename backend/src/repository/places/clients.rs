@@ -659,23 +659,19 @@ fn domain_of(email: &str) -> Option<String> {
 }
 
 /// Whether an address at `domain` is at a client's `listed` domain: the
-/// domain itself, or a subdomain of it (`sydney.acme.com` is at `acme.com`).
+/// same domain, as share-by-domain compares them. A subdomain is a domain of
+/// its own to list.
 fn domain_matches(domain: &str, listed: &str) -> bool {
-    domain == listed || domain.ends_with(&format!(".{listed}"))
+    domain == listed
 }
 
-/// The live client whose domain `email` is at, the most specific domain
-/// first.
+/// The live client whose domain `email` is at.
 // place-reader-exempt: a lookup for the system's writers (domain joins, a new ticket's client)
 fn client_for_address(conn: &mut DbConnection, email: &str) -> QueryResult<Option<i32>> {
     let Some(domain) = domain_of(email) else {
         return Ok(None);
     };
-    // The address's domain and each parent of it with two labels or more.
-    let labels: Vec<&str> = domain.split('.').collect();
-    let candidates: Vec<String> = (0..labels.len().saturating_sub(1))
-        .map(|i| labels[i..].join("."))
-        .collect();
+    let candidates = vec![domain];
     let rows: Vec<(String, i32)> = client_domains::table
         .inner_join(
             clients::table.on(clients::id
@@ -1277,11 +1273,11 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_at_its_domain_and_each_parent() {
+    fn an_address_is_at_its_own_domain_only() {
         assert_eq!(domain_of("Jo@Acme.COM").as_deref(), Some("acme.com"));
         assert_eq!(domain_of("nobody"), None);
         assert!(domain_matches("acme.com", "acme.com"));
-        assert!(domain_matches("sydney.acme.com", "acme.com"));
+        assert!(!domain_matches("sydney.acme.com", "acme.com"));
         assert!(!domain_matches("notacme.com", "acme.com"));
         assert!(!domain_matches("acme.com", "sydney.acme.com"));
     }

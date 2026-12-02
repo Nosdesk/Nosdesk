@@ -635,14 +635,20 @@ pub fn sees_move(sight: &SiteSight, mv: &AssetMove) -> bool {
 }
 
 /// A move as a reader with `sight` is given it: `None` when it names a site
-/// they can't see, and without its note (staff's words) for anyone but
-/// staff, who see every site.
+/// they can't see, and for anyone but staff (who see every site) without
+/// its note, staff's words, and without the stand-in, ticket, record, loan
+/// and rule it links, which are staff's or the ticket's to show.
 pub fn move_for(sight: &SiteSight, mut mv: AssetMove) -> Option<AssetMove> {
     if !sees_move(sight, &mv) {
         return None;
     }
     if *sight != SiteSight::All {
         mv.note = None;
+        mv.standin_id = None;
+        mv.ticket_id = None;
+        mv.record_id = None;
+        mv.loan_id = None;
+        mv.rule_id = None;
     }
     Some(mv)
 }

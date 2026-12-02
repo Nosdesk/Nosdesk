@@ -376,7 +376,8 @@ async fn staff_keep_clients_and_a_requester_reads_only_their_own_by_name() {
 /// client's are refused. A preview says who would join, who waits for trust
 /// and who has a client already, and writes nothing. Saved, the domain
 /// brings in the people whose address there the workspace trusts at
-/// `vouched` or better (a subdomain too), leaves the untrusted waiting until
+/// `vouched` or better (at the domain itself: a subdomain is a domain of its
+/// own, as share-by-domain reads them), leaves the untrusted waiting until
 /// trust is earned, and never replaces a client set by hand. Taken off, it
 /// takes back only the people it brought in.
 #[actix_web::test]
@@ -457,7 +458,7 @@ async fn a_domain_brings_in_only_trusted_people_and_never_replaces_a_client() {
         json!([{
             "domain": "kestrel.test",
             "added": true,
-            "joining": 2,
+            "joining": 1,
             "waiting": 1,
             "elsewhere": 1,
         }])
@@ -477,10 +478,9 @@ async fn a_domain_brings_in_only_trusted_people_and_never_replaces_a_client() {
     .await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert_eq!(saved["preview"], false);
-    for person in [tara, sam] {
-        assert_eq!(client_of(&f, person), Some((k, ClientSource::Domain)));
-        assert!(access_changes(&f, person) >= 1, "their sessions are told");
-    }
+    assert_eq!(client_of(&f, tara), Some((k, ClientSource::Domain)));
+    assert!(access_changes(&f, tara) >= 1, "their sessions are told");
+    assert_eq!(client_of(&f, sam), None, "a subdomain is another domain");
     assert_eq!(client_of(&f, wes), None, "an untrusted address waits");
     assert_eq!(client_of(&f, mia), Some((p, ClientSource::Manual)));
     assert_eq!(client_of(&f, nia), Some((k, ClientSource::Manual)));
@@ -493,7 +493,7 @@ async fn a_domain_brings_in_only_trusted_people_and_never_replaces_a_client() {
     });
     assert_eq!(client_of(&f, wes), Some((k, ClientSource::Domain)));
 
-    // Taken off: the three it brought in leave; the hand-set stay.
+    // Taken off: the two it brought in leave; the hand-set stay.
     let (status, removed, raw) = call(
         &f,
         f.agent,
@@ -504,7 +504,7 @@ async fn a_domain_brings_in_only_trusted_people_and_never_replaces_a_client() {
     .await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert_eq!(removed["removed"], json!(["kestrel.test"]));
-    assert_eq!(removed["leaving"], 3);
+    assert_eq!(removed["leaving"], 2);
     for person in [tara, sam, wes] {
         assert_eq!(client_of(&f, person), None);
     }
