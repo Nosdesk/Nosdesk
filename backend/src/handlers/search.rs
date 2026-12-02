@@ -27,6 +27,101 @@ fn hit_ticket_id(r: &crate::services::search::types::SearchResult) -> Option<i32
     }
 }
 
+/// Whether a hit is a place: a site, or a location inside one.
+fn is_place_hit(r: &crate::services::search::types::SearchResult) -> bool {
+    matches!(r.entity_type.as_str(), "site" | "site_location")
+}
+
+/// Whether the request's credential may read places. Sessions and
+/// unnarrowed tokens may; an API token narrowed to other scopes may not, so
+/// an `analytics:read` token, which can search, gets no place hit.
+fn reads_places(req: &HttpRequest) -> bool {
+    req.extensions().get::<Claims>().is_some_and(|c| {
+        crate::middleware::token_scope::claims_may_call(
+            c,
+            &actix_web::http::Method::GET,
+            "/api/places/sites",
+        )
+    })
+}
+
+/// Whether a search names a place kind in `types`. Places are opt-in: a
+/// search that doesn't name one (no `types`, or only other kinds, or none
+/// that parse) gets no place document. Shipped apps bundle a palette that
+/// sends no `types` and has no row for a place, so a place hit would take a
+/// slot from their tickets and list a row they can't open.
+fn asks_for_places(query: &SearchQuery) -> bool {
+    query.entity_types().is_some_and(|types| {
+        types
+            .iter()
+            .any(|t| matches!(t, EntityType::Site | EntityType::SiteLocation))
+    })
+}
+
+/// The reader place hits are filtered with: the caller's `PlaceReader`, when
+/// the search asks for places, on a credential that may read them, and the
+/// reader sees any place at all. `None` for anyone else (a search that
+/// doesn't ask, a requester in 1.2.0, an `analytics:read` token), whose query
+/// then leaves place documents out.
+fn place_reader(
+    req: &HttpRequest,
+    auth: &AuthContext,
+    query: &SearchQuery,
+) -> Option<crate::repository::places::PlaceReader> {
+    use crate::repository::places::{access, PlaceReader};
+    if !asks_for_places(query) || !reads_places(req) {
+        return None;
+    }
+    let reader = PlaceReader::from_auth(auth);
+    access::sees_any_place(&reader).then_some(reader)
+}
+
+/// Keep the place hits `reader` may be given, by the place rule
+/// (`repository::places::search::visible`): none without a reader, and only
+/// live places, since the index on this machine can hold one another machine
+/// has archived. Answers how many hits were dropped.
+fn filter_place_hits(
+    pool: &web::Data<Pool>,
+    workspace_id: i32,
+    reader: Option<&crate::repository::places::PlaceReader>,
+    results: &mut Vec<crate::services::search::types::SearchResult>,
+) -> Result<usize, ApiError> {
+    use crate::repository::places::search;
+
+    let ids = |kind: &str| -> Vec<i32> {
+        results
+            .iter()
+            .filter(|r| r.entity_type == kind)
+            .filter_map(|r| i32::try_from(r.entity_id).ok())
+            .collect()
+    };
+    let (site_ids, location_ids) = (ids("site"), ids("site_location"));
+    if site_ids.is_empty() && location_ids.is_empty() {
+        return Ok(0);
+    }
+    let visible = match reader {
+        Some(reader) => {
+            let mut conn = helpers::db_conn(pool)?;
+            helpers::pin_workspace(&mut conn, workspace_id);
+            search::visible(&mut conn, reader, &site_ids, &location_ids).map_err(|e| {
+                error!(error = ?e, "search place filter failed");
+                ApiError::Internal("Search failed".into())
+            })?
+        }
+        None => search::Visible::default(),
+    };
+    let before = results.len();
+    results.retain(|r| {
+        let id = i32::try_from(r.entity_id).ok();
+        match r.entity_type.as_str() {
+            "site" => id.is_some_and(|id| visible.sites.contains(&id)),
+            "site_location" => id.is_some_and(|id| visible.locations.contains(&id)),
+            _ => true,
+        }
+    });
+    Ok(before - results.len())
+}
+
 /// The ticket a query names by number ("83" or "#83"), as a search hit, when
 /// the caller can see it. Not for a search narrowed to other entity types or
 /// to one author.
@@ -88,7 +183,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/search/stats", web::get().to(get_stats));
 }
 
-/// Search across all indexed entities
+/// Search across all indexed entities. Places (`site`, `site_location`) are
+/// opt-in: they come back only when `types` names one.
 ///
 /// GET /api/search?q=<query>&limit=20&types=ticket,documentation
 pub async fn search(
@@ -145,7 +241,17 @@ pub async fn search(
     let is_end_user = !auth.can_handle_tickets();
     let include_internal = !is_end_user;
 
-    match search_service.search(&query, include_internal, ws.workspace_id as i64) {
+    // Place documents are searched only when the search asks for them and
+    // the caller can be given one; otherwise they are left out of the query,
+    // so they take none of the result slots.
+    let place_reader = place_reader(&req, &auth, &query);
+    let exclude: &[EntityType] = match place_reader {
+        Some(_) => &[],
+        None => &[EntityType::Site, EntityType::SiteLocation],
+    };
+
+    match search_service.search_excluding(&query, include_internal, ws.workspace_id as i64, exclude)
+    {
         Ok(mut response) => {
             // A ticket's number finds the ticket. The index holds titles and
             // text, not numbers, and "#83" is how people name one.
@@ -163,6 +269,18 @@ pub async fn search(
                 response.results.insert(0, hit);
             }
 
+            // Places (a site, a location inside one) reach every caller,
+            // staff included, only through the place rule, only when asked
+            // for and only on a credential that may read places. The total
+            // counts only what is left. A requester sees no place in 1.2.0.
+            let dropped = filter_place_hits(
+                &pool,
+                ws.workspace_id,
+                place_reader.as_ref(),
+                &mut response.results,
+            )?;
+            response.total = response.total.saturating_sub(dropped);
+
             // AUD-011: end-users must not learn about tickets they
             // can't read via search. Staff bypass this filter (their
             // visibility predicate matches every ticket). Comment
@@ -173,12 +291,14 @@ pub async fn search(
 
                 // Assets, people and projects are staff views. The total
                 // counts only what is left, so it tells nothing of them (an
-                // asset's document holds its records' references).
+                // asset's document holds its records' references). Places
+                // passed the place rule above.
                 response.results.retain(|r| {
-                    matches!(
-                        r.entity_type.as_str(),
-                        "ticket" | "comment" | "attachment" | "documentation"
-                    )
+                    is_place_hit(r)
+                        || matches!(
+                            r.entity_type.as_str(),
+                            "ticket" | "comment" | "attachment" | "documentation"
+                        )
                 });
                 response.total = response.results.len();
 
@@ -202,6 +322,8 @@ pub async fn search(
                                 }
                                 // Documentation is filtered below for everyone.
                                 "documentation" => true,
+                                // Places passed the place rule above.
+                                "site" | "site_location" => true,
                                 // Assets, people and projects are staff views.
                                 _ => false,
                             });
@@ -418,6 +540,8 @@ pub async fn rebuild_index(
                 devices = stats.devices,
                 users = stats.users,
                 projects = stats.projects,
+                indexed_sites = stats.sites,
+                indexed_site_locations = stats.site_locations,
                 total = stats.total(),
                 "Search index rebuilt"
             );
@@ -438,6 +562,8 @@ pub async fn rebuild_index(
                     "devices": stats.devices,
                     "users": stats.users,
                     "projects": stats.projects,
+                    "sites": stats.sites,
+                    "site_locations": stats.site_locations,
                     "total": stats.total()
                 }
             })))
@@ -487,6 +613,8 @@ async fn rebuild_workspace(
                     "devices": indexed.devices,
                     "users": indexed.users,
                     "projects": indexed.projects,
+                    "sites": indexed.sites,
+                    "site_locations": indexed.site_locations,
                     "total": indexed.total(),
                     "removed": stats.removed,
                 }

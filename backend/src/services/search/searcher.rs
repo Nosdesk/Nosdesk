@@ -35,6 +35,36 @@ pub fn execute_search(
     sort: SortOrder,
     author: Option<&str>,
 ) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
+    execute_search_excluding(
+        reader,
+        schema,
+        query_str,
+        limit,
+        entity_types,
+        &[],
+        include_internal,
+        workspace_id,
+        sort,
+        author,
+    )
+}
+
+/// [`execute_search`], leaving out the documents of the `exclude` kinds:
+/// kinds the caller could never be given, which would otherwise take result
+/// slots from the hits they can. A kind both asked for and excluded finds
+/// nothing.
+pub fn execute_search_excluding(
+    reader: &IndexReader,
+    schema: &SearchSchema,
+    query_str: &str,
+    limit: usize,
+    entity_types: Option<&[EntityType]>,
+    exclude: &[EntityType],
+    include_internal: bool,
+    workspace_id: i64,
+    sort: SortOrder,
+    author: Option<&str>,
+) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
     let start_time = std::time::Instant::now();
 
     let searcher = reader.searcher();
@@ -44,6 +74,7 @@ pub fn execute_search(
         schema,
         query_str,
         entity_types,
+        exclude,
         include_internal,
         workspace_id,
         author,
@@ -113,6 +144,7 @@ fn build_search_query(
     schema: &SearchSchema,
     query_str: &str,
     entity_types: Option<&[EntityType]>,
+    exclude: &[EntityType],
     include_internal: bool,
     workspace_id: i64,
     author: Option<&str>,
@@ -166,6 +198,15 @@ fn build_search_query(
             let type_filter = BooleanQuery::new(type_queries);
             subqueries.push((Occur::Must, Box::new(type_filter)));
         }
+    }
+
+    // Kinds the caller could never be given are left out of the query, so
+    // they take none of its result slots. The required text clause above is
+    // the positive branch these score against.
+    for t in exclude {
+        let term = tantivy::Term::from_field_text(schema.entity_type, t.as_str());
+        let q: Box<dyn Query> = Box::new(TermQuery::new(term, IndexRecordOption::Basic));
+        subqueries.push((Occur::MustNot, q));
     }
 
     // Visibility filter. Internal-note comments are indexed with
@@ -646,6 +687,38 @@ mod tests {
             vec!["ticket-1"],
             "internal comment filtered out for non-staff"
         );
+    }
+
+    #[test]
+    fn an_excluded_kind_takes_no_result_slot() {
+        // Places named like the ticket, which outscore it on their titles.
+        let place = |id: i64| {
+            IndexDocument::new(EntityType::SiteLocation, id, "printer room printer", "")
+                .workspace_id(1)
+        };
+        let docs = vec![ticket(1, 1), place(2), place(3)];
+        let (_index, schema, reader) = index_docs(&docs);
+        let search = |types: Option<&[EntityType]>, exclude: &[EntityType]| {
+            execute_search_excluding(
+                &reader,
+                &schema,
+                "printer",
+                1,
+                types,
+                exclude,
+                true,
+                1,
+                SortOrder::Relevance,
+                None,
+            )
+            .expect("search")
+        };
+
+        let places = [EntityType::Site, EntityType::SiteLocation];
+        assert_eq!(ids(&search(None, &places)), vec!["ticket-1"]);
+        // Asked for only what is excluded: nothing, not everything.
+        assert!(ids(&search(Some(&[EntityType::SiteLocation]), &places)).is_empty());
+        assert_eq!(ids(&search(None, &[])).len(), 1);
     }
 
     #[test]

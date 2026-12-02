@@ -152,6 +152,17 @@ export function emptyGroupedResults(): GroupedSearchResults {
   };
 }
 
+/**
+ * The results of a kind the palette has a row for (one in
+ * `ENTITY_TYPE_CONFIG`). Any other kind is left out: the server returns
+ * sites and the locations inside them only when `types` names them, and
+ * this keeps a kind the palette can't show or open out of its list and
+ * count if one ever arrives.
+ */
+export function knownResults(results: SearchResult[]): SearchResult[] {
+  return results.filter((r) => Object.prototype.hasOwnProperty.call(ENTITY_TYPE_CONFIG, r.entity_type));
+}
+
 /** Group a flat list of results by entity type */
 export function groupResultsByType(results: SearchResult[]): GroupedSearchResults {
   const grouped = emptyGroupedResults();

@@ -313,6 +313,8 @@ impl SearchService {
             indexer::index_document_from_project,
         )?;
 
+        self.index_places(workspace_id, &mut seen, &mut stats.indexed)?;
+
         stats.indexed.users = self.reindex_people(workspace_id, snapshot.people)?;
 
         // Prune the documents whose rows are gone.
@@ -396,6 +398,37 @@ impl SearchService {
             }
         }
         Ok(indexed)
+    }
+
+    /// Index the workspace's live sites a page at a time, each with the live
+    /// locations inside it, read through the place rule as the system.
+    fn index_places(
+        &self,
+        workspace_id: i32,
+        seen: &mut HashSet<String>,
+        stats: &mut IndexStats,
+    ) -> Result<(), Error> {
+        use crate::repository::places::{search, PlaceReader};
+        let mut after = 0;
+        loop {
+            let page = run_in_workspace(&self.pool, REF, workspace_id, |conn| {
+                search::live_entries_after(conn, &PlaceReader::System, workspace_id, after, PAGE)
+            })?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = last.site.id;
+            let (sites, locations): (Vec<IndexDocument>, Vec<IndexDocument>) = page
+                .iter()
+                .flat_map(indexer::index_documents_from_site)
+                .partition(|d| d.entity_type == EntityType::Site);
+            stats.sites += self.write_docs(&sites, seen)?;
+            stats.site_locations += self.write_docs(&locations, seen)?;
+            if (page.len() as i64) < PAGE {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Upsert `docs`, noting each id in `seen`. Returns how many were written.

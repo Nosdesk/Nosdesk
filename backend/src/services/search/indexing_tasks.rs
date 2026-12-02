@@ -322,6 +322,32 @@ pub fn spawn_delete_user(search_service: Arc<SearchService>, user_uuid: String) 
     spawn_delete_task(search_service, "delete user", EntityType::User, user_uuid);
 }
 
+/// Re-index a site and every location inside it from current DB state in
+/// the background: after a write to the site or to a location in it, since
+/// each location's document is titled by the names above it. Queued writes
+/// for one site collapse to one.
+pub fn spawn_reindex_site(search_service: Arc<SearchService>, site_id: i32) {
+    spawn_indexing_task(
+        search_service,
+        "reindex site",
+        EntityType::Site,
+        site_id.to_string(),
+        move |svc| svc.reindex_site(site_id),
+    );
+}
+
+/// Take deleted locations out of the index in the background.
+pub fn spawn_delete_site_locations(search_service: Arc<SearchService>, location_ids: Vec<i32>) {
+    for id in location_ids {
+        spawn_delete_task(
+            Arc::clone(&search_service),
+            "delete site location",
+            EntityType::SiteLocation,
+            id.to_string(),
+        );
+    }
+}
+
 /// Index a project in the background
 pub fn spawn_index_project(search_service: Arc<SearchService>, project: models::Project) {
     spawn_indexing_task(
