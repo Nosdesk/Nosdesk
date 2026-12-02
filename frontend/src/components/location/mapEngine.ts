@@ -515,7 +515,13 @@ export class MapEngine {
 
   private fill(L: Level): void {
     if (this.state === 'unavailable') return
-    const range = visibleTiles({ x: this.wx, y: this.wy }, this.zf, L.z, this.W, this.H)
+    // A zoom animation fills the level it is heading for, for the view it
+    // ends on. Filled for the view it passes through, a far lower zoom would
+    // span millions of that level's tiles (a world view that gains pins and
+    // zooms to fit them), and the page would hang asking for them. Outside
+    // an animation a level is never filled from more than two zooms out.
+    const zoom = this.anim?.kind === 'zoom' ? this.anim.to : Math.max(this.zf, L.z - 2)
+    const range = visibleTiles({ x: this.wx, y: this.wy }, zoom, L.z, this.W, this.H)
     if (!range) return
     for (const { x, y } of tilesOf(range)) {
       const k = `${x}/${y}`
