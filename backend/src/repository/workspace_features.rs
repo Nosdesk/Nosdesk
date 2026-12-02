@@ -13,9 +13,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 use crate::db::DbConnection;
-use crate::models::{
-    Feature, FeatureKind, FeatureMap, FeatureState, NewWorkspaceFeature, WorkspaceFeatureRow,
-};
+use crate::models::{Feature, FeatureMap, FeatureState, NewWorkspaceFeature, WorkspaceFeatureRow};
 use crate::schema::workspace_features;
 
 /// The workspace's stored choices, by feature key.
@@ -196,19 +194,16 @@ pub fn set_state(
             .do_update()
             .set(&row)
             .execute(conn)?;
-        // An engine coming back on records when: SLA times tickets from
-        // then, and the map searches again for addresses it found nothing for
-        // before then.
-        if feature.kind() == FeatureKind::Engine && before == FeatureState::Off {
-            diesel::update(
-                workspace_features::table
-                    .filter(workspace_features::workspace_id.eq(workspace_id))
-                    .filter(workspace_features::feature.eq(feature.key())),
-            )
-            .set(workspace_features::on_since.eq(Some(row.updated_at)))
-            .execute(conn)?;
-        }
         if feature == Feature::Sla {
+            if before == FeatureState::Off {
+                diesel::update(
+                    workspace_features::table
+                        .filter(workspace_features::workspace_id.eq(workspace_id))
+                        .filter(workspace_features::feature.eq(feature.key())),
+                )
+                .set(workspace_features::on_since.eq(Some(row.updated_at)))
+                .execute(conn)?;
+            }
             // elevated-in-workspace: back on the owner role for this workspace's own `workspaces` row
             // (the resync floor), which nosdesk_app can only read.
             diesel::sql_query("SET LOCAL ROLE nosdesk_admin").execute(conn)?;

@@ -8,9 +8,9 @@
 //!   as a bulk geocoder. Agents and up; API tokens need `places:read`.
 //!
 //! - `GET /api/location/backfill` (workspace admins) says how far the
-//!   workspace's addresses are placed on the map: counts read from the
-//!   rows, and whether the background job is walking them now. It names no
-//!   address and no coordinate.
+//!   workspace's people's addresses and sites are placed on the map: counts
+//!   read from the rows, and whether the background job is walking them now.
+//!   It names no address and no coordinate.
 //!
 //! The routes exist only while the operator has turned location on
 //! (`LOCATION_ENABLED`); off, it isn't mounted. A workspace whose map is off
@@ -32,6 +32,7 @@ use tracing::error;
 
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
+use crate::repository::places::{sites, PlaceReader};
 use crate::repository::{address_pins, site_settings, workspace_features};
 use crate::services::location::{
     country_code, CountryHints, Geocode, LocationService, Outcome, Reason,
@@ -188,9 +189,11 @@ pub async fn backfill(
     };
     let read = tc.run(|conn| {
         let maps_on = workspace_features::maps_on(conn, workspace_id)?;
-        Ok((maps_on, address_pins::counts(conn)?))
+        let addresses = address_pins::counts(conn)?;
+        let sites = sites::pin_counts(conn, &PlaceReader::System)?;
+        Ok((maps_on, addresses, sites))
     });
-    let (maps_on, addresses) = match read {
+    let (maps_on, addresses, sites) = match read {
         Ok(read) => read,
         Err(e) => {
             error!(error = %e, "reading the map's backfill failed");
@@ -202,6 +205,7 @@ pub async fn backfill(
         "maps_on": maps_on,
         "geocoding": location.geocoder().is_on(),
         "addresses": addresses,
+        "sites": sites,
         "walking": walk.walking,
         "walked_at": walk.walked_at,
     }))

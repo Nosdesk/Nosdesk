@@ -36,9 +36,11 @@ use backend::db::DbConnection;
 use backend::extractors::WorkspaceContext;
 use backend::middleware::RequestContext;
 use backend::models::{
-    Claims, DirectoryAddress, DirectoryContact, Feature, FeatureState, UserAddress,
+    Claims, DirectoryAddress, DirectoryContact, Feature, FeatureState, Site, UserAddress,
 };
 use backend::repository::address_pins::MapWorkspace;
+use backend::repository::places::sites::{self, SiteInput};
+use backend::repository::places::{PlaceError, PlaceReader};
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
 use backend::repository::{user_contact, workspace_features};
 use backend::schema::user_addresses;
@@ -136,17 +138,17 @@ impl Fixture {
         .expect("set the map");
     }
 
-    fn on_since(&self) -> MapWorkspace {
-        let on_since = run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+    fn map_workspace(&self) -> MapWorkspace {
+        let turned_on_at = run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
             workspace_features::rows(c, self.ws.workspace_id)
         })
         .expect("features")
         .into_iter()
         .find(|r| r.feature == "maps")
-        .and_then(|r| r.on_since);
+        .map(|r| r.updated_at);
         MapWorkspace {
             workspace_id: self.ws.workspace_id,
-            on_since,
+            turned_on_at,
         }
     }
 
@@ -331,7 +333,6 @@ async fn saving_places_an_address_and_only_new_text_moves_it() {
     assert_at(&body["pin"], AT_100);
     assert_eq!(body["pin"]["precision"], "house");
     assert_eq!(body["pin"]["approximate"], false);
-    assert_eq!(body["pin"]["manual"], false);
     for hidden in [
         "address_hash",
         "geocoded_hash",
@@ -382,13 +383,13 @@ async fn a_hand_set_pin_lasts_until_the_text_changes() {
     let (status, body) = f.pin(person, id, hand).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_at(&body["pin"], hand);
-    assert_eq!(body["pin"]["manual"], true);
+    assert_eq!(body["pin"]["precision"], "manual");
     assert_eq!(body["pin"]["approximate"], false);
 
     // The same text written another way keeps it, and so does a walk.
     let body = f.edit(person, id, perth("100 St Georges Tce")).await;
     assert_at(&body["pin"], hand);
-    backfill::walk(&f.pool, &f.location, f.on_since(), backfill::BATCH)
+    backfill::walk(&f.pool, &f.location, f.map_workspace(), backfill::BATCH)
         .await
         .expect("walk");
     assert_eq!(f.row(id as i32).latitude, Some(hand.0));
@@ -396,7 +397,7 @@ async fn a_hand_set_pin_lasts_until_the_text_changes() {
     // New text drops it and is placed from the text.
     let body = f.edit(person, id, perth("102 St Georges Terrace")).await;
     assert_at(&body["pin"], AT_102);
-    assert_eq!(body["pin"]["manual"], false);
+    assert_eq!(body["pin"]["precision"], "house");
 
     // Clearing a hand-set pin places the address from its text again.
     let (status, _) = f.pin(person, id, hand).await;
@@ -411,7 +412,7 @@ async fn a_hand_set_pin_lasts_until_the_text_changes() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_at(&body["pin"], AT_102);
-    assert_eq!(body["pin"]["manual"], false);
+    assert_eq!(body["pin"]["precision"], "house");
 
     // Off the map, or nothing to pin.
     let (status, body) = f.pin(person, id, (91.0, 0.0)).await;
@@ -568,13 +569,13 @@ async fn turning_the_map_on_places_every_address_in_batches() {
     assert_eq!(status, StatusCode::OK, "{before}");
     assert_eq!(before["maps_on"], true);
     assert_eq!(before["walking"], false);
-    assert_eq!(before["addresses"]["addresses"], 4, "{before}");
+    assert_eq!(before["addresses"]["total"], 4, "{before}");
     assert_eq!(before["addresses"]["waiting"], 4, "{before}");
     let (status, _) = f.call(f.agent, "GET", "/api/location/backfill", None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "admins only");
 
     // The scheduler's run walks the workspace, two at a time here.
-    let tally = backfill::walk(&f.pool, &f.location, f.on_since(), 2)
+    let tally = backfill::walk(&f.pool, &f.location, f.map_workspace(), 2)
         .await
         .expect("walk");
     assert_eq!(
@@ -612,12 +613,13 @@ async fn turning_the_map_on_places_every_address_in_batches() {
     .expect("row");
     assert_eq!((untouched.latitude, untouched.address_hash), (None, None));
 
-    // Turned off and on again, what found nothing is searched again.
+    // Turned off and on again, the workspace is walked again; what the
+    // packs can't place was recorded as tried and isn't searched again.
     f.map(f.ws.workspace_id, FeatureState::Off);
     f.map(f.ws.workspace_id, FeatureState::Shown);
     let tally = backfill::run(&f.pool, &f.location).await.expect("run");
-    assert_eq!(tally.not_found, 1, "{tally:?}");
-    assert!(f.row(saved[2]).geocoded_at > po_box.geocoded_at);
+    assert_eq!(tally, Tally::default());
+    assert_eq!(f.row(saved[2]).geocoded_at, po_box.geocoded_at);
 
     no_coordinate_in_sync_or_audit(&f);
 }
@@ -645,10 +647,17 @@ async fn with_the_map_off_nothing_is_pinned() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     f.sync_address(person, "100 St Georges Terrace");
+    let office = f.site(site_input(
+        "Head office",
+        Some("100 St Georges Terrace"),
+        false,
+    ));
     assert_eq!(
         backfill::run(&f.pool, &f.location).await.expect("run"),
         Tally::default()
     );
+    let office = f.site_now(office.id);
+    assert_eq!((office.latitude, office.geocoded_hash), (None, None));
     for row in f.rows_in(f.ws.workspace_id) {
         assert_eq!(
             (
@@ -669,7 +678,115 @@ async fn with_the_map_off_nothing_is_pinned() {
     assert_eq!(status["maps_on"], false);
 }
 
+#[actix_web::test]
+async fn turning_the_map_on_places_the_workspaces_sites() {
+    let f = seed();
+    // Saved while the map is off: hashed, not placed.
+    let office = f.site(site_input(
+        "Head office",
+        Some("100 St Georges Terrace"),
+        false,
+    ));
+    let home = f.site(site_input(
+        "Jane's place",
+        Some("102 St Georges Terrace"),
+        true,
+    ));
+    let pinned = f.site(site_input("Depot", Some("PO Box 12"), false));
+    let van = f.site(SiteInput {
+        name: "Van".into(),
+        ..SiteInput::default()
+    });
+    let hand = (-31.9503, 115.8603);
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sites::set_pin(c, &PlaceReader::System, pinned.id, hand.0, hand.1).map_err(place_error)
+    })
+    .expect("pin the depot by hand");
+    assert!(office.address_hash.is_some());
+    assert_eq!(office.latitude, None);
+
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let (_, before) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(
+        before["sites"],
+        json!({ "total": 3, "placed": 1, "waiting": 2, "not_found": 0 }),
+        "{before}"
+    );
+
+    let tally = backfill::run(&f.pool, &f.location).await.expect("run");
+    assert_eq!(tally.placed, 2, "{tally:?}");
+    let office = f.site_now(office.id);
+    assert_eq!(
+        (office.latitude, office.longitude),
+        (Some(AT_100.0), Some(AT_100.1))
+    );
+    assert_eq!(office.geocoded_hash, office.address_hash);
+    assert_eq!(f.site_now(home.id).latitude, Some(AT_102.0));
+    assert_eq!(f.site_now(pinned.id).latitude, Some(hand.0), "set by hand");
+    assert_eq!(f.site_now(van.id).latitude, None);
+
+    let (_, after) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(
+        after["sites"],
+        json!({ "total": 3, "placed": 3, "waiting": 0, "not_found": 0 }),
+        "{after}"
+    );
+
+    // A business site's pin travels in its sync record; a home's never.
+    let mut conn = f.pool.get().expect("conn");
+    let home_records: Vec<Text> = diesel::sql_query(
+        "SELECT data::text AS text FROM sync_actions \
+         WHERE aggregate = 'site' AND aggregate_id = $1",
+    )
+    .bind::<diesel::sql_types::Text, _>(home.id.to_string())
+    .load(&mut conn)
+    .expect("the home's sync records");
+    assert!(!home_records.is_empty());
+    for record in &home_records {
+        assert!(!record.text.contains("115.857"), "{}", record.text);
+    }
+}
+
+fn site_input(name: &str, street: Option<&str>, residential: bool) -> SiteInput {
+    SiteInput {
+        name: name.into(),
+        street: street.map(str::to_string),
+        city: Some("Perth".into()),
+        region: Some("WA".into()),
+        postal_code: Some("6000".into()),
+        country: Some("Australia".into()),
+        residential,
+        ..SiteInput::default()
+    }
+}
+
+fn place_error(e: PlaceError) -> diesel::result::Error {
+    match e {
+        PlaceError::Db(e) => e,
+        other => panic!("place write refused: {other:?}"),
+    }
+}
+
 impl Fixture {
+    fn site(&self, input: SiteInput) -> Site {
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            sites::create(c, &PlaceReader::System, input).map_err(place_error)
+        })
+        .expect("a site")
+    }
+
+    fn site_now(&self, id: i32) -> Site {
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            sites::get(c, &PlaceReader::System, id)
+        })
+        .expect("read the site")
+        .expect("the site")
+    }
+
     async fn edit_status(&self, person: Uuid, id: i32, address: Value) -> (StatusCode, Value) {
         self.call(
             self.agent,

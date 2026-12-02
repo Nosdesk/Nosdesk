@@ -24,8 +24,9 @@ use crate::models::{
 use crate::repository::address_pins;
 use crate::repository::user_contact as repo;
 use crate::services::custom_fields::schema as field_schema;
-use crate::services::location::pin::{self, PinView, StoredPin};
-use crate::services::location::LocationService;
+use crate::services::location::pin::{PinView, StoredPin};
+use crate::services::location::{GeocodeNow, LocationService};
+use crate::services::places::geocode;
 use actix_web::http::StatusCode;
 
 /// Contact-access gate shared by every handler in this module, read and write:
@@ -583,8 +584,9 @@ fn map_context(conn: &mut crate::db::DbConnection) -> diesel::QueryResult<(bool,
 }
 
 /// Place `row` on the map now if it waits for the geocoder and the geocoder
-/// answers within its budget; otherwise the background job places it. Returns
-/// the row as stored.
+/// answers within its budget, keeping what a site would keep of the answer
+/// (`services::places::geocode::answer`); otherwise the background job
+/// places it. Returns the row as stored.
 async fn place_now(
     tc: &mut TenantConn,
     location: &Location,
@@ -595,14 +597,28 @@ async fn place_now(
     if !map_on || !address_pins::waiting(&row) {
         return row;
     }
-    let (Some(location), Some(hash)) = (location.as_ref(), row.address_hash.clone()) else {
+    let (Some(location), Some(hash)) = (
+        location.as_ref().filter(|l| l.is_enabled()),
+        row.address_hash.clone(),
+    ) else {
         return row;
     };
-    let Some(settled) = pin::geocode_now(location, address_pins::fields(&row), locale).await else {
+    let answer = match location
+        .geocode_now(address_pins::fields(&row), locale)
+        .await
+    {
+        Ok(GeocodeNow::Done(found)) => geocode::answer(&found),
+        Ok(GeocodeNow::Pending) => None,
+        Err(e) => {
+            error!(error = %e, "placing an address failed");
+            None
+        }
+    };
+    let Some(answer) = answer else {
         return row;
     };
     let stored = tc.run(|conn| {
-        address_pins::record(conn, &row, &hash, &settled)?;
+        address_pins::record(conn, &row, &hash, &answer)?;
         repo::get_address(conn, row.id)
     });
     match stored {

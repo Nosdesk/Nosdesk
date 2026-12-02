@@ -20,16 +20,16 @@ use chrono::{DateTime, Utc};
 use diesel::pg::Pg;
 use diesel::prelude::*;
 use diesel::sql_types::Bool;
-use serde::Serialize;
 
 use crate::db::DbConnection;
-use crate::models::{Feature, FeatureMap, FeatureState, UserAddress, UserAddressPin};
+use crate::models::{
+    Feature, FeatureMap, FeatureState, UserAddress, UserAddressPin, MANUAL_PIN_SOURCE,
+};
 use crate::repository::pinned_workspace;
+use crate::repository::places::sites::GeocodeAnswer;
 use crate::repository::workspace_features as features;
 use crate::schema::{user_addresses, workspace_features, workspaces};
-use crate::services::location::pin::{
-    self, Next, PinState, PinStatus, PinView, Settled, StoredPin,
-};
+use crate::services::location::pin::{self, Next, PinCounts, PinState, PinView, StoredPin};
 use crate::services::location::AddressFields;
 
 /// An address as the normaliser and the geocoder read it.
@@ -135,7 +135,7 @@ pub fn columns_after(
 pub fn plan(before: Option<&UserAddress>, text: &AddressFields) -> UserAddressPin {
     let hash = text.address_hash();
     let next = match before {
-        Some(row) => pin::next(&state(row, hash.as_deref()), None),
+        Some(row) => pin::next(&state(row, hash.as_deref())),
         None if hash.is_some() => Next::Geocode,
         None => Next::Keep,
     };
@@ -158,28 +158,35 @@ fn same_text(row: &UserAddress) -> Condition {
 }
 
 // sync-audit-only: a person's address pin is personal location, kept out of sync payloads (location decision A16) and read over REST; the audit trigger records which columns changed, not their values
-/// Store what a geocode settled for `row`'s text, which hashed to `hash`,
-/// unless the row changed since it was read: other text, or a pin set
-/// meanwhile. True when it was stored.
+/// Store what the geocoder made of `row`'s text, which hashed to `hash`
+/// (`services::places::geocode::answer` decides what is kept), unless the
+/// row changed since it was read: other text, or a pin set meanwhile. True
+/// when it was stored.
 pub fn record(
     conn: &mut DbConnection,
     row: &UserAddress,
     hash: &str,
-    settled: &Settled,
+    answer: &GeocodeAnswer,
 ) -> QueryResult<bool> {
     let now = Utc::now();
-    let columns = match settled {
-        Settled::Placed(found) => UserAddressPin {
-            latitude: Some(found.latitude),
-            longitude: Some(found.longitude),
-            geocode_precision: found.precision.map(|p| p.as_str().to_string()),
-            geocode_source: Some(found.source.clone()),
-            geocode_place_confirmed: found.place_confirmed,
+    let columns = match answer {
+        GeocodeAnswer::Pin {
+            latitude,
+            longitude,
+            precision,
+            source,
+            place_confirmed,
+        } => UserAddressPin {
+            latitude: Some(*latitude),
+            longitude: Some(*longitude),
+            geocode_precision: Some((*precision).to_string()),
+            geocode_source: Some(source.clone()),
+            geocode_place_confirmed: Some(*place_confirmed),
             geocoded_at: Some(now),
             geocoded_hash: Some(hash.to_string()),
             address_hash: Some(hash.to_string()),
         },
-        Settled::NotFound => UserAddressPin {
+        GeocodeAnswer::NothingFound => UserAddressPin {
             geocoded_at: Some(now),
             geocoded_hash: Some(hash.to_string()),
             address_hash: Some(hash.to_string()),
@@ -234,7 +241,7 @@ pub fn set_manual(
             latitude: Some(manual.latitude),
             longitude: Some(manual.longitude),
             geocode_precision: None,
-            geocode_source: Some(pin::MANUAL_SOURCE.to_string()),
+            geocode_source: Some(MANUAL_PIN_SOURCE.to_string()),
             geocode_place_confirmed: None,
             geocoded_at: Some(Utc::now()),
             geocoded_hash: Some(hash.to_string()),
@@ -292,30 +299,13 @@ pub fn waiting_after(
 }
 
 /// How far the pinned workspace's addresses are placed, read from the rows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct PinCounts {
-    /// Addresses with something to place.
-    pub addresses: usize,
-    pub placed: usize,
-    /// Not placed yet: new or changed text the geocoder hasn't answered.
-    pub waiting: usize,
-    pub not_found: usize,
-}
-
-/// [`PinCounts`] for the pinned workspace.
 pub fn counts(conn: &mut DbConnection) -> QueryResult<PinCounts> {
     let rows: Vec<UserAddress> = user_addresses::table
         .filter(user_addresses::workspace_id.eq(pinned_workspace()))
         .load(conn)?;
     let mut counts = PinCounts::default();
     for row in &rows {
-        match view(row).status {
-            PinStatus::None => continue,
-            PinStatus::Placed => counts.placed += 1,
-            PinStatus::Waiting => counts.waiting += 1,
-            PinStatus::NotFound => counts.not_found += 1,
-        }
-        counts.addresses += 1;
+        counts.add(view(row).status);
     }
     Ok(counts)
 }
@@ -324,8 +314,9 @@ pub fn counts(conn: &mut DbConnection) -> QueryResult<PinCounts> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapWorkspace {
     pub workspace_id: i32,
-    /// When its map was last turned on, if known.
-    pub on_since: Option<DateTime<Utc>>,
+    /// When its map was last turned on: its row's last change, since the
+    /// map is on. `None` when it is on by default.
+    pub turned_on_at: Option<DateTime<Utc>>,
 }
 
 /// Every live workspace whose map is on, by the same rule as
@@ -341,16 +332,14 @@ pub fn workspaces_with_map_on(conn: &mut DbConnection) -> QueryResult<Vec<MapWor
         .select(workspaces::id)
         .order(workspaces::id.asc())
         .load(conn)?;
-    let chosen: Vec<(i32, String, Option<DateTime<Utc>>, DateTime<Utc>)> =
-        workspace_features::table
-            .filter(workspace_features::feature.eq(Feature::Maps.key()))
-            .select((
-                workspace_features::workspace_id,
-                workspace_features::state,
-                workspace_features::on_since,
-                workspace_features::updated_at,
-            ))
-            .load(conn)?;
+    let chosen: Vec<(i32, String, DateTime<Utc>)> = workspace_features::table
+        .filter(workspace_features::feature.eq(Feature::Maps.key()))
+        .select((
+            workspace_features::workspace_id,
+            workspace_features::state,
+            workspace_features::updated_at,
+        ))
+        .load(conn)?;
     Ok(live
         .into_iter()
         .filter_map(|workspace_id| {
@@ -359,9 +348,7 @@ pub fn workspaces_with_map_on(conn: &mut DbConnection) -> QueryResult<Vec<MapWor
                 .state(Feature::Maps);
             (state != FeatureState::Off).then(|| MapWorkspace {
                 workspace_id,
-                // A map turned on before `on_since` was kept for it: the row
-                // last changed then.
-                on_since: row.map(|r| r.2.unwrap_or(r.3)),
+                turned_on_at: row.map(|r| r.2),
             })
         })
         .collect())
