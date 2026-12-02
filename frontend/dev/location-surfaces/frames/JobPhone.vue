@@ -95,7 +95,7 @@ const job = computed(() =>
           <p v-if="place.reason" class="text-sm text-secondary">{{ place.reason }}</p>
         </div>
 
-        <div class="flex items-center gap-5">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button>Open in Maps</Button>
           <TextAction v-if="suggested">Use for this job</TextAction>
           <TextAction v-else>{{ job.call }}</TextAction>
@@ -112,9 +112,9 @@ const job = computed(() =>
       <div class="flex flex-col gap-4" :class="place && !suggested ? '' : 'border-t border-default pt-4'">
         <p class="text-base">{{ job.body }}</p>
         <div class="flex flex-col gap-1">
-          <p class="text-sm text-secondary">Kim Doan · Yesterday 4:12 pm</p>
+          <p class="text-sm text-secondary">{{ atSite ? 'Kim Doan' : 'Priya Raman' }} · Yesterday 4:12 pm</p>
           <p class="text-base">
-            {{ atSite ? 'Booked the studio out from 2. Loaner camera 4 is on the shelf if the body has to come back.' : 'Booked for the morning. Customer will leave the side gate open.' }}
+            {{ atSite ? 'Booked the studio out from 2. Loaner camera 4 is on the shelf if the body has to come back.' : 'Morning is fine. I’ll leave the side gate open, and the dog will be inside.' }}
           </p>
         </div>
       </div>
