@@ -8,9 +8,10 @@
 //! - Devices (name, hostname, serial number, manufacturer, model)
 //! - Users (name, email, department, title)
 //! - Sites (name, and a business site's code, kind and address) and the
-//!   locations inside them (name path). Every place hit is post-filtered
-//!   through `repository::places::search::visible` with the caller's
-//!   `PlaceReader`.
+//!   locations inside them (name path). Opt-in: the search route returns
+//!   them only when `types` names `site` or `site_location`, and every place
+//!   hit is post-filtered through `repository::places::search::visible` with
+//!   the caller's `PlaceReader`.
 
 pub mod extractors;
 pub mod indexer;
@@ -218,15 +219,29 @@ impl SearchService {
         include_internal: bool,
         workspace_id: i64,
     ) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
+        self.search_excluding(query, include_internal, workspace_id, &[])
+    }
+
+    /// [`Self::search`], leaving out the documents of the `exclude` kinds:
+    /// kinds the caller could never be given (places, for a caller who sees
+    /// none), so they take none of the result slots.
+    pub fn search_excluding(
+        &self,
+        query: &SearchQuery,
+        include_internal: bool,
+        workspace_id: i64,
+        exclude: &[EntityType],
+    ) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
         let entity_types = query.entity_types();
         let entity_types_ref = entity_types.as_deref();
 
-        searcher::execute_search(
+        searcher::execute_search_excluding(
             &self.reader,
             &self.schema,
             &query.q,
             query.limit,
             entity_types_ref,
+            exclude,
             include_internal,
             workspace_id,
             query.sort_order(),

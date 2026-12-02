@@ -116,6 +116,15 @@ pub(super) fn sites_query<'a>(reader: &PlaceReader) -> Option<sites::BoxedQuery<
     }
 }
 
+/// Whether `reader` may see any place at all. Search leaves place documents
+/// out of the query of a reader who can't, so hits they could never be given
+/// take none of its result slots; the hits that remain still pass
+/// `search::visible`. False for a requester in 1.2.0; it follows
+/// [`sites_query`] when clients open sites to requesters (P14).
+pub fn sees_any_place(reader: &PlaceReader) -> bool {
+    sites_query(reader).is_some()
+}
+
 /// The locations `reader` may see: those inside a site it sees.
 pub(super) fn locations_query<'a>(
     reader: &PlaceReader,
@@ -247,6 +256,8 @@ mod tests {
         }
         let r = requester();
         assert!(!r.sees_everything());
+        assert!(!sees_any_place(&r));
+        assert!(sees_any_place(&PlaceReader::Staff));
         assert!(sites_query(&r).is_none());
         assert!(locations_query(&r).is_none());
         assert!(contacts_query(&r).is_none());

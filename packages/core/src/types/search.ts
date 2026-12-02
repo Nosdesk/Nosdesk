@@ -154,9 +154,10 @@ export function emptyGroupedResults(): GroupedSearchResults {
 
 /**
  * The results of a kind the palette has a row for (one in
- * `ENTITY_TYPE_CONFIG`). The server can return kinds the palette can't show
- * or open yet, such as sites and the locations inside them until Places has
- * a page; those are left out.
+ * `ENTITY_TYPE_CONFIG`). Any other kind is left out: the server returns
+ * sites and the locations inside them only when `types` names them, and
+ * this keeps a kind the palette can't show or open out of its list and
+ * count if one ever arrives.
  */
 export function knownResults(results: SearchResult[]): SearchResult[] {
   return results.filter((r) => Object.prototype.hasOwnProperty.call(ENTITY_TYPE_CONFIG, r.entity_type));

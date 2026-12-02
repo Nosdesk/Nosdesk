@@ -45,19 +45,48 @@ fn reads_places(req: &HttpRequest) -> bool {
     })
 }
 
-/// Keep the place hits `auth` may be given, by the place rule
-/// (`repository::places::search::visible`) with their `PlaceReader`: none
-/// on a credential that can't read places, and only live places, since the
-/// index on this machine can hold one another machine has archived. Answers
-/// how many hits were dropped.
+/// Whether a search names a place kind in `types`. Places are opt-in: a
+/// search that doesn't name one (no `types`, or only other kinds, or none
+/// that parse) gets no place document. Shipped apps bundle a palette that
+/// sends no `types` and has no row for a place, so a place hit would take a
+/// slot from their tickets and list a row they can't open.
+fn asks_for_places(query: &SearchQuery) -> bool {
+    query.entity_types().is_some_and(|types| {
+        types
+            .iter()
+            .any(|t| matches!(t, EntityType::Site | EntityType::SiteLocation))
+    })
+}
+
+/// The reader place hits are filtered with: the caller's `PlaceReader`, when
+/// the search asks for places, on a credential that may read them, and the
+/// reader sees any place at all. `None` for anyone else (a search that
+/// doesn't ask, a requester in 1.2.0, an `analytics:read` token), whose query
+/// then leaves place documents out.
+fn place_reader(
+    req: &HttpRequest,
+    auth: &AuthContext,
+    query: &SearchQuery,
+) -> Option<crate::repository::places::PlaceReader> {
+    use crate::repository::places::{access, PlaceReader};
+    if !asks_for_places(query) || !reads_places(req) {
+        return None;
+    }
+    let reader = PlaceReader::from_auth(auth);
+    access::sees_any_place(&reader).then_some(reader)
+}
+
+/// Keep the place hits `reader` may be given, by the place rule
+/// (`repository::places::search::visible`): none without a reader, and only
+/// live places, since the index on this machine can hold one another machine
+/// has archived. Answers how many hits were dropped.
 fn filter_place_hits(
     pool: &web::Data<Pool>,
-    auth: &AuthContext,
     workspace_id: i32,
-    reads_places: bool,
+    reader: Option<&crate::repository::places::PlaceReader>,
     results: &mut Vec<crate::services::search::types::SearchResult>,
 ) -> Result<usize, ApiError> {
-    use crate::repository::places::{search, PlaceReader};
+    use crate::repository::places::search;
 
     let ids = |kind: &str| -> Vec<i32> {
         results
@@ -70,16 +99,16 @@ fn filter_place_hits(
     if site_ids.is_empty() && location_ids.is_empty() {
         return Ok(0);
     }
-    let visible = if reads_places {
-        let mut conn = helpers::db_conn(pool)?;
-        helpers::pin_workspace(&mut conn, workspace_id);
-        let reader = PlaceReader::from_auth(auth);
-        search::visible(&mut conn, &reader, &site_ids, &location_ids).map_err(|e| {
-            error!(error = ?e, "search place filter failed");
-            ApiError::Internal("Search failed".into())
-        })?
-    } else {
-        search::Visible::default()
+    let visible = match reader {
+        Some(reader) => {
+            let mut conn = helpers::db_conn(pool)?;
+            helpers::pin_workspace(&mut conn, workspace_id);
+            search::visible(&mut conn, reader, &site_ids, &location_ids).map_err(|e| {
+                error!(error = ?e, "search place filter failed");
+                ApiError::Internal("Search failed".into())
+            })?
+        }
+        None => search::Visible::default(),
     };
     let before = results.len();
     results.retain(|r| {
@@ -154,7 +183,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/search/stats", web::get().to(get_stats));
 }
 
-/// Search across all indexed entities
+/// Search across all indexed entities. Places (`site`, `site_location`) are
+/// opt-in: they come back only when `types` names one.
 ///
 /// GET /api/search?q=<query>&limit=20&types=ticket,documentation
 pub async fn search(
@@ -211,7 +241,17 @@ pub async fn search(
     let is_end_user = !auth.can_handle_tickets();
     let include_internal = !is_end_user;
 
-    match search_service.search(&query, include_internal, ws.workspace_id as i64) {
+    // Place documents are searched only when the search asks for them and
+    // the caller can be given one; otherwise they are left out of the query,
+    // so they take none of the result slots.
+    let place_reader = place_reader(&req, &auth, &query);
+    let exclude: &[EntityType] = match place_reader {
+        Some(_) => &[],
+        None => &[EntityType::Site, EntityType::SiteLocation],
+    };
+
+    match search_service.search_excluding(&query, include_internal, ws.workspace_id as i64, exclude)
+    {
         Ok(mut response) => {
             // A ticket's number finds the ticket. The index holds titles and
             // text, not numbers, and "#83" is how people name one.
@@ -230,14 +270,13 @@ pub async fn search(
             }
 
             // Places (a site, a location inside one) reach every caller,
-            // staff included, only through the place rule, and only on a
-            // credential that may read places. The total counts only what
-            // is left. A requester sees no place in 1.2.0.
+            // staff included, only through the place rule, only when asked
+            // for and only on a credential that may read places. The total
+            // counts only what is left. A requester sees no place in 1.2.0.
             let dropped = filter_place_hits(
                 &pool,
-                &auth,
                 ws.workspace_id,
-                reads_places(&req),
+                place_reader.as_ref(),
                 &mut response.results,
             )?;
             response.total = response.total.saturating_sub(dropped);

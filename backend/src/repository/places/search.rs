@@ -5,10 +5,12 @@
 //! location inside it, titled by its name path
 //! (`services::search::indexer::index_documents_from_site` decides what each
 //! carries: a residential site's address and every note stay out). The
-//! index itself has no place rule: every place hit passes [`visible`] with
-//! the caller's [`PlaceReader`] before it leaves the server, as ticket hits
-//! pass `visible_ticket_ids`. So a reader who can't see a place never gets
-//! its hit, whatever the index holds.
+//! index itself has no place rule: the search route asks for place
+//! documents only when a search names a place kind and the caller can be
+//! given one ([`super::access::sees_any_place`]), and every place hit passes
+//! [`visible`] with the caller's [`PlaceReader`] before it leaves the server,
+//! as ticket hits pass `visible_ticket_ids`. So a reader who can't see a
+//! place never gets its hit, whatever the index holds.
 //!
 //! Clients (P14) add a client document beside these; [`visible`] then takes
 //! the client hits too, and [`PlaceReader`]'s client set decides them.
