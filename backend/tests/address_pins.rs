@@ -83,7 +83,7 @@ fn build_packs(dir: &Path) {
 }
 
 struct Fixture {
-    _db: TestDb,
+    db: TestDb,
     pool: TestPool,
     ws: WorkspaceSeed,
     other: WorkspaceSeed,
@@ -113,7 +113,7 @@ fn seed() -> Fixture {
     build_packs(packs.path());
     let location = Arc::new(LocationService::new(Geocoder::open_dir(packs.path())));
     Fixture {
-        _db: db,
+        db,
         pool,
         ws,
         other: both.b,
@@ -426,8 +426,18 @@ async fn a_hand_set_pin_lasts_until_the_text_changes() {
         "none"
     );
 
-    // An agent can't pin a colleague's address.
+    // An agent can't pin a colleague's address, and pins are staff's to
+    // set: a requester can't pin even their own.
     let (status, _) = f.pin(f.ws.admin_uuid, id, hand).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .call(
+            person,
+            "PUT",
+            &format!("/api/users/{person}/addresses/{id}/pin"),
+            Some(json!({ "latitude": hand.0, "longitude": hand.1 })),
+        )
+        .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -468,16 +478,16 @@ async fn directory_text_is_placed_by_the_job_and_keeps_a_hand_set_pin() {
     assert_eq!(rows[0].latitude, Some(hand.0));
     assert_eq!(audit_rows(&f, synced.id), audit_before);
 
-    // New text from the directory drops the pin; the job places it.
+    // New text from the directory drops the pin; the scheduled job places
+    // it, on the pool and role production runs it with.
     f.sync_address(person, "102 St Georges Terrace");
     let moved = f.row(synced.id);
     assert_eq!(moved.latitude, None);
     assert!(moved.address_hash.is_some());
     assert_ne!(moved.address_hash, moved.geocoded_hash);
-    let tally = backfill::place_waiting(&f.pool, &f.location, f.ws.workspace_id, 50)
+    backend::services::scheduled_jobs::place_address_pins(f.db.job_pool(), f.location.clone())
         .await
-        .expect("place");
-    assert_eq!(tally.placed, 1, "{tally:?}");
+        .expect("the scheduled job");
     let placed = f.row(synced.id);
     assert_eq!(placed.latitude, Some(AT_102.0));
     assert_eq!(placed.geocode_source.as_deref(), Some("Test G-NAF"));

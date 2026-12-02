@@ -731,8 +731,9 @@ pub async fn delete_user_address(
     )
 }
 
-/// PUT /users/{uuid}/addresses/{id}/pin: set or move an address's pin by
-/// hand. It lasts until the address's text changes. Allowed on a
+/// PUT /users/{uuid}/addresses/{id}/pin: staff set or move an address's pin
+/// by hand, behind the same contact gate as the address. It lasts until the
+/// address's text changes. Allowed on a
 /// directory-synced address too: the directory owns the text, not the pin.
 /// Only while location is on for the server (else the route answers as
 /// absent) and the workspace's map is on (else `maps_off`, nothing written).
@@ -745,6 +746,9 @@ pub async fn set_user_address_pin(
 ) -> impl Responder {
     if !location_on(&location) {
         return errors::not_found_msg("No such API route");
+    }
+    if !auth.can_handle_tickets() {
+        return errors::forbidden("Only staff set pins on the map");
     }
     let (user_uuid, id) = params.into_inner();
     if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
@@ -788,6 +792,9 @@ pub async fn clear_user_address_pin(
 ) -> impl Responder {
     if !location_on(&location) {
         return errors::not_found_msg("No such API route");
+    }
+    if !auth.can_handle_tickets() {
+        return errors::forbidden("Only staff set pins on the map");
     }
     let (user_uuid, id) = params.into_inner();
     if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
