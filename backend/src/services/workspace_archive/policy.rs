@@ -148,6 +148,8 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("sites", Move),
     t("site_locations", Move),
     t("site_contacts", Move),
+    // A ticket's place: its link to a site and its copy of the address.
+    t("ticket_places", Move),
     // Groups.
     t("groups", Move),
     t("group_includes", Move),

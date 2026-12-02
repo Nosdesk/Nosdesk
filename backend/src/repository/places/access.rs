@@ -7,17 +7,21 @@
 //!
 //! The rule as 1.2.0 ships it (architecture section 6.3):
 //!
-//! | Reader    | Sites and locations | Contacts and notes |
-//! |-----------|---------------------|--------------------|
-//! | Staff     | every one           | every one          |
-//! | Requester | none                | none               |
-//! | System    | every one           | every one          |
+//! | Reader    | Sites and locations | Contacts and notes | Ticket places |
+//! |-----------|---------------------|--------------------|---------------|
+//! | Staff     | every one           | every one          | every one     |
+//! | Requester | none                | none               | none          |
+//! | System    | every one           | every one          | every one     |
 //!
 //! Clients (P14) and the portal (P16) open a requester's own client's
 //! non-residential sites to them; that is a change to [`sites_query`],
 //! [`locations_query`] and [`sees_row`] alone, with the viewer's clients
 //! resolved into the [`ClientSet`] they already carry. Contacts and notes
-//! stay staff only whatever the reader.
+//! stay staff only whatever the reader. A ticket's place then reaches a
+//! requester only on their own visible ticket, only when it is a site they
+//! see, and as text ([`ticket_places_query`]); an unnamed address on a
+//! ticket stays staff only for every requester. Staff see a ticket's place
+//! as they see the ticket, which for an agent is every ticket.
 //!
 //! A place the reader can't see is "not found", never "belongs to someone
 //! else": every refusal here is [`super::PlaceError::NotFound`] or an empty
@@ -32,7 +36,7 @@ use uuid::Uuid;
 use super::PlaceError;
 use crate::extractors::AuthContext;
 use crate::models::SyncAggregate;
-use crate::schema::{site_contacts, site_locations, sites};
+use crate::schema::{site_contacts, site_locations, sites, ticket_places};
 
 /// The clients whose places a requester may see. Empty until clients exist
 /// (P14); a person then belongs to at most one, but readers take a set so a
@@ -129,6 +133,18 @@ pub(super) fn contacts_query<'a>(
         .then(|| site_contacts::table.into_boxed())
 }
 
+/// The ticket places `reader` may see: every one for staff and the system,
+/// none for a requester in 1.2.0 (unnamed addresses on tickets stay staff
+/// only for every requester, and the portal shows no place until P16).
+pub(super) fn ticket_places_query<'a>(
+    reader: &PlaceReader,
+) -> Option<ticket_places::BoxedQuery<'a, Pg>> {
+    match reader {
+        PlaceReader::Staff | PlaceReader::System => Some(ticket_places::table.into_boxed()),
+        PlaceReader::Requester { .. } => None,
+    }
+}
+
 /// Whether `reader` receives a sync record of `aggregate`: the bootstrap, the
 /// delta and the live stream ask this for each place row. Not a place
 /// aggregate: false.
@@ -139,6 +155,12 @@ pub fn sees_row(reader: &PlaceReader, aggregate: SyncAggregate) -> bool {
             PlaceReader::Requester { .. } => false,
         },
         SyncAggregate::SiteContact => reader.sees_everything(),
+        // The record names ids only, but even that says where a requester's
+        // job is: staff only until the portal shows places.
+        SyncAggregate::TicketPlace => match reader {
+            PlaceReader::Staff | PlaceReader::System => true,
+            PlaceReader::Requester { .. } => false,
+        },
         _ => false,
     }
 }
@@ -158,11 +180,13 @@ mod tests {
             assert!(sites_query(&reader).is_some());
             assert!(locations_query(&reader).is_some());
             assert!(contacts_query(&reader).is_some());
+            assert!(ticket_places_query(&reader).is_some());
             assert!(require_writer(&reader).is_ok());
             for agg in [
                 SyncAggregate::Site,
                 SyncAggregate::SiteLocation,
                 SyncAggregate::SiteContact,
+                SyncAggregate::TicketPlace,
             ] {
                 assert!(sees_row(&reader, agg), "{agg:?}");
             }
@@ -172,11 +196,13 @@ mod tests {
         assert!(sites_query(&r).is_none());
         assert!(locations_query(&r).is_none());
         assert!(contacts_query(&r).is_none());
+        assert!(ticket_places_query(&r).is_none());
         assert!(matches!(require_writer(&r), Err(PlaceError::NotFound)));
         for agg in [
             SyncAggregate::Site,
             SyncAggregate::SiteLocation,
             SyncAggregate::SiteContact,
+            SyncAggregate::TicketPlace,
         ] {
             assert!(!sees_row(&r, agg), "{agg:?}");
         }

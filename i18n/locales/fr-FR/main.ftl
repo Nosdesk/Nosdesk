@@ -6907,6 +6907,12 @@ ticket-activity-phrase-loan-issued-plain = a prêté un appareil
 ticket-activity-phrase-loan-returned = a retourné un appareil prêté
 ticket-activity-phrase-referenced = a mentionné ce ticket dans
 ticket-activity-phrase-referenced-internal = a mentionné ce ticket dans une note interne sur
+# MT: pending native review
+ticket-activity-phrase-place-set = a défini le lieu
+# MT: pending native review
+ticket-activity-phrase-place-changed = a modifié le lieu
+# MT: pending native review
+ticket-activity-phrase-place-removed = a retiré le lieu
 ticket-activity-phrase-generic = a effectué une modification
 
 # Ticket : sélecteur d'étiquettes (TicketTagsField).

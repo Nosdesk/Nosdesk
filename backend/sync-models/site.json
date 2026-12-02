@@ -24,7 +24,8 @@
     { "type": "site.created", "op": "I" },
     { "type": "site.updated", "op": "U" },
     { "type": "site.archived", "op": "U" },
-    { "type": "site.restored", "op": "U" }
+    { "type": "site.restored", "op": "U" },
+    { "type": "site.erased", "op": "U", "note": "purge coarsened a residential site made from the purged person's home to its suburb and postcode" }
   ],
   "groups": [
     "workspace:1"

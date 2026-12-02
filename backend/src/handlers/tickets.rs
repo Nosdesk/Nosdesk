@@ -257,6 +257,16 @@ pub struct PaginationParams {
     /// Leave out requests held for approval, as the working queues do.
     #[serde(rename = "hideHeld", default)]
     hide_held: bool,
+    /// Jobs at this site, wherever inside it.
+    #[serde(rename = "siteId", alias = "site_id")]
+    site_id: Option<i32>,
+    /// Jobs at this location or any inside it.
+    #[serde(rename = "locationId", alias = "location_id")]
+    location_id: Option<i32>,
+    /// Jobs at this address, by its hash. Staff only: anyone else gets no
+    /// ticket for it.
+    #[serde(rename = "addressHash", alias = "address_hash")]
+    address_hash: Option<String>,
 }
 
 // Paginated response
@@ -308,6 +318,11 @@ pub async fn get_paginated_tickets(
             .closed_between(query.closed_after.clone(), query.closed_before.clone())
             .closed_on(query.closed_on.clone())
             .hide_held(query.hide_held)
+            .place(crate::repository::places::ticket_places::PlaceFilter {
+                site_id: query.site_id,
+                location_id: query.location_id,
+                address_hash: query.address_hash.clone(),
+            })
             .paginate(query.page.unwrap_or(1), query.page_size.unwrap_or(10))
             .sort(query.sort_field.clone(), query.sort_direction.clone())
             .execute_with_users(conn)
@@ -420,6 +435,14 @@ pub async fn get_ticket_activity(
             // last activity, which shows as the reply).
             .filter(
                 sync_actions::event_type.ne_all(crate::repository::tickets::QUIET_TICKET_EVENTS),
+            )
+            // A ticket's place shows when someone chose it, never what it
+            // is (its record names ids only). A pin correction following
+            // from the site, the site's move, a deleted location and an
+            // erasure are someone else's change and stay out.
+            .filter(
+                sync_actions::event_type
+                    .ne_all(crate::repository::places::ticket_places::QUIET_EVENTS),
             )
             .order((
                 sync_actions::occurred_at.desc(),

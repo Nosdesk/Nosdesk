@@ -6897,6 +6897,12 @@ ticket-activity-phrase-loan-issued-plain = heeft een apparaat uitgeleend
 ticket-activity-phrase-loan-returned = heeft een geleend apparaat teruggenomen
 ticket-activity-phrase-referenced = heeft dit ticket vermeld in
 ticket-activity-phrase-referenced-internal = heeft dit ticket vermeld in een interne notitie op
+# MT: pending native review
+ticket-activity-phrase-place-set = heeft de plaats ingesteld
+# MT: pending native review
+ticket-activity-phrase-place-changed = heeft de plaats gewijzigd
+# MT: pending native review
+ticket-activity-phrase-place-removed = heeft de plaats verwijderd
 ticket-activity-phrase-generic = heeft een wijziging aangebracht
 
 # Ticket: labelkiezer (TicketTagsField).

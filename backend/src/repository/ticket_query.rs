@@ -11,6 +11,8 @@ use crate::extractors::AuthContext;
 use crate::models::{
     Ticket, TicketListItem, TicketPriority, UserInfoWithAvatar, WorkflowStateCategory,
 };
+use crate::repository::places::ticket_places::{self, PlaceFilter, ResolvedPlaceFilter};
+use crate::repository::places::PlaceReader;
 use crate::schema::{ticket_watchers, tickets, workflow_states};
 
 /// Parse comma-separated legacy status filter ("open" / "in-progress" /
@@ -72,6 +74,16 @@ pub struct TicketQuery {
     /// Leave out requests held for approval, when the workspace holds them
     /// back, as the working queues do.
     hide_held: bool,
+    /// Jobs at a site, a location (and inside it) or an address. Read
+    /// through the places reader of whoever lists, so a requester, who sees
+    /// no ticket's place, gets no ticket for any of them.
+    place: PlaceFilter,
+    /// Who reads the places: set by [`Self::visible_to`]; with no viewer the
+    /// list is the system's.
+    place_reader: Option<PlaceReader>,
+    /// `place` with its location's subtree read. Populated by
+    /// `resolve_place_filter`.
+    resolved_place: Option<ResolvedPlaceFilter>,
 
     // Date filters
     created_after: Option<chrono::NaiveDateTime>,
@@ -113,6 +125,14 @@ impl TicketQuery {
             self.visible_to_user = Some(auth.user_uuid);
             self.visible_to_groups = auth.group_ids.clone();
         }
+        self.place_reader = Some(PlaceReader::from_auth(auth));
+        self
+    }
+
+    /// Only jobs at the place `filter` names: a site, a location and the
+    /// ones inside it, or an address by its hash.
+    pub fn place(mut self, filter: PlaceFilter) -> Self {
+        self.place = filter;
         self
     }
 
@@ -281,6 +301,17 @@ impl TicketQuery {
             .select(workflow_states::id)
             .load(conn)
             .unwrap_or_default();
+    }
+
+    /// Read the locations inside the one the place filter names. Run before
+    /// `apply_filters`, as the status filter is.
+    fn resolve_place_filter(&mut self, conn: &mut DbConnection) -> QueryResult<()> {
+        if self.place.is_empty() {
+            return Ok(());
+        }
+        let reader = self.place_reader.clone().unwrap_or(PlaceReader::System);
+        self.resolved_place = Some(ticket_places::resolve_filter(conn, &reader, &self.place)?);
+        Ok(())
     }
 
     /// Resolve visible category IDs for a non-admin user based on group memberships.
@@ -471,6 +502,12 @@ impl TicketQuery {
             query = query.filter(tickets::closed_at.lt(dt));
         }
 
+        // Place filter, through the places reader.
+        if let Some(ref place) = self.resolved_place {
+            let reader = self.place_reader.clone().unwrap_or(PlaceReader::System);
+            query = ticket_places::narrow_tickets(query, &reader, place);
+        }
+
         query
     }
 
@@ -513,6 +550,7 @@ impl TicketQuery {
         // Resolve category visibility for non-admin users
         self.resolve_visibility(conn);
         self.resolve_status_filter(conn);
+        self.resolve_place_filter(conn)?;
         if self.hide_held && !crate::repository::ticket_approvals::holds_waiting_requests(conn)? {
             self.hide_held = false;
         }

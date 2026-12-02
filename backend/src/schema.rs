@@ -1868,6 +1868,7 @@ diesel::table! {
         created_by -> Nullable<Uuid>,
         updated_at -> Timestamptz,
         archived_at -> Nullable<Timestamptz>,
+        address_changed_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2115,6 +2116,48 @@ diesel::table! {
         merged_by_user_uuid -> Nullable<Uuid>,
         merge_reason -> Nullable<Text>,
         workspace_id -> Int4,
+    }
+}
+
+diesel::table! {
+    ticket_places (ticket_id) {
+        ticket_id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        #[max_length = 255]
+        label -> Nullable<Varchar>,
+        #[max_length = 255]
+        street -> Nullable<Varchar>,
+        #[max_length = 128]
+        city -> Nullable<Varchar>,
+        #[max_length = 128]
+        region -> Nullable<Varchar>,
+        #[max_length = 32]
+        postal_code -> Nullable<Varchar>,
+        #[max_length = 128]
+        country -> Nullable<Varchar>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
+        #[max_length = 16]
+        origin -> Varchar,
+        #[max_length = 16]
+        origin_type -> Nullable<Varchar>,
+        origin_person_uuid -> Nullable<Uuid>,
+        residential -> Bool,
+        created_by -> Nullable<Uuid>,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
     }
 }
 
@@ -2958,6 +3001,7 @@ diesel::joinable!(ticket_categories -> users (created_by));
 diesel::joinable!(ticket_categories -> workspaces (workspace_id));
 diesel::joinable!(ticket_elapsed_queue -> workspaces (workspace_id));
 diesel::joinable!(ticket_merges -> workspaces (workspace_id));
+diesel::joinable!(ticket_places -> workspaces (workspace_id));
 diesel::joinable!(ticket_ratings -> users (rater_uuid));
 diesel::joinable!(ticket_ratings -> workspaces (workspace_id));
 diesel::joinable!(ticket_rule_runs -> workspaces (workspace_id));
@@ -3117,6 +3161,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     ticket_categories,
     ticket_elapsed_queue,
     ticket_merges,
+    ticket_places,
     ticket_ratings,
     ticket_rule_runs,
     ticket_tags,

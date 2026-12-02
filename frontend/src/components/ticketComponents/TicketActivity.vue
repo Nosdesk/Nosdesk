@@ -378,6 +378,15 @@ function phraseFor(ev: TicketActivityEvent, ctx: PhraseContext): string {
       return data.returned_at
         ? t('ticket-activity-phrase-loan-returned')
         : t('ticket-activity-phrase-generic')
+    // A ticket's place: the record names ids only, so the line says a place
+    // was chosen, never which. A pin following its site, the site's move and
+    // an erasure never reach the feed.
+    case 'ticket_place.added':
+      return t('ticket-activity-phrase-place-set')
+    case 'ticket_place.changed':
+      return t('ticket-activity-phrase-place-changed')
+    case 'ticket_place.removed':
+      return t('ticket-activity-phrase-place-removed')
     case 'ticket_reference.added':
       // The source ticket renders as a trailing link (`sourceTicketFor`);
       // an internal note gets its own phrasing so the row reads as staff-only.

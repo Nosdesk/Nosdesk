@@ -6,7 +6,8 @@
 //! from appearing:
 //!
 //! - **The tables are fenced.** Across `src/`, outside test code and the
-//!   files below, nothing names `sites`, `site_locations` or `site_contacts`:
+//!   files below, nothing names `sites`, `site_locations`, `site_contacts`
+//!   or `ticket_places`:
 //!   no Diesel path into them through `schema` (`crate::schema::sites`,
 //!   `schema::{sites, ..}`), no table item (`sites::table`, `site_contacts::dsl`),
 //!   and no SQL that reads or writes one (`FROM sites`, `JOIN
@@ -41,7 +42,7 @@ const OWNERS: &[&str] = &[
 /// The directory whose files own the rule.
 const RULE_DIR: &str = "repository/places/";
 
-const TABLES: &str = r"(?:sites|site_locations|site_contacts)";
+const TABLES: &str = r"(?:sites|site_locations|site_contacts|ticket_places)";
 const MARKER: &str = "place-rules:";
 const EXEMPT: &str = "// place-reader-exempt:";
 
@@ -185,7 +186,8 @@ fn place_tables_are_named_only_in_the_places_repository() {
     }
     assert!(
         stray.is_empty(),
-        "sites, site_locations or site_contacts is named outside repository::places; read and \
+        "sites, site_locations, site_contacts or ticket_places is named outside \
+         repository::places; read and \
          write places through it with a PlaceReader, or say why on the line with a \
          `{MARKER}` comment:\n  {}",
         stray.join("\n  ")
@@ -234,9 +236,11 @@ fn f() {
     diesel::sql_query("SELECT 1 FROM sites");
 }
 fn g() { crate::repository::places::sites::list(c, r, f); }
+fn h() { ticket_places::table.filter(x); }
+fn i() { diesel::sql_query("UPDATE ticket_places SET street = NULL"); }
 "#;
     let found: Vec<usize> = table_hits(src).into_iter().map(|(line, _)| line).collect();
-    assert_eq!(found, vec![2, 3, 4, 5, 6]);
+    assert_eq!(found, vec![2, 3, 4, 5, 6, 13, 14]);
 
     let src = r#"
 pub fn reads(conn: &mut DbConnection, reader: &PlaceReader, id: i32) {}

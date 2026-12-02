@@ -1363,6 +1363,9 @@ pub fn configure_app(
 
                     // ===== TICKET MANAGEMENT =====
                     .configure(crate::handlers::tickets::config)
+                    // A ticket's place: staff only, read through the
+                    // caller's PlaceReader.
+                    .configure(crate::handlers::ticket_places::config)
                     // ===== PROJECT MANAGEMENT =====
                     .configure(crate::handlers::projects::config)
                     // ===== GROUP DETAIL (All authenticated users) =====

@@ -1,5 +1,5 @@
-//! Places: sites, the locations nested inside them, and who to contact at a
-//! site (location 1.2, P5).
+//! Places: sites, the locations nested inside them, who to contact at a
+//! site (location 1.2, P5), and the place a ticket's job is at (P7).
 //!
 //! Every function here takes a [`PlaceReader`], reads and writes, so the one
 //! rule in [`access`] answers every exit: the REST routes, the sync snapshot,
@@ -7,17 +7,23 @@
 //! tables are named nowhere else (`tests/it/places_reader_lint.rs`), and a
 //! function here that takes a connection takes a reader too.
 //!
-//! **Geocoding.** Nothing here geocodes. A site stores its address text and
-//! a pin set by hand (`geocode_source = 'manual'`); `address_hash` and the
-//! geocoder's columns stay empty until the geocoder lands. It hooks in at
-//! [`sites::address_saved`], which every write that changes a site's address
-//! text reaches.
+//! **Geocoding.** Nothing here geocodes. A site stores its address text, the
+//! normaliser's `address_hash` and a pin set by hand or recorded from the
+//! geocoder's answer ([`sites::record_geocode`]); the handlers ask the
+//! geocoder once a write commits. A ticket's place takes the geocoder's
+//! answer in the same write ([`ticket_places::Geocoded`]).
+//!
+//! **Erasure.** [`erasure::purge_person`] coarsens what purge must not keep
+//! of a person's home: their residential sites, and the residential ticket
+//! places tied to them.
 
 pub mod access;
 pub mod contacts;
+pub mod erasure;
 pub mod locations;
 pub mod sites;
 pub mod suggestions;
+pub mod ticket_places;
 
 pub use access::{ClientSet, PlaceReader};
 
@@ -54,6 +60,14 @@ pub enum PlaceError {
     TooDeep,
     /// A person who isn't one of this workspace's people.
     UnknownPerson,
+    /// A closed ticket's place never changes: it shows what was true on the
+    /// day.
+    TicketClosed,
+    /// A place needs a site, some address text or a pin.
+    Empty,
+    /// The ticket's place isn't linked to a site, so there is nothing to
+    /// follow.
+    NotLinked,
     Db(Error),
 }
 
