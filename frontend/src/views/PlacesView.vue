@@ -1,0 +1,468 @@
+<!--
+Places: the workspace's sites and open jobs, as a tree beside a live map.
+
+The tree and the map are one browser. A row and its pin select and point at
+each other, the accent on the map means selected and nothing else, and the
+tree is never filtered by what the map happens to show. Choosing a place
+keeps the map and swaps the list for that place's summary; the choice lives
+in the address, so Back steps from the summary to the list and then out.
+
+Four layouts, one set of parts:
+- desktop with the map: a 360 px pane that stacks list and summary, and the
+  map in the rest;
+- desktop with no map: the list beside the chosen place's summary, since
+  the pane the map would fill is where "where is it" gets answered;
+- a phone with the map: the map with a sheet at three heights;
+- a phone with no map: the list, then the summary.
+
+The map pane is drawn only while the effective map is on (the server
+offers it and the workspace's `maps` engine is on). Off, no `<LocationMap>`
+mounts and no tile is asked for.
+-->
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useFluent } from 'fluent-vue'
+import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
+import { placesService } from '@nosdesk/core/services/placesService'
+import type { Site } from '@nosdesk/core/types/places'
+import type { LatLon } from '@nosdesk/core/utils/mapTiles'
+import Icon from '@/components/common/Icon.vue'
+import IconButton from '@/components/common/IconButton.vue'
+import LocationMap from '@/components/location/LocationMap.vue'
+import type { MapBounds } from '@/components/location/mapEngine'
+import MovePinModal from '@/components/places/MovePinModal.vue'
+import PlaceSummary from '@/components/places/PlaceSummary.vue'
+import PlacesList, { type PlacesSegment } from '@/components/places/PlacesList.vue'
+import PlacesOff from '@/components/places/PlacesOff.vue'
+import PlacesSheet, { type SheetDetent } from '@/components/places/PlacesSheet.vue'
+import SiteFormModal from '@/components/places/SiteFormModal.vue'
+import {
+  groupJobs,
+  insideRows,
+  jobKey,
+  jobRow,
+  locationKey,
+  parseKey,
+  siteKey,
+  sitePins,
+  siteTreeRows,
+  type Translate,
+} from '@/components/places/placesModel'
+import { useMobileDetection } from '@/composables/useMobileDetection'
+import { usePageCreateAction } from '@/composables/usePageCreateAction'
+import { usePlaces } from '@/composables/usePlaces'
+import { usePlacesMap } from '@/composables/usePlacesMap'
+import { useToday } from '@/composables/useToday'
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
+import { useAuthStore } from '@/stores/auth'
+import { extractErrorMessage } from '@/utils/errors'
+
+const route = useRoute()
+const router = useRouter()
+const { $t } = useFluent()
+const t = $t as Translate
+const auth = useAuthStore()
+const queryCache = useWorkspaceQueryCache()
+const today = useToday()
+const { isOff } = useWorkspaceFeatures()
+const off = computed(() => isOff('places'))
+const { mapOn, tileSource } = usePlacesMap()
+const { isMobile: phone } = useMobileDetection('md')
+const { sites, locations, counts, jobs, jobPins, archivedCount } = usePlaces(() => !off.value)
+
+const canEdit = computed(() => auth.isTechnician)
+
+// ---- What is chosen, from the address ---------------------------------------
+
+function idOf(value: unknown): number | null {
+  const n = Number(Array.isArray(value) ? value[0] : value)
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
+/** The chosen row: a job, a location, or a site. */
+const selected = computed<string | null>(() => {
+  const job = idOf(route.query.job)
+  if (job) return jobKey(job)
+  const loc = idOf(route.query.loc)
+  if (loc) return locationKey(loc)
+  const site = idOf(route.query.site)
+  return site ? siteKey(site) : null
+})
+
+const selectedLocation = computed(() => {
+  const p = parseKey(selected.value)
+  return p?.kind === 'loc' ? (locations.value.find((l) => l.id === p.id) ?? null) : null
+})
+const selectedSiteId = computed(() => {
+  const p = parseKey(selected.value)
+  if (p?.kind === 'site') return p.id
+  return selectedLocation.value?.site_id ?? null
+})
+const selectedSite = computed(() => sites.value.find((s) => s.id === selectedSiteId.value) ?? null)
+const selectedJob = computed(() => {
+  const p = parseKey(selected.value)
+  return p?.kind === 'job' ? (jobs.value.find((j) => j.ticketId === p.id) ?? null) : null
+})
+
+const segment = computed<PlacesSegment>({
+  get: () => (route.query.show === 'jobs' ? 'jobs' : 'sites'),
+  set: (value) => {
+    void router.replace({ query: value === 'jobs' ? { show: 'jobs' } : {} })
+  },
+})
+
+/** Whether the summary on screen was reached from the list in this visit,
+ *  so leaving it is a step back and not a new entry. */
+let pushedFromList = false
+
+function select(key: string | null): void {
+  const p = parseKey(key)
+  const base: Record<string, string> = segment.value === 'jobs' ? { show: 'jobs' } : {}
+  if (!p) {
+    if (!selected.value) return
+    if (pushedFromList) {
+      pushedFromList = false
+      router.back()
+    } else void router.replace({ query: base })
+    return
+  }
+  const query =
+    p.kind === 'job'
+      ? { show: 'jobs', job: String(p.id) }
+      : p.kind === 'loc'
+        ? { ...base, loc: String(p.id) }
+        : { ...base, site: String(p.id) }
+  if (selected.value) void router.replace({ query })
+  else {
+    pushedFromList = true
+    void router.push({ query })
+  }
+}
+
+// ---- The list ---------------------------------------------------------------
+
+const query = ref('')
+const showArchived = ref(false)
+const onlyOnMap = ref(false)
+const expanded = ref<Set<string>>(new Set())
+const highlighted = ref<string | null>(null)
+const bounds = ref<MapBounds | null>(null)
+
+function toggle(key: string): void {
+  const next = new Set(expanded.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expanded.value = next
+}
+
+const hasSites = computed(() => sites.value.some((s) => !s.archived_at) || archivedCount.value > 0)
+const hasJobs = computed(() => jobs.value.length > 0)
+const shownSegment = computed<PlacesSegment>(() =>
+  hasSites.value && hasJobs.value ? segment.value : hasJobs.value ? 'jobs' : 'sites',
+)
+
+const siteRows = computed(() =>
+  siteTreeRows(sites.value, locations.value, counts.value, t, {
+    expanded: expanded.value,
+    query: query.value,
+    showArchived: showArchived.value,
+  }),
+)
+
+const pinById = computed(() => new Map(jobPins.value.map((p) => [p.id, p])))
+function inView(point: LatLon): boolean {
+  const b = bounds.value
+  if (!b) return true
+  return point.lat <= b.north && point.lat >= b.south && point.lon >= b.west && point.lon <= b.east
+}
+const jobGroups = computed(() => {
+  const narrowed =
+    onlyOnMap.value && mapOn.value
+      ? jobs.value.filter((job) => {
+          const pin = pinById.value.get(jobKey(job.ticketId))
+          return pin ? inView(pin) : false
+        })
+      : jobs.value
+  return groupJobs(narrowed, today.value, query.value).map((group) => ({
+    day: group.day,
+    rows: group.jobs.map((job) => jobRow(job, t)),
+  }))
+})
+
+/** The line under Find at the sheet's peek. */
+const countLine = computed(() => {
+  const parts: string[] = []
+  const live = sites.value.filter((s) => !s.archived_at).length
+  if (live) parts.push(t('places-count-sites', { count: live }))
+  const dueToday = jobs.value.filter((j) => j.day === today.value).length
+  if (dueToday) parts.push(t('places-count-jobs-today', { count: dueToday }))
+  else if (jobs.value.length) parts.push(t('places-count-jobs', { count: jobs.value.length }))
+  return parts.join(' · ')
+})
+
+// ---- The map ----------------------------------------------------------------
+
+const pins = computed(() =>
+  shownSegment.value === 'jobs'
+    ? jobPins.value
+    : sitePins(sites.value, locations.value, selectedSiteId.value, showArchived.value),
+)
+/** The pin that stands for the chosen row: a location with no pin of its
+ *  own is shown by its site's. */
+const selectedPin = computed<string | null>(() => {
+  const key = selected.value
+  if (!key) return null
+  if (pins.value.some((p) => p.id === key)) return key
+  const site = selectedSiteId.value
+  return site != null && pins.value.some((p) => p.id === siteKey(site)) ? siteKey(site) : null
+})
+const mapLabel = computed(() => (shownSegment.value === 'jobs' ? t('places-map-jobs') : t('places-map-sites')))
+
+function onMapSelect(id: string | null): void {
+  if (id === selectedPin.value) return
+  select(id)
+}
+
+// ---- The summary ------------------------------------------------------------
+
+const summary = computed(() => {
+  const key = selected.value
+  if (!key) return null
+  const job = selectedJob.value
+  if (job) return { subject: key, name: job.where ?? job.title, address: null, placeConfirmed: null, inside: [] }
+  const site = selectedSite.value
+  const location = selectedLocation.value
+  return {
+    subject: key,
+    name: location?.name ?? site?.name ?? '',
+    address: site?.address ?? null,
+    placeConfirmed: site?.place_confirmed ?? null,
+    inside: site
+      ? insideRows(
+          locations.value.filter((l) => l.site_id === site.id),
+          counts.value,
+          location?.id ?? null,
+        )
+      : [],
+  }
+})
+/** Back from a location's summary goes to its site's; from anything else, to the list. */
+const backTarget = computed(() =>
+  selectedLocation.value && selectedSite.value
+    ? { key: siteKey(selectedSite.value.id), label: selectedSite.value.name }
+    : { key: null, label: t('places-title') },
+)
+
+// ---- The phone sheet --------------------------------------------------------
+
+const detent = ref<SheetDetent>(selected.value ? 'half' : 'peek')
+const sheetHeight = ref(0)
+watch(selected, (key, before) => {
+  if (key && key !== before) detent.value = 'half'
+  else if (!key && detent.value === 'half') detent.value = 'peek'
+})
+/** The map ends just under the sheet's top edge, so it fits its pins in the
+ *  part a person can see. Past half, the sheet covers it and it stays put. */
+const mapBottom = computed(() => {
+  const covered = detent.value === 'full' ? Math.round(sheetHeight.value * 0.56) : sheetHeight.value
+  return `${Math.max(0, covered - 16)}px`
+})
+
+// ---- Adding a site, and its pin ---------------------------------------------
+
+const formOpen = ref(false)
+usePageCreateAction(() => {
+  if (canEdit.value && !off.value) formOpen.value = true
+})
+
+function onSaved(site: Site): void {
+  formOpen.value = false
+  query.value = ''
+  select(siteKey(site.id))
+}
+
+const pinOpen = ref(false)
+const pinSaving = ref(false)
+const pinError = ref<string | null>(null)
+const pinStart = computed<LatLon | null>(() => {
+  const location = selectedLocation.value
+  if (location?.latitude != null && location.longitude != null) return { lat: location.latitude, lon: location.longitude }
+  const site = selectedSite.value
+  if (site?.latitude != null && site.longitude != null) return { lat: site.latitude, lon: site.longitude }
+  const first = pins.value[0]
+  return first ? { lat: first.lat, lon: first.lon } : null
+})
+const pinZoom = computed(() => {
+  const place = selectedLocation.value?.latitude != null ? selectedLocation.value : selectedSite.value
+  return place?.latitude != null ? 16 : pins.value.length ? 10 : 3
+})
+
+async function savePin(point: LatLon): Promise<void> {
+  pinSaving.value = true
+  pinError.value = null
+  try {
+    const location = selectedLocation.value
+    if (location) await placesService.setLocationPin(location.id, { latitude: point.lat, longitude: point.lon })
+    else if (selectedSiteId.value != null) await placesService.setSitePin(selectedSiteId.value, point.lat, point.lon)
+    await queryCache.invalidateQueries({ key: ['places'] })
+    pinOpen.value = false
+  } catch (e) {
+    pinError.value = extractErrorMessage(e, t('places-save-failed'))
+  } finally {
+    pinSaving.value = false
+  }
+}
+
+async function removePin(): Promise<void> {
+  const location = selectedLocation.value
+  if (!location) return
+  pinSaving.value = true
+  pinError.value = null
+  try {
+    await placesService.setLocationPin(location.id, null)
+    await queryCache.invalidateQueries({ key: ['places'] })
+    pinOpen.value = false
+  } catch (e) {
+    pinError.value = extractErrorMessage(e, t('places-save-failed'))
+  } finally {
+    pinSaving.value = false
+  }
+}
+</script>
+
+<template>
+  <PlacesOff v-if="off" />
+
+  <div v-else class="flex h-full min-h-0 flex-col !overflow-hidden" data-testid="places-view">
+    <!-- A phone with the map: the map is the page, the list is a sheet. -->
+    <div v-if="phone && mapOn" class="relative min-h-0 flex-1 overflow-hidden" data-layout="phone-map">
+      <div class="absolute inset-x-0 top-0" :style="{ bottom: mapBottom }">
+        <LocationMap
+          :selected="selectedPin"
+          :pins="pins"
+          selectable
+          :cooperative="false"
+          :tile-source="tileSource"
+          :inset-bottom="16"
+          :label="mapLabel"
+          @update:selected="onMapSelect"
+          @view="bounds = $event.bounds"
+        />
+      </div>
+
+      <PlacesSheet v-model:detent="detent" :label="$t('places-title')" @height="sheetHeight = $event">
+        <template v-if="summary" #trailing>
+          <IconButton :label="$t('places-back-to-list')" icon="close" size="sm" :tooltip="false" @click="select(backTarget.key)" />
+        </template>
+        <div v-if="summary" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+          <PlaceSummary v-bind="summary" phone :can-edit="canEdit" map-on @select="select" @move-pin="pinOpen = true" />
+        </div>
+        <PlacesList
+          v-else
+          v-model:query="query"
+          v-model:segment="segment"
+          v-model:show-archived="showArchived"
+          v-model:only-on-map="onlyOnMap"
+          :site-rows="siteRows"
+          :job-groups="jobGroups"
+          :has-sites="hasSites"
+          :has-jobs="hasJobs"
+          :selected="selected"
+          :archived-count="archivedCount"
+          :can-edit="canEdit"
+          :peek="detent === 'peek'"
+          :summary="countLine"
+          map-on
+          touch
+          @select="select"
+          @toggle="toggle"
+          @add="formOpen = true"
+          @find-focus="detent = 'full'"
+        />
+      </PlacesSheet>
+    </div>
+
+    <div v-else class="flex min-h-0 flex-1" :data-layout="phone ? 'phone-list' : mapOn ? 'desktop-map' : 'desktop-list'">
+      <!-- The pane: the list, or (where it stacks) the chosen place. -->
+      <section
+        class="flex min-h-0 shrink-0 flex-col bg-surface"
+        :class="phone ? 'w-full' : 'w-[360px] border-r border-default'"
+        :aria-label="$t('places-title')"
+      >
+        <template v-if="summary && (phone || mapOn)">
+          <button
+            type="button"
+            class="flex h-11 shrink-0 items-center gap-1 border-b border-default px-3 text-sm text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            data-testid="places-back"
+            @click="select(backTarget.key)"
+          >
+            <Icon name="chevronLeft" size="xs" /> {{ backTarget.label }}
+          </button>
+          <div class="min-h-0 flex-1 overflow-y-auto p-4">
+            <PlaceSummary v-bind="summary" :phone="phone" :can-edit="canEdit" :map-on="mapOn" @select="select" @move-pin="pinOpen = true" />
+          </div>
+        </template>
+        <PlacesList
+          v-else
+          v-model:query="query"
+          v-model:segment="segment"
+          v-model:show-archived="showArchived"
+          v-model:only-on-map="onlyOnMap"
+          class="pt-0"
+          :site-rows="siteRows"
+          :job-groups="jobGroups"
+          :has-sites="hasSites"
+          :has-jobs="hasJobs"
+          :selected="selected"
+          :highlighted="highlighted"
+          :archived-count="archivedCount"
+          :can-edit="canEdit"
+          :map-on="mapOn"
+          :touch="phone"
+          @select="select"
+          @toggle="toggle"
+          @hover="highlighted = $event"
+          @add="formOpen = true"
+        />
+      </section>
+
+      <!-- The rest of the page: the map, or with no map the chosen place. -->
+      <div v-if="!phone && mapOn" class="min-w-0 flex-1" data-testid="places-map">
+        <LocationMap
+          v-model:highlighted="highlighted"
+          :selected="selectedPin"
+          :pins="pins"
+          selectable
+          :cooperative="false"
+          :tile-source="tileSource"
+          :label="mapLabel"
+          @update:selected="onMapSelect"
+          @view="bounds = $event.bounds"
+        />
+      </div>
+      <div v-else-if="!phone" class="min-w-0 flex-1 overflow-y-auto bg-surface" data-testid="places-detail">
+        <div v-if="summary" class="mx-auto flex w-full max-w-2xl flex-col p-8">
+          <PlaceSummary v-bind="summary" :can-edit="canEdit" @select="select" />
+        </div>
+        <p v-else-if="hasSites || hasJobs" class="px-8 py-5 text-sm text-secondary">{{ $t('places-choose') }}</p>
+      </div>
+    </div>
+
+    <SiteFormModal :show="formOpen" @close="formOpen = false" @saved="onSaved" />
+    <MovePinModal
+      v-if="mapOn && tileSource && summary"
+      :show="pinOpen"
+      :name="summary.name"
+      :tile-source="tileSource"
+      :start="pinStart"
+      :zoom="pinZoom"
+      :removable="selectedLocation?.latitude != null"
+      :saving="pinSaving"
+      :error="pinError"
+      @close="pinOpen = false"
+      @save="savePin"
+      @remove="removePin"
+    />
+  </div>
+</template>

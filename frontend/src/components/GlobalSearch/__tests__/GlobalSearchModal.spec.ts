@@ -12,7 +12,7 @@ vi.mock('@nosdesk/core/services/searchService', () => ({
         { id: 'ticket-2', entity_type: 'ticket', entity_id: 2, title: `Other ${q}`, preview: '', url: '/tickets/2', score: 0.9 },
         { id: 'user-3', entity_type: 'user', entity_id: 3, title: 'Noah', preview: '', url: '/users/3', score: 0.5 },
         // A kind the palette has no row for yet.
-        { id: 'site-4', entity_type: 'site', entity_id: 4, title: 'Wren Studio', preview: '', url: '/places/4', score: 0.4 },
+        { id: 'client-4', entity_type: 'client', entity_id: 4, title: 'Wren Studio', preview: '', url: '/clients/4', score: 0.4 },
       ],
       total: 4,
       query: q,

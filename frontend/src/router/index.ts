@@ -61,6 +61,9 @@ declare module 'vue-router' {
      * cross-tenant workspace lifecycle, backups, search index, auth providers.
      * Further restricts an `adminRequired` subtree (see ./access). */
     platformAdminRequired?: boolean;
+    /** Gate to staff (agents and admins). A requester signed in to the
+     * agent app is sent home, as the API would refuse them anyway. */
+    staffRequired?: boolean;
     /** Within an adminRequired subtree, also allow the standalone
      * audit_reviewer role to reach this route (Item C/D4). */
     auditReviewerAllowed?: boolean;
@@ -484,6 +487,34 @@ const router = createRouter({
         requiresAuth: true,
         titleKey: 'route-title-asset-view',
         parent: '/assets'
+      }
+    },
+    // Places: the tree of sites beside the map, and a site's page. Staff
+    // only: a requester sees no place (`access.ts`, and the API refuses).
+    // One record serves a site and a location inside it, so narrowing to a
+    // location keeps the page mounted.
+    {
+      path: '/places',
+      name: 'places',
+      component: () => import('../views/PlacesView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-places',
+        createButtonTextKey: 'places-add',
+        createButtonIcon: 'plus',
+      }
+    },
+    {
+      path: '/places/:id(\\d+)/:locationId(\\d+)?',
+      name: 'place-view',
+      component: () => import('../views/PlaceView.vue'),
+      props: true,
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-place-view',
+        parent: '/places'
       }
     },
     // Legacy redirects. Anyone landing on the old /devices paths
