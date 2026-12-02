@@ -12925,6 +12925,17 @@ asset-timeline-show-older-than = Items vóór { $date } tonen
 # MT: pending native review (nl-NL)
 asset-timeline-someone = iemand
 # MT: pending native review (nl-NL)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } dag
+   *[other] { $count } dagen
+}
+# MT: pending native review (nl-NL)
+asset-timeline-standin-ended = Vervanging beëindigd
+# MT: pending native review (nl-NL)
+asset-timeline-standin-for = Vervangt tijdelijk { $original }
+# MT: pending native review (nl-NL)
+asset-timeline-standin-started = { $standin } vervangt tijdelijk
+# MT: pending native review (nl-NL)
 asset-timeline-status-moved = Naar { $status }
 # MT: pending native review (nl-NL)
 asset-timeline-ticket-closed = Gesloten op { $date }

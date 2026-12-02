@@ -38,13 +38,13 @@ use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::{SiteLocation, TicketPlace, MANUAL_PIN_SOURCE};
-use crate::repository::asset_places;
 use crate::repository::asset_timeline::TicketState;
 use crate::repository::place_timeline::{self, ResolvedPlace, Scope, TimelineFilter, Viewer};
 use crate::repository::places::placing::PATH_SEPARATOR;
 use crate::repository::places::ticket_places::{self, PlaceFilter, ResolvedPlaceFilter};
 use crate::repository::places::{access, PlaceError};
 use crate::repository::ticket_visibility::visible_tickets_query;
+use crate::repository::{asset_places, asset_standins};
 use crate::schema::{tickets, users};
 use crate::utils::ticket_link;
 
@@ -275,15 +275,26 @@ pub struct BriefTicketRow {
     pub location_id: Option<i32>,
 }
 
-/// A live stand-in here (P9 fills these).
+/// A live stand-in here: "Loaner camera 4 for Camera 2 · Studio B · since 3
+/// Mar". Names are `None` for a credential that can't read assets, except a
+/// described item's line, which names no asset.
 #[derive(Debug, Clone, Serialize)]
 pub struct BriefStandin {
     pub id: i32,
     pub original_asset_id: i32,
+    /// The original's name and tag.
+    pub original: Option<String>,
+    pub original_asset_tag: Option<String>,
     pub standin_asset_id: Option<i32>,
-    pub label: String,
+    /// The stand-in's name, or the described item's line.
+    pub label: Option<String>,
+    /// A described item, not an asset here.
+    pub described: bool,
     pub location_id: Option<i32>,
+    /// Where inside the site, by name ("Level 1 › Studio B").
+    pub location: Option<String>,
     pub since: DateTime<Utc>,
+    pub ticket_id: Option<i32>,
 }
 
 /// What is here now.
@@ -376,6 +387,13 @@ impl PlaceBrief {
             }
         }
         if !assets {
+            for standin in &mut self.here_now.standins {
+                standin.original = None;
+                standin.original_asset_tag = None;
+                if !standin.described {
+                    standin.label = None;
+                }
+            }
             for asset in &mut self.here_now.assets {
                 *asset = BriefAsset {
                     id: asset.id,
@@ -593,6 +611,34 @@ fn here_and_before(
         )?;
         let known: Vec<&SiteLocation> = place.chain.iter().chain(&place.locations).collect();
         let paths = location_paths(&known);
+        let (standins, spans) = asset_standins::here(
+            conn,
+            &sight,
+            place.site.id,
+            place.location_ids.as_deref(),
+            HERE_MAX,
+        )?;
+        let named = asset_standins::named_assets(conn, &spans)?;
+        here.counts.standins = standins;
+        here.standins = spans
+            .into_iter()
+            .map(|s| {
+                let original = named.get(&s.original_asset_id);
+                BriefStandin {
+                    id: s.id,
+                    original_asset_id: s.original_asset_id,
+                    original: original.map(|a| a.name.clone()),
+                    original_asset_tag: original.and_then(|a| a.asset_tag.clone()),
+                    standin_asset_id: s.standin_asset_id,
+                    described: s.is_described(),
+                    label: Some(s.standin_label),
+                    location: s.location_id.and_then(|l| paths.get(&l).cloned()),
+                    location_id: s.location_id,
+                    since: s.started_at,
+                    ticket_id: s.ticket_id,
+                }
+            })
+            .collect();
         here.counts.assets = count;
         here.assets = assets
             .into_iter()
@@ -1179,6 +1225,34 @@ mod tests {
                     location_id: Some(9),
                     ..BriefTicketRow::bare(8)
                 }],
+                standins: vec![
+                    BriefStandin {
+                        id: 1,
+                        original_asset_id: 3,
+                        original: Some("Camera 2".into()),
+                        original_asset_tag: Some("CAM-002".into()),
+                        standin_asset_id: Some(4),
+                        label: Some("Loaner camera 4".into()),
+                        described: false,
+                        location_id: Some(9),
+                        location: Some("Studio B".into()),
+                        since: Utc::now(),
+                        ticket_id: None,
+                    },
+                    BriefStandin {
+                        id: 2,
+                        original_asset_id: 5,
+                        original: Some("Camera 5".into()),
+                        original_asset_tag: None,
+                        standin_asset_id: None,
+                        label: Some("Rental from Videocraft".into()),
+                        described: true,
+                        location_id: Some(9),
+                        location: Some("Studio B".into()),
+                        since: Utc::now(),
+                        ticket_id: None,
+                    },
+                ],
                 ..HereNow::default()
             },
             before: Before::default(),
@@ -1187,9 +1261,21 @@ mod tests {
         };
         brief.keep_only(false, false);
         let text = serde_json::to_string(&brief).expect("json");
-        for word in ["Leaking tap", "412", "Camera 2", "CAM-002", "Projector"] {
+        for word in [
+            "Leaking tap",
+            "412",
+            "Camera 2",
+            "CAM-002",
+            "Projector",
+            "Loaner camera 4",
+            "Camera 5",
+        ] {
             assert!(!text.contains(word), "{word}: {text}");
         }
+        assert!(
+            text.contains("Rental from Videocraft"),
+            "a described item names no asset: {text}"
+        );
         assert!(text.contains("Studio B"), "where it is stays: {text}");
         let json = serde_json::to_value(&brief).expect("json");
         assert_eq!(

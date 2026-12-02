@@ -11340,6 +11340,13 @@ asset-timeline-sentence-cost-last = { $records }, { $costs } in all. Last work {
 asset-timeline-sentence-last = { $records }. Last work { $date }.
 asset-timeline-show-older-than = Show entries before { $date }
 asset-timeline-someone = someone
+asset-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
+asset-timeline-standin-ended = Stand-in ended
+asset-timeline-standin-for = Standing in for { $original }
+asset-timeline-standin-started = { $standin } standing in
 asset-timeline-status-moved = Moved to { $status }
 asset-timeline-ticket-closed = Closed { $date }
 asset-timeline-ticket-untitled = Ticket

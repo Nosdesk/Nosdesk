@@ -12934,6 +12934,17 @@ asset-timeline-show-older-than = Afficher les entrées avant { $date }
 # MT: pending native review (fr-FR)
 asset-timeline-someone = quelqu'un
 # MT: pending native review (fr-FR)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } jour
+   *[other] { $count } jours
+}
+# MT: pending native review (fr-FR)
+asset-timeline-standin-ended = Remplacement temporaire terminé
+# MT: pending native review (fr-FR)
+asset-timeline-standin-for = Remplace temporairement { $original }
+# MT: pending native review (fr-FR)
+asset-timeline-standin-started = { $standin } en remplacement temporaire
+# MT: pending native review (fr-FR)
 asset-timeline-status-moved = Passé à { $status }
 # MT: pending native review (fr-FR)
 asset-timeline-ticket-closed = Fermé le { $date }

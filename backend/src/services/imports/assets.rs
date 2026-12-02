@@ -2780,7 +2780,9 @@ fn move_status(
             | TransitionError::RecordChoiceRequired { .. }
             | TransitionError::RecordNotOpen(_)
             | TransitionError::Record(_)
-            | TransitionError::Move(_),
+            | TransitionError::Move(_)
+            | TransitionError::PlaceConflict
+            | TransitionError::Standin(_),
         ) => Err(refused(format!(
             "{name}: its status can't change to {}",
             to.category.as_str()

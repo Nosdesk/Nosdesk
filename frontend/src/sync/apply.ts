@@ -102,6 +102,9 @@ const DELETE_CASCADES: Partial<
     { child: 'site_location', field: 'site_id' },
     { child: 'site_contact', field: 'site_id' },
   ],
+  // An asset's stand-in spans go with it; a span it stood in on keeps its
+  // row, the server clearing the stand-in's id.
+  asset: [{ child: 'asset_standin', field: 'original_asset_id' }],
   // The server sends each deleted location's own delete too; this keeps a
   // pool that missed one from holding a child of a deleted parent.
   site_location: [{ child: 'site_location', field: 'parent_id' }],

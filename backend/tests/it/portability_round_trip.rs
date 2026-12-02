@@ -538,6 +538,58 @@ async fn source(pool: &TestPool) -> Source {
         ws,
     );
 
+    // A loaner standing in for the projector in a studio, live: the span,
+    // the loaner's move there and its status change, each naming the span.
+    let site = id_in(
+        &mut conn,
+        "INSERT INTO sites (workspace_id, name) VALUES ($1, 'Head office') RETURNING id",
+        ws,
+    );
+    let studio = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, name) \
+             VALUES ($1, {site}, 'Studio B') RETURNING id"
+        ),
+        ws,
+    );
+    let loaner = id_in(
+        &mut conn,
+        "INSERT INTO assets (workspace_id, name, status) VALUES ($1, 'Loaner projector', \
+           'in_service') RETURNING id",
+        ws,
+    );
+    let span = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_standins (workspace_id, original_asset_id, standin_asset_id, \
+               standin_label, site_id, location_id, place_label, started_at, \
+               standin_status_before, record_id, ticket_id, started_by) VALUES ($1, {asset}, \
+               {loaner}, 'Loaner projector', {site}, {studio}, 'Head office › Studio B', \
+               '2023-05-03T09:00:00Z', 'in_stock', {record}, {t1}, '{ana_uuid}') RETURNING id"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_moves (workspace_id, asset_id, to_site_id, to_location_id, \
+               to_label, occurred_at, reason, standin_id, ticket_id, recorded_by) VALUES ($1, \
+               {loaner}, {site}, {studio}, 'Head office › Studio B', '2023-05-03T09:00:00Z', \
+               'standin_start', {span}, {t1}, '{ana_uuid}')"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_lifecycle_events (workspace_id, asset_id, from_status, to_status, \
+               ticket_id, metadata, actor_uuid) VALUES ($1, {loaner}, 'in_stock', 'in_service', \
+               {t1}, jsonb_build_object('standin_id', {span}), '{ana_uuid}')"
+        ),
+        ws,
+    );
+
     // A rule, a view and a saved reply.
     exec(
         &mut conn,

@@ -510,7 +510,8 @@ export type AssetTimelineSource =
   | 'ticket'
   | 'marker'
   | 'field'
-  | 'move';
+  | 'move'
+  | 'standin';
 
 /** Why an asset moved. */
 export type AssetMoveReason =
@@ -569,6 +570,59 @@ export interface AssetWhereabouts {
   since: string | null;
   /** Its latest moves, newest first. */
   moves: AssetMove[];
+  /** For staff: the live stand-in span on either side of the asset
+   *  (`role` `original`: something stands in for it; `standin`: it stands in
+   *  for another). Null when none is live, and for anyone else. */
+  standin?: AssetStandinEntry | null;
+}
+
+/** Why a stand-in span ended. */
+export type AssetStandinEndReason = 'returned' | 'became_replacement' | 'cancelled';
+
+/** An asset a stand-in span names: its name and tag only for a credential
+ *  that reads assets. */
+export interface AssetStandinAsset {
+  id: number;
+  name?: string;
+  asset_tag?: string | null;
+}
+
+/** A stand-in span as a timeline, an asset's place and a place's timeline
+ *  give it. */
+export interface AssetStandinEntry {
+  id: number;
+  /** On an asset's timeline and its place: which side the asset is on. */
+  role?: 'original' | 'standin';
+  original: AssetStandinAsset;
+  /** Null for a described item. */
+  standin: AssetStandinAsset | null;
+  /** The stand-in's name at the start, or the described item's line. Null
+   *  for an asset's name to a credential that can't read assets. */
+  standin_label: string | null;
+  /** A described item, not an asset here ("Rental from Videocraft"). */
+  described: boolean;
+  /** Where it stood in, by the place's name path at the start. */
+  place: { site_id: number; location_id: number | null; label: string | null } | null;
+  started_at: string;
+  ended_at: string | null;
+  end_reason: AssetStandinEndReason | null;
+  /** Whole days, to now while live. */
+  days: number;
+  ticket_id: number | null;
+  record_id: number | null;
+  loan_id: number | null;
+}
+
+/** A stand-in span as its own routes give it (`GET /assets/standins`). */
+export interface AssetStandin extends Omit<AssetStandinEntry, 'role'> {
+  live: boolean;
+  standin_status_before: string | null;
+  standin_status_id_before: number | null;
+  notes: string | null;
+  source: 'manual' | 'api' | 'import' | 'rule' | 'transition';
+  started_by: string | null;
+  ended_by: string | null;
+  recorded_at: string;
 }
 
 /** How a changed field's values read. A list reads by its items. */
@@ -674,6 +728,7 @@ export type AssetTimelineEntry = AssetTimelineEntryBase &
     | { source: 'marker'; kind: 'purchased' | 'added'; data: Record<string, never> }
     | { source: 'field'; data: AssetTimelineField }
     | { source: 'move'; data: AssetMove }
+    | { source: 'standin'; kind: 'started' | 'ended'; data: AssetStandinEntry }
   );
 
 /** A page of an asset's timeline, newest first. */

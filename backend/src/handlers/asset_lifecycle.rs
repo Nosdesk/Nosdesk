@@ -75,6 +75,19 @@ pub struct TransitionBody {
     /// usual place as it is.
     #[serde(default)]
     pub move_to: Option<crate::handlers::asset_places::PlaceBody>,
+    /// Start a stand-in while the asset is away (`asset_id` or
+    /// `description`, `set_status`, `copy_assignment`, `lend_to_holder`,
+    /// `notes`): it goes to the place the asset lives, read before the
+    /// asset moves.
+    #[serde(default)]
+    pub standin: Option<crate::handlers::asset_standins::StandinBody>,
+    /// Move the asset back to its usual place. Refused beside `move_to`.
+    #[serde(default)]
+    pub return_to_usual: bool,
+    /// End the asset's live stand-in (`return_standin`, `restore_status`,
+    /// both true when left out).
+    #[serde(default)]
+    pub end_standin: Option<crate::handlers::asset_standins::EndStandinBody>,
 }
 
 /// The record a transition opens: the work starts with the move and links
@@ -255,6 +268,24 @@ pub async fn create_transition(
         },
         None => None,
     };
+    if move_to.is_some() && body.return_to_usual {
+        return errors::bad_request("move_to and return_to_usual can't both be set");
+    }
+    let standin = match body.standin.as_ref().map(|s| s.transition_part()) {
+        Some(Ok(part)) => Some(part),
+        Some(Err(message)) => return errors::bad_request(message),
+        None => None,
+    };
+    let end_standin = body.end_standin.as_ref().map(|e| e.transition_part());
+    let places =
+        (move_to.is_some() || standin.is_some() || body.return_to_usual || end_standin.is_some())
+            .then(|| TransitionPlaces {
+                move_to,
+                standin,
+                return_to_usual: body.return_to_usual,
+                end_standin,
+                ..TransitionPlaces::new(PlaceReader::from_auth(&auth))
+            });
 
     // The status rules (terminal `disposed`, loan-owned `on_loan`, the
     // disposal record) and the record rules are checked by the repository
@@ -330,10 +361,7 @@ pub async fn create_transition(
                 }),
                 record,
                 complete_record,
-                places: move_to.map(|to| TransitionPlaces {
-                    move_to: Some(to),
-                    ..TransitionPlaces::new(PlaceReader::from_auth(&auth))
-                }),
+                places,
             },
         )?)
     });
@@ -403,6 +431,10 @@ pub(crate) fn map_transition_err(asset_id: i32, e: TransitionError) -> HttpRespo
         ),
         TransitionError::Record(e) => records_api::record_error(e),
         TransitionError::Move(e) => crate::handlers::asset_places::move_error(e),
+        TransitionError::PlaceConflict => {
+            errors::bad_request("move_to and return_to_usual can't both be set")
+        }
+        TransitionError::Standin(e) => crate::handlers::asset_standins::standin_error(e),
         TransitionError::Db(err) => {
             error!(asset_id, error = ?err, "failed to record asset lifecycle transition");
             errors::internal("Failed to change asset status")

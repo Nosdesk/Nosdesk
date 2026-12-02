@@ -1175,6 +1175,7 @@ mod tests {
             SyncAggregate::AssetMedia,
             SyncAggregate::AssetRecord,
             SyncAggregate::AssetMove,
+            SyncAggregate::AssetStandin,
             SyncAggregate::Assignment,
             SyncAggregate::GroupMembership,
             SyncAggregate::KnowledgeGap,

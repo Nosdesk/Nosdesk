@@ -11,7 +11,7 @@
 //!   timeline, newest first, with the asset timeline's envelope and cursor.
 //!   Query parameters:
 //!   - `sources`: a comma-separated subset of `move`, `record`, `ticket`,
-//!     `marker`, `edit`; all when absent;
+//!     `marker`, `edit`, `standin`; all when absent;
 //!   - `from`, `to`: entries on or after, on or before these days;
 //!   - `before`: the `next_cursor` of the page before;
 //!   - `limit`: 1 to 200, 100 by default.
@@ -230,6 +230,37 @@ pub(crate) fn project(
                 true,
                 json!({ "location_id": location_id, "name": name }),
             ),
+            EntryData::Standin {
+                span,
+                ended,
+                original,
+                standin,
+            } => {
+                let actor = if ended {
+                    span.ended_by
+                } else {
+                    span.started_by
+                };
+                (
+                    format!(
+                        "standin:{}:{}",
+                        span.id,
+                        if ended { "ended" } else { "started" }
+                    ),
+                    Some(if ended { "ended" } else { "started" }),
+                    Some(span.original_asset_id),
+                    actor,
+                    actor,
+                    true,
+                    crate::handlers::asset_standins::entry_data(
+                        &span,
+                        original.as_ref(),
+                        standin.as_ref(),
+                        None,
+                        credential.assets,
+                    ),
+                )
+            }
             EntryData::Edit(edit) => (
                 format!("edit:{}", k.id),
                 None,
@@ -473,6 +504,10 @@ mod tests {
             parse_sources(Some("move, ticket,")).unwrap(),
             HashSet::from([Source::Move, Source::Ticket])
         );
-        assert!(parse_sources(Some("move,standin")).is_err());
+        assert_eq!(
+            parse_sources(Some("move,standin")).unwrap(),
+            HashSet::from([Source::Move, Source::Standin])
+        );
+        assert!(parse_sources(Some("move,teleport")).is_err());
     }
 }

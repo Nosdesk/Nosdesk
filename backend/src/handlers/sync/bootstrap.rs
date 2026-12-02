@@ -10,8 +10,9 @@
 //! The bootstrap streams the bounded, every-view-needs-it aggregates
 //! up front: `workflow_state`, `user` (the workspace's people) and
 //! `asset` (always), plus `documentation_collection` /
-//! `documentation_page`, `site` / `site_location` / `site_contact` and
-//! `project` / `project_ticket` when the workspace grant is present. Documentation
+//! `documentation_page`, `site` / `site_location` / `site_contact`, the
+//! live `asset_standin`s and `project` / `project_ticket` when the workspace
+//! grant is present. Documentation
 //! rows are visibility-filtered per caller (they are emitted to the
 //! workspace group but readable per page/collection grant). Tickets,
 //! comments, and attachments stay lazy-loaded through `useReference`
@@ -241,6 +242,7 @@ fn stream_bootstrap_inner(
                 "has_sites": capabilities.has_sites,
                 "has_site_locations": capabilities.has_site_locations,
                 "has_ticket_places": capabilities.has_ticket_places,
+                "has_standins": capabilities.has_standins,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),
@@ -487,6 +489,12 @@ fn stream_bootstrap_inner(
             (
                 "ticket_place",
                 crate::repository::places::ticket_places::snapshot_rows(conn, &places)?,
+            ),
+            // The live stand-ins, for staff: ids, the place's ids and the
+            // dates, no free text.
+            (
+                "asset_standin",
+                crate::repository::asset_standins::snapshot_rows(conn, &places)?,
             ),
         ] {
             for mut row in rows {

@@ -61,6 +61,29 @@ export interface LifecycleTransitionBody {
    *  move. A move into `in_repair` is a repair trip and leaves the usual
    *  place as it is. */
   move_to?: { site_id: number; location_id?: number | null };
+  /** Start a stand-in while the asset is away: it goes to the place the
+   *  asset lives, read before the asset moves. */
+  standin?: StandinBody;
+  /** Move the asset back to its usual place. Refused beside `move_to`. */
+  return_to_usual?: boolean;
+  /** End the asset's live stand-in; both parts are ticked when left out. */
+  end_standin?: { return_standin?: boolean; restore_status?: boolean };
+}
+
+/** What stands in, `asset_id` or `description` (one of the two), and the
+ *  parts of a start. Status is ticked by default; holder, groups and a loan
+ *  are not. */
+export interface StandinBody {
+  asset_id?: number;
+  /** An item that isn't an asset here, in a line. */
+  description?: string;
+  /** Move a stand-in asset in stock into service. True when left out. */
+  set_status?: boolean;
+  /** Copy the original's holder and groups. */
+  copy_assignment?: boolean;
+  /** Lend the stand-in to the original's holder. */
+  lend_to_holder?: boolean;
+  notes?: string | null;
 }
 
 export const assetLifecycleService = {
