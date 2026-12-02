@@ -15,9 +15,25 @@ import { useThemeStore } from '@/stores/theme'
 import { SPIKE_TILE_SOURCE, type LatLon, type TileSource } from '@nosdesk/core/utils/mapTiles'
 
 const theme = useThemeStore()
-const source = SPIKE_TILE_SOURCE
+const q = new URLSearchParams(location.search)
 /** A host that can't resolve: `.invalid` never does. */
 const deadSource: TileSource = { scheme: 'spike', base: 'https://tiles.example.invalid' }
+/** "Kill tiles" points every map at the dead host. A map that has loaded
+ *  treats a later failure as a gap, so the switch reloads the page. */
+const tilesOff = q.get('tiles') === 'off'
+const source: TileSource = tilesOff ? deadSource : SPIKE_TILE_SOURCE
+const bigText = ref(q.get('scale') === '1.5')
+function setText(big: boolean): void {
+  bigText.value = big
+  if (big) document.documentElement.style.setProperty('--user-text-scale', '1.5')
+  else document.documentElement.style.removeProperty('--user-text-scale')
+}
+function toggleTiles(): void {
+  const next = new URLSearchParams(location.search)
+  if (tilesOff) next.delete('tiles')
+  else next.set('tiles', 'off')
+  location.search = next.toString()
+}
 
 const card: MapPin[] = [
   { id: 'office', label: '2 Swanston St, Melbourne VIC 3000', lat: -37.8179, lon: 144.9671, precision: 'house', placeConfirmed: true },
@@ -27,6 +43,11 @@ const street: MapPin[] = [
 ]
 const town: MapPin[] = [
   { id: 'town', label: 'Windsor VIC 3181', lat: -37.8559, lon: 144.9925, precision: 'locality', locality: 'Windsor' },
+]
+
+/** A job card that says the address, the reason and Open in Maps itself. */
+const job: MapPin[] = [
+  { id: 'job', label: 'Earl St, Windsor VIC 3181', address: 'Earl St, Windsor VIC 3181', lat: -37.8563, lon: 144.9905, precision: 'street', placeConfirmed: true },
 ]
 
 const sites: MapPin[] = [
@@ -42,6 +63,16 @@ const sites: MapPin[] = [
 ]
 const selected = ref<string | null>(null)
 const highlighted = ref<string | null>(null)
+
+/** A phone-width Places map whose selected site lands by the zoom buttons,
+ *  with a neighbour holding its other side. */
+const corner: MapPin[] = [
+  { id: 'north', label: 'North yard', lat: -37.7905, lon: 144.9905, precision: 'house', placeConfirmed: true },
+  { id: 'mill', label: 'Mill St store', lat: -37.7925, lon: 144.9795, precision: 'house', placeConfirmed: true },
+  { id: 'west', label: 'West yard', lat: -37.8251, lon: 144.9001, precision: 'house', placeConfirmed: true },
+  { id: 'south', label: 'South depot', lat: -37.8452, lon: 144.9468, precision: 'house', placeConfirmed: true },
+]
+const cornerSelected = ref<string | null>('north')
 
 const drop = ref<LatLon | null>(null)
 const dropAt = computed(() => (drop.value ? `${drop.value.lat.toFixed(5)}, ${drop.value.lon.toFixed(5)}` : 'none yet'))
@@ -61,12 +92,15 @@ const perth: MapPin[] = [
 ]
 const failSelected = ref<string | null>('perth')
 
-/** My day: jobs numbered in the day's order (not a route). */
+/** My day: jobs numbered in the day's order (not a route). The first two
+ *  are a street apart, and the third and fourth are at one address, so the
+ *  pins fan apart with leaders to their true points. */
 const day: MapPin[] = [
   { id: 'j1', order: 1, label: '9:00 Leaking tap, Richmond', lat: -37.8183, lon: 144.9969, precision: 'house', placeConfirmed: true },
-  { id: 'j2', order: 2, label: '10:30 Hot water, Prahran', lat: -37.8506, lon: 144.9927, precision: 'house', placeConfirmed: true },
-  { id: 'j3', order: 3, label: '1:00 Blocked drain, Windsor', lat: -37.8559, lon: 144.9925, precision: 'street', placeConfirmed: true },
-  { id: 'j4', order: 4, label: '3:00 Quote, St Kilda', lat: -37.8676, lon: 144.9809, precision: 'locality', locality: 'St Kilda' },
+  { id: 'j2', order: 2, label: '10:30 Hot water, Richmond', lat: -37.8172, lon: 144.9985, precision: 'house', placeConfirmed: true },
+  { id: 'j3', order: 3, label: '1:00 Blocked drain, Windsor', lat: -37.8559, lon: 144.9925, precision: 'house', placeConfirmed: true },
+  { id: 'j4', order: 4, label: '2:00 Gas check, Windsor', lat: -37.8559, lon: 144.9925, precision: 'house', placeConfirmed: true },
+  { id: 'j5', order: 5, label: '3:30 Quote, St Kilda', lat: -37.8676, lon: 144.9809, precision: 'locality', locality: 'St Kilda' },
 ]
 const failStatus = ref<MapStatus>('loading')
 </script>
@@ -80,9 +114,14 @@ const failStatus = ref<MapStatus>('loading')
             <h1 class="text-lg font-semibold">LocationMap</h1>
             <p class="text-xs text-secondary">Development demo. Tiles from {{ source.base }}.</p>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <Button size="sm" :variant="theme.isDarkMode ? 'secondary' : 'primary'" @click="theme.setTheme('light')">Light</Button>
             <Button size="sm" :variant="theme.isDarkMode ? 'primary' : 'secondary'" @click="theme.setTheme('dark')">Dark</Button>
+            <Button size="sm" :variant="bigText ? 'secondary' : 'primary'" @click="setText(false)">Text 100%</Button>
+            <Button size="sm" :variant="bigText ? 'primary' : 'secondary'" @click="setText(true)">Text 150%</Button>
+            <Button size="sm" :variant="tilesOff ? 'primary' : 'secondary'" @click="toggleTiles">
+              {{ tilesOff ? 'Tiles off' : 'Kill tiles' }}
+            </Button>
           </div>
         </header>
 
@@ -91,6 +130,27 @@ const failStatus = ref<MapStatus>('loading')
             <h2 class="text-sm font-semibold">One pin, static card</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
               <LocationMap :pins="card" :tile-source="source" :interactive="false" label="Map of 2 Swanston St" />
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-2" data-demo="job-card">
+            <h2 class="text-sm font-semibold">A card that says the address itself (no foot line, no chip)</h2>
+            <div class="flex flex-col gap-3">
+              <div class="aspect-video overflow-hidden rounded-lg border border-default">
+                <LocationMap
+                  :pins="job"
+                  :tile-source="source"
+                  :interactive="false"
+                  :fallback-foot="false"
+                  :approximate-chip="false"
+                  label="Map of Earl St, Windsor"
+                />
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <p class="text-base font-medium">Earl St, Windsor VIC 3181</p>
+                <p class="text-sm text-secondary">Approximate: matched the street, not the house</p>
+              </div>
+              <Button class="self-start">Open in Maps</Button>
             </div>
           </section>
 
@@ -105,6 +165,20 @@ const failStatus = ref<MapStatus>('loading')
             <h2 class="text-sm font-semibold">Approximate, town (circle, no pin)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
               <LocationMap :pins="town" :tile-source="source" />
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-2" data-demo="narrow">
+            <h2 class="text-sm font-semibold">A narrow card: the credit folds into © after five seconds</h2>
+            <div class="h-40 w-64 max-w-full overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="card" :tile-source="source" :interactive="false" label="Map of 2 Swanston St" />
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-2" data-demo="corner">
+            <h2 class="text-sm font-semibold">Selected by the zoom buttons, phone width</h2>
+            <div class="h-64 w-[343px] max-w-full overflow-hidden rounded-lg border border-default">
+              <LocationMap v-model:selected="cornerSelected" :pins="corner" :tile-source="source" selectable :cooperative="false" label="Sites" />
             </div>
           </section>
 
@@ -149,9 +223,16 @@ const failStatus = ref<MapStatus>('loading')
           </section>
 
           <section class="flex flex-col gap-2" data-demo="day">
-            <h2 class="text-sm font-semibold">My day (numbered, in order)</h2>
+            <h2 class="text-sm font-semibold">My day (numbered, in order; close ones fan apart)</h2>
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
               <LocationMap :pins="day" :tile-source="source" label="Today's jobs" />
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-2" data-demo="day-failed">
+            <h2 class="text-sm font-semibold">My day, tile host unreachable</h2>
+            <div class="aspect-video overflow-hidden rounded-lg border border-default">
+              <LocationMap :pins="day" :tile-source="deadSource" label="Today's jobs" />
             </div>
           </section>
 

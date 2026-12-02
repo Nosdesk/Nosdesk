@@ -11,15 +11,29 @@ One mark per meaning: a solid pin is exact, a hollow pin matched only the
 street or wasn't confirmed, and a shaded circle with no pin is a town.
 Marks are a strong neutral; the accent means selected and nothing else.
 Anything approximate also says so in words, with its reason, since a wrong
-pin that looks exact is the failure this exists to prevent.
+pin that looks exact is the failure this exists to prevent. A host that
+says why beside the address can turn that chip off; the mark still shows it.
+
+Numbered pins never cluster. Where two would cover each other's number they
+fan apart a little, each with a thin leader back to its true point.
+
+The selected pin's name sits beside it, tucked in clear of the zoom buttons
+and other marks, or, with no room beside it, in a bar inside the top edge.
 
 Embedded maps are cooperative by default: the page keeps the wheel and
 one finger, and the map takes Ctrl or Cmd with the wheel, a pinch, or two
 fingers. Places turns that off.
 
+The credit sits in the bottom corner. Where it won't fit on one line (a
+narrow card, larger text) it shows in full first, then folds into a ©
+button once it has been on screen for five seconds or someone uses the map,
+as OpenStreetMap's attribution guidelines allow; a tap or keyboard focus
+opens it again.
+
 When the tile host can't be reached, the pins stay on a plain surface in
 the map's land colour, a line at the foot gives the address and Open in
-Maps, and the map quietly tries again. Nothing around it breaks.
+Maps (a card that shows both itself turns the line off), and the map
+quietly tries again. Nothing around it breaks.
 
 Web and mobile share it: the mobile app runs this frontend. The maths is
 in `@nosdesk/core/utils/mapTiles`; the gestures are in `mapEngine.ts`.
@@ -37,6 +51,7 @@ import {
   LANDCOVER_MAX_ZOOM,
   approximateReason,
   clusterPoints,
+  fanOut,
   fitBounds,
   landColour,
   markerKind,
@@ -54,6 +69,7 @@ import {
   type TileSource,
 } from '@nosdesk/core/utils/mapTiles'
 import { MapEngine, type MapBounds, type MapStatus, type MapView } from './mapEngine'
+import { markBox, placeLabel, type Box, type MarkShape } from './mapLabels'
 import { mapPalette } from './mapPalette'
 import type { MapPin } from './types'
 
@@ -100,6 +116,14 @@ interface Props {
   /** Pixels at the foot covered by something else (a phone sheet), so the
    *  attribution and the foot line sit above it. */
   insetBottom?: number
+  /** The line at the foot when tiles fail, with the address and Open in
+   *  Maps. A card that shows both itself turns it off; the pins stay on the
+   *  land colour either way. */
+  fallbackFoot?: boolean
+  /** The chip that says the pin in focus is approximate, and why. A host
+   *  that says so beside the address turns it off; the hollow pin or town
+   *  circle still shows the precision, and the pin's name still says it. */
+  approximateChip?: boolean
   minZoom?: number
   maxZoom?: number
 }
@@ -120,6 +144,8 @@ const props = withDefaults(defineProps<Props>(), {
   address: null,
   cooperative: true,
   insetBottom: 0,
+  fallbackFoot: true,
+  approximateChip: true,
   minZoom: 2,
   maxZoom: 18,
 })
@@ -143,9 +169,27 @@ const hintId = useId()
 /** Pins closer than this, in pixels, join a cluster. */
 const CLUSTER_RADIUS = 36
 
+/** OpenStreetMap's attribution guidelines let a credit fold away after five
+ *  seconds or on map interaction, if it can be opened again from the corner. */
+const CREDIT_SHOWN_MS = 5000
+
+/** The credit's wording, a legal constant (M8). */
+const OSM_CREDIT = 'OpenStreetMap contributors'
+const PROTOMAPS_CREDIT = 'Protomaps'
+const ESA_CREDIT =
+  '© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium'
+
 const viewport = ref<HTMLElement | null>(null)
 const baseStage = ref<HTMLElement | null>(null)
 const labelStage = ref<HTMLElement | null>(null)
+// Overlays measured by the resize observer, outside any frame, so names
+// keep clear of them at any text size.
+const footEl = ref<HTMLElement | null>(null)
+const controlsEl = ref<HTMLElement | null>(null)
+const chipEl = ref<HTMLElement | null>(null)
+const creditMeasure = ref<HTMLElement | null>(null)
+const creditToggle = ref<HTMLElement | null>(null)
+const creditEl = ref<HTMLElement | null>(null)
 const engine = shallowRef<MapEngine | null>(null)
 const status = ref<MapStatus>('loading')
 const dataZoom = ref<number | null>(null)
@@ -181,9 +225,96 @@ function makeTileUrl(): (z: number, x: number, y: number, kind: TileKind) => str
 }
 
 const unavailable = computed(() => status.value === 'unavailable')
+/** The address line at the foot, while tiles fail and the host wants it. */
+const showFoot = computed(() => unavailable.value && props.fallbackFoot)
 const noTiles = computed(() => source.value === null)
 const mapLabel = computed(() => props.label ?? t('location-map-label'))
 const showLandcoverCredit = computed(() => dataZoom.value !== null && dataZoom.value <= LANDCOVER_MAX_ZOOM)
+
+// ---- Credit -----------------------------------------------------------------
+
+const creditId = `${hintId}-credit`
+/** The full credit's width on one line, and the map's width. */
+const creditWidth = ref(0)
+const mapWidth = ref(0)
+/** True once the credit has been seen: five seconds on, or the map used. */
+const creditSettled = ref(false)
+/** Opened with a tap or click on the © button. */
+const creditOpen = ref(false)
+/** Keyboard focus is inside the credit. */
+const creditFocus = ref(false)
+let creditPointer = false
+let creditTimer: ReturnType<typeof setTimeout> | null = null
+let creditSeen: IntersectionObserver | null = null
+
+/** Folded into a © button: the credit won't fit on one line, and has been
+ *  shown in full first. */
+const creditCompact = computed(
+  () => creditSettled.value && creditWidth.value > 0 && mapWidth.value > 0 && creditWidth.value > mapWidth.value - 16,
+)
+const creditShown = computed(() => !creditCompact.value || creditOpen.value || creditFocus.value)
+
+function settleCredit(): void {
+  creditSettled.value = true
+  creditOpen.value = false
+}
+
+/** The five seconds start once the credit is on screen, not when a map
+ *  mounts below the fold or in a sheet that isn't open yet. */
+function watchCreditSeen(el: HTMLElement | null): void {
+  creditSeen?.disconnect()
+  creditSeen = null
+  if (!el || creditSettled.value || creditTimer) return
+  if (typeof IntersectionObserver === 'undefined') {
+    creditTimer = setTimeout(settleCredit, CREDIT_SHOWN_MS)
+    return
+  }
+  creditSeen = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      creditSeen?.disconnect()
+      creditSeen = null
+      creditTimer = setTimeout(settleCredit, CREDIT_SHOWN_MS)
+    },
+    { threshold: 0.5 },
+  )
+  creditSeen.observe(el)
+}
+
+/** A press on the © button shows the credit or folds it, whichever it isn't. */
+function toggleCredit(): void {
+  const open = !creditShown.value
+  creditPointer = false
+  creditFocus.value = false
+  creditOpen.value = open
+}
+
+function onCreditPointerDown(): void {
+  creditPointer = true
+}
+
+/** Keyboard focus opens the credit; focus from a press leaves it to the press. */
+function onCreditFocusIn(): void {
+  if (!creditPointer) creditFocus.value = true
+  creditPointer = false
+}
+
+function onCreditFocusOut(ev: FocusEvent): void {
+  const into = ev.relatedTarget
+  if (!(into instanceof Node && (ev.currentTarget as HTMLElement).contains(into))) creditFocus.value = false
+}
+
+function onCreditEscape(): void {
+  if (!creditCompact.value) return
+  creditOpen.value = false
+  creditFocus.value = false
+  const toggle = creditToggle.value
+  if (toggle && document.activeElement !== toggle) {
+    // Back to the button, without its focus opening the credit again.
+    creditPointer = true
+    toggle.focus()
+  }
+}
 
 // ---- Pins -------------------------------------------------------------------
 
@@ -244,6 +375,39 @@ const kindOf = (p: MapPin): MarkerKind => markerKind(quality(p))
 const focusReason = computed(() =>
   focusPin.value && !props.centerPin ? approximateReason(quality(focusPin.value)) : null,
 )
+const showChip = computed(() => focusReason.value !== null && props.approximateChip)
+
+/** Numbered pins never cluster, so where two would cover each other's
+ *  number at this zoom they move apart a little. Worked out per whole zoom,
+ *  like clusters, and drawn by an inner wrapper, so a frame still only
+ *  moves each mark to its true point. */
+const fan = computed<Map<string, { x: number; y: number }>>(() => {
+  const z = clusterZoom.value
+  const numbered = shownPins.value.filter((p) => hasOrder(p) && !p.draggable)
+  if (z === null || numbered.length < 2) return new Map()
+  return fanOut(
+    numbered.map((p) => ({ id: p.id, lat: p.lat, lon: p.lon, shape: kindOf(p) === 'area' ? ('area' as const) : ('pin' as const) })),
+    z,
+  )
+})
+
+function fanStyle(id: string): Record<string, string> | undefined {
+  const o = fan.value.get(id)
+  return o ? { transform: `translate(${o.x}px,${o.y}px)` } : undefined
+}
+
+/** A thin line from the true point to the moved mark: to a pin's tip, or to
+ *  a town circle's edge. */
+function leaderStyle(pin: MapPin): Record<string, string> | undefined {
+  const o = fan.value.get(pin.id)
+  if (!o) return undefined
+  const area = kindOf(pin) === 'area'
+  const x = o.x
+  const y = area ? o.y : o.y - 5
+  const len = Math.hypot(x, y) - (area ? 28 : 0)
+  if (len < 2) return undefined
+  return { width: `${len.toFixed(1)}px`, transform: `rotate(${Math.atan2(y, x).toFixed(4)}rad)` }
+}
 
 const reasonText = computed(() => {
   const p = focusPin.value
@@ -304,8 +468,6 @@ function openMaps(): void {
 
 // ---- Placing marks and names ------------------------------------------------
 
-type MarkShape = 'pin' | 'area' | 'cluster'
-
 const markEls = new Map<string, { el: HTMLElement; at: LatLon; shape: MarkShape }>()
 
 interface LabelEntry {
@@ -316,9 +478,30 @@ interface LabelEntry {
   /** The mark it sits beside: a pin's head, a town circle, or a cluster. */
   shape: MarkShape
   priority: number
+  /** The selected pin's name: with no room beside the pin, it goes in a
+   *  bar inside the map's top edge rather than out of sight. */
+  bar: boolean
   /** The last placement written, so a frame writes only what changed. */
   last: string
 }
+
+interface Size {
+  w: number
+  h: number
+}
+
+/** The overlays' sizes, from the resize observer. Read in frames, written
+ *  only outside them. */
+const overlay: { foot: number | null; controls: Size | null; chip: Size | null } = {
+  foot: null,
+  controls: null,
+  chip: null,
+}
+
+/** Room the name bar's dot takes beside the name. */
+const BAR_DOT = 10
+/** The least of a name worth showing when it has to be cut short. */
+const MIN_NAME = 96
 
 const labelEls = new Map<string, LabelEntry>()
 
@@ -341,78 +524,90 @@ function markRef(key: string, at: LatLon, shape: MarkShape) {
   }
 }
 
-function labelRef(key: string, shape: LabelEntry['shape'], priority: number) {
+function labelRef(key: string, shape: MarkShape, priority: number, bar = false) {
   return (el: unknown) => {
     if (el instanceof HTMLElement) {
-      labelEls.set(key, { el, w: el.offsetWidth, h: el.offsetHeight, shape, priority, last: '' })
+      // Measured at its own size, not as the bar it may last have been.
+      el.classList.remove('nd-map-label-bar')
+      el.style.maxWidth = ''
+      labelEls.set(key, { el, w: el.offsetWidth, h: el.offsetHeight, shape, priority, bar, last: '' })
       layoutLabels()
     } else labelEls.delete(key)
   }
 }
 
-/** The box a mark covers, from its point. */
-function markBox(shape: MarkShape): [number, number, number, number] {
-  return shape === 'pin' ? [-14, -42, 28, 42] : shape === 'area' ? [-28, -28, 56, 56] : [-18, -18, 36, 36]
+/** The zoom buttons' box in the top right corner. */
+function controlsBox(width: number): Box {
+  const c = overlay.controls ?? { w: 40, h: 68 }
+  return [width - 8 - c.w, 8, c.w, c.h]
 }
 
-/** Where a name may sit, by the shape it's beside: right, left, below,
- *  above. Offsets are from the mark's point. */
-function labelSpots(l: LabelEntry): Array<[number, number]> {
-  const r = l.shape === 'pin' ? 18 : l.shape === 'area' ? 32 : 22
-  const mid = l.shape === 'pin' ? -26 : 0
-  return [
-    [r, mid - l.h / 2],
-    [-r - l.w, mid - l.h / 2],
-    [-l.w / 2, l.shape === 'pin' ? 6 : r + 2],
-    [-l.w / 2, (l.shape === 'pin' ? -48 : -r - 2) - l.h],
-  ]
+/** The Approximate chip's box in the top left corner, while it shows. */
+function chipBox(): Box | null {
+  const c = overlay.chip
+  return showChip.value && c ? [8, 8, c.w, c.h] : null
+}
+
+/** Where a mark's point is drawn, a fanned pin's offset included. Rounded
+ *  as the frame rounds it. */
+function anchorOf(e: MapEngine, key: string, at: LatLon): { x: number; y: number } {
+  const s = e.toScreen(at)
+  const o = fan.value.get(key)
+  return { x: Math.round(s.x) + (o?.x ?? 0), y: Math.round(s.y) + (o?.y ?? 0) }
 }
 
 /**
  * Names go where they fit inside the map and clear of each other, in
- * priority order; one with nowhere to go is hidden until there's room.
- * Runs in the engine's frame and only writes.
+ * priority order; one with nowhere to go is hidden until there's room,
+ * except the selected pin's, which takes a bar inside the top edge while
+ * its pin is in view. Runs in the engine's frame and only writes.
  */
 function layoutLabels(): void {
   const e = engine.value
   if (!e || !labelEls.size) return
   const { width: W, height: H } = e.size
-  const bottom = H - (unavailable.value ? 76 : 24) - props.insetBottom
-  // The zoom buttons hold the top right corner.
-  const taken: Array<[number, number, number, number]> = props.interactive ? [[W - 48, 0, 48, 76]] : []
-  type Box = [number, number, number, number]
-  const overlaps = (x: number, y: number, w: number, h: number, [bx, by, bw, bh]: Box, gap: number) =>
-    x < bx + bw + gap && x + w + gap > bx && y < by + bh + gap && y + h + gap > by
+  const foot = overlay.foot ?? (showFoot.value ? 72 : 20)
+  const area = { width: W, bottom: H - props.insetBottom - foot - 4 }
+  const taken: Box[] = []
+  if (props.interactive) taken.push(controlsBox(W))
+  const chip = chipBox()
+  if (chip) taken.push(chip)
   // Every mark is in the way of every name but its own.
-  const marksAt = [...markEls.entries()].map(([key, m]) => {
-    const s = e.toScreen(m.at)
+  const anchors = new Map<string, { x: number; y: number }>()
+  const boxes: Array<[string, Box]> = []
+  for (const [key, m] of markEls) {
+    const p = anchorOf(e, key, m.at)
+    anchors.set(key, p)
     const [dx, dy, w, h] = markBox(m.shape)
-    return { key, box: [s.x + dx, s.y + dy, w, h] as Box }
-  })
-  const clash = (key: string, x: number, y: number, w: number, h: number) =>
-    taken.some((b) => overlaps(x, y, w, h, b, 4)) ||
-    marksAt.some((m) => m.key !== key && overlaps(x, y, w, h, m.box, 1))
+    boxes.push([key, [p.x + dx, p.y + dy, w, h]])
+  }
   const order = [...labelEls.entries()].sort((a, b) => a[1].priority - b[1].priority)
   for (const [key, l] of order) {
-    const mark = markEls.get(key)
-    if (!mark) continue
-    const s = e.toScreen(mark.at)
-    let spot: [number, number] | null = null
-    for (const [dx, dy] of labelSpots(l)) {
-      const x = Math.round(s.x + dx)
-      const y = Math.round(s.y + dy)
-      if (x < 4 || y < 4 || x + l.w > W - 4 || y + l.h > bottom) continue
-      if (clash(key, x, y, l.w, l.h)) continue
-      spot = [Math.round(dx), Math.round(dy)]
-      taken.push([x, y, l.w, l.h])
-      break
+    const p = anchors.get(key)
+    if (!p) continue
+    const others = boxes.filter(([k]) => k !== key).map(([, b]) => b)
+    // Other names may be cut short to fit; the selected one reads in full,
+    // in the bar if need be.
+    const spot = placeLabel(p, l.w, l.h, l.shape, area, taken, others, l.bar ? l.w : Math.min(l.w, MIN_NAME))
+    let at: [number, number] | null = spot ? [spot.dx, spot.dy] : null
+    let width = spot && spot.w < l.w ? spot.w : 0
+    let bar = false
+    if (!at && l.bar && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H) {
+      // Under the chip, left of the zoom buttons.
+      const top = chip ? chip[1] + chip[3] + 4 : 8
+      width = Math.max(48, W - 16 - (props.interactive ? controlsBox(W)[2] + 8 : 0))
+      at = [8 - p.x, top - p.y]
+      bar = true
     }
-    const next = spot ? `${spot[0]},${spot[1]}` : 'hidden'
+    if (at) taken.push([p.x + at[0], p.y + at[1], bar ? Math.min(l.w + BAR_DOT, width) : width || l.w, l.h])
+    const next = at ? `${at[0]},${at[1]},${width},${bar}` : 'hidden'
     if (next === l.last) continue
     l.last = next
-    if (spot) {
-      l.el.style.transform = `translate(${spot[0]}px,${spot[1]}px)`
+    if (at) {
+      l.el.style.transform = `translate(${at[0]}px,${at[1]}px)`
       l.el.style.visibility = ''
+      l.el.style.maxWidth = width ? `${width}px` : ''
+      l.el.classList.toggle('nd-map-label-bar', bar)
     } else l.el.style.visibility = 'hidden'
   }
 }
@@ -440,8 +635,11 @@ function fit(animate = false): void {
     e.setView(props.center, props.zoom ?? 17, animate)
   } else if (pins.length) {
     // The foot holds the attribution, and the address line when tiles
-    // fail, so pins fit in the space above it.
-    const reserve = Math.min(height / 3, props.insetBottom + (unavailable.value ? 72 : 20))
+    // fail, so pins fit in the space above it. The line is measured (read
+    // here, never in a frame); a credit that wraps folds away soon, so it
+    // counts as one line.
+    const foot = showFoot.value ? footEl.value?.offsetHeight || 72 : 20
+    const reserve = Math.min(height / 3, props.insetBottom + foot)
     const single = pins.length === 1 ? zoomForPrecision(quality(pins[0])) : 16
     const f = fitBounds(pins, width, height - reserve, {
       padding: 48,
@@ -584,6 +782,7 @@ function hover(id: string | null): void {
 // ---- Engine lifecycle -------------------------------------------------------
 
 function onTap(target: EventTarget | null): void {
+  settleCredit()
   if (!props.selectable || !props.selected) return
   if (target instanceof Element && target.closest('[data-map-pin]')) return
   emit('update:selected', null)
@@ -620,11 +819,12 @@ function start(): void {
       status.value = s
       emit('status', s)
       // The address line now takes the foot; fit the pins above it.
-      if (s === 'unavailable' && !e.userMoved) void nextTick(() => fit())
+      if (s === 'unavailable' && props.fallbackFoot && !e.userMoved) void nextTick(() => fit())
     },
     onRest: (view) => {
       emit('view', { ...view, bounds: e.bounds })
       if (props.centerPin) emit('center', view.center)
+      if (e.userMoved) settleCredit()
     },
     onMotion: (m) => (moving.value = m),
     onWheelPassed: () => showHint('wheel'),
@@ -634,14 +834,41 @@ function start(): void {
   engine.value = e
   known = new Map(props.pins.map((p) => [p.id, where(p)]))
   resizeObserver = new ResizeObserver((entries) => {
-    const r = entries[entries.length - 1]?.contentRect
-    if (!r) return
+    let r: DOMRectReadOnly | null = null
+    for (const entry of entries) {
+      if (entry.target === v) r = entry.contentRect
+      else measured(entry)
+    }
+    if (!r) {
+      // An overlay changed size: place the names again.
+      e.invalidate()
+      return
+    }
+    mapWidth.value = r.width
     e.setSize(r.width, r.height)
     // The first real size places the map; later ones keep the view once
     // the person has moved it.
     if (!placed || !e.userMoved) fit()
   })
   resizeObserver.observe(v)
+  for (const el of [footEl.value, creditMeasure.value, controlsEl.value, chipEl.value]) {
+    if (el) resizeObserver.observe(el)
+  }
+}
+
+function boxSize(entry: ResizeObserverEntry): Size {
+  const b = entry.borderBoxSize?.[0]
+  return b ? { w: b.inlineSize, h: b.blockSize } : { w: entry.contentRect.width, h: entry.contentRect.height }
+}
+
+/** Keeps an overlay's size for the frames to read. */
+function measured(entry: ResizeObserverEntry): void {
+  const t = entry.target
+  const s = boxSize(entry)
+  if (t === footEl.value) overlay.foot = s.h
+  else if (t === controlsEl.value) overlay.controls = s
+  else if (t === chipEl.value) overlay.chip = s
+  else if (t === creditMeasure.value) creditWidth.value = s.w
 }
 
 function stop(): void {
@@ -651,6 +878,7 @@ function stop(): void {
   engine.value = null
   markEls.clear()
   labelEls.clear()
+  overlay.foot = overlay.controls = overlay.chip = null
 }
 
 function onOnline(): void {
@@ -665,8 +893,25 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('online', onOnline)
   if (hintTimer) clearTimeout(hintTimer)
+  if (creditTimer) clearTimeout(creditTimer)
+  creditSeen?.disconnect()
   stop()
 })
+
+// The chip comes and goes with the pin in focus; watch its size while it shows.
+watch(
+  chipEl,
+  (el, old) => {
+    if (old) resizeObserver?.unobserve(old)
+    overlay.chip = null
+    if (el) resizeObserver?.observe(el)
+    engine.value?.invalidate()
+  },
+  { flush: 'post' },
+)
+watch(creditEl, watchCreditSeen, { flush: 'post' })
+// Fanned pins moved after a whole zoom changed: place the names again.
+watch(fan, () => engine.value?.invalidate(), { flush: 'post' })
 
 watch(noTiles, (none) => {
   if (none) stop()
@@ -762,7 +1007,7 @@ defineExpose({
             <component
               :is="interactive ? 'button' : 'span'"
               :type="interactive ? 'button' : undefined"
-              class="nd-map-cluster text-xs font-semibold"
+              class="nd-map-cluster type-fixed text-xs font-semibold"
               :aria-label="t('location-map-cluster', { count: c.ids.length })"
               @click="openCluster(c)"
             >
@@ -795,43 +1040,52 @@ defineExpose({
             data-map-pin
             :data-kind="kindOf(pin)"
           >
-            <component
-              :is="interactive && (selectable || pin.draggable) ? 'button' : 'span'"
-              :type="interactive && (selectable || pin.draggable) ? 'button' : undefined"
-              :role="interactive && (selectable || pin.draggable) ? undefined : 'img'"
-              class="nd-map-hit"
-              :class="{ 'nd-map-grab': interactive && pin.draggable }"
-              :aria-label="pinName(pin)"
-              :aria-pressed="interactive && selectable ? pin.id === selected : undefined"
-              :aria-describedby="interactive && pin.draggable ? `${hintId}-pin` : undefined"
-              @pointerdown="onPinPointerDown(pin, $event)"
-              @pointermove="onPinPointerMove"
-              @pointerup="onPinPointerUp"
-              @pointercancel="onPinPointerUp"
-              @pointerenter="hover(pin.id)"
-              @pointerleave="hover(null)"
-              @keydown="onPinKeyDown(pin, $event)"
-              @click="onPinClick(pin)"
-            >
-              <span v-if="kindOf(pin) === 'area'" class="nd-map-circle" aria-hidden="true">
-                <span v-if="hasOrder(pin)" class="nd-map-order text-2xs font-semibold">{{ pin.order }}</span>
-              </span>
-              <span v-else class="nd-map-glyph" aria-hidden="true">
-                <svg class="nd-map-marker" viewBox="0 0 28 36">
-                  <path class="nd-map-marker-body" d="M14 34.5S25 23.4 25 14A11 11 0 0 0 3 14c0 9.4 11 20.5 11 20.5Z" />
-                  <circle v-if="!hasOrder(pin)" class="nd-map-marker-eye" cx="14" cy="14" r="4.25" />
-                </svg>
-                <span v-if="hasOrder(pin)" class="nd-map-order text-2xs font-semibold">{{ pin.order }}</span>
-              </span>
-            </component>
             <span
-              v-if="showLabel(pin)"
-              :ref="labelRef(pin.id, kindOf(pin) === 'area' ? 'area' : 'pin', labelPriority(pin))"
-              class="nd-map-label text-xs font-semibold"
+              v-if="leaderStyle(pin)"
+              class="nd-map-leader"
+              :style="leaderStyle(pin)"
               aria-hidden="true"
-            >
-              {{ pin.label }}
-            </span>
+              data-testid="location-map-leader"
+            />
+            <div class="nd-map-fan" :style="fanStyle(pin.id)" :data-fanned="fan.has(pin.id) || undefined">
+              <component
+                :is="interactive && (selectable || pin.draggable) ? 'button' : 'span'"
+                :type="interactive && (selectable || pin.draggable) ? 'button' : undefined"
+                :role="interactive && (selectable || pin.draggable) ? undefined : 'img'"
+                class="nd-map-hit"
+                :class="{ 'nd-map-grab': interactive && pin.draggable }"
+                :aria-label="pinName(pin)"
+                :aria-pressed="interactive && selectable ? pin.id === selected : undefined"
+                :aria-describedby="interactive && pin.draggable ? `${hintId}-pin` : undefined"
+                @pointerdown="onPinPointerDown(pin, $event)"
+                @pointermove="onPinPointerMove"
+                @pointerup="onPinPointerUp"
+                @pointercancel="onPinPointerUp"
+                @pointerenter="hover(pin.id)"
+                @pointerleave="hover(null)"
+                @keydown="onPinKeyDown(pin, $event)"
+                @click="onPinClick(pin)"
+              >
+                <span v-if="kindOf(pin) === 'area'" class="nd-map-circle" aria-hidden="true">
+                  <span v-if="hasOrder(pin)" class="nd-map-order type-fixed text-2xs font-semibold">{{ pin.order }}</span>
+                </span>
+                <span v-else class="nd-map-glyph" aria-hidden="true">
+                  <svg class="nd-map-marker" viewBox="0 0 28 36">
+                    <path class="nd-map-marker-body" d="M14 34.5S25 23.4 25 14A11 11 0 0 0 3 14c0 9.4 11 20.5 11 20.5Z" />
+                    <circle v-if="!hasOrder(pin)" class="nd-map-marker-eye" cx="14" cy="14" r="4.25" />
+                  </svg>
+                  <span v-if="hasOrder(pin)" class="nd-map-order type-fixed text-2xs font-semibold">{{ pin.order }}</span>
+                </span>
+              </component>
+              <span
+                v-if="showLabel(pin)"
+                :ref="labelRef(pin.id, kindOf(pin) === 'area' ? 'area' : 'pin', labelPriority(pin), selectable && pin.id === selected)"
+                class="nd-map-label text-xs font-semibold"
+                aria-hidden="true"
+              >
+                {{ pin.label }}
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -853,7 +1107,8 @@ defineExpose({
       </template>
 
       <div
-        v-if="focusReason"
+        v-if="showChip"
+        ref="chipEl"
         class="pointer-events-none absolute left-2 top-2 rounded-md border border-default bg-surface px-2 py-1 text-xs text-primary shadow-sm"
         :class="interactive ? 'max-w-[calc(100%-4.5rem)]' : 'max-w-[calc(100%-1rem)]'"
         data-testid="location-map-approximate"
@@ -863,7 +1118,8 @@ defineExpose({
 
       <div
         v-if="interactive"
-        class="absolute right-2 top-2 flex flex-col overflow-hidden rounded-md border border-default bg-surface shadow-sm"
+        ref="controlsEl"
+        class="nd-map-controls absolute right-2 top-2 flex flex-col overflow-hidden rounded-md border border-default bg-surface shadow-sm"
       >
         <IconButton :label="t('location-map-zoom-in')" icon="zoomIn" size="sm" tooltip-side="left" @click="engine?.zoomIn()" />
         <IconButton :label="t('location-map-zoom-out')" icon="zoomOut" size="sm" tooltip-side="left" @click="engine?.zoomOut()" />
@@ -881,20 +1137,49 @@ defineExpose({
       </div>
 
       <div
-        class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-start"
+        ref="footEl"
+        class="nd-map-foot pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-start"
         :style="{ bottom: `${insetBottom}px` }"
       >
+        <!-- A tap on the credit is the credit's, not the card's that holds the map. -->
         <div
-          class="nd-map-credit pointer-events-auto max-w-full rounded-tr-md bg-surface px-1.5 py-0.5 text-2xs text-secondary"
+          ref="creditEl"
+          class="nd-map-credit pointer-events-auto flex max-w-full items-start rounded-tr-md bg-surface text-2xs text-secondary"
           data-testid="location-map-credit"
+          :data-compact="creditCompact || undefined"
+          @focusin="onCreditFocusIn"
+          @focusout="onCreditFocusOut"
+          @keydown.esc="onCreditEscape"
+          @click.stop
         >
-          &copy;
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" class="underline">OpenStreetMap contributors</a>,
-          <a href="https://protomaps.com" target="_blank" rel="noopener noreferrer" class="underline">Protomaps</a><template v-if="showLandcoverCredit">.
-            &copy; ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium</template>
+          <button
+            v-if="creditCompact"
+            ref="creditToggle"
+            type="button"
+            class="nd-map-credit-toggle flex h-6 min-w-6 shrink-0 items-center justify-center rounded-tr-md text-xs"
+            :aria-label="t('location-map-credits')"
+            :aria-expanded="creditShown"
+            :aria-controls="creditId"
+            data-testid="location-map-credit-toggle"
+            @pointerdown="onCreditPointerDown"
+            @click="toggleCredit"
+          >
+            &copy;
+          </button>
+          <span v-show="creditShown" :id="creditId" class="py-0.5 pr-1.5" :class="creditCompact ? 'pt-1' : 'pl-1.5'">
+            <template v-if="!creditCompact">&copy; </template>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" class="underline">{{ OSM_CREDIT }}</a>,
+            <a href="https://protomaps.com" target="_blank" rel="noopener noreferrer" class="underline">{{ PROTOMAPS_CREDIT }}</a><template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template>
+          </span>
         </div>
+        <!-- The full credit on one line, unseen, so the map can tell when it won't fit. -->
+        <span
+          ref="creditMeasure"
+          class="nd-map-credit-measure invisible absolute bottom-0 left-0 whitespace-nowrap px-1.5 py-0.5 text-2xs"
+          aria-hidden="true"
+        >&copy; {{ OSM_CREDIT }}, {{ PROTOMAPS_CREDIT }}<template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template></span>
         <div
-          v-if="unavailable"
+          v-if="showFoot"
           class="pointer-events-auto flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-default bg-surface px-3 py-2 text-xs"
           role="status"
           data-testid="location-map-unavailable"
@@ -995,15 +1280,53 @@ defineExpose({
   width: 0;
   height: 0;
 }
+/* A numbered pin fanned apart from another moves inside its mark, which
+   stays at the true point; a leader runs back to it, with a dot on it. */
+.nd-map-fan {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+.nd-map-leader {
+  position: absolute;
+  left: 0;
+  top: -0.75px;
+  height: 1.5px;
+  transform-origin: 0 50%;
+  background: var(--nd-map-pin);
+  box-shadow: 0 0 0 1px var(--nd-map-halo);
+  pointer-events: none;
+}
+.nd-map-leader::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: -2.25px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--nd-map-pin);
+  box-shadow: 0 0 0 1.5px var(--nd-map-halo);
+}
 .nd-map-selected,
 .nd-map-dragging {
   --nd-map-pin: var(--color-accent);
   --nd-map-halo: var(--nd-map-accent-edge);
 }
-.nd-map-selected,
-.nd-map-highlighted,
-.nd-map-dragging {
+/* A town circle lies under the pins near it, so their numbers read; the
+   selected, pointed-at or dragged mark lies over everything. */
+.nd-map-pin {
   z-index: 1;
+}
+.nd-map-pin.nd-map-area {
+  z-index: 0;
+}
+.nd-map-pin.nd-map-selected,
+.nd-map-pin.nd-map-highlighted,
+.nd-map-pin.nd-map-dragging {
+  z-index: 2;
 }
 .nd-map-hit {
   position: absolute;
@@ -1157,6 +1480,22 @@ button.nd-map-hit {
   box-shadow: 0 0 0 1px var(--color-default), 0 1px 2px var(--shadow-inset-dark);
   pointer-events: none;
 }
+/* The selected pin's name with no room beside the pin: a bar inside the
+   top edge, with a dot in the selected pin's colour to tie it to the pin. */
+.nd-map-label.nd-map-label-bar {
+  padding-left: 16px;
+}
+.nd-map-label.nd-map-label-bar::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+}
 
 /* A circle with a count: several places close together. */
 .nd-map-cluster {
@@ -1230,5 +1569,10 @@ button.nd-map-hit {
 
 .nd-map-credit a {
   color: inherit;
+}
+.nd-map-credit a:focus-visible,
+.nd-map-credit-toggle:focus-visible {
+  outline: 2px solid var(--color-accent-ui);
+  outline-offset: -2px;
 }
 </style>
