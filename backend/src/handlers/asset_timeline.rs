@@ -5,7 +5,8 @@
 //! loans, linked tickets and markers. Query parameters:
 //!
 //! - `sources`: a comma-separated subset of `status`, `record`,
-//!   `replacement`, `loan`, `ticket`, `marker`, `field`; all when absent.
+//!   `replacement`, `loan`, `ticket`, `marker`, `field`, `move`; all when
+//!   absent.
 //! - `record_type`: records (and replacements) of this type only, by slug or
 //!   id.
 //! - `from`, `to`: entries on or after, on or before these days.
@@ -16,9 +17,10 @@
 //!
 //! Each entry carries the row as its own endpoint gives it to the viewer.
 //! Anyone shown assets reads the timeline; records, replacements and
-//! predecessors are staff only, tickets are the ones the viewer can see, and
-//! anyone but staff gets status changes, loans and disposals without their
-//! staff fields. The record card and the timeline export read entries
+//! predecessors are staff only, tickets are the ones the viewer can see,
+//! moves are those naming only sites the viewer sees (none for a requester in
+//! 1.2.0), and anyone but staff gets status changes, loans and disposals
+//! without their staff fields. The record card and the timeline export read entries
 //! through [`project`] too.
 //!
 //! Field changes (`field`) come from the audit log and reach workspace
@@ -70,13 +72,21 @@ pub struct TimelineQuery {
 }
 
 /// The viewer a request reads the timeline as; `reads_audit` from
-/// [`reads_audit`].
-pub(crate) fn viewer(auth: &AuthContext, reads_audit: bool) -> Viewer {
-    Viewer {
+/// [`reads_audit`]. The sites it sees come from the places rule.
+pub(crate) fn viewer(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+    reads_audit: bool,
+) -> diesel::QueryResult<Viewer> {
+    Ok(Viewer {
         staff: auth.can_handle_tickets(),
         fields: reads_audit,
         tickets: VisibilityContext::from_auth(auth),
-    }
+        places: crate::repository::places::access::site_sight(
+            conn,
+            &crate::repository::places::PlaceReader::from_auth(auth),
+        )?,
+    })
 }
 
 /// Whether the request may read the asset's field changes: whoever
@@ -263,7 +273,10 @@ pub(crate) fn project(
         .iter()
         .any(|e| matches!(e.data, EntryData::Field(_)))
     {
-        VisibleAttributes::for_viewer(conn, staff)
+        VisibleAttributes::for_reader(
+            conn,
+            &crate::repository::places::PlaceReader::from_auth(auth),
+        )
     } else {
         VisibleAttributes::everything()
     };
@@ -438,6 +451,17 @@ pub(crate) fn project(
                 recorded_by: None,
                 data: json!({}),
             },
+            EntryData::Move(mv) => Projected {
+                key,
+                source,
+                // The reason: `move`, `repair`, `replacement`, `import`,
+                // `from_text`, or a stand-in's start or end.
+                kind: None,
+                timed: true,
+                actor_uuid: mv.recorded_by,
+                recorded_by: mv.recorded_by,
+                data: move_json(&mv),
+            },
             EntryData::Field(mut field) => {
                 // Only admins read the source; what they read still goes
                 // through the asset projection, so a staff-only value never
@@ -460,6 +484,37 @@ pub(crate) fn project(
         out.push(projected);
     }
     Ok(out)
+}
+
+/// A move as its own endpoint gives it: the ids, the places' names when it
+/// was written, why, and the note.
+pub(crate) fn move_json(mv: &crate::models::AssetMove) -> Value {
+    json!({
+        "id": mv.id,
+        "asset_id": mv.asset_id,
+        "from": place_json(mv.from_site_id, mv.from_location_id, mv.from_label.as_deref()),
+        "to": place_json(mv.to_site_id, mv.to_location_id, mv.to_label.as_deref()),
+        "occurred_at": mv.occurred_at,
+        "sets_home": mv.sets_home,
+        "reason": mv.reason,
+        "standin_id": mv.standin_id,
+        "ticket_id": mv.ticket_id,
+        "record_id": mv.record_id,
+        "loan_id": mv.loan_id,
+        "note": mv.note,
+        "source": mv.source,
+        "recorded_at": mv.recorded_at,
+        "recorded_by": mv.recorded_by,
+    })
+}
+
+/// One side of a move: `null` for no recorded place.
+fn place_json(site_id: Option<i32>, location_id: Option<i32>, label: Option<&str>) -> Value {
+    match site_id {
+        Some(site_id) => json!({ "site_id": site_id, "location_id": location_id, "label": label }),
+        None if label.is_some() => json!({ "site_id": null, "location_id": null, "label": label }),
+        None => Value::Null,
+    }
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -539,6 +594,12 @@ pub(crate) fn export_rows(
                     row.ticket_id = d["id"].as_i64().map(|t| t as i32);
                 }
                 Source::Marker => {}
+                Source::Move => {
+                    row.kind = text(&d["reason"]);
+                    // Where it went, by name.
+                    row.summary = text(&d["to"]["label"]);
+                    row.ticket_id = d["ticket_id"].as_i64().map(|t| t as i32);
+                }
                 Source::Field => {
                     // The fields it changed, by title or key.
                     let names: Vec<String> = d["changes"]
@@ -605,7 +666,7 @@ pub async fn list_for_asset(
         let limit = query.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
         crate::handlers::assets::require_assets_visible(conn, &auth)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
-        let viewer = viewer(&auth, reads_audit);
+        let viewer = viewer(conn, &auth, reads_audit)?;
         // Only staff see records, so only theirs read the type.
         let types = if viewer.staff {
             type_filter(conn, query.record_type.as_deref())?

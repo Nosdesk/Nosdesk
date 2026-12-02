@@ -31,6 +31,7 @@ export type SyncAggregate =
   | 'asset_audit'
   | 'asset_loan'
   | 'asset_record'
+  | 'asset_move'
   | 'site'
   | 'site_location'
   | 'site_contact'

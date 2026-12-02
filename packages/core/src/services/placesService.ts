@@ -86,6 +86,9 @@ export interface LocationFromText {
   created: boolean;
   /** The assets whose location text is this string. */
   asset_ids: number[];
+  /** Those moved into the location, with `moveAssets`: every one that was
+   *  at no site yet. */
+  moved_asset_ids: number[];
 }
 
 export const placesService = {
@@ -205,14 +208,18 @@ export const placesService = {
     return data.suggestions;
   },
 
+  /** A location of the site for each string. With `moveAssets`, the assets
+   *  carrying each string that are at no site yet move into its location,
+   *  as their usual place too. */
   async locationsFromText(
     siteId: number,
     texts: string[],
     parentId: number | null = null,
+    moveAssets = false,
   ): Promise<LocationFromText[]> {
     const { data } = await apiClient.post<{ locations: LocationFromText[] }>(
       `/places/sites/${siteId}/locations/from-text`,
-      { texts, parent_id: parentId },
+      { texts, parent_id: parentId, move_assets: moveAssets },
     );
     return data.locations;
   },

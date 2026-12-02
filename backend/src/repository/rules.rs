@@ -2487,14 +2487,16 @@ fn transition_failed(
             asset,
             &format!("can't change to the unknown status #{id}"),
         ),
-        // A rule's move carries no disposal and opens or completes no record.
+        // A rule's move carries no disposal, opens or completes no record
+        // and moves the asset to no place.
         TransitionError::RecordOnRelabel
         | TransitionError::InvalidSanitizationMethod(_)
         | TransitionError::NoRecordType { .. }
         | TransitionError::NoOpenRecord
         | TransitionError::RecordChoiceRequired { .. }
         | TransitionError::RecordNotOpen(_)
-        | TransitionError::Record(_) => asset_refused(index, asset, "can't change status"),
+        | TransitionError::Record(_)
+        | TransitionError::Move(_) => asset_refused(index, asset, "can't change status"),
     }
 }
 
@@ -2563,6 +2565,7 @@ fn move_asset(
             // A rule's move writes no record, whatever the status opens.
             record: None,
             complete_record: None,
+            places: None,
         },
     )
     .map(|_| ())

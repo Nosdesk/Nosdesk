@@ -27,9 +27,11 @@ use std::collections::BTreeSet;
 
 use diesel::pg::Pg;
 use diesel::prelude::*;
+use diesel::QueryResult;
 use uuid::Uuid;
 
 use super::PlaceError;
+use crate::db::DbConnection;
 use crate::extractors::AuthContext;
 use crate::models::SyncAggregate;
 use crate::schema::{site_contacts, site_locations, sites};
@@ -129,6 +131,58 @@ pub(super) fn contacts_query<'a>(
         .then(|| site_contacts::table.into_boxed())
 }
 
+/// Which sites a reader sees, for rows elsewhere that name one: an asset's
+/// place, a move, a record's snapshot. Built once per request or batch with
+/// [`site_sight`], so projecting many rows asks the database once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SiteSight {
+    /// Every site: staff and the system.
+    All,
+    /// These sites only. Empty for a requester in 1.2.0.
+    Only(BTreeSet<i32>),
+}
+
+impl SiteSight {
+    /// No site at all: what a viewer gets when their reader couldn't be
+    /// resolved.
+    pub fn none() -> Self {
+        Self::Only(BTreeSet::new())
+    }
+
+    /// Whether a row naming site `site_id` may name it to this reader.
+    pub fn sees(&self, site_id: i32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(ids) => ids.contains(&site_id),
+        }
+    }
+
+    /// Whether a row naming the sites in `site_ids` (each optional) may name
+    /// all of them.
+    pub fn sees_all_of(&self, site_ids: &[Option<i32>]) -> bool {
+        site_ids.iter().flatten().all(|id| self.sees(*id))
+    }
+}
+
+/// The sites `reader` sees, for projecting rows that name them. Staff and
+/// the system see every site without a query; a requester sees none in
+/// 1.2.0, also without one.
+pub fn site_sight(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<SiteSight> {
+    if reader.sees_everything() {
+        return Ok(SiteSight::All);
+    }
+    let Some(query) = sites_query(reader) else {
+        return Ok(SiteSight::none());
+    };
+    Ok(SiteSight::Only(
+        query
+            .select(sites::id)
+            .load::<i32>(conn)?
+            .into_iter()
+            .collect(),
+    ))
+}
+
 /// Whether `reader` receives a sync record of `aggregate`: the bootstrap, the
 /// delta and the live stream ask this for each place row. Not a place
 /// aggregate: false.
@@ -180,6 +234,16 @@ mod tests {
         ] {
             assert!(!sees_row(&r, agg), "{agg:?}");
         }
+    }
+
+    #[test]
+    fn a_sight_names_the_sites_it_holds() {
+        assert!(SiteSight::All.sees(7));
+        assert!(!SiteSight::none().sees(7));
+        let some = SiteSight::Only(BTreeSet::from([7]));
+        assert!(some.sees_all_of(&[Some(7), None]));
+        assert!(!some.sees_all_of(&[Some(7), Some(8)]));
+        assert!(SiteSight::none().sees_all_of(&[None, None]));
     }
 
     #[test]

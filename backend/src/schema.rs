@@ -341,6 +341,35 @@ diesel::table! {
 }
 
 diesel::table! {
+    asset_moves (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        asset_id -> Int4,
+        from_site_id -> Nullable<Int4>,
+        from_location_id -> Nullable<Int4>,
+        to_site_id -> Nullable<Int4>,
+        to_location_id -> Nullable<Int4>,
+        from_label -> Nullable<Text>,
+        to_label -> Nullable<Text>,
+        occurred_at -> Timestamptz,
+        sets_home -> Bool,
+        #[max_length = 16]
+        reason -> Varchar,
+        standin_id -> Nullable<Int4>,
+        ticket_id -> Nullable<Int4>,
+        record_id -> Nullable<Int4>,
+        loan_id -> Nullable<Int4>,
+        note -> Nullable<Text>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        rule_id -> Nullable<Int4>,
+        recorded_at -> Timestamptz,
+        recorded_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
     asset_record_types (id) {
         id -> Int4,
         workspace_id -> Int4,
@@ -414,6 +443,8 @@ diesel::table! {
         updated_at -> Timestamptz,
         updated_by -> Nullable<Uuid>,
         version -> Int4,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
     }
 }
 
@@ -496,6 +527,10 @@ diesel::table! {
         purchase_cost_minor -> Nullable<Int8>,
         #[max_length = 3]
         purchase_cost_currency -> Nullable<Bpchar>,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        home_site_id -> Nullable<Int4>,
+        home_location_id -> Nullable<Int4>,
     }
 }
 
@@ -2842,6 +2877,8 @@ diesel::joinable!(asset_media -> users (uploaded_by));
 diesel::joinable!(asset_media -> workspaces (workspace_id));
 diesel::joinable!(asset_models -> users (created_by));
 diesel::joinable!(asset_models -> workspaces (workspace_id));
+diesel::joinable!(asset_moves -> users (recorded_by));
+diesel::joinable!(asset_moves -> workspaces (workspace_id));
 diesel::joinable!(asset_record_types -> users (created_by));
 diesel::joinable!(asset_record_types -> workspaces (workspace_id));
 diesel::joinable!(asset_records -> workspaces (workspace_id));
@@ -3035,6 +3072,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     asset_loans,
     asset_media,
     asset_models,
+    asset_moves,
     asset_record_types,
     asset_records,
     asset_statuses,

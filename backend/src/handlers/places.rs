@@ -14,7 +14,8 @@
 //! - `GET|PUT /api/places/sites/{id}/contacts`.
 //! - `GET /api/places/location-suggestions`: the location strings assets
 //!   carry; `POST /api/places/sites/{id}/locations/from-text` makes
-//!   locations of the chosen ones.
+//!   locations of the chosen ones and, with `move_assets`, moves the assets
+//!   carrying each into it (`repository::asset_places::place_from_text`).
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
 //!
 //! Every route reads through `repository::places` with the caller's
@@ -696,10 +697,33 @@ pub struct FromTextBody {
     pub texts: Vec<String>,
     #[serde(default)]
     pub parent_id: Option<i32>,
+    /// Also move the assets carrying each string into its location, as
+    /// their usual place. Assets already at a site stay where they are.
+    #[serde(default)]
+    pub move_assets: bool,
+}
+
+/// Why making locations from text stopped: the places rule, or a move.
+enum FromTextRefusal {
+    Place(PlaceError),
+    Move(crate::repository::asset_places::MoveError),
+}
+
+impl From<PlaceError> for FromTextRefusal {
+    fn from(e: PlaceError) -> Self {
+        FromTextRefusal::Place(e)
+    }
+}
+
+impl From<diesel::result::Error> for FromTextRefusal {
+    fn from(e: diesel::result::Error) -> Self {
+        FromTextRefusal::Place(PlaceError::Db(e))
+    }
 }
 
 /// `POST /api/places/sites/{id}/locations/from-text`: a location for each
-/// chosen string, with the assets that carry it.
+/// chosen string, with the assets that carry it and, with `move_assets`,
+/// the ones moved there.
 pub async fn locations_from_text(
     mut tc: TenantConn,
     auth: AuthContext,
@@ -707,24 +731,48 @@ pub async fn locations_from_text(
     body: web::Json<FromTextBody>,
 ) -> HttpResponse {
     let site_id = path.into_inner();
-    let FromTextBody { texts, parent_id } = body.into_inner();
+    let FromTextBody {
+        texts,
+        parent_id,
+        move_assets,
+    } = body.into_inner();
     let reader = reader(&auth);
     let created_by = Some(auth.user_uuid);
-    match tc.run_result(|conn| {
-        suggestions::from_text(conn, &reader, site_id, parent_id, &texts, created_by)
+    match tc.run_result(|conn| -> Result<_, FromTextRefusal> {
+        let made = suggestions::from_text(conn, &reader, site_id, parent_id, &texts, created_by)?;
+        let mut moved = Vec::with_capacity(made.len());
+        for m in &made {
+            moved.push(if move_assets {
+                crate::repository::asset_places::place_from_text(
+                    conn,
+                    &reader,
+                    site_id,
+                    m.placed.location.id,
+                    &m.asset_ids,
+                    created_by,
+                )
+                .map_err(FromTextRefusal::Move)?
+            } else {
+                Vec::new()
+            });
+        }
+        Ok((made, moved))
     }) {
-        Ok(made) => HttpResponse::Created().json(json!({
+        Ok((made, moved)) => HttpResponse::Created().json(json!({
             "locations": made
                 .iter()
-                .map(|m| json!({
+                .zip(moved)
+                .map(|(m, moved)| json!({
                     "text": m.text,
                     "location": locations::rest_json(&m.placed.location),
                     "created": m.placed.created,
                     "asset_ids": m.asset_ids,
+                    "moved_asset_ids": moved,
                 }))
                 .collect::<Vec<_>>(),
         })),
-        Err(e) => place_error(e),
+        Err(FromTextRefusal::Place(e)) => place_error(e),
+        Err(FromTextRefusal::Move(e)) => crate::handlers::asset_places::move_error(e),
     }
 }
 

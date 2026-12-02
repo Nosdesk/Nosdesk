@@ -57,6 +57,10 @@ export interface LifecycleTransitionBody {
   record?: TransitionRecordBody;
   /** Complete the open record of the type the current status opens with. */
   complete_record?: CompleteRecordBody;
+  /** Move the asset here too ("Where is it going?"), at the moment of the
+   *  move. A move into `in_repair` is a repair trip and leaves the usual
+   *  place as it is. */
+  move_to?: { site_id: number; location_id?: number | null };
 }
 
 export const assetLifecycleService = {

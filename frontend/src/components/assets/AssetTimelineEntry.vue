@@ -130,6 +130,11 @@ const title = computed(() => {
     }
     case 'field':
       return fieldChangesTitle(t, e.data.changes)
+    case 'move':
+      // A minimal row until the place screens (P10): where it went, by name.
+      return e.data.to?.label
+        ? t('asset-timeline-move-to', { place: e.data.to.label })
+        : t('asset-timeline-move-nowhere')
     default:
       if (e.kind === 'purchased') return t('asset-timeline-marker-purchased')
       return props.importedTo
@@ -252,6 +257,12 @@ const facts = computed<Fact[]>(() => {
     }
   } else if (e.source === 'replacement') {
     if (e.data.other_asset?.asset_tag) out.push({ key: 'name', text: e.data.other_asset.name })
+  } else if (e.source === 'move') {
+    if (e.data.from?.label) {
+      out.push({ key: 'from', text: t('asset-timeline-move-from-fact', { place: e.data.from.label }) })
+    }
+    if (e.data.sets_home) out.push({ key: 'usual', text: t('asset-timeline-move-usual-fact') })
+    if (e.data.note) out.push({ key: 'note', text: e.data.note, tone: 'quiet' })
   } else if (e.source === 'field') {
     const names = e.data.names
     for (const change of e.data.changes) {

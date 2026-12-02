@@ -12870,6 +12870,14 @@ asset-timeline-marker-purchased = Aangeschaft
 # MT: pending native review (nl-NL)
 asset-timeline-more = Meer
 # MT: pending native review (nl-NL)
+asset-timeline-move-from-fact = vanaf { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-nowhere = Plaats gewist
+# MT: pending native review (nl-NL)
+asset-timeline-move-to = Verplaatst naar { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-usual-fact = nu de vaste plaats
+# MT: pending native review (nl-NL)
 asset-timeline-moved-to = naar { $status }
 # MT: pending native review (nl-NL)
 asset-timeline-nothing-matches = Niets voor dit filter.

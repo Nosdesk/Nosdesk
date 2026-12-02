@@ -1,0 +1,30 @@
+{
+  "name": "asset_move",
+  "schema_version": 1,
+  "audience": "staff",
+  "fields": {
+    "id": { "rust": "i32", "ts": "number", "primary": true },
+    "asset_id": { "rust": "i32", "ts": "number" },
+    "from_site_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "from_location_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "to_site_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "to_location_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "occurred_at": { "rust": "DateTime<Utc>", "ts": "string" },
+    "sets_home": { "rust": "bool", "ts": "boolean" },
+    "reason": { "rust": "String", "ts": "string" },
+    "standin_id": { "rust": "Option<i32>", "ts": "number | null" }
+  },
+  "events": [
+    { "type": "asset_move.created", "op": "I" }
+  ],
+  "groups": [
+    "workspace:1"
+  ],
+  "references": [
+    { "field": "asset_id", "aggregate": "asset" },
+    { "field": "from_site_id", "aggregate": "site" },
+    { "field": "from_location_id", "aggregate": "site_location" },
+    { "field": "to_site_id", "aggregate": "site" },
+    { "field": "to_location_id", "aggregate": "site_location" }
+  ]
+}

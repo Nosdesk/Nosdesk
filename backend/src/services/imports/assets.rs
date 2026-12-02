@@ -45,6 +45,15 @@
 //! return, and nothing moves back to on order; the dry run asks the same
 //! rules the write does and refuses each such row in their words. A synced
 //! asset's status moves too, as on the asset page.
+//!
+//! Where an asset is and usually lives (location 1.2): a site, by its code
+//! or else its name, and a location inside it, by its path ("Level 2 >
+//! Comms room") or a name only one of its locations has ([`SITE`] and the
+//! three beside it). The fields are offered once the workspace has a live
+//! site. The commit moves the asset through the move ledger
+//! ([`asset_places::move_asset`], reason `import`, naming the job); a
+//! usual site alone puts the asset there too, since a move to the usual
+//! place is how the ledger records one. A blank cell leaves the place.
 
 use bigdecimal::{BigDecimal, ToPrimitive};
 use chrono::NaiveDate;
@@ -56,7 +65,8 @@ use uuid::Uuid;
 use crate::db::DbConnection;
 use crate::models::{
     Asset, AssetGroup, AssetKind, AssetLifecycleEvent, AssetModel, AssetNamedStatus, AssetStatus,
-    AssetUpdate, Manufacturer, NewAsset, NewAssetGroup, NewAssetModel, NewManufacturer,
+    AssetUpdate, Manufacturer, MoveReason, MoveSource, NewAsset, NewAssetGroup, NewAssetModel,
+    NewManufacturer,
 };
 use crate::repository::asset_groups as group_repo;
 use crate::repository::asset_kinds as kind_repo;
@@ -65,9 +75,12 @@ use crate::repository::asset_lifecycle::{
 };
 use crate::repository::asset_loans as asset_loans_repo;
 use crate::repository::asset_models as model_repo;
+use crate::repository::asset_places::{self, MoveInput, Place};
 use crate::repository::asset_statuses as named_status_repo;
 use crate::repository::assets as asset_repo;
 use crate::repository::manufacturers as manufacturer_repo;
+use crate::repository::places::placing::{FindError, PlaceDirectory};
+use crate::repository::places::{placing, sites as sites_repo, PlaceError, PlaceReader};
 use crate::repository::workspaces as workspace_repo;
 use crate::services::assets::kinds::{validate_attributes, AttributeError};
 use crate::services::assets::model_stamp::stamp_default_attributes;
@@ -155,6 +168,59 @@ pub fn workspace_cost_headers(
     conn: &mut DbConnection,
 ) -> Result<[String; 2], diesel::result::Error> {
     Ok(cost_headers(&kind_repo::list_kinds(conn)?))
+}
+
+/// The field ids of where an asset is and usually lives: a site and a
+/// location inside it, each. Namespaced as the purchase cost is, so an
+/// attribute keyed `site` keeps its bare id.
+pub const SITE: &str = "asset:site";
+pub const SITE_LOCATION: &str = "asset:site_location";
+pub const USUAL_SITE: &str = "asset:usual_site";
+pub const USUAL_SITE_LOCATION: &str = "asset:usual_site_location";
+
+/// Each place field with the plain header a file writes for it, its label
+/// and its catalogue key.
+const PLACE_FIELDS: [(&str, &str, &str, &str); 4] = [
+    (SITE, "site", "Site", "import-field-assets-site"),
+    (
+        SITE_LOCATION,
+        "site_location",
+        "Location in site",
+        "import-field-assets-site-location",
+    ),
+    (
+        USUAL_SITE,
+        "usual_site",
+        "Usual site",
+        "import-field-assets-usual-site",
+    ),
+    (
+        USUAL_SITE_LOCATION,
+        "usual_site_location",
+        "Usual location in site",
+        "import-field-assets-usual-site-location",
+    ),
+];
+
+/// The headers the snapshot export writes for the place fields, after the
+/// purchase cost: the plain names, except where an attribute has that key,
+/// where the field's id, as [`cost_headers`] does.
+pub fn place_headers(kinds: &[AssetKind]) -> [String; 4] {
+    let defs = attribute_defs(kinds);
+    PLACE_FIELDS.map(|(id, plain, _, _)| {
+        if defs.iter().any(|d| d.id == plain) {
+            id.to_string()
+        } else {
+            plain.to_string()
+        }
+    })
+}
+
+/// [`place_headers`] for the pinned workspace.
+pub fn workspace_place_headers(
+    conn: &mut DbConnection,
+) -> Result<[String; 4], diesel::result::Error> {
+    Ok(place_headers(&kind_repo::list_kinds(conn)?))
 }
 
 /// Every status in picker order, with its label.
@@ -596,6 +662,16 @@ impl Importer for AssetImporter {
             FieldSpec::fixed(t, "model", "Model", Links, Text, false),
             FieldSpec::fixed(t, "groups", "Groups", Links, Array, false),
         ];
+        // Where the asset is: offered once there is a site to name, so a
+        // workspace without sites keeps reading a Site column as the
+        // location text.
+        if sites_repo::has_sites(conn, &PlaceReader::System)? {
+            fields.extend(PLACE_FIELDS.iter().map(|(id, header, label, key)| {
+                FieldSpec::fixed(t, id, label, Links, Text, false)
+                    .with_label_key(key)
+                    .with_header(header)
+            }));
+        }
         fields.extend(
             attribute_defs(&registry)
                 .iter()
@@ -1099,6 +1175,9 @@ impl Importer for AssetImporter {
                     result.transition_id = Some(event.id);
                 }
             }
+            if !planned.places.is_empty() {
+                asset = place_row(conn, asset, &planned.places, ctx, row_num)?;
+            }
             result.fields_written = fields_written(before, &asset, &lookups);
             if before.is_some() && !result.groups_added.is_empty() {
                 let current = lookups
@@ -1285,12 +1364,29 @@ fn field_values(asset: &Asset, lookups: &Lookups) -> BTreeMap<String, Option<Str
     .into_iter()
     .map(|(field, value)| (field.to_string(), value))
     .collect();
+    for (field, value) in place_cells(asset, &lookups.places) {
+        out.insert(field.to_string(), value);
+    }
     if let Some(attributes) = asset.attributes.as_object() {
         for (key, value) in attributes {
             out.insert(lookups.attribute_id(key), value_text(value));
         }
     }
     out
+}
+
+/// Where `asset` is and usually lives as cells an import finds again: each
+/// site by its code or name, each location by its path inside the site.
+/// Blank for a place `places` doesn't hold.
+fn place_cells(asset: &Asset, places: &PlaceDirectory) -> [(&'static str, Option<String>); 4] {
+    let site = |id: Option<i32>| id.and_then(|id| places.site_cell(id));
+    let location = |id: Option<i32>| id.and_then(|id| places.location_cell(id));
+    [
+        (SITE, site(asset.site_id)),
+        (SITE_LOCATION, location(asset.location_id)),
+        (USUAL_SITE, site(asset.home_site_id)),
+        (USUAL_SITE_LOCATION, location(asset.home_location_id)),
+    ]
 }
 
 /// Each asset of `ids` that has a tag or a serial, with its importable
@@ -1359,6 +1455,8 @@ struct RowWrites<'a> {
     attributes: Option<&'a Value>,
     status_to: Option<StatusTo>,
     groups: &'a [GroupPick],
+    /// Where the row puts the asset and where it usually lives.
+    places: PlannedPlaces,
 }
 
 /// Each field an update of `asset` changes, before and after, as
@@ -1424,6 +1522,13 @@ fn update_changes(
     if let Some(to) = writes.status_to {
         change("status", Some(to.category.as_str().to_string()));
         change("status_label", lookups.named_label(to.named));
+    }
+    let (current, usual) = writes.places.after(asset);
+    let mut after = asset.clone();
+    (after.site_id, after.location_id) = (current.site_id, current.location_id);
+    (after.home_site_id, after.home_location_id) = (usual.site_id, usual.location_id);
+    for (field, cell) in place_cells(&after, &lookups.places) {
+        change(field, cell);
     }
     for (field, current) in [
         ("quantity", &asset.quantity),
@@ -1627,6 +1732,46 @@ struct PlannedRow {
     /// A synced asset's row writes its attributes or groups, not only its
     /// status.
     synced_writes: bool,
+    /// Where the row puts the asset and where it usually lives.
+    places: PlannedPlaces,
+}
+
+/// Where a row puts its asset, as the move ledger records it. A usual place
+/// alone puts the asset there too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct PlannedPlaces {
+    current: Option<Place>,
+    usual: Option<Place>,
+}
+
+impl PlannedPlaces {
+    fn is_empty(&self) -> bool {
+        self.current.is_none() && self.usual.is_none()
+    }
+
+    /// Where `asset` is and usually lives once the row's moves are made.
+    fn after(&self, asset: &Asset) -> (Place, Place) {
+        let current = self
+            .current
+            .or(self.usual)
+            .unwrap_or_else(|| Place::current_of(asset));
+        let usual = self.usual.unwrap_or_else(|| Place::home_of(asset));
+        (current, usual)
+    }
+
+    /// The moves that make it so, in order, each with whether it sets the
+    /// usual place: the usual place first when the asset goes somewhere
+    /// else, so the later move is where it is.
+    fn moves(&self) -> Vec<(Place, bool)> {
+        match (self.current, self.usual) {
+            (Some(current), Some(usual)) if current != usual => {
+                vec![(usual, true), (current, false)]
+            }
+            (_, Some(usual)) => vec![(usual, true)],
+            (Some(current), None) => vec![(current, false)],
+            (None, None) => Vec::new(),
+        }
+    }
 }
 
 /// Workspace state every row is checked against, loaded once per run.
@@ -1663,6 +1808,8 @@ struct Lookups {
     known: crate::services::custom_fields::references::Known,
     /// The workspace's named statuses, archived ones too.
     statuses: Vec<AssetNamedStatus>,
+    /// The workspace's sites and locations, for the place columns.
+    places: PlaceDirectory,
 }
 
 struct KindInfo {
@@ -1767,6 +1914,8 @@ impl Lookups {
                 groups: people_groups.values().flatten().copied().collect(),
             },
             statuses: named_status_repo::list(conn, true)?,
+            // An import is an admin's job over the workspace: every place.
+            places: placing::directory(conn, &PlaceReader::System)?,
         })
     }
 
@@ -2159,6 +2308,23 @@ fn plan_row(
     let cost_changes = purchase_cost.as_ref().is_some_and(|cost| {
         existing.is_none_or(|a| Some(cost) != purchase_cost::of_asset(a).as_ref())
     });
+
+    // Where the asset is and usually lives. Entra and Intune never write
+    // places, so a synced asset takes them too.
+    let mut places = PlannedPlaces::default();
+    for (site_column, location_column, slot) in [
+        (SITE, SITE_LOCATION, &mut places.current),
+        (USUAL_SITE, USUAL_SITE_LOCATION, &mut places.usual),
+    ] {
+        match read_place(row, &lookups.places, site_column, location_column) {
+            Ok(place) => *slot = place,
+            Err((column, message)) => error(column, message),
+        }
+    }
+    let place_changes = match existing {
+        Some(asset) => places.after(asset) != (Place::current_of(asset), Place::home_of(asset)),
+        None => !places.is_empty(),
+    };
     let current_groups: &[i32] = existing
         .and_then(|a| lookups.asset_groups.get(&a.id))
         .map(Vec::as_slice)
@@ -2285,7 +2451,7 @@ fn plan_row(
 
     // The purchase cost is Nosdesk's own, never the sync's: a synced asset
     // takes it as PUT does.
-    let synced_writes = attributes_changed || groups_change || cost_changes;
+    let synced_writes = attributes_changed || groups_change || cost_changes || place_changes;
     match kind {
         Some(kind) if errors.is_empty() => {
             // What an update would change, field by field: a matched row
@@ -2308,6 +2474,7 @@ fn plan_row(
                         attributes: attributes.as_ref(),
                         status_to,
                         groups: &groups,
+                        places,
                     },
                     lookups,
                     mark,
@@ -2340,10 +2507,111 @@ fn plan_row(
                 location_snapped,
                 status_to,
                 synced_writes,
+                places,
             })
         }
         _ => Err(errors),
     }
+}
+
+/// The place a row's `site_column` and `location_column` name: a live site
+/// by code or name, and a live location inside it by path or a name only
+/// one of its locations has. `None` when both are blank. The error names the
+/// column it is about.
+fn read_place(
+    row: &HashMap<String, String>,
+    places: &PlaceDirectory,
+    site_column: &'static str,
+    location_column: &'static str,
+) -> Result<Option<Place>, (&'static str, String)> {
+    let site_cell = opt_string(row, site_column);
+    let location_cell = opt_string(row, location_column);
+    let Some(site_cell) = site_cell else {
+        return match location_cell {
+            Some(cell) => Err((location_column, format!("'{cell}' needs its site"))),
+            None => Ok(None),
+        };
+    };
+    let site = match places.find_site(&site_cell) {
+        Ok(site) => site,
+        Err(FindError::Archived) => {
+            return Err((site_column, format!("the site '{site_cell}' is archived")))
+        }
+        Err(_) => {
+            return Err((
+                site_column,
+                format!("no site has the code or name '{site_cell}'"),
+            ))
+        }
+    };
+    let location = match location_cell {
+        None => None,
+        Some(cell) => match places.find_location(site.id, &cell) {
+            Ok(location) => Some(location.id),
+            Err(FindError::Archived) => {
+                return Err((
+                    location_column,
+                    format!("the location '{cell}' in {} is archived", site.name),
+                ))
+            }
+            Err(FindError::Ambiguous(paths)) => {
+                return Err((
+                    location_column,
+                    format!(
+                        "'{cell}' names more than one location in {}: {}; give its path",
+                        site.name,
+                        paths.join(", ")
+                    ),
+                ))
+            }
+            Err(FindError::NotFound) => {
+                return Err((
+                    location_column,
+                    format!("{} has no location '{cell}'", site.name),
+                ))
+            }
+        },
+    };
+    Ok(Some(Place::site(site.id, location)))
+}
+
+/// Make the moves a row's places ask for, through the move ledger: reason
+/// `import`, naming the job. Each move to where the asset already is writes
+/// nothing. The asset as it stands after.
+fn place_row(
+    conn: &mut DbConnection,
+    mut asset: Asset,
+    places: &PlannedPlaces,
+    ctx: &ImportContext,
+    row: usize,
+) -> Result<Asset, CommitError> {
+    for (to, sets_home) in places.moves() {
+        let input = MoveInput {
+            sets_home,
+            source: MoveSource::Import,
+            import_job_id: Some(ctx.job_id),
+            recorded_by: ctx.actor,
+            ..MoveInput::new(asset.id, to, MoveReason::Import)
+        };
+        asset = match asset_places::move_asset(conn, &PlaceReader::System, input) {
+            Ok(moved) => moved.asset,
+            Err(asset_places::MoveError::Db(e)) => return Err(row_write_error(row, e)),
+            // The plan read the places; one archived or deleted since the
+            // dry run is refused here.
+            Err(e) => {
+                let why = match e {
+                    asset_places::MoveError::Place(PlaceError::Invalid { message, .. }) => message,
+                    _ => "the site or location is gone".to_string(),
+                };
+                return Err(CommitError::Row {
+                    row,
+                    column: Some(SITE.to_string()),
+                    message: format!("{} can't move there: {why}", asset.name),
+                });
+            }
+        };
+    }
+    Ok(asset)
 }
 
 /// The status a row puts its asset of kind `kind` in, asked of the status
@@ -2480,6 +2748,7 @@ fn move_status(
         // An import's move writes no record, whatever the status opens.
         record: None,
         complete_record: None,
+        places: None,
     };
     let name = asset.name.clone();
     let refused = |message: String| CommitError::Row {
@@ -2499,8 +2768,8 @@ fn move_status(
         Err(TransitionError::AssetNotFound) => {
             Err(CommitError::Db(diesel::result::Error::NotFound))
         }
-        // The move names a known status and asks for no disposal or record,
-        // so none of these can happen.
+        // The move names a known status and asks for no disposal, record or
+        // place, so none of these can happen.
         Err(
             TransitionError::UnknownStatus(_)
             | TransitionError::UnknownNamedStatus(_)
@@ -2510,7 +2779,8 @@ fn move_status(
             | TransitionError::NoOpenRecord
             | TransitionError::RecordChoiceRequired { .. }
             | TransitionError::RecordNotOpen(_)
-            | TransitionError::Record(_),
+            | TransitionError::Record(_)
+            | TransitionError::Move(_),
         ) => Err(refused(format!(
             "{name}: its status can't change to {}",
             to.category.as_str()
@@ -3910,8 +4180,13 @@ fn opt_string_field(value: &Option<String>) -> String {
 }
 
 /// One CSV data row for an asset, its named status's name from
-/// `status_labels`. Column order matches `export_header_row`.
-fn asset_export_row(asset: &Asset, status_labels: &HashMap<i32, String>) -> Vec<String> {
+/// `status_labels` and its places from `places`. Column order matches
+/// `export_header_row`.
+fn asset_export_row(
+    asset: &Asset,
+    status_labels: &HashMap<i32, String>,
+    places: &PlaceDirectory,
+) -> Vec<String> {
     [
         asset.name.clone(),
         asset.kind.clone(),
@@ -3936,16 +4211,44 @@ fn asset_export_row(asset: &Asset, status_labels: &HashMap<i32, String>) -> Vec<
         opt_string_field(&asset.purchase_cost_currency),
     ]
     .into_iter()
+    .chain(
+        place_cells(asset, places)
+            .into_iter()
+            .map(|(_, cell)| cell.unwrap_or_default()),
+    )
     .map(csv_formula_safe)
     .collect()
 }
 
-fn export_header_row(cost_headers: &[String; 2]) -> Vec<String> {
+/// The snapshot export's headers beside the importer's: the purchase cost's
+/// ([`cost_headers`]) and the place columns' ([`place_headers`]).
+#[derive(Debug, Clone)]
+pub struct ExportHeaders {
+    pub cost: [String; 2],
+    pub place: [String; 4],
+}
+
+impl ExportHeaders {
+    pub fn of(kinds: &[AssetKind]) -> Self {
+        Self {
+            cost: cost_headers(kinds),
+            place: place_headers(kinds),
+        }
+    }
+
+    /// For the pinned workspace.
+    pub fn workspace(conn: &mut DbConnection) -> Result<Self, diesel::result::Error> {
+        Ok(Self::of(&kind_repo::list_kinds(conn)?))
+    }
+}
+
+fn export_header_row(headers: &ExportHeaders) -> Vec<String> {
     IMPORT_HEADERS
         .iter()
         .chain(EXPORT_EXTRA_HEADERS.iter())
         .map(ToString::to_string)
-        .chain(cost_headers.iter().cloned())
+        .chain(headers.cost.iter().cloned())
+        .chain(headers.place.iter().cloned())
         .collect()
 }
 
@@ -3959,14 +4262,15 @@ fn export_header_row(cost_headers: &[String; 2]) -> Vec<String> {
 pub fn write_assets_csv(
     assets: &[Asset],
     status_labels: &HashMap<i32, String>,
-    cost_headers: &[String; 2],
+    headers: &ExportHeaders,
+    places: &PlaceDirectory,
 ) -> Result<Vec<u8>, csv::Error> {
     let mut buf = Vec::new();
     {
         let mut wtr = csv::Writer::from_writer(&mut buf);
-        wtr.write_record(export_header_row(cost_headers))?;
+        wtr.write_record(export_header_row(headers))?;
         for asset in assets {
-            wtr.write_record(asset_export_row(asset, status_labels))?;
+            wtr.write_record(asset_export_row(asset, status_labels, places))?;
         }
         wtr.flush()?;
     }
@@ -4374,7 +4678,40 @@ mod export_tests {
             status_id: None,
             purchase_cost_minor: Some(125_050),
             purchase_cost_currency: Some("AUD".to_string()),
+            site_id: None,
+            location_id: None,
+            home_site_id: None,
+            home_location_id: None,
         }
+    }
+
+    #[test]
+    fn a_rows_places_move_the_asset_to_its_usual_place_first() {
+        let studio = Place::site(1, Some(10));
+        let workshop = Place::site(2, None);
+        let both = PlannedPlaces {
+            current: Some(workshop),
+            usual: Some(studio),
+        };
+        assert_eq!(both.moves(), vec![(studio, true), (workshop, false)]);
+        let same = PlannedPlaces {
+            current: Some(studio),
+            usual: Some(studio),
+        };
+        assert_eq!(same.moves(), vec![(studio, true)]);
+        let usual_alone = PlannedPlaces {
+            current: None,
+            usual: Some(studio),
+        };
+        assert_eq!(usual_alone.moves(), vec![(studio, true)]);
+        let mut asset = sample_asset();
+        asset.site_id = Some(2);
+        assert_eq!(usual_alone.after(&asset), (studio, studio));
+        assert!(PlannedPlaces::default().moves().is_empty());
+        assert_eq!(
+            PlannedPlaces::default().after(&asset),
+            (workshop, Place::NOWHERE)
+        );
     }
 
     #[test]
@@ -4391,12 +4728,18 @@ mod export_tests {
 
     #[test]
     fn export_csv_headers_match_importer_plus_extras() {
-        let csv = write_assets_csv(&[sample_asset()], &HashMap::new(), &cost_headers(&[])).unwrap();
+        let csv = write_assets_csv(
+            &[sample_asset()],
+            &HashMap::new(),
+            &ExportHeaders::of(&[]),
+            &PlaceDirectory::default(),
+        )
+        .unwrap();
         let text = String::from_utf8(csv).unwrap();
         let header = text.lines().next().unwrap();
         assert_eq!(
             header,
-            "name,kind,asset_tag,serial_number,manufacturer,model,location,notes,quantity,unit,low_stock_threshold,status,attributes,status_label,purchase_cost,purchase_currency"
+            "name,kind,asset_tag,serial_number,manufacturer,model,location,notes,quantity,unit,low_stock_threshold,status,attributes,status_label,purchase_cost,purchase_currency,site,site_location,usual_site,usual_site_location"
         );
     }
 
@@ -4438,8 +4781,13 @@ mod export_tests {
         let mut none = sample_asset();
         none.purchase_cost_minor = None;
         none.purchase_cost_currency = None;
-        let csv =
-            write_assets_csv(&[sample_asset(), none], &HashMap::new(), &cost_headers(&[])).unwrap();
+        let csv = write_assets_csv(
+            &[sample_asset(), none],
+            &HashMap::new(),
+            &ExportHeaders::of(&[]),
+            &PlaceDirectory::default(),
+        )
+        .unwrap();
         let rows: Vec<csv::StringRecord> = csv::Reader::from_reader(csv.as_slice())
             .records()
             .map(Result::unwrap)
@@ -4506,7 +4854,13 @@ mod export_tests {
         named.status = "in_repair".to_string();
         named.status_id = Some(7);
         let labels = HashMap::from([(7, "At vendor".to_string())]);
-        let csv = write_assets_csv(&[sample_asset(), named], &labels, &cost_headers(&[])).unwrap();
+        let csv = write_assets_csv(
+            &[sample_asset(), named],
+            &labels,
+            &ExportHeaders::of(&[]),
+            &PlaceDirectory::default(),
+        )
+        .unwrap();
         let rows: Vec<csv::StringRecord> = csv::Reader::from_reader(csv.as_slice())
             .records()
             .map(Result::unwrap)
@@ -4587,7 +4941,13 @@ mod export_tests {
         let mut asset = sample_asset();
         asset.name = "=SUM(A1)".to_string();
         asset.notes = Some("+cmd".to_string());
-        let csv = write_assets_csv(&[asset], &HashMap::new(), &cost_headers(&[])).unwrap();
+        let csv = write_assets_csv(
+            &[asset],
+            &HashMap::new(),
+            &ExportHeaders::of(&[]),
+            &PlaceDirectory::default(),
+        )
+        .unwrap();
         let text = String::from_utf8(csv).unwrap();
         let row = text.lines().nth(1).unwrap();
         assert!(row.starts_with("'=SUM(A1)"));

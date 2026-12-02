@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::models::{Asset, AssetGroupRef, AssetUpdate, Group, NewAsset, User};
 use crate::repository;
 use crate::repository::groups as groups_repo;
+use crate::repository::places::PlaceReader;
 use crate::services::assets::projection::{self, VisibleAttributes};
 use crate::services::assets::{
     model_stamp, purchase_cost, validate_for_kind, AssetValidationError, SYNC_OWNED_ATTRIBUTE_KEYS,
@@ -58,7 +59,7 @@ pub(crate) fn strip_staff_asset_fields<'a>(
     if auth.can_handle_tickets() {
         return;
     }
-    let keys = VisibleAttributes::for_viewer(conn, false);
+    let keys = VisibleAttributes::for_reader(conn, &PlaceReader::from_auth(auth));
     strip_staff_asset_rows(assets, auth, &keys);
 }
 
@@ -83,7 +84,8 @@ fn visible_attributes(tc: &mut TenantConn, auth: &AuthContext) -> VisibleAttribu
     if auth.can_handle_tickets() {
         return VisibleAttributes::everything();
     }
-    tc.run(|conn| Ok::<_, Error>(VisibleAttributes::for_viewer(conn, false)))
+    let reader = PlaceReader::from_auth(auth);
+    tc.run(|conn| Ok::<_, Error>(VisibleAttributes::for_reader(conn, &reader)))
         .unwrap_or_else(|_| VisibleAttributes::nothing())
 }
 
@@ -151,6 +153,11 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route(
             "/assets/records/export",
             web::get().to(crate::handlers::asset_record_list::export),
+        )
+        // Move several assets at once. Literal, so `{id:\d+}` can't take it.
+        .route(
+            "/assets/moves",
+            web::post().to(crate::handlers::asset_places::bulk),
         )
         .route(
             "/assets/grouping-dataset",
@@ -325,6 +332,18 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             web::post().to(crate::handlers::asset_replacement::carry_over),
         )
         .route(
+            "/assets/{id:\\d+}/place",
+            web::get().to(crate::handlers::asset_places::place),
+        )
+        .route(
+            "/assets/{id:\\d+}/moves",
+            web::get().to(crate::handlers::asset_places::list),
+        )
+        .route(
+            "/assets/{id:\\d+}/moves",
+            web::post().to(crate::handlers::asset_places::create),
+        )
+        .route(
             "/assets/{id:\\d+}/timeline",
             web::get().to(crate::handlers::asset_timeline::list_for_asset),
         )
@@ -444,7 +463,8 @@ pub struct AssetExportQuery {
     /// `snapshot` (default) exports current-state rows; `history` exports the
     /// lifecycle event log (one row per transition, ticket-correlated);
     /// `records` one row per asset record (staff only); `timeline` one row
-    /// per timeline entry.
+    /// per timeline entry; `moves` one row per move between places the
+    /// reader may see.
     scope: Option<String>,
     /// `records` and `timeline`: records of this type only, by slug or id.
     /// A `records` export of one type has a column per type field.
@@ -519,6 +539,13 @@ pub struct AssetResponse {
     pub is_editable: bool,
     /// Linked catalog model, or null for a model-less asset.
     pub model_id: Option<i32>,
+    /// Where it is and usually lives: a site and a location inside it. Null
+    /// for a reader who can't see the site, who then gets no `location`
+    /// text either (see `assets_for_viewer`).
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    pub home_site_id: Option<i32>,
+    pub home_location_id: Option<i32>,
 }
 
 /// A row of the paginated list: the asset, its open loan and its newest
@@ -615,6 +642,10 @@ impl AssetResponse {
             low_stock_threshold: device.low_stock_threshold.as_ref().map(|q| q.to_string()),
             is_editable,
             model_id,
+            site_id: device.site_id,
+            location_id: device.location_id,
+            home_site_id: device.home_site_id,
+            home_location_id: device.home_location_id,
             primary_user,
             groups: groups.into_iter().map(GroupInfo::from).collect(),
             // Enriched by the list / detail callers; empty by default.
@@ -664,7 +695,8 @@ fn resolve_asset_user(u: &User, conn: &mut crate::db::DbConnection) -> UserInfo 
 }
 
 /// Assets as `auth` may see them. Staff get them whole. Anyone else gets no
-/// notes, none of the attributes `keys` keeps back (`staff_only_keys`), and
+/// notes, none of the attributes `keys` keeps back (`staff_only_keys`), no
+/// place of a site they can't see (nor the text of an asset at one), and
 /// the embedded primary user goes through `sync::user_projection`, as the
 /// user routes do: of someone else, the name and avatar. `body` is one
 /// asset, a list of them, or a page (`data`).
@@ -1107,6 +1139,7 @@ pub async fn export_assets(
         Some("history") => ExportScope::History,
         Some("records") => ExportScope::Records,
         Some("timeline") => ExportScope::Timeline,
+        Some("moves") => ExportScope::Moves,
         _ => ExportScope::Snapshot,
     };
     let mut sources = match crate::handlers::asset_timeline::parse_sources(query.sources.as_deref())
@@ -1161,6 +1194,15 @@ pub async fn export_assets(
             ExportScope::Records => {
                 records_export(conn, &auth, &ids, query.record_type.as_deref())?
             }
+            ExportScope::Moves => {
+                let sight = crate::repository::places::access::site_sight(
+                    conn,
+                    &PlaceReader::from_auth(&auth),
+                )?;
+                ExportExtra::Moves(crate::repository::asset_places::moves_for_export(
+                    conn, &sight, &ids,
+                )?)
+            }
             ExportScope::Timeline => {
                 // Only staff see records, so only theirs read the type.
                 let types = if auth.can_handle_tickets() {
@@ -1188,7 +1230,7 @@ pub async fn export_assets(
                         ]),
                         ..filter.clone()
                     };
-                    let viewer = crate::handlers::asset_timeline::viewer(&auth, true);
+                    let viewer = crate::handlers::asset_timeline::viewer(conn, &auth, true)?;
                     let probe = repository::asset_timeline::page(
                         conn,
                         &ids,
@@ -1242,6 +1284,7 @@ pub async fn export_assets(
         ExportExtra::History(_) => "asset-history",
         ExportExtra::Records { .. } => "asset-records",
         ExportExtra::Timeline(_) => "asset-timeline",
+        ExportExtra::Moves(_) => "asset-moves",
     };
     // The snapshot's `status_label` column and the timeline's status details
     // name each named status.
@@ -1264,14 +1307,33 @@ pub async fn export_assets(
         ExportExtra::TooManyFieldChanges => Err("too many field changes".to_string()),
         ExportExtra::None if json => serde_json::to_vec(&rows).map_err(|e| e.to_string()),
         ExportExtra::None => {
-            let cost_headers = match tc.run(imports_assets::workspace_cost_headers) {
-                Ok(headers) => headers,
+            // The place columns name the sites the reader sees, which the
+            // rows' projection has already kept to.
+            let reader = PlaceReader::from_auth(&auth);
+            let columns = tc.run(|conn| {
+                Ok::<_, Error>((
+                    imports_assets::ExportHeaders::workspace(conn)?,
+                    crate::repository::places::placing::directory(conn, &reader)?,
+                ))
+            });
+            let (headers, places) = match columns {
+                Ok(columns) => columns,
                 Err(e) => {
                     error!(error = ?e, "Database error exporting assets");
                     return errors::internal("Failed to export assets");
                 }
             };
-            write_assets_csv(&rows, &status_labels, &cost_headers).map_err(|e| e.to_string())
+            write_assets_csv(&rows, &status_labels, &headers, &places).map_err(|e| e.to_string())
+        }
+        ExportExtra::Moves(moves) => {
+            let headers = crate::services::assets::moves_export::headers();
+            let cells = crate::services::assets::moves_export::rows(&moves, &by_id);
+            if json {
+                serde_json::to_vec(&imports_assets::cells_json(&headers, &cells))
+                    .map_err(|e| e.to_string())
+            } else {
+                imports_assets::write_cells_csv(&headers, &cells).map_err(|e| e.to_string())
+            }
         }
         ExportExtra::History(events) if json => {
             serde_json::to_vec(&build_history_rows(&rows, &events)).map_err(|e| e.to_string())
@@ -1343,6 +1405,7 @@ enum ExportScope {
     History,
     Records,
     Timeline,
+    Moves,
 }
 
 /// What the records export reads besides the assets and records.
@@ -1365,6 +1428,8 @@ enum ExportExtra {
         lookups: RecordLookups,
     },
     Timeline(Vec<crate::handlers::asset_timeline::Projected>),
+    /// The moves of the exported assets the reader may see.
+    Moves(Vec<crate::models::AssetMove>),
     /// The timeline export named field changes and there are more than
     /// [`FIELD_EXPORT_CAP`] of them in its window.
     TooManyFieldChanges,
@@ -1465,7 +1530,7 @@ fn timeline_entries(
     ticket_details: bool,
     reads_audit: bool,
 ) -> Result<Vec<crate::handlers::asset_timeline::Projected>, Error> {
-    let viewer = crate::handlers::asset_timeline::viewer(auth, reads_audit);
+    let viewer = crate::handlers::asset_timeline::viewer(conn, auth, reads_audit)?;
     let page = repository::asset_timeline::page(conn, asset_ids, &viewer, filter, None, None)?;
     crate::handlers::asset_timeline::project(conn, auth, page.entries, ticket_details)
 }
@@ -1533,11 +1598,12 @@ pub async fn record_card(
 
 /// Get distinct non-empty asset locations for filters and form suggestions.
 pub async fn get_asset_locations(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
+    let sites = visible_attributes(&mut tc, &auth).location_text_sites();
     match tc.run(|conn| {
         if assets_hidden_from(conn, &auth) {
             return Ok(Vec::new());
         }
-        crate::repository::assets::list_asset_locations(conn)
+        crate::repository::assets::list_asset_locations(conn, sites.as_deref())
     }) {
         Ok(locations) => HttpResponse::Ok().json(
             locations

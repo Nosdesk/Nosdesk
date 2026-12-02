@@ -14,6 +14,8 @@
 //!
 //! One test per row of the table. A row whose exit doesn't exist yet is an
 //! ignored test naming the PR that brings the exit; that PR fills it in.
+//! Asset rows (P6) add an asset placed at Acme's comms room, its free text
+//! naming the room, and moved on to Bolt's depot.
 //! When P14 and P16 open a client's own sites to its requesters, the
 //! requester here belongs to Acme, and each test asserts Acme's place
 //! reaches them and nothing of Bolt's does.
@@ -777,11 +779,333 @@ async fn a_token_reaches_places_only_with_the_places_scope() {
 // The exits that arrive with later PRs. Each fills its test in with the
 // same two viewers and the same secrets.
 
-/// Exit: asset rows over REST, sync, export and embedded in a ticket drop
-/// place keys the reader can't see.
-#[test]
-#[ignore = "P6 (asset places) adds site and location keys to the asset projection"]
-fn asset_rows_carry_no_place_the_reader_cant_see() {}
+/// An asset at Acme's comms room, usually there, now at Bolt's depot, its
+/// free text naming the room; the requester holds it and asked for a ticket
+/// it is linked to. Its id and the ticket's.
+fn place_an_asset(f: &Fixture) -> (i32, i32) {
+    use backend::models::{AssetUpdate, MoveReason, NewAsset, NewTicket, UpdateSiteSettings};
+    use backend::repository::asset_places::{self, MoveInput, Place};
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                requester_asset_visibility: Some("all".to_string()),
+                ..Default::default()
+            },
+        )?;
+        let asset = backend::repository::assets::create_device(
+            c,
+            NewAsset {
+                name: "Exit camera".to_string(),
+                serial_number: None,
+                manufacturer: None,
+                model: None,
+                location: None,
+                notes: None,
+                primary_user_uuid: Some(f.requester),
+                purchase_date: None,
+                asset_tag: Some("EXIT-CAM".to_string()),
+                kind: "device".to_string(),
+                attributes: json!({}),
+                quantity: None,
+                unit: None,
+                external_sync_source: None,
+                low_stock_threshold: None,
+                created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
+            },
+        )?
+        .id;
+        let state = backend::repository::workflow_states::default_state(c)?.id;
+        let ticket: i32 = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "Camera fault".to_string(),
+                workflow_state_id: state,
+                requester_uuid: Some(f.requester),
+                ..Default::default()
+            })
+            .returning(backend::schema::tickets::id)
+            .get_result(c)?;
+        backend::repository::tickets::add_device_to_ticket(c, ticket, asset)?;
+        let moves = [
+            (Place::site(f.site_ids[0], Some(f.location_ids[0])), true),
+            (Place::site(f.site_ids[1], None), false),
+        ];
+        for (to, sets_home) in moves {
+            asset_places::move_asset(
+                c,
+                &PlaceReader::Staff,
+                MoveInput {
+                    sets_home,
+                    ..MoveInput::new(asset, to, MoveReason::Move)
+                },
+            )
+            .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))?;
+        }
+        // The text names the room once the asset is placed: no row before
+        // its first move carries it.
+        backend::repository::assets::update_device(
+            c,
+            asset,
+            AssetUpdate {
+                location: Some(Some("Acme comms room".to_string())),
+                ..Default::default()
+            },
+        )?;
+        out = Some((asset, ticket));
+        Ok(())
+    })
+    .expect("place an asset");
+    out.expect("placed")
+}
+
+/// `GET uri` as `viewer` through the asset and ticket routes: status and
+/// raw body.
+async fn get_asset_route(f: &Fixture, viewer: Uuid, uri: &str) -> (StatusCode, String) {
+    let claims = Claims {
+        sub: viewer.to_string(),
+        name: "Viewer".to_string(),
+        email: format!("{viewer}@example.com"),
+        platform_role: "user".to_string(),
+        scope: "full".to_string(),
+        sid: None,
+        workspace_uuid: None,
+        exp: (chrono::Utc::now().timestamp() + 3600) as usize,
+        iat: chrono::Utc::now().timestamp() as usize,
+        file_path: None,
+    };
+    let workspace = workspace_context(&f.ws);
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(viewer, Some(corr)).with_workspace(f.ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(f.pool.clone()))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(claims.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(
+                web::scope("/api")
+                    .configure(backend::handlers::assets::config)
+                    .route(
+                        "/tickets/{id}",
+                        web::get().to(backend::handlers::get_ticket),
+                    ),
+            ),
+    )
+    .await;
+    let req = http_test::TestRequest::get().uri(uri).to_request();
+    let resp = http_test::call_service(&app, req).await;
+    let status = resp.status();
+    let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+    (status, raw)
+}
+
+/// The asset and move actions recorded, shaped as the live stream carries
+/// them.
+fn asset_actions(f: &Fixture) -> Vec<Value> {
+    use backend::schema::sync_actions;
+    let rows: Vec<ActionRow> = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sync_actions::table
+            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                "aggregate::text IN ('asset', 'asset_move')",
+            ))
+            .order(sync_actions::sync_id.asc())
+            .select((
+                sync_actions::sync_id,
+                sync_actions::aggregate,
+                sync_actions::aggregate_id,
+                sync_actions::op,
+                sync_actions::event_type,
+                sync_actions::schema_version,
+                sync_actions::data,
+                sync_actions::groups,
+                sync_actions::actor_uuid,
+                sync_actions::actor_kind,
+                sync_actions::actor_ref,
+                sync_actions::correlation_id,
+                sync_actions::causation_id,
+                sync_actions::occurred_at,
+                sync_actions::xid8,
+            ))
+            .load::<ActionRow>(c)
+    })
+    .expect("load actions");
+    rows.iter()
+        .map(|r| serde_json::to_value(r).expect("row json"))
+        .collect()
+}
+
+/// The asset rows among sync rows or actions, by their data.
+fn asset_rows(rows: &[Value]) -> Vec<&Value> {
+    rows.iter()
+        .filter_map(|r| {
+            if r.get("__model__").and_then(Value::as_str) == Some("asset") {
+                Some(r)
+            } else if r.get("aggregate").and_then(Value::as_str) == Some("asset") {
+                r.get("data")
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn aggregates(rows: &[Value]) -> HashSet<String> {
+    rows.iter()
+        .filter_map(|r| r.get("aggregate").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Exit: asset rows over REST, sync, export and embedded in a ticket, and an
+/// asset's place, moves and timeline. A requester's copy of an asset at a
+/// site they can't see carries no place key and not the free text that
+/// names the room; no move reaches them; staff get both places.
+#[actix_web::test]
+async fn asset_rows_carry_no_place_the_reader_cant_see() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let (asset, ticket) = place_an_asset(&f);
+
+    let routes = [
+        format!("/api/assets/{asset}"),
+        "/api/assets".to_string(),
+        "/api/assets/paginated".to_string(),
+        "/api/assets/paginated?location=Acme%20comms%20room".to_string(),
+        format!("/api/users/{}/assets", f.requester),
+        format!("/api/assets/{asset}/place"),
+        format!("/api/assets/{asset}/moves"),
+        format!("/api/assets/{asset}/timeline"),
+        "/api/assets/locations".to_string(),
+        "/api/assets/export".to_string(),
+        "/api/assets/export?format=json".to_string(),
+        "/api/assets/export?scope=moves".to_string(),
+        "/api/assets/export?scope=timeline".to_string(),
+        format!("/api/tickets/{ticket}"),
+    ];
+    for uri in &routes {
+        let (status, body) = get_asset_route(&f, f.requester, uri).await;
+        assert!(
+            status.is_success() || status == StatusCode::NOT_FOUND,
+            "GET {uri}: {status} {body}"
+        );
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new(), "GET {uri}: {body}");
+        if let Ok(json) = serde_json::from_str::<Value>(&body) {
+            for key in ["site_id", "home_site_id"] {
+                assert!(
+                    !json
+                        .to_string()
+                        .contains(&format!("\"{key}\":{}", f.site_ids[0]))
+                        && !json
+                            .to_string()
+                            .contains(&format!("\"{key}\":{}", f.site_ids[1])),
+                    "GET {uri} names a site: {body}"
+                );
+            }
+        }
+    }
+    let (_, detail) = get_asset_route(&f, f.requester, &format!("/api/assets/{asset}")).await;
+    let detail: Value = serde_json::from_str(&detail).expect("json");
+    assert_eq!(
+        detail["name"], "Exit camera",
+        "the asset itself reaches them"
+    );
+    assert_eq!(detail["location"], Value::Null);
+
+    // Staff get the asset's places, by key and in the export.
+    let (_, detail) = get_asset_route(&f, f.agent, &format!("/api/assets/{asset}")).await;
+    let detail: Value = serde_json::from_str(&detail).expect("json");
+    assert_eq!(detail["site_id"], json!(f.site_ids[1]));
+    assert_eq!(detail["home_location_id"], json!(f.location_ids[0]));
+    assert_eq!(detail["location"], "Acme comms room");
+    let (_, csv) = get_asset_route(&f, f.agent, "/api/assets/export").await;
+    assert!(
+        csv.contains("BOLT-DEPOT") && csv.contains("ACME-HQ"),
+        "{csv}"
+    );
+    let (_, moves) = get_asset_route(&f, f.agent, "/api/assets/export?scope=moves").await;
+    assert!(
+        moves.contains("Acme Head office › Acme comms room"),
+        "{moves}"
+    );
+
+    // The bootstrap and the delta.
+    let staff = bootstrap(&f, f.agent).await;
+    let staff_asset = asset_rows(&staff)
+        .into_iter()
+        .find(|r| r["id"] == json!(asset))
+        .expect("staff get the asset");
+    assert_eq!(staff_asset["site_id"], json!(f.site_ids[1]));
+    let requester = bootstrap(&f, f.requester).await;
+    let theirs = asset_rows(&requester)
+        .into_iter()
+        .find(|r| r["id"] == json!(asset))
+        .expect("the requester gets the asset");
+    for key in [
+        "site_id",
+        "location_id",
+        "home_site_id",
+        "home_location_id",
+        "location",
+    ] {
+        assert_eq!(theirs[key], Value::Null, "bootstrap {key}");
+    }
+    assert_eq!(
+        leaks(&f, &serde_json::to_string(&requester).expect("json")),
+        Vec::<&str>::new()
+    );
+
+    let newest = newest_action(&f);
+    let staff = delta(&f, f.agent, newest).await;
+    let staff_actions = staff["actions"].as_array().expect("actions");
+    assert!(aggregates(staff_actions).contains("asset_move"));
+    let requester = delta(&f, f.requester, newest).await;
+    let actions = requester["actions"].as_array().expect("actions");
+    assert!(!aggregates(actions).contains("asset_move"));
+    let rows = asset_rows(actions);
+    assert!(!rows.is_empty(), "the requester gets the asset's updates");
+    for row in rows {
+        for key in [
+            "site_id",
+            "location_id",
+            "home_site_id",
+            "home_location_id",
+            "location",
+        ] {
+            assert_eq!(row[key], Value::Null, "delta {key}: {row}");
+        }
+    }
+    assert_eq!(leaks(&f, &requester.to_string()), Vec::<&str>::new());
+
+    // The live stream.
+    let actions = asset_actions(&f);
+    let staff = stream(&f, f.agent, actions.clone()).await;
+    assert_eq!(staff.len(), actions.len(), "staff get every asset action");
+    let requester = stream(&f, f.requester, actions).await;
+    assert!(!aggregates(&requester).contains("asset_move"));
+    assert!(!requester.is_empty());
+    for row in asset_rows(&requester) {
+        for key in [
+            "site_id",
+            "location_id",
+            "home_site_id",
+            "home_location_id",
+            "location",
+        ] {
+            assert_eq!(row[key], Value::Null, "stream {key}: {row}");
+        }
+    }
+    assert_eq!(
+        leaks(&f, &serde_json::to_string(&requester).expect("json")),
+        Vec::<&str>::new()
+    );
+}
 
 /// Exit: ticket places and the ticket's client.
 #[test]

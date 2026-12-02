@@ -73,6 +73,8 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::AssetMedia => Audience::Staff,
         // Vendor, cost and RMA are internal: records stay with staff.
         SyncAggregate::AssetRecord => Audience::Staff,
+        // Where assets went is staff's in 1.2: a requester sees no place.
+        SyncAggregate::AssetMove => Audience::Staff,
         // Nothing records it yet; staff until something does.
         SyncAggregate::Assignment => Audience::Staff,
         SyncAggregate::GroupMembership => Audience::Staff,

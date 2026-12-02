@@ -16,10 +16,11 @@
 pub mod access;
 pub mod contacts;
 pub mod locations;
+pub mod placing;
 pub mod sites;
 pub mod suggestions;
 
-pub use access::{ClientSet, PlaceReader};
+pub use access::{ClientSet, PlaceReader, SiteSight};
 
 use diesel::result::{DatabaseErrorKind, Error};
 

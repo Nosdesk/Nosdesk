@@ -126,6 +126,10 @@ asset-timeline-field-notes = Notes
 asset-timeline-field-name = Name
 asset-timeline-field-none = none
 asset-timeline-field-removed = Removed
+asset-timeline-move-to = Moved to { $place }
+asset-timeline-move-nowhere = Place cleared
+asset-timeline-move-from-fact = from { $place }
+asset-timeline-move-usual-fact = now its usual place
 `
 
 function render(props: Record<string, unknown>) {
@@ -410,6 +414,46 @@ describe('AssetTimelineEntry', () => {
     expect(w.text()).toContain('Warranty end and dock changed')
     expect(w.text()).toContain('Warranty end: Jan 31, 2025 → Jan 31, 2027')
     expect(w.text()).toContain('dock: Removed → DK-42')
+  })
+
+  it('reads a move as where the asset went, from where, and whether it lives there now', () => {
+    const place = (label: string) => ({ site_id: 3, location_id: null, label })
+    const entry = (to: ReturnType<typeof place> | null, setsHome: boolean): AssetTimelineEntry => ({
+      key: 'move:5',
+      source: 'move',
+      asset_id: 14,
+      day: '2026-03-03',
+      at: '2026-03-03T01:00:00Z',
+      recorded_at: '2026-03-03T01:00:00Z',
+      recorded_by: 'dev',
+      actor_uuid: 'dev',
+      data: {
+        id: 5,
+        asset_id: 14,
+        from: place('Head office › Studio B'),
+        to,
+        occurred_at: '2026-03-03T01:00:00Z',
+        sets_home: setsHome,
+        reason: 'repair',
+        standin_id: null,
+        ticket_id: null,
+        record_id: null,
+        loan_id: null,
+        note: 'Lens fault',
+        source: 'transition',
+        recorded_at: '2026-03-03T01:00:00Z',
+        recorded_by: 'dev',
+      },
+    })
+    const w = render({ entry: entry(place('Workshop'), false) })
+    expect(w.text()).toContain('Moved to Workshop')
+    expect(w.text()).toContain('from Head office › Studio B')
+    expect(w.text()).toContain('Lens fault')
+    expect(w.text()).not.toContain('usual place')
+    const home = render({ entry: entry(place('Workshop'), true) })
+    expect(home.text()).toContain('now its usual place')
+    const cleared = render({ entry: entry(null, false) })
+    expect(cleared.text()).toContain('Place cleared')
   })
 
   it('counts past three fields in its title', () => {

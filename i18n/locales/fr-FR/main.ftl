@@ -12879,6 +12879,14 @@ asset-timeline-marker-purchased = Acheté
 # MT: pending native review (fr-FR)
 asset-timeline-more = Plus
 # MT: pending native review (fr-FR)
+asset-timeline-move-from-fact = depuis { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-nowhere = Emplacement retiré
+# MT: pending native review (fr-FR)
+asset-timeline-move-to = Déplacé vers { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-usual-fact = désormais son emplacement habituel
+# MT: pending native review (fr-FR)
 asset-timeline-moved-to = passé à { $status }
 # MT: pending native review (fr-FR)
 asset-timeline-nothing-matches = Rien pour ce filtre.

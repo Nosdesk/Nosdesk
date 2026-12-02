@@ -43,7 +43,7 @@ pub fn location_suggestions(
     if !reader.sees_everything() {
         return Ok(Vec::new());
     }
-    Ok(crate::repository::assets::list_asset_locations(conn)?
+    Ok(crate::repository::assets::list_asset_locations(conn, None)?
         .into_iter()
         .map(|s| Suggestion {
             text: s.location,

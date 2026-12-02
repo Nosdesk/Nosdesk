@@ -64,6 +64,15 @@ export interface Asset {
    *  as `{ amount, currency? }`, the workspace currency filling the code. */
   purchase_cost?: AssetRecordCost | null;
   asset_tag?: string | null;
+  /** Where the asset is: a site (`Site.id`) and a location inside it. Null
+   *  when nowhere is recorded, or for a viewer who can't see the site (who
+   *  then gets no `location` text either). Moved through the move ledger,
+   *  never a plain asset edit. */
+  site_id?: number | null;
+  location_id?: number | null;
+  /** Where the asset usually lives, likewise. */
+  home_site_id?: number | null;
+  home_location_id?: number | null;
   /** BigDecimal-as-string. NUMERIC(12,3) on the backend. */
   quantity?: string | null;
   unit?: string | null;
@@ -339,8 +348,9 @@ export interface AssetRecordCost {
   amount_minor: number;
 }
 
-/** Where a record's holder and location came from. */
-export type AssetRecordSnapshotSource = 'entered' | 'loan' | 'current' | 'none';
+/** Where a record's holder and location came from. `history`: the move
+ *  ledger knew where the asset was that day, and nothing knew who had it. */
+export type AssetRecordSnapshotSource = 'entered' | 'loan' | 'current' | 'history' | 'none';
 
 /** Work done on an asset. `occurred_on` is the day of the work;
  *  `recorded_at` and `recorded_by` are when and by whom it was entered.
@@ -367,6 +377,9 @@ export interface AssetRecord {
   replacement_asset_id: number | null;
   holder_uuid: string | null;
   location: string | null;
+  /** Where the asset was on the day of the work, by its move ledger. */
+  site_id?: number | null;
+  location_id?: number | null;
   snapshot_source: AssetRecordSnapshotSource;
   attributes: Record<string, unknown>;
   plugin_fields: Record<string, unknown>;
@@ -487,7 +500,8 @@ export interface AssetRecordFacets {
 }
 
 /** Where an asset timeline entry comes from. `record` and `replacement`
- *  are staff only; `field` is workspace admins' only. */
+ *  are staff only; `field` is workspace admins' only; `move` reaches a
+ *  viewer who sees every site it names. */
 export type AssetTimelineSource =
   | 'status'
   | 'record'
@@ -495,7 +509,67 @@ export type AssetTimelineSource =
   | 'loan'
   | 'ticket'
   | 'marker'
-  | 'field';
+  | 'field'
+  | 'move';
+
+/** Why an asset moved. */
+export type AssetMoveReason =
+  | 'move'
+  | 'standin_start'
+  | 'standin_end'
+  | 'replacement'
+  | 'repair'
+  | 'import'
+  | 'from_text';
+
+/** One side of a move: the place's ids and its name path when the move was
+ *  written. The ids are null once the place is deleted; the label stays. */
+export interface AssetMovePlace {
+  site_id: number | null;
+  location_id: number | null;
+  label: string | null;
+}
+
+/** One move of an asset between places. `from` and `to` are null for no
+ *  recorded place. */
+export interface AssetMove {
+  id: number;
+  asset_id: number;
+  from: AssetMovePlace | null;
+  to: AssetMovePlace | null;
+  occurred_at: string;
+  /** The move also made `to` the asset's usual place. */
+  sets_home: boolean;
+  reason: AssetMoveReason;
+  standin_id: number | null;
+  ticket_id: number | null;
+  record_id: number | null;
+  loan_id: number | null;
+  note: string | null;
+  source: 'manual' | 'api' | 'import' | 'rule' | 'transition';
+  recorded_at: string;
+  recorded_by: string | null;
+}
+
+/** A place as the viewer sees it now: ids and the name path. */
+export interface AssetPlaceView {
+  site_id: number;
+  location_id: number | null;
+  label: string;
+}
+
+/** Where an asset is and usually lives (`GET /assets/{id}/place`). */
+export interface AssetWhereabouts {
+  asset_id: number;
+  current: AssetPlaceView | null;
+  usual: AssetPlaceView | null;
+  /** It has a usual place and is somewhere else. */
+  away: boolean;
+  /** When it reached where it is. */
+  since: string | null;
+  /** Its latest moves, newest first. */
+  moves: AssetMove[];
+}
 
 /** How a changed field's values read. A list reads by its items. */
 export type AssetFieldFormat =
@@ -599,6 +673,7 @@ export type AssetTimelineEntry = AssetTimelineEntryBase &
     | { source: 'ticket'; data: AssetTimelineTicket }
     | { source: 'marker'; kind: 'purchased' | 'added'; data: Record<string, never> }
     | { source: 'field'; data: AssetTimelineField }
+    | { source: 'move'; data: AssetMove }
   );
 
 /** A page of an asset's timeline, newest first. */

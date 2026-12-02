@@ -156,7 +156,15 @@ export function useAssetTimelineSync(
       if (touches) void invalidate(id)
     },
     {
-      aggregates: ['asset_record', 'asset_lifecycle_event', 'asset_loan', 'ticket_asset', 'asset_media', 'asset'],
+      aggregates: [
+        'asset_record',
+        'asset_lifecycle_event',
+        'asset_loan',
+        'asset_move',
+        'ticket_asset',
+        'asset_media',
+        'asset',
+      ],
       debounceMs: 250,
     },
   )

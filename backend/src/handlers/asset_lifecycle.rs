@@ -33,9 +33,10 @@ use crate::models::{AssetDisposal, AssetLifecycleEvent, AssetStatus, SANITIZATIO
 use crate::repository::{
     asset_lifecycle::{
         self as repo, CompleteRecordInput, DisposalInput, RecordInput, TransitionError,
-        TransitionInput,
+        TransitionInput, TransitionPlaces,
     },
     asset_statuses as named_repo, assets as assets_repo,
+    places::PlaceReader,
 };
 use crate::services::assets::status_rules::{self, MoveRefused, RefusalCode};
 
@@ -68,6 +69,11 @@ pub struct TransitionBody {
     /// Complete the open record of the type the current status opens with.
     #[serde(default)]
     pub complete_record: Option<CompleteRecordBody>,
+    /// Move the asset here too ("Where is it going?"): a site and a location
+    /// inside it, at the moment of the move. A move into `in_repair` is a
+    /// repair trip and leaves the usual place as it is.
+    #[serde(default)]
+    pub move_to: Option<crate::handlers::asset_places::PlaceBody>,
 }
 
 /// The record a transition opens: the work starts with the move and links
@@ -316,6 +322,10 @@ pub async fn create_transition(
                 }),
                 record,
                 complete_record,
+                places: body.move_to.as_ref().map(|to| TransitionPlaces {
+                    move_to: Some(to.place()),
+                    ..TransitionPlaces::new(PlaceReader::from_auth(&auth))
+                }),
             },
         )?)
     });
@@ -384,6 +394,7 @@ pub(crate) fn map_transition_err(asset_id: i32, e: TransitionError) -> HttpRespo
             json!({ "record_id": id }),
         ),
         TransitionError::Record(e) => records_api::record_error(e),
+        TransitionError::Move(e) => crate::handlers::asset_places::move_error(e),
         TransitionError::Db(err) => {
             error!(asset_id, error = ?err, "failed to record asset lifecycle transition");
             errors::internal("Failed to change asset status")

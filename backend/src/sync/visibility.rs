@@ -798,7 +798,7 @@ pub fn asset_keys_for(
     if viewer.sees_all() || !aggregates.any(|a| a == Some(SyncAggregate::Asset)) {
         return VisibleAttributes::everything();
     }
-    VisibleAttributes::for_viewer(conn, false)
+    VisibleAttributes::for_reader(conn, &viewer.places())
 }
 
 /// [`asset_keys_for`] on a connection from `pool` pinned to the viewer's
@@ -1174,6 +1174,7 @@ mod tests {
             SyncAggregate::AssetLifecycleEvent,
             SyncAggregate::AssetMedia,
             SyncAggregate::AssetRecord,
+            SyncAggregate::AssetMove,
             SyncAggregate::Assignment,
             SyncAggregate::GroupMembership,
             SyncAggregate::KnowledgeGap,

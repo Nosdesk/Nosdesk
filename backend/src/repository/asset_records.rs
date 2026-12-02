@@ -26,6 +26,7 @@ use crate::models::{
     RecordSource, SnapshotSource, SyncAggregate, SyncOp,
 };
 use crate::repository::asset_media as media_repo;
+use crate::repository::asset_places::{self, Place};
 use crate::schema::{
     asset_loans, asset_record_types, asset_records, assets, site_settings, tickets,
 };
@@ -274,6 +275,8 @@ pub fn record_sync_payload(row: &AssetRecord) -> Value {
         "replacement_asset_id": row.replacement_asset_id,
         "holder_uuid": row.holder_uuid,
         "location": row.location,
+        "site_id": row.site_id,
+        "location_id": row.location_id,
         "snapshot_source": row.snapshot_source,
         "attributes": row.attributes,
         "plugin_fields": row.plugin_fields,
@@ -804,6 +807,8 @@ fn insert_record(conn: &mut DbConnection, input: NewRecord) -> Result<RecordWrit
                 location: draft.location,
                 snapshot_source: draft.snapshot_source,
                 attributes: draft.attributes,
+                site_id: draft.site_id,
+                location_id: draft.location_id,
                 lifecycle_event_id: input.lifecycle_event_id,
                 source: input.source.as_str().to_string(),
                 source_ref,
@@ -863,6 +868,7 @@ pub fn check_new(
         ),
         None => derive_snapshot(conn, asset, occurred_on, tz)?,
     };
+    let (snapshot, place) = with_place(conn, asset.id, occurred_on, occurred_at, tz, snapshot)?;
     let draft = AssetRecordEdit {
         record_type_id: rtype.id,
         summary: clean(input.summary.clone()),
@@ -886,6 +892,8 @@ pub fn check_new(
         updated_at: Utc::now(),
         updated_by: input.recorded_by,
         version: 1,
+        site_id: place.site_id,
+        location_id: place.location_id,
     };
     let warnings = check(conn, &draft, asset, rtype, tz)?;
     Ok((draft, warnings))
@@ -993,6 +1001,20 @@ pub fn check_update(
             snapshot_source(&current.snapshot_source),
         ),
     };
+    // The place follows the time of the work; a record whose time stays
+    // keeps the place it took.
+    let (snapshot, place) =
+        if occurred_on != current.occurred_on || occurred_at != current.occurred_at {
+            with_place(conn, asset.id, occurred_on, occurred_at, tz, snapshot)?
+        } else {
+            (
+                snapshot,
+                Place {
+                    site_id: current.site_id,
+                    location_id: current.location_id,
+                },
+            )
+        };
     let draft = AssetRecordEdit {
         record_type_id: rtype.id,
         summary: changes.summary.map_or(current.summary, clean),
@@ -1023,6 +1045,8 @@ pub fn check_update(
         updated_at: Utc::now(),
         updated_by,
         version: current.version + 1,
+        site_id: place.site_id,
+        location_id: place.location_id,
     };
     let warnings = check(conn, &draft, asset, rtype, tz)?;
     Ok((draft, warnings))
@@ -1098,8 +1122,38 @@ fn snapshot_source(stored: &str) -> SnapshotSource {
         "entered" => SnapshotSource::Entered,
         "loan" => SnapshotSource::Loan,
         "current" => SnapshotSource::Current,
+        "history" => SnapshotSource::History,
         _ => SnapshotSource::None,
     }
+}
+
+/// The place the move ledger gives `asset_id` at the time of the work (the
+/// moment when known, else the end of its day), beside `snapshot`. Where the
+/// snapshot knew nothing and the ledger puts the asset at a site, the
+/// snapshot's source becomes `history`; one that names nobody stays
+/// `history` when the day moves. No move that old: no place.
+fn with_place(
+    conn: &mut DbConnection,
+    asset_id: i32,
+    occurred_on: NaiveDate,
+    occurred_at: Option<DateTime<Utc>>,
+    tz: Tz,
+    snapshot: (Option<Uuid>, Option<String>, SnapshotSource),
+) -> QueryResult<((Option<Uuid>, Option<String>, SnapshotSource), Place)> {
+    let place = match occurred_at {
+        Some(at) => asset_places::place_at(conn, asset_id, at)?,
+        None => asset_places::place_by_end_of(conn, asset_id, occurred_on, tz)?,
+    }
+    .unwrap_or_default();
+    let (holder, location, source) = snapshot;
+    let source = match source {
+        SnapshotSource::None | SnapshotSource::History if place.site_id.is_some() => {
+            SnapshotSource::History
+        }
+        SnapshotSource::History => SnapshotSource::None,
+        other => other,
+    };
+    Ok(((holder, location, source), place))
 }
 
 /// The holder and location on `day`, and where they came from: the loan
@@ -1310,7 +1364,11 @@ fn check(
             warnings.push(RecordWarning::CompletedLongAfter);
         }
     }
-    if draft.snapshot_source == SnapshotSource::None.as_str() {
+    // The ledger knows where, never who.
+    if draft.snapshot_source == SnapshotSource::None.as_str()
+        || (draft.snapshot_source == SnapshotSource::History.as_str()
+            && draft.holder_uuid.is_none())
+    {
         warnings.push(RecordWarning::HolderUnknown);
     }
     Ok(warnings)
