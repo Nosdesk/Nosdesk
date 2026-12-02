@@ -11641,3 +11641,240 @@ location-search-country-not-covered = This server can't search addresses in that
 location-search-country-needed = Choose which country to search.
 location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
 location-search-off = Address search isn't turned on here.
+
+# Places: the tree of sites beside the map, a site's page and the locations inside it (location 1.2, P11).
+nav-places = Places
+nav-group-more = More
+route-title-places = Places
+route-title-place-view = Place
+search-entity-type-sites = Sites
+search-entity-type-site-locations = Locations
+search-global-filter-places = Places
+places-title = Places
+places-add = Add
+places-add-place = Add a place
+places-find = Find a place
+places-find-none = No place called “{ $query }”.
+places-segment-label = Show
+places-segment-sites = Sites
+places-segment-jobs = Jobs
+places-empty = Nothing here yet. Places appear as jobs and assets get an address.
+places-choose = Choose a place to see where it is and what is there.
+places-archived = Archived
+places-archived-note = Archived. It stays in history and is left out of pickers.
+places-show-archived = { $count ->
+        [one] Show 1 archived site
+       *[other] Show { $count } archived sites
+    }
+places-hide-archived = Hide archived sites
+places-only-on-map = Show only what’s on the map
+places-no-fixed-address = No fixed address
+places-site-home = A home
+places-job-address = An address
+places-count-assets = { $count ->
+        [one] 1 asset
+       *[other] { $count } assets
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 open ticket
+       *[other] { $count } open tickets
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 other job here
+       *[other] { $count } other jobs here
+    }
+places-count-standins = { $count ->
+        [one] 1 stand-in
+       *[other] { $count } stand-ins
+    }
+places-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+places-count-jobs = { $count ->
+        [one] 1 job
+       *[other] { $count } jobs
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 job today
+       *[other] { $count } jobs today
+    }
+places-jobs-earlier = Earlier
+places-jobs-today = Today
+places-jobs-tomorrow = Tomorrow
+places-jobs-later = Later
+places-jobs-none = No day
+places-jobs-here = Other jobs here
+places-map-sites = Map of sites
+places-map-jobs = Map of open jobs
+places-map-of = Map of { $name }
+places-tree-expand = Show what is inside { $name }
+places-tree-collapse = Hide what is inside { $name }
+places-sheet-resize = Resize the list
+places-back-to-list = Back to the list
+places-open-page = Open page
+places-open-ticket = Open ticket
+places-move-pin = Move pin
+places-set-pin = Set pin
+places-pin-title = Pin for { $name }
+places-pin-use = Use this spot
+places-pin-remove = Remove pin
+places-here-now = Here now
+places-inside = Inside
+places-inside-empty = No locations inside yet.
+places-inside-add-short = Add
+places-save-failed = That couldn’t be saved. Try again.
+places-off-title = Places is turned off
+places-off-body = This workspace has Places turned off. Its sites and locations are kept, and show again when a workspace admin turns Places back on.
+places-off-back = Back to the dashboard
+places-missing-title = This place isn’t here
+places-missing-body = It may have been deleted, or the link is wrong.
+places-section-where = Where it is
+places-section-getting-in = How to get in
+places-notes-label = Getting in
+places-notes-hint = Parking, reception, keys, who to ask. Staff only.
+places-notes-add = Add notes about getting in
+places-standins = Stand-ins here
+places-standin-since = since { $date }
+places-open-tickets = Open tickets
+places-assets = Assets
+places-assets-all = All
+places-assets-by-location = Assets by location
+places-assets-empty = Nothing is recorded here.
+places-assets-no-location = Not in a location
+places-assets-show-all = Show all { $count }
+places-fact-client = Client
+places-fact-time-zone = Time zone
+places-fact-contact = Contact
+places-menu = Place actions
+places-menu-edit-site = Edit site
+places-menu-arrange = Arrange what is inside
+places-menu-archive = Archive site
+places-menu-restore = Restore site
+places-menu-delete-location = Delete location
+places-archive-title = Archive { $name }?
+places-archive-body = It leaves the tree and the pickers. Its history stays, and it can be restored.
+places-site-add-title = Add a place
+places-site-edit-title = Edit site
+places-site-name = Name
+places-site-name-placeholder = Head office
+places-site-name-required = Give the place a name.
+places-site-address = Address
+places-site-street = Street address
+places-site-address-hint = Leave the address empty for a place that moves, like a van.
+places-site-city = Town or suburb
+places-site-region = State or region
+places-site-postal-code = Postcode
+places-site-country = Country
+places-site-residential = This is someone’s home
+places-site-residential-hint = A home’s address stays with staff, and is reduced to its suburb if that person’s data is erased.
+places-inside-title = Inside { $name }
+places-inside-tabs = What to do
+places-inside-tab-arrange = Arrange
+places-inside-tab-type = Type
+places-inside-tab-catalogue = Catalogue
+places-inside-tab-assets = From assets
+places-inside-none = Nothing inside yet. Add locations by typing them, from the catalogue, or from what assets already say.
+places-inside-type-label = Locations inside { $name }
+places-inside-type-hint = One per line. Indent a line to put it inside the one above. A pasted list works too.
+places-inside-type-placeholder = Level 1
+      Reception
+      Studio A
+    Level 2
+places-inside-add = Add locations
+places-inside-add-count = { $count ->
+        [one] Add 1 location
+       *[other] Add { $count } locations
+    }
+places-inside-added = { $count ->
+        [one] Added 1 location.
+       *[other] Added { $count } locations.
+    }
+places-inside-added-reused = Added { $count }. { $reused } were already there.
+places-inside-moved-assets = { $count ->
+        [one] Moved 1 asset in.
+       *[other] Moved { $count } assets in.
+    }
+places-inside-catalogue-hint = Pick a layout, tick what this place has, and rename anything. Only what you tick is added.
+places-inside-catalogue-name = Name for { $name }
+places-inside-assets-hint = Location text that assets already carry. Tick the ones that are inside { $name }.
+places-inside-assets-none = No asset carries a location in words.
+places-inside-assets-move = Move those assets here too
+places-inside-assets-move-hint = Only assets that aren’t at a site yet. The text stays on each asset as a note.
+places-inside-move-up = Move { $name } up
+places-inside-move-down = Move { $name } down
+places-inside-move-in = Put { $name } inside the one above
+places-inside-move-out = Move { $name } out a level
+places-inside-rename = Rename { $name }
+places-inside-done = Done
+places-inside-delete-title = Delete { $name }?
+places-inside-delete-body = Assets and tickets placed here stay at the site. This can’t be undone.
+places-inside-delete-body-inside = { $count ->
+        [one] The 1 location inside it is deleted too. Assets and tickets placed there stay at the site. This can’t be undone.
+       *[other] The { $count } locations inside it are deleted too. Assets and tickets placed there stay at the site. This can’t be undone.
+    }
+places-timeline = Timeline
+places-timeline-filter = Show in the timeline
+places-timeline-filter-all = All
+places-timeline-filter-moves = Moves
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Work
+places-timeline-filter-changes = Changes
+places-timeline-empty = Nothing has happened here yet.
+places-timeline-older = Show older
+places-timeline-an-asset = An asset
+places-timeline-a-ticket = A ticket
+places-timeline-arrived = { $asset } arrived
+places-timeline-arrived-from = { $asset } arrived from { $from }
+places-timeline-left = { $asset } left
+places-timeline-left-for = { $asset } left for { $to }
+places-timeline-moved = { $asset } moved
+places-timeline-moved-to = { $asset } moved to { $to }
+places-timeline-from = from { $from }
+places-timeline-work = Work on { $asset }
+places-timeline-added = Added to Nosdesk
+places-timeline-location-added = { $name } added
+places-timeline-archived = Archived
+places-timeline-restored = Restored
+places-timeline-edited = Details changed
+places-timeline-changed = Changed: { $what }
+places-change-name = name
+places-change-address = address
+places-change-pin = pin
+places-change-notes = notes
+places-change-code = code
+places-change-kind = kind
+places-change-status = status
+places-change-time-zone = time zone
+places-change-residential = home marker
+places-change-external-ref = reference
+places-change-parent = position
+places-catalogue-office = Office
+places-catalogue-office-reception = Reception
+places-catalogue-office-meeting-room = Meeting room
+places-catalogue-office-comms-room = Comms room
+places-catalogue-office-store-room = Store room
+places-catalogue-office-kitchen = Kitchen
+places-catalogue-levels = Building levels
+places-catalogue-levels-ground-floor = Ground floor
+places-catalogue-levels-level-1 = Level 1
+places-catalogue-levels-level-2 = Level 2
+places-catalogue-levels-basement = Basement
+places-catalogue-school = School
+places-catalogue-school-front-office = Front office
+places-catalogue-school-block-a = Block A
+places-catalogue-school-room-1 = Room 1
+places-catalogue-school-room-2 = Room 2
+places-catalogue-school-library = Library
+places-catalogue-school-hall = Hall
+places-catalogue-broadcast = Broadcast
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Control room
+places-catalogue-broadcast-rack-room = Rack room
+places-catalogue-broadcast-edit-suite = Edit suite
+places-catalogue-workshop = Workshop
+places-catalogue-workshop-bench = Bench
+places-catalogue-workshop-loan-shelf = Loan shelf
+places-catalogue-workshop-quarantine = Quarantine
+places-catalogue-workshop-parts-store = Parts store

@@ -13509,3 +13509,240 @@ location-search-country-not-covered = Deze server kan geen adressen in dat land 
 location-search-country-needed = Kies in welk land u wilt zoeken.
 location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
 location-search-off = Zoeken op adres staat hier niet aan.
+
+# Plaatsen: boom van vestigingen, pagina van een vestiging en locaties (location 1.2, P11) (machine, nog na te lezen door een moedertaalspreker).
+nav-places = Plaatsen
+nav-group-more = Meer
+route-title-places = Plaatsen
+route-title-place-view = Plaats
+search-entity-type-sites = Vestigingen
+search-entity-type-site-locations = Locaties
+search-global-filter-places = Plaatsen
+places-title = Plaatsen
+places-add = Toevoegen
+places-add-place = Een plaats toevoegen
+places-find = Een plaats zoeken
+places-find-none = Geen plaats met de naam “{ $query }”.
+places-segment-label = Tonen
+places-segment-sites = Vestigingen
+places-segment-jobs = Klussen
+places-empty = Hier staat nog niets. Plaatsen verschijnen zodra klussen en assets een adres krijgen.
+places-choose = Kies een plaats om te zien waar die is en wat er staat.
+places-archived = Gearchiveerd
+places-archived-note = Gearchiveerd. Blijft in de geschiedenis en wordt niet meer aangeboden in keuzelijsten.
+places-show-archived = { $count ->
+        [one] 1 gearchiveerde vestiging tonen
+       *[other] { $count } gearchiveerde vestigingen tonen
+    }
+places-hide-archived = Gearchiveerde vestigingen verbergen
+places-only-on-map = Alleen tonen wat op de kaart staat
+places-no-fixed-address = Geen vast adres
+places-site-home = Een woning
+places-job-address = Een adres
+places-count-assets = { $count ->
+        [one] 1 asset
+       *[other] { $count } assets
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 open ticket
+       *[other] { $count } open tickets
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 andere klus hier
+       *[other] { $count } andere klussen hier
+    }
+places-count-standins = { $count ->
+        [one] 1 vervanger
+       *[other] { $count } vervangers
+    }
+places-count-sites = { $count ->
+        [one] 1 vestiging
+       *[other] { $count } vestigingen
+    }
+places-count-jobs = { $count ->
+        [one] 1 klus
+       *[other] { $count } klussen
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 klus vandaag
+       *[other] { $count } klussen vandaag
+    }
+places-jobs-earlier = Eerder
+places-jobs-today = Vandaag
+places-jobs-tomorrow = Morgen
+places-jobs-later = Later
+places-jobs-none = Geen dag
+places-jobs-here = Andere klussen hier
+places-map-sites = Kaart van vestigingen
+places-map-jobs = Kaart van open klussen
+places-map-of = Kaart van { $name }
+places-tree-expand = Tonen wat er in { $name } zit
+places-tree-collapse = Verbergen wat er in { $name } zit
+places-sheet-resize = Lijst groter of kleiner maken
+places-back-to-list = Terug naar de lijst
+places-open-page = Pagina openen
+places-open-ticket = Ticket openen
+places-move-pin = Speld verplaatsen
+places-set-pin = Speld plaatsen
+places-pin-title = Speld voor { $name }
+places-pin-use = Deze plek gebruiken
+places-pin-remove = Speld verwijderen
+places-here-now = Hier nu
+places-inside = Binnen
+places-inside-empty = Nog geen locaties binnen.
+places-inside-add-short = Toevoegen
+places-save-failed = Dat kon niet worden opgeslagen. Probeer het opnieuw.
+places-off-title = Plaatsen staat uit
+places-off-body = Plaatsen staat uit in deze werkruimte. De vestigingen en locaties blijven bewaard en komen terug zodra een beheerder Plaatsen weer aanzet.
+places-off-back = Terug naar het dashboard
+places-missing-title = Deze plaats is er niet
+places-missing-body = Mogelijk is de plaats verwijderd, of klopt de link niet.
+places-section-where = Waar het is
+places-section-getting-in = Hoe je binnenkomt
+places-notes-label = Toegang
+places-notes-hint = Parkeren, receptie, sleutels, wie je moet vragen. Alleen voor medewerkers.
+places-notes-add = Notities over de toegang toevoegen
+places-standins = Vervangers hier
+places-standin-since = sinds { $date }
+places-open-tickets = Open tickets
+places-assets = Assets
+places-assets-all = Alle
+places-assets-by-location = Assets per locatie
+places-assets-empty = Hier is niets vastgelegd.
+places-assets-no-location = Niet in een locatie
+places-assets-show-all = Alle { $count } tonen
+places-fact-client = Klant
+places-fact-time-zone = Tijdzone
+places-fact-contact = Contact
+places-menu = Acties voor deze plaats
+places-menu-edit-site = Vestiging bewerken
+places-menu-arrange = Indelen wat binnen is
+places-menu-archive = Vestiging archiveren
+places-menu-restore = Vestiging herstellen
+places-menu-delete-location = Locatie verwijderen
+places-archive-title = { $name } archiveren?
+places-archive-body = De vestiging verdwijnt uit de boom en de keuzelijsten. De geschiedenis blijft en herstellen kan altijd.
+places-site-add-title = Een plaats toevoegen
+places-site-edit-title = Vestiging bewerken
+places-site-name = Naam
+places-site-name-placeholder = Hoofdkantoor
+places-site-name-required = Geef de plaats een naam.
+places-site-address = Adres
+places-site-street = Straat en huisnummer
+places-site-address-hint = Laat het adres leeg voor een plaats die beweegt, zoals een bestelbus.
+places-site-city = Plaats
+places-site-region = Provincie of regio
+places-site-postal-code = Postcode
+places-site-country = Land
+places-site-residential = Dit is iemands woning
+places-site-residential-hint = Het adres van een woning blijft bij medewerkers en wordt teruggebracht tot de plaats als de gegevens van die persoon worden gewist.
+places-inside-title = Binnen { $name }
+places-inside-tabs = Wat wil je doen
+places-inside-tab-arrange = Indelen
+places-inside-tab-type = Typen
+places-inside-tab-catalogue = Catalogus
+places-inside-tab-assets = Uit assets
+places-inside-none = Nog niets binnen. Voeg locaties toe door ze te typen, uit de catalogus, of uit wat assets al vermelden.
+places-inside-type-label = Locaties binnen { $name }
+places-inside-type-hint = Eén per regel. Spring een regel in om die in de regel erboven te plaatsen. Een geplakte lijst werkt ook.
+places-inside-type-placeholder = Verdieping 1
+      Receptie
+      Studio A
+    Verdieping 2
+places-inside-add = Locaties toevoegen
+places-inside-add-count = { $count ->
+        [one] 1 locatie toevoegen
+       *[other] { $count } locaties toevoegen
+    }
+places-inside-added = { $count ->
+        [one] 1 locatie toegevoegd.
+       *[other] { $count } locaties toegevoegd.
+    }
+places-inside-added-reused = { $count } toegevoegd. { $reused } bestonden al.
+places-inside-moved-assets = { $count ->
+        [one] 1 asset verplaatst.
+       *[other] { $count } assets verplaatst.
+    }
+places-inside-catalogue-hint = Kies een indeling, vink aan wat deze plaats heeft en hernoem wat je wilt. Alleen wat je aanvinkt wordt toegevoegd.
+places-inside-catalogue-name = Naam voor { $name }
+places-inside-assets-hint = Locatietekst die assets al hebben. Vink aan wat binnen { $name } ligt.
+places-inside-assets-none = Geen enkele asset heeft een locatie in woorden.
+places-inside-assets-move = Die assets ook hierheen verplaatsen
+places-inside-assets-move-hint = Alleen assets die nog niet bij een vestiging staan. De tekst blijft als notitie op elke asset.
+places-inside-move-up = { $name } omhoog
+places-inside-move-down = { $name } omlaag
+places-inside-move-in = { $name } in de regel erboven plaatsen
+places-inside-move-out = { $name } een niveau naar buiten
+places-inside-rename = { $name } hernoemen
+places-inside-done = Klaar
+places-inside-delete-title = { $name } verwijderen?
+places-inside-delete-body = Assets en tickets die hier staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+places-inside-delete-body-inside = { $count ->
+        [one] De locatie die erin zit wordt ook verwijderd. Assets en tickets die daar staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+       *[other] De { $count } locaties die erin zitten worden ook verwijderd. Assets en tickets die daar staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+    }
+places-timeline = Tijdlijn
+places-timeline-filter = Tonen in de tijdlijn
+places-timeline-filter-all = Alles
+places-timeline-filter-moves = Verplaatsingen
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Werk
+places-timeline-filter-changes = Wijzigingen
+places-timeline-empty = Hier is nog niets gebeurd.
+places-timeline-older = Oudere tonen
+places-timeline-an-asset = Een asset
+places-timeline-a-ticket = Een ticket
+places-timeline-arrived = { $asset } is aangekomen
+places-timeline-arrived-from = { $asset } is aangekomen van { $from }
+places-timeline-left = { $asset } is vertrokken
+places-timeline-left-for = { $asset } is vertrokken naar { $to }
+places-timeline-moved = { $asset } is verplaatst
+places-timeline-moved-to = { $asset } is verplaatst naar { $to }
+places-timeline-from = van { $from }
+places-timeline-work = Werk aan { $asset }
+places-timeline-added = Toegevoegd aan Nosdesk
+places-timeline-location-added = { $name } toegevoegd
+places-timeline-archived = Gearchiveerd
+places-timeline-restored = Hersteld
+places-timeline-edited = Gegevens gewijzigd
+places-timeline-changed = Gewijzigd: { $what }
+places-change-name = naam
+places-change-address = adres
+places-change-pin = speld
+places-change-notes = notities
+places-change-code = code
+places-change-kind = soort
+places-change-status = status
+places-change-time-zone = tijdzone
+places-change-residential = woningmarkering
+places-change-external-ref = referentie
+places-change-parent = positie
+places-catalogue-office = Kantoor
+places-catalogue-office-reception = Receptie
+places-catalogue-office-meeting-room = Vergaderruimte
+places-catalogue-office-comms-room = Serverruimte
+places-catalogue-office-store-room = Magazijn
+places-catalogue-office-kitchen = Keuken
+places-catalogue-levels = Verdiepingen
+places-catalogue-levels-ground-floor = Begane grond
+places-catalogue-levels-level-1 = Verdieping 1
+places-catalogue-levels-level-2 = Verdieping 2
+places-catalogue-levels-basement = Kelder
+places-catalogue-school = School
+places-catalogue-school-front-office = Administratie
+places-catalogue-school-block-a = Gebouw A
+places-catalogue-school-room-1 = Lokaal 1
+places-catalogue-school-room-2 = Lokaal 2
+places-catalogue-school-library = Bibliotheek
+places-catalogue-school-hall = Aula
+places-catalogue-broadcast = Omroep
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Regiekamer
+places-catalogue-broadcast-rack-room = Rackruimte
+places-catalogue-broadcast-edit-suite = Montageruimte
+places-catalogue-workshop = Werkplaats
+places-catalogue-workshop-bench = Werkbank
+places-catalogue-workshop-loan-shelf = Uitleenplank
+places-catalogue-workshop-quarantine = Quarantaine
+places-catalogue-workshop-parts-store = Onderdelenmagazijn

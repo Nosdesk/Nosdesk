@@ -58,6 +58,7 @@ const filterLabels = computed<Record<string, string>>(() => ({
   device: t('search-global-filter-devices'),
   user: t('search-global-filter-users'),
   project: t('search-global-filter-projects'),
+  site: t('search-global-filter-places'),
 }));
 
 // Chip / placeholder label for the active scope. Kinds without a
