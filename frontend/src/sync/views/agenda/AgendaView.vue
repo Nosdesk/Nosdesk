@@ -46,6 +46,9 @@ import {
 import { overlaps, prefillTime, type AgendaPlan } from '@nosdesk/core/sync/views/planOrder'
 import type { CardData } from '@nosdesk/core/sync/views/types'
 import { dropRanks, useRowReorder, type RowDrop } from '../useRowReorder'
+import { useJobPlaceWords } from '@/composables/useJobPlaceWords'
+import { openExternalUrl } from '@/platform'
+import { isClosed } from '@nosdesk/core/sync/views/calendar'
 import AgendaRow from './AgendaRow.vue'
 
 const props = defineProps<{
@@ -113,6 +116,27 @@ const byId = (id: number) =>
 const isCarried = (card: CardData) => {
   const d = planDay(card)
   return d != null && d < day.value
+}
+
+// --- Places --------------------------------------------------------------
+
+/** Where each job on the page is, read once for the whole list. */
+const places = useJobPlaceWords(() =>
+  [...props.plan.overdue, ...props.plan.booked, ...props.plan.anyTime, ...props.plan.undated].map((c) => c.id),
+)
+const placeOf = (id: number) => places.value.get(id)?.town ?? null
+
+/** The next job: the first of today, in the day's order, that isn't done.
+ *  Only today has one. */
+const nextId = computed(() => {
+  if (!isToday.value) return null
+  return [...props.plan.booked, ...props.plan.anyTime].find((c) => !isClosed(c))?.id ?? null
+})
+/** Its street and maps link, for the row's own line; null without both. */
+const nextOf = (id: number) => {
+  if (id !== nextId.value) return null
+  const words = places.value.get(id)
+  return words?.street && words.maps ? { street: words.street, maps: words.maps } : null
 }
 
 /** Overdue and No date rows: outside the day's order. */
@@ -204,7 +228,7 @@ function openMenu(id: number, event: MouseEvent): void {
   emit('menu-open', id)
 }
 
-const PLAN_ACTIONS = new Set(['time', 'clear-time', 'top', 'size-none', ...SIZES.map((s) => `size-${s}`)])
+const PLAN_ACTIONS = new Set(['time', 'clear-time', 'top', 'open-maps', 'size-none', ...SIZES.map((s) => `size-${s}`)])
 
 const menuItems = computed<MenuItem[]>(() => {
   const card = menu.value ? byId(menu.value.id) : undefined
@@ -222,6 +246,9 @@ const menuItems = computed<MenuItem[]>(() => {
   if (timed) items.push({ id: 'clear-time', label: fluent.$t('plan-menu-clear-time') })
   else if (!isFixed(card.id) && props.plan.anyTime[0]?.id !== card.id) {
     items.push({ id: 'top', label: fluent.$t('plan-menu-move-top'), icon: 'arrowUp' })
+  }
+  if (places.value.get(card.id)?.maps) {
+    items.push({ id: 'open-maps', label: fluent.$t('location-map-open-in-maps'), icon: 'mapPin' })
   }
   items.push({ id: 'size', label: fluent.$t('plan-size-label'), heading: true, divider: items.length > 0 })
   for (const s of SIZES) {
@@ -246,6 +273,10 @@ function onMenuSelect(action: string): void {
   else if (action === 'time') void nextTick(() => (timeFor.value = id))
   else if (action === 'clear-time') setTime(id, null)
   else if (action === 'top') place(id, 0)
+  else if (action === 'open-maps') {
+    const maps = places.value.get(id)?.maps
+    if (maps) void openExternalUrl(maps)
+  }
   else {
     const s = action.slice(5)
     emit('patch', id, { estimate_minutes: s === 'none' ? null : SIZE_MINUTES[s as Size] })
@@ -287,6 +318,7 @@ function onMenuSelect(action: string): void {
             :key="card.id"
             :card="card"
             :today="today"
+            :place="placeOf(card.id)"
             :selected="selectedId === card.id"
             :time-open="timeFor === card.id"
             fixed
@@ -311,6 +343,8 @@ function onMenuSelect(action: string): void {
               :key="card.id"
               :card="card"
               :today="today"
+              :place="placeOf(card.id)"
+              :next="nextOf(card.id)"
               :overlap="overlapping.get(card.id)"
               :selected="selectedId === card.id"
               :lifted="reorder.draggedId.value === card.id"
@@ -337,6 +371,8 @@ function onMenuSelect(action: string): void {
               <AgendaRow
                 :card="card"
                 :today="today"
+                :place="placeOf(card.id)"
+                :next="nextOf(card.id)"
                 :selected="selectedId === card.id"
                 :lifted="reorder.draggedId.value === card.id"
                 :timeless="isCarried(card)"
@@ -360,6 +396,7 @@ function onMenuSelect(action: string): void {
             :key="card.id"
             :card="card"
             :today="today"
+            :place="placeOf(card.id)"
             :selected="selectedId === card.id"
             fixed
             @open="emit('open', card.id)"

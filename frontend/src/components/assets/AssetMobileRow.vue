@@ -11,6 +11,8 @@ import AssetStatusBadge from '@/components/assets/AssetStatusBadge.vue'
 import { StatusBadgeCell } from '@/components/common/cells'
 import { usedByCell } from '@/utils/assetLoanStatusColumns'
 import type { Asset } from '@nosdesk/core/types/asset'
+import type { SiteLocationRow, SiteRow } from '@nosdesk/core/types/places'
+import * as pool from '@nosdesk/core/sync/pool'
 
 const props = defineProps<{ asset: Asset }>()
 const emit = defineEmits<{ (e: 'open', asset: Asset): void }>()
@@ -28,6 +30,20 @@ const isLowStock = computed(() => {
 /** The borrower while the asset is on loan, else the assigned user, as in
  *  the desktop table's Used by column. */
 const usedBy = computed(() => usedByCell(t, props.asset.primary_user, props.asset.current_loan))
+
+/** Where the asset is, as the last two levels of its place's path ("Head
+ *  office › Studio B"); the text someone typed when it has no place. */
+const place = computed(() => {
+  const siteId = props.asset.site_id
+  if (siteId == null) return props.asset.location || ''
+  const site = pool.get<SiteRow>('site', siteId)
+  if (!site) return props.asset.location || ''
+  const location =
+    props.asset.location_id == null ? null : pool.get<SiteLocationRow>('site_location', props.asset.location_id)
+  if (!location) return site.name
+  const parent = location.parent_id == null ? null : pool.get<SiteLocationRow>('site_location', location.parent_id)
+  return `${parent?.name ?? site.name} › ${location.name}`
+})
 
 const warrantyStatus = computed(
   () => (props.asset.attributes?.warranty_status as string | undefined) ?? '',
@@ -68,7 +84,7 @@ const needsWarrantyAttention = computed(
              device-only workspace. The low-stock badge below still
              marks the one kind that behaves differently. -->
         <span v-if="asset.model" class="text-secondary">{{ asset.model }}</span>
-        <span v-if="asset.location" class="text-tertiary truncate grown-wrap max-w-[140px]">{{ asset.location }}</span>
+        <span v-if="place" class="text-tertiary truncate grown-wrap max-w-[180px]">{{ place }}</span>
         <span v-if="asset.serial_number" class="text-tertiary font-mono">{{ asset.serial_number }}</span>
       </div>
 

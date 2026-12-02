@@ -32,6 +32,8 @@ const props = defineProps<{
   canEdit?: boolean;
   /** The asset's kind, for the record types its status changes offer. */
   kind?: string;
+  /** The asset's name, for the status dialog's place and stand-in rows. */
+  name?: string;
 }>();
 
 const emit = defineEmits<{
@@ -185,6 +187,7 @@ function onTransitioned(toStatus: string) {
         :current-status="status"
         :has-active-loan="!!activeLoan"
         :asset-kind="kind"
+        :asset-name="name"
         @close="showStatusChange = false"
         @transitioned="onTransitioned"
       />

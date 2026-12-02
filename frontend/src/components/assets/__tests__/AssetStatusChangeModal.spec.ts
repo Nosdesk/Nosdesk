@@ -21,6 +21,8 @@ import { formatDate, getDateConfig, setDateConfig } from '@nosdesk/core/utils/da
 const lifecycle = vi.hoisted(() => ({ transition: vi.fn(), listItadVendors: vi.fn() }))
 const records = vi.hoisted(() => ({ types: vi.fn(), catalogue: vi.fn(), list: vi.fn() }))
 const statuses = vi.hoisted(() => ({ list: vi.fn() }))
+const places = vi.hoisted(() => ({ whereabouts: vi.fn() }))
+const assets = vi.hoisted(() => ({ getPaginatedAssets: vi.fn() }))
 
 vi.mock('@nosdesk/core/services/assetLifecycleService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/assetLifecycleService')>()),
@@ -33,6 +35,14 @@ vi.mock('@nosdesk/core/services/assetRecordService', async (importOriginal) => (
 vi.mock('@nosdesk/core/services/assetStatusService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/assetStatusService')>()),
   assetStatusService: statuses,
+}))
+vi.mock('@nosdesk/core/services/assetPlaceService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nosdesk/core/services/assetPlaceService')>()),
+  assetPlaceService: places,
+}))
+vi.mock('@/services/assetService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/assetService')>()),
+  getPaginatedAssets: assets.getPaginatedAssets,
 }))
 vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/activeWorkspace')>()),
@@ -100,6 +110,17 @@ const stubs = {
   }),
   Autocomplete: true,
   FormTextarea: true,
+  // The field hands back the workshop bench on a click, as the picker would.
+  PlaceField: defineComponent({
+    props: { modelValue: Object, label: String },
+    emits: ['update:modelValue'],
+    setup: (props, { emit }) => () =>
+      h('button', {
+        'data-place-field': props.label,
+        onClick: () =>
+          emit('update:modelValue', { kind: 'site', siteId: 2, locationId: 20, label: 'Workshop › Bench' }),
+      }),
+  }),
 }
 
 const REPAIR_FIELDS = {
@@ -194,7 +215,7 @@ let wrapper: VueWrapper | null = null
 /** Mount the dialog; messages resolve to their ids unless `messages` gives
  *  them text. */
 async function open(
-  props: { currentStatus: string; assetKind?: string },
+  props: { currentStatus: string; assetKind?: string; assetName?: string },
   messages = '',
 ): Promise<VueWrapper> {
   const bundle = new FluentBundle('en-US', { useIsolating: false })
@@ -240,6 +261,9 @@ beforeEach(() => {
   records.list.mockResolvedValue({ records: [], next_cursor: null })
   // A server without the statuses endpoint, unless a case says otherwise.
   statuses.list.mockResolvedValue(null)
+  // No place and no stand-in, unless a case says otherwise.
+  places.whereabouts.mockResolvedValue(null)
+  assets.getPaginatedAssets.mockResolvedValue({ data: [] })
 })
 
 afterEach(() => {
@@ -544,5 +568,183 @@ describe('AssetStatusChangeModal targets', () => {
       'lost',
       'disposed',
     ])
+  })
+
+  // ---- Where it goes, and what stands in (location 1.2, P10) ---------------
+
+  const STUDIO_B = { site_id: 1, location_id: 13, label: 'Head office › Studio B' }
+  const BENCH = { site_id: 2, location_id: 20, label: 'Workshop › Bench' }
+  const LOANER = { id: 21, name: 'Loaner camera 4', asset_tag: 'CAM-L04', status: 'in_stock' }
+  const SPARE = { id: 22, name: 'Camera 9', asset_tag: 'CAM-009', status: 'in_service' }
+
+  function liveStandin(described = false) {
+    return {
+      id: 5,
+      role: 'original',
+      original: { id: 7, name: 'Camera 2' },
+      standin: described ? null : { id: 21, name: 'Loaner camera 4' },
+      standin_label: described ? 'Rental from Videocraft' : 'Loaner camera 4',
+      described,
+      place: STUDIO_B,
+      started_at: '2026-03-03T01:00:00Z',
+      ended_at: null,
+      end_reason: null,
+      days: 3,
+      ticket_id: null,
+      record_id: null,
+      loan_id: null,
+    }
+  }
+
+  async function chooseStandin(w: VueWrapper, name: string) {
+    await w.get('[data-testid="standin-find"]').trigger('focus')
+    await flushPromises()
+    const option = w.findAll('[data-testid="standin-option"]').find((o) => o.text().includes(name))
+    await option!.trigger('click')
+    await flushPromises()
+  }
+
+  it('adds nothing about places to a move into repair when the rows are left empty', async () => {
+    places.whereabouts.mockResolvedValue({ asset_id: 7, current: STUDIO_B, usual: STUDIO_B, away: false, since: null, moves: [], standin: null })
+    const w = await open({ currentStatus: 'in_service', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+    expect(w.find('[data-testid="standin-start"]').exists()).toBe(true)
+    // Nothing is listed until someone asks for an asset.
+    expect(assets.getPaginatedAssets).not.toHaveBeenCalled()
+    await submit(w)
+    const body = sent()
+    for (const key of ['move_to', 'standin', 'return_to_usual', 'end_standin']) expect(body).not.toHaveProperty(key)
+  })
+
+  it('offers the place and stand-in rows only for a move that sends the asset away', async () => {
+    const w = await open({ currentStatus: 'in_service' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_stock')
+    expect(w.find('[data-testid="standin-start"]').exists()).toBe(false)
+    expect(w.find('[data-testid="standin-return"]').exists()).toBe(false)
+  })
+
+  it('sends where it is going and the asset standing in, which goes where the original is now', async () => {
+    // Away from its usual place already: the stand-in covers where it is, not where it lives.
+    places.whereabouts.mockResolvedValue({ asset_id: 7, current: STUDIO_B, usual: BENCH, away: true, since: null, moves: [], standin: null })
+    assets.getPaginatedAssets.mockResolvedValue({ data: [SPARE, { id: 7, name: 'Camera 2', status: 'in_service' }, LOANER] })
+    const w = await open({ currentStatus: 'in_service', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+
+    await w.get('[data-place-field="asset-standin-where-going"]').trigger('click')
+    await w.get('[data-testid="standin-find"]').trigger('focus')
+    await flushPromises()
+    // Spares in stock first, and never the asset itself.
+    expect(w.findAll('[data-testid="standin-option"]').map((o) => o.text())).toEqual([
+      expect.stringContaining('Loaner camera 4'),
+      expect.stringContaining('Camera 9'),
+    ])
+    expect(assets.getPaginatedAssets.mock.calls[0][0]).toMatchObject({ status: 'in_stock,in_service' })
+    await chooseStandin(w, 'Loaner camera 4')
+
+    expect(w.get('[data-testid="standin-chosen"]').text()).toContain('CAM-L04')
+    expect(w.get('[data-testid="standin-goes-to"]').text()).toBe('asset-standin-goes-to')
+    // Status ticked; holder and groups not.
+    expect((byLabel(w, 'asset-standin-set-status').element as HTMLInputElement).checked).toBe(true)
+    expect((byLabel(w, 'asset-standin-copy-assignment').element as HTMLInputElement).checked).toBe(false)
+
+    await submit(w)
+    const body = sent()
+    expect(body.move_to).toEqual({ site_id: 2, location_id: 20 })
+    // Ticked is the server's default, so only the asset is named.
+    expect(body.standin).toEqual({ asset_id: 21 })
+    expect(body).not.toHaveProperty('return_to_usual')
+    expect(body).not.toHaveProperty('end_standin')
+  })
+
+  it('says the ticks it was given: status left as it is, holder and groups copied', async () => {
+    assets.getPaginatedAssets.mockResolvedValue({ data: [LOANER, SPARE] })
+    const w = await open({ currentStatus: 'in_service', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+    await chooseStandin(w, 'Loaner camera 4')
+    await byLabel(w, 'asset-standin-set-status').setValue(false)
+    await byLabel(w, 'asset-standin-copy-assignment').setValue(true)
+    await submit(w)
+    expect(sent().standin).toEqual({ asset_id: 21, set_status: false, copy_assignment: true })
+    expect(sent()).not.toHaveProperty('move_to')
+  })
+
+  it('has no status tick for a stand-in already in service', async () => {
+    assets.getPaginatedAssets.mockResolvedValue({ data: [SPARE] })
+    const w = await open({ currentStatus: 'in_service' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+    await chooseStandin(w, 'Camera 9')
+    expect(w.find('[data-label="asset-standin-set-status"]').exists()).toBe(false)
+    await submit(w)
+    expect(sent().standin).toEqual({ asset_id: 22 })
+  })
+
+  it('takes a stand-in that is not an asset here as one described line', async () => {
+    const w = await open({ currentStatus: 'in_service', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+    await w.get('[data-testid="standin-mode"]').trigger('click')
+    expect(w.get('[data-testid="standin-mode"]').text()).toBe('asset-standin-choose-instead')
+    // An empty line is no stand-in.
+    await w.get('[data-testid="standin-describe"] input').setValue('  Rental from Videocraft, serial 88214 ')
+    // It is not an asset: no status, no holder to give it.
+    expect(w.find('[data-label="asset-standin-copy-assignment"]').exists()).toBe(false)
+    await submit(w)
+    expect(sent().standin).toEqual({ description: 'Rental from Videocraft, serial 88214' })
+  })
+
+  it('offers, ticked, to return the asset to its usual place and end the stand-in', async () => {
+    places.whereabouts.mockImplementation(async (id: number) =>
+      id === 7
+        ? { asset_id: 7, current: BENCH, usual: STUDIO_B, away: true, since: null, moves: [], standin: liveStandin() }
+        : { asset_id: 21, current: STUDIO_B, usual: { site_id: 2, location_id: 21, label: 'Workshop › Loan shelf' }, away: true, since: null, moves: [], standin: null },
+    )
+    const w = await open({ currentStatus: 'in_repair', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_service')
+    const section = w.get('[data-testid="standin-return"]')
+    const ticks = section.findAll('input[type="checkbox"]')
+    expect(ticks.map((c) => (c.element as HTMLInputElement).checked)).toEqual([true, true])
+    expect(ticks.map((c) => c.attributes('data-label'))).toEqual(['asset-standin-return-usual', 'asset-standin-return-end'])
+    await submit(w)
+    const body = sent()
+    expect(body.return_to_usual).toBe(true)
+    expect(body.end_standin).toEqual({})
+    // Never beside a move somewhere else.
+    expect(body).not.toHaveProperty('move_to')
+    expect(body).not.toHaveProperty('standin')
+  })
+
+  it('leaves the stand-in running when its tick is cleared', async () => {
+    places.whereabouts.mockResolvedValue({ asset_id: 7, current: BENCH, usual: STUDIO_B, away: true, since: null, moves: [], standin: liveStandin(true) })
+    const w = await open({ currentStatus: 'in_repair', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_service')
+    // A described item has no place of its own to be sent back to.
+    await byLabel(w, 'asset-standin-return-end-described').setValue(false)
+    await submit(w)
+    expect(sent().return_to_usual).toBe(true)
+    expect(sent()).not.toHaveProperty('end_standin')
+  })
+
+  it('does not assume the stand-in ends, or send the asset home, when it leaves for good', async () => {
+    places.whereabouts.mockResolvedValue({ asset_id: 7, current: BENCH, usual: STUDIO_B, away: true, since: null, moves: [], standin: liveStandin() })
+    const w = await open({ currentStatus: 'in_repair', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'retired')
+    const section = w.get('[data-testid="standin-return"]')
+    const ticks = section.findAll('input[type="checkbox"]')
+    expect(ticks).toHaveLength(1)
+    expect((ticks[0].element as HTMLInputElement).checked).toBe(false)
+    await submit(w)
+    expect(sent()).not.toHaveProperty('return_to_usual')
+    expect(sent()).not.toHaveProperty('end_standin')
+  })
+
+  it('never sends a return beside a move away', async () => {
+    // Sent for repair again while still away: the rows are the going-away ones.
+    places.whereabouts.mockResolvedValue({ asset_id: 7, current: BENCH, usual: STUDIO_B, away: true, since: null, moves: [], standin: null })
+    const w = await open({ currentStatus: 'in_service', assetName: 'Camera 2' })
+    await choose(w, 'asset-lifecycle-modal-to-status', 'in_repair')
+    expect(w.find('[data-testid="standin-return"]').exists()).toBe(false)
+    await w.get('[data-place-field="asset-standin-where-going"]').trigger('click')
+    await submit(w)
+    expect(sent().move_to).toEqual({ site_id: 2, location_id: 20 })
+    expect(sent()).not.toHaveProperty('return_to_usual')
   })
 })

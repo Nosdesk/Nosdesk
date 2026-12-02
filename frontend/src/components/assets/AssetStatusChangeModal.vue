@@ -14,6 +14,11 @@
  * opened by a move into it), with a picker when there are several. Save
  * waits until the types and open records have loaded, so a quick submit
  * can't skip either section.
+ *
+ * A move into repair also asks where the asset is going and what stands in
+ * for it while it is away: another asset, or an item described in a line.
+ * Neither is sent unless filled. A move back out offers to return the asset
+ * to its usual place and to end the stand-in, both ticked.
  */
 import { computed, ref, watch } from 'vue';
 import { useFluent } from 'fluent-vue';
@@ -33,10 +38,17 @@ import AssetDisposalFields, {
   type DisposalDraft,
 } from '@/components/assets/AssetDisposalFields.vue';
 import Modal from '@/components/Modal.vue';
+import PlaceField from '@/components/places/picker/PlaceField.vue';
+import { moveTarget, type SiteChoice } from '@/components/places/picker/pickerModel';
+import { TEXT_ACTION } from '@/components/places/styles';
+import { getPaginatedAssets } from '@/services/assetService';
+import { assetPlaceKeys, assetPlaceService } from '@nosdesk/core/services/assetPlaceService';
+import { assetStandinKeys } from '@nosdesk/core/services/assetStandinService';
 import {
   assetLifecycleKeys,
   assetLifecycleService,
   type LifecycleTransitionBody,
+  type StandinBody,
 } from '@nosdesk/core/services/assetLifecycleService';
 import { assetRecordKeys, assetRecordService } from '@nosdesk/core/services/assetRecordService';
 import {
@@ -48,6 +60,7 @@ import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQu
 import { metaForAssetStatus } from '@/utils/assetStatusMeta';
 import { extractErrorMessage } from '@/utils/errors';
 import {
+  type Asset,
   type AssetRecord,
   type AssetRecordCoreField,
   type AssetRecordCoreFieldMode,
@@ -62,6 +75,8 @@ const props = defineProps<{
   hasActiveLoan: boolean;
   /** The asset's kind, so a record type not offered for it isn't either. */
   assetKind?: string;
+  /** The asset's name, for the place and stand-in rows. */
+  assetName?: string;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'transitioned', toStatus: string): void }>();
 
@@ -302,6 +317,137 @@ const recordChoiceOptions = computed(() =>
   openRecords.value.map((record) => ({ value: record.id, label: recordChoiceLabel(record) })),
 );
 
+
+// ---- Where it goes, and what stands in --------------------------------------
+
+/** Where the asset is and usually lives, and its live stand-in. A server
+ *  without places, or a reader who can't see them, leaves the rows out. */
+const whereQuery = useWorkspaceQuery({
+  key: () => assetPlaceKeys.forAsset(props.assetId),
+  query: () => assetPlaceService.whereabouts(props.assetId).catch(() => null),
+  enabled: () => props.show,
+});
+const whereabouts = computed(() => whereQuery.data.value ?? null);
+const name = computed(() => props.assetName?.trim() || t('asset-standin-this-asset'));
+
+const moveTo = ref<SiteChoice | null>(null);
+const standinMode = ref<'asset' | 'described'>('asset');
+const standinAsset = ref<Asset | null>(null);
+const standinText = ref('');
+const standinSearch = ref('');
+const standinOptions = ref<Asset[]>([]);
+const standinListOpen = ref(false);
+const standinSetStatus = ref(true);
+const standinCopyAssignment = ref(false);
+const returnToUsual = ref(true);
+const endStandin = ref(true);
+
+/** A status that sends the asset away, so something may stand in. */
+const goingAway = computed(() => toStatus.value === 'in_repair');
+/** A status the asset is in use or in stock in: it comes back. */
+const comingBack = computed(() => toStatus.value === 'in_service' || toStatus.value === 'in_stock');
+
+/** The stand-in something is being for this asset, while one is live. */
+const liveStandin = computed(() => {
+  const s = whereabouts.value?.standin;
+  return s && s.role === 'original' ? s : null;
+});
+/** Back to its usual place: offered when it is away from one. */
+const offersReturn = computed(
+  () => comingBack.value && !!whereabouts.value?.away && !!whereabouts.value.usual,
+);
+const offersEndStandin = computed(() => !!liveStandin.value && !!toStatus.value && !goingAway.value);
+// Leaving for good (retired, disposed): the stand-in may be staying on as
+// the replacement, so ending it is not assumed.
+watch([comingBack, offersEndStandin], ([back]) => {
+  endStandin.value = back;
+});
+
+/** Where the stand-in's own usual place is, to say where it goes back to. */
+const standinHomeQuery = useWorkspaceQuery({
+  key: () => assetPlaceKeys.forAsset(liveStandin.value?.standin?.id ?? 0),
+  query: () => assetPlaceService.whereabouts(liveStandin.value!.standin!.id).catch(() => null),
+  enabled: () => props.show && !!liveStandin.value?.standin,
+});
+const liveStandinName = computed(
+  () => liveStandin.value?.standin?.name ?? liveStandin.value?.standin_label ?? t('asset-standin-something'),
+);
+const endStandinLabel = computed(() => {
+  const s = liveStandin.value;
+  if (!s) return '';
+  // A described item has no place of its own to go back to.
+  if (s.described) return t('asset-standin-return-end-described', { standin: liveStandinName.value });
+  const home = standinHomeQuery.data.value?.usual?.label;
+  return home
+    ? t('asset-standin-return-end', { standin: liveStandinName.value, place: home })
+    : t('asset-standin-return-end-came-from', { standin: liveStandinName.value });
+});
+
+let standinTimer: ReturnType<typeof setTimeout> | null = null;
+async function loadStandinOptions() {
+  try {
+    // Spares first, as the loaner picker lists them: in stock, then in service.
+    const res = await getPaginatedAssets(
+      { page: 1, pageSize: 20, search: standinSearch.value.trim() || undefined, status: 'in_stock,in_service' },
+      'standin-picker',
+    );
+    standinOptions.value = res.data
+      .filter((a) => a.id !== props.assetId)
+      .sort((a, b) => Number(b.status === 'in_stock') - Number(a.status === 'in_stock'));
+  } catch (e) {
+    if (e instanceof Error && e.message === 'REQUEST_CANCELLED') return;
+    standinOptions.value = [];
+  }
+}
+function openStandinList() {
+  if (standinListOpen.value) return;
+  standinListOpen.value = true;
+  void loadStandinOptions();
+}
+watch(standinSearch, () => {
+  if (!standinListOpen.value) return;
+  if (standinTimer) clearTimeout(standinTimer);
+  standinTimer = setTimeout(() => void loadStandinOptions(), 300);
+});
+function pickStandin(asset: Asset) {
+  standinAsset.value = asset;
+  standinListOpen.value = false;
+  standinSearch.value = '';
+  standinSetStatus.value = true;
+}
+function standinFacts(asset: Asset): string {
+  return [asset.asset_tag, t(metaForAssetStatus(asset.status).labelKey)].filter(Boolean).join(' · ');
+}
+
+/** The stand-in to start, or nothing when the row is left empty. */
+function buildStandin(): StandinBody | undefined {
+  if (!goingAway.value) return undefined;
+  if (standinMode.value === 'described') {
+    const description = standinText.value.trim();
+    return description ? { description } : undefined;
+  }
+  const asset = standinAsset.value;
+  if (!asset) return undefined;
+  const body: StandinBody = { asset_id: asset.id };
+  // Ticked is the server's default; only an unticked box is said.
+  if (asset.status === 'in_stock' && !standinSetStatus.value) body.set_status = false;
+  if (standinCopyAssignment.value) body.copy_assignment = true;
+  return body;
+}
+
+/** What the place and stand-in rows add to the move: nothing unless filled. */
+function buildPlaces(): Partial<LifecycleTransitionBody> {
+  const out: Partial<LifecycleTransitionBody> = {};
+  const target = goingAway.value && moveTo.value ? moveTarget(moveTo.value) : null;
+  if (target?.site_id != null) out.move_to = { site_id: target.site_id, location_id: target.location_id ?? null };
+  const standin = buildStandin();
+  if (standin) out.standin = standin;
+  // Refused beside `move_to`, which only a move away sets.
+  if (offersReturn.value && returnToUsual.value && !out.move_to) out.return_to_usual = true;
+  if (offersEndStandin.value && endStandin.value) out.end_standin = {};
+  return out;
+}
+
 function resetForm() {
   toStatus.value = statusOptions.value[0] ?? '';
   reason.value = '';
@@ -326,6 +472,17 @@ function resetForm() {
   completedOn.value = today();
   completedOnDefault.value = completedOn.value;
   errorMessage.value = '';
+  moveTo.value = null;
+  standinMode.value = 'asset';
+  standinAsset.value = null;
+  standinText.value = '';
+  standinSearch.value = '';
+  standinOptions.value = [];
+  standinListOpen.value = false;
+  standinSetStatus.value = true;
+  standinCopyAssignment.value = false;
+  returnToUsual.value = true;
+  endStandin.value = comingBack.value;
 }
 
 // A fresh form each time the dialog opens.
@@ -428,6 +585,7 @@ async function submitTransition() {
   errorMessage.value = '';
   try {
     const newStatus = toStatus.value;
+    const places = buildPlaces();
     await assetLifecycleService.transition(props.assetId, {
       to_status: newStatus,
       reason: reason.value.trim() || null,
@@ -436,12 +594,17 @@ async function submitTransition() {
       disposal: buildDisposal(),
       record: buildRecord(),
       complete_record: buildCompletion(),
+      ...places,
     });
     await queryCache.invalidateQueries({ key: assetLifecycleKeys.forAsset(props.assetId) });
     await Promise.all([
       workspaceCache.invalidateQueries({ key: [...assetRecordKeys.forAsset(props.assetId)] }),
       // A first repair record adds the type to the workspace.
       workspaceCache.invalidateQueries({ key: [...assetRecordKeys.types] }),
+      workspaceCache.invalidateQueries({ key: assetPlaceKeys.forAsset(props.assetId) }),
+      ...(places.standin || places.end_standin
+        ? [workspaceCache.invalidateQueries({ key: [...assetStandinKeys.root] })]
+        : []),
     ]);
     emit('transitioned', newStatus);
   } catch (e) {
@@ -570,6 +733,122 @@ async function submitTransition() {
             @update:invalid="(v: boolean) => (attributesInvalid = v)"
           />
         </template>
+      </section>
+
+      <!-- Going away: where to, and what stands in. Nothing happens unless
+           filled. -->
+      <section v-if="goingAway" class="flex flex-col gap-4 border-t border-default pt-4" data-testid="standin-start">
+        <PlaceField
+          v-model="moveTo"
+          :label="$t('asset-standin-where-going')"
+          :placeholder="$t('asset-standin-where-going-placeholder')"
+          :near-site-id="whereabouts?.current?.site_id ?? null"
+          :back-label="name"
+          clearable
+          :clear-label="$t('asset-standin-where-going-clear')"
+        />
+
+        <div class="flex flex-col gap-1.5">
+          <h3 class="text-xs font-medium uppercase tracking-wide text-tertiary">{{ $t('asset-standin-while-away') }}</h3>
+
+          <FormInput
+            v-if="standinMode === 'described'"
+            v-model="standinText"
+            :aria-label="$t('asset-standin-describe-label')"
+            :placeholder="$t('asset-standin-describe-placeholder')"
+            maxlength="200"
+            data-testid="standin-describe"
+          />
+          <div
+            v-else-if="standinAsset"
+            class="flex items-baseline justify-between gap-3 rounded-lg border border-field bg-surface-alt px-3 py-1.5 text-sm max-md:min-h-11 max-md:items-center max-md:text-base"
+            data-testid="standin-chosen"
+          >
+            <span class="min-w-0 [overflow-wrap:anywhere]">
+              <span class="text-primary">{{ standinAsset.name }}</span>
+              <span v-if="standinFacts(standinAsset)" class="text-secondary"> · {{ standinFacts(standinAsset) }}</span>
+            </span>
+            <button type="button" class="shrink-0" :class="TEXT_ACTION" @click="standinAsset = null; openStandinList()">
+              {{ $t('asset-standin-change') }}
+            </button>
+          </div>
+          <template v-else>
+            <FormInput
+              v-model="standinSearch"
+              type="search"
+              :aria-label="$t('asset-standin-find')"
+              :placeholder="$t('asset-standin-find')"
+              autocomplete="off"
+              data-testid="standin-find"
+              @focus="openStandinList"
+            />
+            <ul
+              v-if="standinListOpen"
+              class="flex max-h-44 flex-col divide-y divide-default overflow-y-auto rounded-lg border border-default"
+              :aria-label="$t('asset-standin-find')"
+            >
+              <li v-if="standinOptions.length === 0" class="px-3 py-2 text-sm text-secondary">{{ $t('asset-standin-none-found') }}</li>
+              <li v-for="option in standinOptions" :key="option.id">
+                <button
+                  type="button"
+                  class="flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left text-sm hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none max-md:min-h-11 max-md:items-center max-md:text-base"
+                  data-testid="standin-option"
+                  @click="pickStandin(option)"
+                >
+                  <span class="min-w-0 text-primary [overflow-wrap:anywhere]">{{ option.name }}</span>
+                  <span class="shrink-0 text-xs text-secondary max-md:text-sm">{{ standinFacts(option) }}</span>
+                </button>
+              </li>
+            </ul>
+          </template>
+
+          <template v-if="standinMode === 'described' ? standinText.trim() : standinAsset">
+            <p class="text-sm text-secondary" data-testid="standin-goes-to">
+              {{ whereabouts?.current
+                ? $t('asset-standin-goes-to', { place: whereabouts.current.label, asset: name })
+                : $t('asset-standin-goes-nowhere', { asset: name }) }}
+            </p>
+            <p v-if="standinMode === 'described'" class="text-sm text-secondary">{{ $t('asset-standin-described-hint', { asset: name }) }}</p>
+            <template v-else-if="standinAsset">
+              <div v-if="standinAsset.status === 'in_stock'" class="flex items-center max-md:min-h-11">
+                <Checkbox v-model="standinSetStatus" size="sm" :label="$t('asset-standin-set-status', { standin: standinAsset.name })" />
+              </div>
+              <div class="flex items-center max-md:min-h-11">
+                <Checkbox v-model="standinCopyAssignment" size="sm" :label="$t('asset-standin-copy-assignment', { asset: name })" />
+              </div>
+            </template>
+          </template>
+
+          <button
+            type="button"
+            class="self-start text-sm max-md:min-h-11 max-md:text-base"
+            :class="TEXT_ACTION"
+            data-testid="standin-mode"
+            @click="standinMode = standinMode === 'described' ? 'asset' : 'described'"
+          >
+            {{ standinMode === 'described' ? $t('asset-standin-choose-instead') : $t('asset-standin-describe-instead') }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Coming back: to its usual place, and the stand-in home. -->
+      <section
+        v-if="offersReturn || offersEndStandin"
+        class="flex flex-col gap-2 border-t border-default pt-4"
+        data-testid="standin-return"
+      >
+        <div v-if="offersReturn" class="flex items-center max-md:min-h-11">
+          <Checkbox
+            v-model="returnToUsual"
+            :label="$t('asset-standin-return-usual', { asset: name, place: whereabouts?.usual?.label ?? '' })"
+          />
+        </div>
+        <div v-if="offersEndStandin" class="flex items-center max-md:min-h-11">
+          <Checkbox v-model="endStandin" :label="endStandinLabel" />
+        </div>
+        <p v-if="offersEndStandin" class="text-xs text-secondary max-md:text-sm">
+          {{ $t('asset-standin-return-hint', { standin: liveStandinName }) }}
+        </p>
       </section>
 
       <template v-if="legacyRepair">

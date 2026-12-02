@@ -13855,3 +13855,166 @@ places-catalogue-workshop-bench = Werkbank
 places-catalogue-workshop-loan-shelf = Uitleenplank
 places-catalogue-workshop-quarantine = Quarantaine
 places-catalogue-workshop-parts-store = Onderdelenmagazijn
+
+# Plaatsen: de plaatskiezer, de plaats van een ticket en van een asset, verplaatsingen, vervangers en de plaats in Mijn dag (location 1.2, P10) (machine, nog na te kijken door moedertaalspreker).
+place-picker-aria = Een plaats kiezen
+place-picker-title = Plaats
+place-picker-back = Terug
+place-picker-find = Zoek een plaats of adres
+place-picker-find-names = Zoek een plaats
+place-picker-for = Voor { $name }
+place-picker-address-home = Thuis
+place-picker-address-work = Werk
+place-picker-address-other = Ander adres
+place-picker-sites = Vestigingen
+place-picker-more-sites = { $count ->
+    [one] Nog 1 vestiging. Typ om die te vinden.
+   *[other] Nog { $count } vestigingen. Typ om er een te vinden.
+}
+place-picker-more-matches = { $count ->
+    [one] Nog 1 resultaat. Typ verder om te verfijnen.
+   *[other] Nog { $count } resultaten. Typ verder om te verfijnen.
+}
+place-picker-recent = Recent
+place-picker-drop-pin = Zet een speld op de kaart
+place-picker-name-this = Deze plaats een naam geven
+place-picker-search-addresses = Adressen zoeken voor “{ $query }”
+place-picker-no-match-search = Geen plaats met de naam “{ $query }”. Zoek in adressen
+place-picker-no-match = Geen plaats met de naam “{ $query }”.
+place-picker-use-typed = “{ $query }” gebruiken zoals getypt
+place-picker-addresses = Adressen
+place-picker-searching = Adressen zoeken
+place-picker-search-failed = De adreszoeker gaf geen antwoord. Probeer het opnieuw.
+place-picker-search-in = Zoeken in { $country }
+place-picker-precision-house = Huisnummer
+place-picker-precision-house-unconfirmed = Huisnummer, bij benadering: controleer de wijk
+place-picker-precision-street = Alleen de straat, bij benadering
+place-picker-precision-town = Alleen de plaats, bij benadering
+place-picker-declined-po-box = Een postbus kan niet op een kaart worden gezet.
+place-picker-declined-not-found-pin = Geen adres gevonden. Controleer de straat, plaats en postcode, of zet een speld.
+place-picker-declined-not-found-plain = Geen adres gevonden. Controleer de straat, plaats en postcode.
+place-picker-declined-unreadable = Dat lijkt geen adres. Probeer een straat, een plaats en een postcode.
+place-picker-declined-country-pin = Adressen zoeken is nog niet beschikbaar voor { $country }. Zet in plaats daarvan een speld.
+place-picker-declined-country-plain = Adressen zoeken is nog niet beschikbaar voor { $country }.
+place-picker-declined-country-unnamed-pin = Adressen zoeken is nog niet beschikbaar voor dat land. Zet in plaats daarvan een speld.
+place-picker-declined-country-unnamed-plain = Adressen zoeken is nog niet beschikbaar voor dat land.
+place-picker-declined-country-needed = In welk land ligt het?
+place-picker-declined-off = Adressen zoeken staat hier niet aan.
+place-picker-empty = Nog geen plaatsen. Zoek een vestiging op naam, of voeg er een toe in Plaatsen.
+place-picker-empty-sites = Nog geen vestigingen. Voeg er een toe in Plaatsen en kies die dan hier.
+place-picker-where-at = Waar bij { $site }?
+place-picker-anywhere = Ergens bij { $site }
+place-picker-use-place = Deze plaats gebruiken
+place-picker-pin-title = Een speld zetten
+place-picker-pin-hint = Verschuif de kaart om de plek te kiezen
+place-picker-pin-exact = Een speld die je zelf zet is exact.
+place-picker-use-where-i-am = Gebruik waar ik ben
+place-picker-locate-failed = Je positie is niet gevonden. Verschuif de kaart.
+place-picker-dropped-pin = Gezette speld
+place-picker-name-title = Deze plaats een naam geven
+place-picker-name-label = Naam
+place-picker-name-placeholder = Hoofdkantoor
+place-picker-name-why = Met een naam kun je de plaats opnieuw kiezen.
+place-picker-name-why-site = De plaats van een asset heeft een naam nodig, zodat die terug te vinden en opnieuw te kiezen is.
+place-picker-name-save = Opslaan
+place-picker-name-failed = Die plaats kon niet worden opgeslagen. Probeer het opnieuw.
+ticket-place-heading = Plaats
+ticket-place-add = Plaats toevoegen
+ticket-place-change = Wijzigen
+ticket-place-remove = De plaats verwijderen
+ticket-place-use = Gebruiken voor deze klus
+ticket-place-update = Bijwerken
+ticket-place-keep = Behouden
+ticket-place-site-moved = { $site } is verhuisd op { $date }. Deze klus bijwerken?
+ticket-place-the-site = De vestiging
+ticket-place-the-requester = de aanvrager
+ticket-place-suggested = Suggestie: adres van { $name } ({ $kind })
+ticket-place-suggested-plain = Suggestie: adres van de aanvrager ({ $kind })
+ticket-place-pin-only = Een speld op de kaart
+ticket-place-open-place = Deze plaats openen
+ticket-place-call = { $name } bellen
+ticket-place-call-plain = Bellen
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 andere klus hier
+   *[other] { $count } andere klussen hier
+}
+ticket-place-save-failed = De plaats kon niet worden opgeslagen. Probeer het opnieuw.
+ticket-place-remove-failed = De plaats kon niet worden verwijderd. Probeer het opnieuw.
+asset-place-heading = Plaats
+asset-place-move = Verplaatsen
+asset-place-set = Plaats instellen
+asset-place-none = Nog geen plaats
+asset-place-away = Niet op de gebruikelijke plaats
+asset-place-away-since = Niet op de gebruikelijke plaats sinds { $date }
+asset-place-now-at = Nu bij
+asset-place-usually = Gewoonlijk
+asset-place-note = Locatie zoals getypt
+asset-place-standing-in-for = Vervangt tijdelijk
+asset-place-is-standing-in = vervangt het tijdelijk
+asset-move-title = { $name } verplaatsen
+asset-move-title-many = { $count ->
+    [one] { $count } asset verplaatsen
+   *[other] { $count } assets verplaatsen
+}
+asset-move-bulk-action = { $count ->
+    [one] { $count } asset verplaatsen
+   *[other] { $count } assets verplaatsen
+}
+asset-move-back-many = Verplaatsen
+asset-move-to = Naar
+asset-move-to-placeholder = Kies een plaats
+asset-move-when = Wanneer
+asset-move-note = Notitie
+asset-move-note-placeholder = Optioneel
+asset-move-usual = Dit is vanaf nu de gebruikelijke plaats
+asset-move-usual-many = Dit is vanaf nu hun gebruikelijke plaats
+asset-move-usual-on = Deze plaats wordt waar het thuishoort.
+asset-move-usual-off = Een uitstap: de gebruikelijke plaats blijft zoals die is.
+asset-move-submit = Verplaatsen
+asset-move-failed = Die verplaatsing kon niet worden opgeslagen. Probeer het opnieuw.
+asset-move-already-there = { $name } staat al bij { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } asset verplaatst
+   *[other] { $count } assets verplaatst
+}
+asset-move-done-many-some = { $moved } verplaatst, { $there } stonden er al
+asset-standin-something = Iets
+asset-standin-this-asset = dit asset
+asset-standin-end = Vervanging beëindigen
+asset-standin-end-title = De tijdelijke vervanging beëindigen
+asset-standin-end-return-original = { $asset } terugzetten op de gebruikelijke plaats
+asset-standin-end-return-standin = { $standin } terugsturen naar de gebruikelijke plaats
+asset-standin-end-hint = Vink een regel uit om dat item te laten staan waar het is.
+asset-standin-end-failed = De vervanging kon niet worden beëindigd. Probeer het opnieuw.
+asset-standin-where-going = Waar gaat het heen?
+asset-standin-where-going-placeholder = Kies een plaats, of laat het staan waar het is
+asset-standin-where-going-clear = Plaats wissen
+asset-standin-while-away = Vervanger zolang het weg is
+asset-standin-find = Zoek een asset
+asset-standin-none-found = Geen beschikbaar asset gevonden.
+asset-standin-change = Wijzigen
+asset-standin-describe-instead = Niet in Nosdesk? Beschrijf het dan
+asset-standin-choose-instead = Toch een asset kiezen
+asset-standin-describe-label = Beschrijf de vervanger
+asset-standin-describe-placeholder = Huur van Videocraft, serienummer 88214
+asset-standin-described-hint = Eén regel. Die staat bij { $asset } en bij de plaats, zonder eigen pagina.
+asset-standin-goes-to = Gaat naar { $place }, waar { $asset } nu staat.
+asset-standin-goes-nowhere = { $asset } heeft nog geen plaats, dus de vervanger blijft waar die is.
+asset-standin-set-status = { $standin } op In gebruik zetten
+asset-standin-copy-assignment = Ook de hoofdgebruiker en groepen van { $asset } geven
+asset-standin-return-usual = { $asset } terugzetten bij { $place }
+asset-standin-return-end = Vervanging beëindigen: { $standin } terugsturen naar { $place }
+asset-standin-return-end-came-from = Vervanging beëindigen: { $standin } terugsturen naar waar het vandaan kwam
+asset-standin-return-end-described = Vervanging beëindigen: { $standin }
+asset-standin-return-hint = Laat de vervanging uitgevinkt om { $standin } te laten staan tot iemand het ophaalt.
+asset-standin-timeline-left-for-repair = Weg voor reparatie. { $standin } vervangt het
+asset-standin-timeline-returned-ended = Terug bij { $place }. Vervanging beëindigd
+asset-standin-timeline-ended-returned = Vervanging beëindigd. Terug bij { $place }
+asset-standin-timeline-became-replacement = Is de definitieve vervanger van { $original } geworden
+asset-standin-timeline-replaced-by-standin = Vervanging beëindigd. { $standin } is de definitieve vervanger geworden
+asset-standin-timeline-cancelled = Vervanging geannuleerd
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } is weg voor reparatie. { $standin } vervangt het
+places-timeline-standin-became-replacement = { $standin } is de definitieve vervanger van { $original } geworden
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.

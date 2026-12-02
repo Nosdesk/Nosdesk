@@ -25,7 +25,7 @@ const shown = computed<(PathPart | null)[]>(() =>
       <span v-if="i > 0" class="text-tertiary" aria-hidden="true"> › </span>
       <span v-if="p === null" class="text-tertiary" aria-hidden="true">…</span>
       <RouterLink v-else-if="p.to && i < shown.length - 1" :to="p.to" class="text-secondary hover:text-primary hover:underline">{{ p.name }}</RouterLink>
-      <span v-else class="text-primary">{{ p.name }}</span>
+      <span v-else :class="i < shown.length - 1 ? 'text-secondary' : 'text-primary'">{{ p.name }}</span>
     </template>
   </span>
 </template>

@@ -7,6 +7,7 @@ import type {
   AssetRecord,
   AssetRecordOutcomeCategory,
   AssetRecordType,
+  AssetMove,
   AssetTimelineEntry,
   AssetTimelineField,
 } from '@nosdesk/core/types/asset'
@@ -312,4 +313,54 @@ export function fieldChangesTitle(t: Translate, changes: AssetFieldChange[]): st
     fields: labels.slice(0, 2).join(', '),
     count: labels.length - 2,
   })
+}
+
+// ---- Moves told by a stand-in ------------------------------------------------
+
+/** Within two minutes: two entries written by one action. */
+function sameMoment(a: string | null, b: string | null): boolean {
+  return a !== null && b !== null && Math.abs(Date.parse(a) - Date.parse(b)) < 120_000
+}
+
+/**
+ * Which moves a stand-in's row already tells of. Starting a stand-in moves
+ * the stand-in to the original's place, and usually the original away for
+ * repair; ending one sends each back. Each of those is one event to the
+ * reader, so the move is carried by the stand-in's row (its "from → to",
+ * its "Returned to") and left out as a row of its own.
+ *
+ * A move belongs to a stand-in's entry when it names the span
+ * (`standin_id`) and was written with it, or, for the original leaving for
+ * repair, when it is a repair move at the same moment.
+ */
+export function foldStandinMoves(
+  entries: readonly AssetTimelineEntry[],
+  assetId: number,
+): { folded: Set<string>; moves: Map<string, AssetMove> } {
+  const folded = new Set<string>()
+  const moves = new Map<string, AssetMove>()
+  const own = entries.filter((e) => e.asset_id === assetId)
+  for (const e of own) {
+    if (e.source !== 'standin') continue
+    const reason = e.kind === 'started' ? 'standin_start' : 'standin_end'
+    const match = own.find((m) => {
+      if (m.source !== 'move' || folded.has(m.key) || !sameMoment(m.at, e.at)) return false
+      if (m.data.standin_id === e.data.id) return true
+      if (m.data.standin_id != null) return false
+      return m.data.reason === reason || (e.kind === 'started' && e.data.role !== 'standin' && m.data.reason === 'repair')
+    })
+    if (match && match.source === 'move') {
+      folded.add(match.key)
+      moves.set(e.key, match.data)
+    }
+  }
+  return { folded, moves }
+}
+
+/** The last level of a place's name path: "Studio B" of "Head office ›
+ *  Level 1 › Studio B". */
+export function placeLeaf(label: string | null | undefined): string | null {
+  if (!label) return null
+  const parts = label.split(' › ')
+  return parts[parts.length - 1] || null
 }

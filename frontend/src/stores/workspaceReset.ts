@@ -77,6 +77,8 @@ export async function resetWorkspaceScopedState(reason: WorkspaceResetReason): P
     // workspace's users in the "Recent" picker. (recentTickets is a Pinia
     // Colada query, so the cache clear below already resets it.)
     import('@/stores/recentUsers').then((m) => m.useRecentUsersStore().clear()),
+    // Recently picked places: site and location ids in localStorage.
+    import('@/components/places/picker/recentPlaces').then((m) => m.clearRecentPlaces()),
     // Ticket drafts persist by ticket id, which repeats across workspaces on
     // one origin; on a switch this workspace's stay under its own key and
     // the new workspace's are loaded when its slug is published

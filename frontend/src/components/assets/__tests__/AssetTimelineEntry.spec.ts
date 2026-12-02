@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { FluentBundle, FluentResource } from '@fluent/bundle'
 import { createFluentVue } from 'fluent-vue'
-import type { AssetRecord, AssetRecordType, AssetTimelineEntry } from '@nosdesk/core/types/asset'
+import type { AssetMove, AssetRecord, AssetRecordType, AssetTimelineEntry } from '@nosdesk/core/types/asset'
 import { getDateConfig, setDateConfig } from '@nosdesk/core/utils/dateUtils'
 import '@/test/mountWithProviders'
 
@@ -133,6 +133,13 @@ asset-timeline-move-usual-fact = now its usual place
 asset-timeline-standin-started = { $standin } standing in
 asset-timeline-standin-for = Standing in for { $original }
 asset-timeline-standin-ended = Stand-in ended
+asset-standin-timeline-left-for-repair = Left for repair. { $standin } standing in
+asset-standin-timeline-returned-ended = Returned to { $place }. Stand-in ended
+asset-standin-timeline-ended-returned = Stand-in ended. Returned to { $place }
+asset-standin-timeline-became-replacement = Became the replacement for { $original }
+asset-standin-timeline-replaced-by-standin = Stand-in ended. { $standin } became the replacement
+asset-standin-timeline-cancelled = Stand-in cancelled
+asset-standin-timeline-route = { $from } → { $to }
 asset-timeline-standin-days = { $count ->
     [one] { $count } day
    *[other] { $count } days
@@ -508,6 +515,79 @@ describe('AssetTimelineEntry', () => {
     expect(ended.text()).toContain('Stand-in ended')
     expect(ended.text()).toContain('Camera 2')
     expect(ended.text()).toContain('14 days')
+    // The ticket it was for, to staff only.
+    expect(started.text()).not.toContain('#1412')
+    expect(render({ entry: entry('started', 'original', loaner), canEdit: true }).text()).toContain('#1412')
+  })
+
+  it('tells the move made with a stand-in on the stand-in row', () => {
+    const move = (from: string, to: string, reason: 'repair' | 'standin_end'): AssetMove => ({
+      id: 9,
+      asset_id: 14,
+      from: { site_id: 3, location_id: 9, label: from },
+      to: { site_id: 4, location_id: null, label: to },
+      occurred_at: '2026-03-03T01:00:00Z',
+      sets_home: false,
+      reason,
+      standin_id: reason === 'repair' ? null : 5,
+      ticket_id: 412,
+      record_id: null,
+      loan_id: null,
+      note: null,
+      source: 'transition',
+      recorded_at: '2026-03-03T01:00:00Z',
+      recorded_by: 'dev',
+    })
+    const span = (kind: 'started' | 'ended', role: 'original' | 'standin', reason: 'returned' | 'became_replacement' = 'returned'): AssetTimelineEntry => ({
+      key: `standin:5:${kind}@14`,
+      source: 'standin',
+      kind,
+      asset_id: 14,
+      day: '2026-03-03',
+      at: '2026-03-03T01:00:00Z',
+      recorded_at: '2026-03-03T01:00:00Z',
+      recorded_by: 'dev',
+      actor_uuid: 'dev',
+      data: {
+        id: 5,
+        role,
+        original: { id: 14, name: 'Camera 2', asset_tag: 'CAM-002' },
+        standin: { id: 21, name: 'Loaner camera 4', asset_tag: 'CAM-L04' },
+        standin_label: 'Loaner camera 4',
+        described: false,
+        place: { site_id: 3, location_id: 9, label: 'Head office › Studio B' },
+        started_at: '2026-03-03T01:00:00Z',
+        ended_at: kind === 'ended' ? '2026-03-17T01:00:00Z' : null,
+        end_reason: kind === 'ended' ? reason : null,
+        days: 14,
+        ticket_id: 412,
+        record_id: null,
+        loan_id: null,
+      },
+    })
+    const left = render({
+      entry: span('started', 'original'),
+      placeMove: move('Head office › Studio B', 'Workshop › Bench', 'repair'),
+    })
+    expect(left.text()).toContain('Left for repair. Loaner camera 4 standing in')
+    expect(left.text()).toContain('Studio B → Workshop › Bench')
+
+    const back = render({
+      entry: span('ended', 'original'),
+      placeMove: move('Workshop › Bench', 'Head office › Studio B', 'standin_end'),
+    })
+    expect(back.text()).toContain('Returned to Studio B. Stand-in ended')
+    expect(back.text()).toContain('Loaner camera 4')
+
+    const home = render({
+      entry: span('ended', 'standin'),
+      placeMove: move('Head office › Studio B', 'Workshop › Loan shelf', 'standin_end'),
+    })
+    expect(home.text()).toContain('Stand-in ended. Returned to Loan shelf')
+
+    expect(render({ entry: span('ended', 'standin', 'became_replacement') }).text()).toContain(
+      'Became the replacement for Camera 2',
+    )
   })
 
   it('counts past three fields in its title', () => {
