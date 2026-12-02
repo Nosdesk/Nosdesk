@@ -208,6 +208,7 @@ mod people_named_on_workspace_records;
 mod people_of_another_workspace;
 mod people_removed_under_1_0;
 mod person_addresses_migration;
+mod place_briefs;
 mod places_api;
 mod places_exits;
 mod places_reader_lint;

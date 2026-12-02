@@ -13,6 +13,11 @@
 //!   tried;
 //! - turning the map on places the workspace's sites, keeps a site's
 //!   hand-set pin, and keeps a home's coordinates out of its sync records;
+//! - turning the map on places open tickets' copied addresses, a job at a
+//!   site taking the site's pin, and leaves closed tickets and pins set by
+//!   hand as they were;
+//! - a brief says a place with no pin waits for one, and that no pack
+//!   covers it when its country has none loaded;
 //! - with the workspace's map off nothing is pinned, sites included;
 //! - no coordinate reaches a sync action or an audit value.
 //!
@@ -39,10 +44,12 @@ use backend::db::DbConnection;
 use backend::extractors::WorkspaceContext;
 use backend::middleware::RequestContext;
 use backend::models::{
-    Claims, DirectoryAddress, DirectoryContact, Feature, FeatureState, Site, UserAddress,
+    AddressParts, Claims, DirectoryAddress, DirectoryContact, Feature, FeatureState, NewTicket,
+    Site, Ticket, TicketPlace, TicketUpdate, UserAddress, WorkflowStateCategory,
 };
 use backend::repository::address_pins::MapWorkspace;
 use backend::repository::places::sites::{self, SiteInput};
+use backend::repository::places::ticket_places::{self, GivenPin, PlaceInput, PlaceSource};
 use backend::repository::places::{PlaceError, PlaceReader};
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
 use backend::repository::{user_contact, workspace_features};
@@ -216,7 +223,8 @@ impl Fixture {
                 .service(
                     web::scope("/api")
                         .configure(backend::handlers::users::config)
-                        .configure(backend::handlers::location::config),
+                        .configure(backend::handlers::location::config)
+                        .configure(backend::handlers::places::config),
                 ),
         )
         .await;
@@ -858,4 +866,238 @@ fn no_coordinate_in_sync_or_audit(f: &Fixture) {
             .any(|r| r.text.contains("\"latitude_changed\": true")),
         "the audit says a pin changed, without its value"
     );
+}
+
+/// A ticket at `source`, open or closed, its place set while it was open.
+fn job(f: &Fixture, title: &str, source: PlaceSource, closed: bool) -> i32 {
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let ticket: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: title.to_string(),
+                workflow_state_id: state.id,
+                ..Default::default()
+            })
+            .get_result(c)?;
+        ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            ticket.id,
+            &PlaceInput {
+                source,
+                residential: None,
+            },
+            None,
+            None,
+        )
+        .map_err(place_error)?;
+        if closed {
+            let done = backend::repository::workflow_states::first_in_category(
+                c,
+                WorkflowStateCategory::Done,
+            )?;
+            backend::repository::tickets::update_ticket_partial(
+                c,
+                ticket.id,
+                TicketUpdate {
+                    workflow_state_id: Some(done.id),
+                    ..Default::default()
+                },
+                None,
+            )
+            .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))?;
+        }
+        Ok(ticket.id)
+    })
+    .expect("a job")
+}
+
+fn typed(street: &str, pin: Option<(f64, f64)>) -> PlaceSource {
+    PlaceSource::Typed {
+        address: AddressParts {
+            street: Some(street.into()),
+            city: Some("Perth".into()),
+            region: Some("WA".into()),
+            postal_code: Some("6000".into()),
+            country: Some("Australia".into()),
+        },
+        pin: pin.map(|(latitude, longitude)| GivenPin::Manual {
+            latitude,
+            longitude,
+        }),
+    }
+}
+
+impl Fixture {
+    fn place_of(&self, ticket: i32) -> TicketPlace {
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            backend::schema::ticket_places::table
+                .find(ticket)
+                .select(TicketPlace::as_select())
+                .first(c)
+        })
+        .expect("the place")
+    }
+}
+
+/// Every column a place holds, to tell an untouched place from one written.
+fn columns(p: &TicketPlace) -> String {
+    format!("{p:?}")
+}
+
+#[actix_web::test]
+async fn turning_the_map_on_places_open_tickets_places_and_leaves_closed_ones() {
+    let f = seed();
+    // Saved while the map is off: hashed, not placed.
+    let office = f.site(site_input(
+        "Head office",
+        Some("102 St Georges Terrace"),
+        false,
+    ));
+    let open = job(
+        &f,
+        "Leaking tap",
+        typed("100 St Georges Terrace", None),
+        false,
+    );
+    let closed = job(&f, "Old job", typed("100 St Georges Terrace", None), true);
+    let by_hand = (-31.9503, 115.8603);
+    let pinned = job(
+        &f,
+        "Pinned by hand",
+        typed("100 St Georges Terrace", Some(by_hand)),
+        false,
+    );
+    let at_office = job(
+        &f,
+        "At the office",
+        PlaceSource::Site {
+            site_id: Some(office.id),
+            location_id: None,
+        },
+        false,
+    );
+    let po_box = job(&f, "Post", typed("PO Box 12", None), false);
+    let pin_only = job(
+        &f,
+        "A pin",
+        PlaceSource::Pin {
+            latitude: by_hand.0,
+            longitude: by_hand.1,
+        },
+        false,
+    );
+    for ticket in [open, closed, at_office, po_box] {
+        let place = f.place_of(ticket);
+        assert!(place.address_hash.is_some(), "{ticket}");
+        assert_eq!(place.latitude, None, "{ticket}");
+    }
+    // Open tickets with an address to place; a closed one and a bare pin
+    // aren't counted.
+    let untouched: Vec<(i32, String)> = [closed, pinned, pin_only]
+        .into_iter()
+        .map(|t| (t, columns(&f.place_of(t))))
+        .collect();
+
+    // With the map off, nothing is placed.
+    backend::services::scheduled_jobs::place_address_pins(f.db.job_pool(), f.location.clone())
+        .await
+        .expect("the scheduled job");
+    assert_eq!(f.place_of(open).latitude, None);
+
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let (_, before) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(
+        before["open_tickets"],
+        json!({ "total": 4, "placed": 1, "waiting": 3, "not_found": 0 }),
+        "{before}"
+    );
+    backend::services::scheduled_jobs::place_address_pins(f.db.job_pool(), f.location.clone())
+        .await
+        .expect("the scheduled job");
+
+    let placed = f.place_of(open);
+    assert_eq!(
+        (placed.latitude, placed.longitude),
+        (Some(AT_100.0), Some(AT_100.1))
+    );
+    assert_eq!(placed.geocoded_hash, placed.address_hash);
+    let office_job = f.place_of(at_office);
+    assert_eq!(
+        (office_job.latitude, office_job.longitude),
+        (Some(AT_102.0), Some(AT_102.1)),
+        "the office's pin followed to its open job"
+    );
+    let post = f.place_of(po_box);
+    assert_eq!(post.latitude, None);
+    assert_eq!(post.geocoded_hash, post.address_hash, "tried, not found");
+    for (ticket, was) in &untouched {
+        assert_eq!(
+            &columns(&f.place_of(*ticket)),
+            was,
+            "ticket {ticket} untouched"
+        );
+    }
+    let (_, after) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(
+        after["open_tickets"],
+        json!({ "total": 4, "placed": 3, "waiting": 0, "not_found": 1 }),
+        "{after}"
+    );
+
+    // Each placed job went out as a quiet record of ids and flags.
+    let mut conn = f.pool.get().expect("conn");
+    let records: Vec<Text> = diesel::sql_query(
+        "SELECT data::text AS text FROM sync_actions \
+         WHERE aggregate = 'ticket_place' AND event_type = 'ticket_place.placed'",
+    )
+    .load(&mut conn)
+    .expect("the placed records");
+    assert_eq!(records.len(), 2, "the typed job and the PO box");
+    for record in &records {
+        for needle in ["-31.95", "115.8", "St Georges"] {
+            assert!(!record.text.contains(needle), "{needle} in {}", record.text);
+        }
+    }
+}
+
+#[actix_web::test]
+async fn a_brief_says_when_no_pack_covers_a_places_country() {
+    let f = seed();
+    let perth = f.site(site_input(
+        "Head office",
+        Some("100 St Georges Terrace"),
+        false,
+    ));
+    let auckland = f.site(SiteInput {
+        name: "Auckland office".into(),
+        street: Some("1 Queen St".into()),
+        city: Some("Auckland".into()),
+        country: Some("NZ".into()),
+        ..SiteInput::default()
+    });
+    let (status, brief) = f
+        .call(
+            f.agent,
+            "GET",
+            &format!("/api/places/sites/{}/brief", perth.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert_eq!(brief["gaps"], json!(["no_pin"]), "a pack covers Australia");
+    let (status, brief) = f
+        .call(
+            f.agent,
+            "GET",
+            &format!("/api/places/sites/{}/brief", auckland.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert_eq!(brief["gaps"], json!(["no_pin", "no_pack"]), "{brief}");
 }

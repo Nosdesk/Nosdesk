@@ -1435,6 +1435,7 @@ async fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {
         ticket_places::SITE_MOVED,
         ticket_places::LOCATION_DELETED,
         ticket_places::ERASED,
+        ticket_places::PLACED,
     ] {
         assert!(
             backend::services::webhooks::WebhookEventType::from_sync_action(event).is_none(),
@@ -1503,10 +1504,192 @@ async fn a_token_reaches_a_tickets_place_only_with_the_places_scope() {
     }
 }
 
+/// A ticket at Acme's head office still awaiting its guest's confirmation:
+/// in nobody's workspace yet, so no timeline, brief or count names it.
+const PENDING_TITLE: &str = "Unconfirmed guest at Acme";
+
+fn pending_at_acme(f: &Fixture) -> i32 {
+    use backend::models::{NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, PlaceInput, PlaceSource};
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let t: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: PENDING_TITLE.to_string(),
+                workflow_state_id: state.id,
+                verification_state: Some(backend::sync::groups::PENDING_VERIFICATION.to_string()),
+                ..Default::default()
+            })
+            .get_result(c)?;
+        out = Some(ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            t.id,
+            &PlaceInput {
+                source: PlaceSource::Site {
+                    site_id: Some(f.site_ids[0]),
+                    location_id: None,
+                },
+                residential: None,
+            },
+            None,
+            None,
+        ));
+        Ok(())
+    })
+    .expect("a pending ticket");
+    out.expect("ran").expect("placed").ticket_id
+}
+
 /// Exit: site timelines and briefs (sites, locations, a ticket's place).
-#[test]
-#[ignore = "P8 (briefs and the site timeline)"]
-fn timelines_and_briefs_name_only_what_the_reader_sees() {}
+/// A requester gets every one of them as a place that doesn't exist, and
+/// every ticket's brief as a ticket with no place, their own included; no
+/// body names a site, a move, a record, a ticket or a home. Staff get them,
+/// a home's street and pin included; a ticket awaiting confirmation is in
+/// none of them. A token narrowed to Places reads tickets and assets by id
+/// alone, and a token without Places gets nothing.
+#[actix_web::test]
+async fn timelines_and_briefs_name_only_what_the_reader_sees() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+    let (asset, _) = place_an_asset(&f);
+    let pending = pending_at_acme(&f);
+    let (acme, room, home, home_room) = (
+        f.site_ids[0],
+        f.location_ids[0],
+        f.site_ids[2],
+        f.location_ids[2],
+    );
+    let routes = [
+        format!("/api/places/sites/{acme}/brief"),
+        format!("/api/places/sites/{acme}/timeline"),
+        format!("/api/places/sites/{acme}/timeline?sources=move,record,ticket,marker,edit"),
+        format!("/api/places/locations/{room}/brief"),
+        format!("/api/places/locations/{room}/timeline"),
+        format!("/api/places/sites/{home}/brief"),
+        format!("/api/places/sites/{home}/timeline"),
+        format!("/api/places/locations/{home_room}/brief"),
+        format!("/api/places/sites/{}/brief", f.site_ids[1]),
+    ];
+
+    let (_, missing) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        "/api/places/sites/999999",
+        None,
+    )
+    .await;
+    for uri in &routes {
+        let (status, body) = call(&f, f.requester, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {body}");
+        assert_eq!(body, missing, "GET {uri} reads as a missing place");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+        assert_eq!(home_leaks(&body), Vec::<&str>::new());
+    }
+    let (_, none) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        &format!("/api/tickets/{}/place", jobs.bare),
+        None,
+    )
+    .await;
+    for ticket in [jobs.at_acme, jobs.at_home, jobs.bare] {
+        let uri = format!("/api/tickets/{ticket}/place/brief");
+        let (status, body) = call(&f, f.requester, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {body}");
+        assert_eq!(body, none, "GET {uri} reads as a ticket with no place");
+        assert_eq!(home_leaks(&body), Vec::<&str>::new());
+    }
+
+    // Staff: the site's brief and timeline, without the pending ticket.
+    let (status, brief) = call(&f, f.agent, Method::GET, &routes[0], None).await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert!(brief.contains("Ask Sam at the Acme desk"), "{brief}");
+    assert!(brief.contains("14 Church St"), "{brief}");
+    assert!(!brief.contains(PENDING_TITLE), "{brief}");
+    let brief: Value = serde_json::from_str(&brief).expect("json");
+    assert_eq!(brief["here_now"]["counts"]["open_tickets"], 1, "{brief}");
+    assert_eq!(brief["before"]["jobs"], 1, "{brief}");
+    assert_eq!(brief["here_now"]["open_tickets"][0]["id"], jobs.at_acme);
+    let (status, timeline) = call(&f, f.agent, Method::GET, &routes[1], None).await;
+    assert_eq!(status, StatusCode::OK, "{timeline}");
+    assert!(!timeline.contains(PENDING_TITLE), "{timeline}");
+    let timeline: Value = serde_json::from_str(&timeline).expect("json");
+    let entries = timeline["entries"].as_array().expect("entries");
+    let keys: HashSet<&str> = entries.iter().filter_map(|e| e["key"].as_str()).collect();
+    assert!(
+        keys.contains(format!("ticket:{}", jobs.at_acme).as_str()),
+        "{keys:?}"
+    );
+    assert!(
+        !keys.contains(format!("ticket:{pending}").as_str()),
+        "{keys:?}"
+    );
+    let moves: Vec<&Value> = entries.iter().filter(|e| e["source"] == "move").collect();
+    assert_eq!(moves.len(), 2, "the asset arrived and left: {moves:?}");
+    assert!(moves.iter().all(|m| m["asset_id"] == json!(asset)));
+    assert!(
+        entries.iter().all(|e| e["source"] != "edit"),
+        "an agent doesn't read the audit log"
+    );
+    // A home is staff's to read, street and pin.
+    let (status, home_brief) = call(&f, f.agent, Method::GET, &routes[5], None).await;
+    assert_eq!(status, StatusCode::OK, "{home_brief}");
+    assert!(home_brief.contains("12 High St"), "{home_brief}");
+    let (status, job) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{}/place/brief", jobs.at_home),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert!(
+        job.contains(JOB_HOME[0]) && job.contains("151.1001"),
+        "{job}"
+    );
+    let (_, bare) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{}/place/brief", jobs.bare),
+        None,
+    )
+    .await;
+    let bare: Value = serde_json::from_str(&bare).expect("json");
+    assert_eq!(bare["gaps"], json!(["no_place"]), "{bare}");
+
+    // Tokens: Places alone names tickets and assets by id; no Places, no
+    // brief.
+    let pool = db.runtime_pool(4);
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    for uri in [
+        routes[0].clone(),
+        routes[1].clone(),
+        format!("/api/tickets/{}/place/brief", jobs.at_acme),
+    ] {
+        let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+        for named in ["At Acme", "Exit camera", "EXIT-CAM", "Camera fault"] {
+            assert!(!body.contains(named), "GET {uri} names {named}: {body}");
+        }
+    }
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read", "assets:read"]).await;
+    for uri in [
+        routes[0].clone(),
+        routes[1].clone(),
+        format!("/api/tickets/{}/place/brief", jobs.at_acme),
+    ] {
+        let (status, body) = with_token(&pool, &f.ws, &tickets, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+    }
+}
 
 /// Exit: map pins and nearby.
 #[test]

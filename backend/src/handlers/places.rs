@@ -17,6 +17,9 @@
 //!   locations of the chosen ones and, with `move_assets`, moves the assets
 //!   carrying each into it (`repository::asset_places::place_from_text`).
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
+//! - `GET /api/places/sites/{id}/brief|timeline` and
+//!   `GET /api/places/locations/{id}/brief|timeline`: a place's brief and
+//!   timeline, staff only (`handlers::place_brief`).
 //!
 //! Every route reads through `repository::places` with the caller's
 //! `PlaceReader`. A place the caller can't see answers exactly as one that
@@ -113,7 +116,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route(
             "/places/location-suggestions",
             web::get().to(location_suggestions),
-        );
+        )
+        .configure(crate::handlers::place_brief::config_places);
 }
 
 /// The one answer for a place that doesn't exist or that the caller can't

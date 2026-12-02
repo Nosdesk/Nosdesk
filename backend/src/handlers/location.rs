@@ -8,8 +8,9 @@
 //!   as a bulk geocoder. Agents and up; API tokens need `places:read`.
 //!
 //! - `GET /api/location/backfill` (workspace admins) says how far the
-//!   workspace's people's addresses and sites are placed on the map: counts
-//!   read from the rows, and whether the background job is walking them now.
+//!   workspace's people's addresses, sites and open tickets' places are
+//!   placed on the map: counts read from the rows, and whether the
+//!   background job is walking them now.
 //!   It names no address and no coordinate.
 //!
 //! The routes exist only while the operator has turned location on
@@ -32,7 +33,7 @@ use tracing::error;
 
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
-use crate::repository::places::{sites, PlaceReader};
+use crate::repository::places::{sites, ticket_places, PlaceReader};
 use crate::repository::{address_pins, site_settings, workspace_features};
 use crate::services::location::{
     country_code, CountryHints, Geocode, LocationService, Outcome, Reason,
@@ -190,10 +191,12 @@ pub async fn backfill(
     let read = tc.run(|conn| {
         let maps_on = workspace_features::maps_on(conn, workspace_id)?;
         let addresses = address_pins::counts(conn)?;
-        let sites = sites::pin_counts(conn, &PlaceReader::from_auth(&auth))?;
-        Ok((maps_on, addresses, sites))
+        let reader = PlaceReader::from_auth(&auth);
+        let sites = sites::pin_counts(conn, &reader)?;
+        let open_tickets = ticket_places::pin_counts(conn, &reader)?;
+        Ok((maps_on, addresses, sites, open_tickets))
     });
-    let (maps_on, addresses, sites) = match read {
+    let (maps_on, addresses, sites, open_tickets) = match read {
         Ok(read) => read,
         Err(e) => {
             error!(error = %e, "reading the map's backfill failed");
@@ -206,6 +209,7 @@ pub async fn backfill(
         "geocoding": location.geocoder().is_on(),
         "addresses": addresses,
         "sites": sites,
+        "open_tickets": open_tickets,
         "walking": walk.walking,
         "walked_at": walk.walked_at,
     }))

@@ -6,6 +6,9 @@
 import apiClient from '../apiClient';
 import type {
   LocationSuggestion,
+  PlaceBrief,
+  PlaceTimelinePage,
+  PlaceTimelineSource,
   Site,
   SiteContactRow,
   SiteLocation,
@@ -22,7 +25,35 @@ export const placesKeys = {
   suggestions: ['places', 'location-suggestions'] as const,
   /** Invalidate on any `ticket_place` action for the ticket. */
   ticketPlace: (ticketId: number) => ['places', 'ticket', ticketId] as const,
+  siteBrief: (siteId: number) => ['places', 'site', siteId, 'brief'] as const,
+  locationBrief: (locationId: number) => ['places', 'location', locationId, 'brief'] as const,
+  ticketPlaceBrief: (ticketId: number) => ['places', 'ticket', ticketId, 'brief'] as const,
+  siteTimeline: (siteId: number, filter?: PlaceTimelineParams) =>
+    ['places', 'site', siteId, 'timeline', filter ?? {}] as const,
+  locationTimeline: (locationId: number, filter?: PlaceTimelineParams) =>
+    ['places', 'location', locationId, 'timeline', filter ?? {}] as const,
 };
+
+/** What a page of a place's timeline asks for. */
+export interface PlaceTimelineParams {
+  /** All when absent. */
+  sources?: PlaceTimelineSource[];
+  /** Entries on or after this day (`YYYY-MM-DD`). */
+  from?: string;
+  /** Entries on or before this day. */
+  to?: string;
+  /** The `next_cursor` of the page before. */
+  before?: string;
+  /** 1 to 200; 100 by default. */
+  limit?: number;
+}
+
+function timelineQuery(params: PlaceTimelineParams) {
+  return {
+    ...params,
+    sources: params.sources?.join(','),
+  };
+}
 
 /** An address split into parts. */
 export interface AddressPartsBody {
@@ -287,6 +318,45 @@ export const placesService = {
   /** Copy the linked site again: the Update answer to `site_moved`. */
   async refreshTicketPlace(ticketId: number): Promise<TicketPlace> {
     const { data } = await apiClient.post<TicketPlace>(`/tickets/${ticketId}/place/refresh`);
+    return data;
+  },
+
+  /** Where the site is, how to get in, what is here and what happened. */
+  async siteBrief(siteId: number): Promise<PlaceBrief> {
+    const { data } = await apiClient.get<PlaceBrief>(`/places/sites/${siteId}/brief`);
+    return data;
+  },
+
+  /** The site's brief, narrowed to a location and the ones inside it. */
+  async locationBrief(locationId: number): Promise<PlaceBrief> {
+    const { data } = await apiClient.get<PlaceBrief>(`/places/locations/${locationId}/brief`);
+    return data;
+  },
+
+  /** The brief of a ticket's place, asked through the job; a ticket with no
+   *  place carries the `no_place` gap. */
+  async ticketPlaceBrief(ticketId: number): Promise<PlaceBrief> {
+    const { data } = await apiClient.get<PlaceBrief>(`/tickets/${ticketId}/place/brief`);
+    return data;
+  },
+
+  /** A page of the site's timeline, newest first. */
+  async siteTimeline(siteId: number, params: PlaceTimelineParams = {}): Promise<PlaceTimelinePage> {
+    const { data } = await apiClient.get<PlaceTimelinePage>(`/places/sites/${siteId}/timeline`, {
+      params: timelineQuery(params),
+    });
+    return data;
+  },
+
+  /** A page of a location's timeline: its own and the locations inside it. */
+  async locationTimeline(
+    locationId: number,
+    params: PlaceTimelineParams = {},
+  ): Promise<PlaceTimelinePage> {
+    const { data } = await apiClient.get<PlaceTimelinePage>(
+      `/places/locations/${locationId}/timeline`,
+      { params: timelineQuery(params) },
+    );
     return data;
   },
 };

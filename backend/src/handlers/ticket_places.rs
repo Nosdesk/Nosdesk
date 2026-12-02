@@ -23,6 +23,8 @@
 //! - `DELETE /api/tickets/{id}/place`: take it off.
 //! - `POST /api/tickets/{id}/place/refresh`: copy the linked site again (the
 //!   Update answer to `site_moved`).
+//! - `GET /api/tickets/{id}/place/brief`: the place's brief, asked through
+//!   the job (`handlers::place_brief`).
 //!
 //! Staff only in 1.2.0: anyone else gets the answer a ticket with no place
 //! gives, whatever the ticket holds. A closed ticket's place never changes
@@ -55,7 +57,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/tickets/{id}/place", web::get().to(get_place))
         .route("/tickets/{id}/place", web::put().to(set_place))
         .route("/tickets/{id}/place", web::delete().to(clear_place))
-        .route("/tickets/{id}/place/refresh", web::post().to(refresh_place));
+        .route("/tickets/{id}/place/refresh", web::post().to(refresh_place))
+        .configure(crate::handlers::place_brief::config_ticket);
 }
 
 /// The caller's places reader, when it may see a ticket's place at all:

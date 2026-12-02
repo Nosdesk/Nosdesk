@@ -127,9 +127,10 @@ pub async fn fire_elapsed_rules(pool: Pool, search: Arc<SearchService>) -> Resul
     Ok(())
 }
 
-/// Place people's addresses and sites on the map: those a save or a
-/// directory sync left waiting, and every one in a workspace whose map just
-/// came on (`services::location::backfill`). Nothing while location is off for the
+/// Place people's addresses, sites and open tickets' places on the map:
+/// those a save or a directory sync left waiting, and every one in a
+/// workspace whose map just came on (`services::location::backfill`).
+/// Closed tickets keep what they had. Nothing while location is off for the
 /// server or no packs are loaded. Single-machine via lock; its writes check
 /// the row is unchanged, so an overlap costs searches, not wrong pins.
 pub async fn place_address_pins(

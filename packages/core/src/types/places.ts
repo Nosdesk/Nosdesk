@@ -2,6 +2,9 @@
 // site. The pool rows mirror `backend/sync-models/site*.json`; the REST
 // shapes mirror `handlers::places`.
 
+import type { AssetMove, AssetRecord } from './asset';
+import type { WorkflowStateCategory } from './workflow';
+
 /** How close a pin is: `manual` for one set by hand (exact), else what the
  *  geocoder matched. Anything but `manual` and a confirmed `house` reads as
  *  approximate. */
@@ -158,4 +161,227 @@ export interface TicketPlace extends TicketPlaceRow {
   site_moved: { at: string } | null;
   created_by: string | null;
   created_at: string;
+}
+
+// ---- Briefs and timelines (`handlers::place_brief`) -------------------------
+
+/** How close a pin is, in a word: `exact` for a pin set by hand or a
+ *  confirmed house match; anything else is said to be approximate. */
+export type PlaceBriefPrecision = 'exact' | 'street' | 'town' | 'approximate';
+
+/** What a brief is missing; the client words each. */
+export type PlaceBriefGap =
+  | 'no_place'
+  | 'no_address'
+  | 'no_pin'
+  | 'no_pack'
+  | 'archived'
+  | 'site_moved';
+
+export interface PlaceBriefPerson {
+  uuid: string;
+  name: string | null;
+}
+
+export interface PlaceBriefState {
+  id: number;
+  name: string;
+  category: WorkflowStateCategory;
+}
+
+/** The job a ticket's brief is asked through. Everything but `id` is null
+ *  for a credential that can't read tickets. */
+export interface PlaceBriefTicket {
+  id: number;
+  number: number | null;
+  title: string | null;
+  state: PlaceBriefState | null;
+  closed: boolean | null;
+  requester: PlaceBriefPerson | null;
+  assignee: PlaceBriefPerson | null;
+  start_date: string | null;
+  /** `HH:MM:SS`. */
+  start_time: string | null;
+  due_date: string | null;
+  due_time: string | null;
+}
+
+/** One shape for a site, a location inside one, and a ticket's place: what
+ *  the Places pane, the phone and the MCP tools read. Staff only. No part
+ *  says how far away a place is or how long it takes to get there. */
+export interface PlaceBrief {
+  subject: { kind: 'site' | 'location' | 'ticket'; id: number };
+  identity: {
+    /** The name path; for a ticket, as chosen. Null for an unnamed address. */
+    label: string | null;
+    site: {
+      id: number;
+      name: string;
+      code: string | null;
+      kind: string | null;
+      status: SiteStatus;
+      residential: boolean;
+      archived: boolean;
+    } | null;
+    location: { id: number; name: string; kind: string | null; archived: boolean } | null;
+    /** Whose place it is; null until clients exist. */
+    client: { id: number; name: string } | null;
+    ticket: PlaceBriefTicket | null;
+  };
+  where: {
+    address: string | null;
+    street: string | null;
+    city: string | null;
+    region: string | null;
+    postal_code: string | null;
+    country: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    /** Null with no pin. */
+    precision: PlaceBriefPrecision | null;
+    pin_by_hand: boolean;
+    /** Anything but exact: said, not left to a map. */
+    approximate: boolean;
+    /** IANA; null means the workspace's. */
+    time_zone: string | null;
+    residential: boolean;
+  };
+  /** The site's notes, then each location's on the way in. */
+  getting_in: {
+    notes: { place: 'site' | 'location'; id: number; name: string; text: string }[];
+  };
+  here_now: {
+    counts: { assets: number; open_tickets: number; standins: number };
+    /** Up to five, by location. Names are null for a credential that can't
+     *  read assets. */
+    assets: {
+      id: number;
+      name: string | null;
+      asset_tag: string | null;
+      status: string | null;
+      location_id: number | null;
+      /** Where inside the site, by name. */
+      location: string | null;
+    }[];
+    /** Up to five, newest first; on a ticket's brief, the others. */
+    open_tickets: {
+      id: number;
+      number: number | null;
+      title: string | null;
+      state: PlaceBriefState | null;
+      assignee: PlaceBriefPerson | null;
+      created_at: string | null;
+      location_id: number | null;
+    }[];
+    standins: {
+      id: number;
+      original_asset_id: number;
+      standin_asset_id: number | null;
+      label: string;
+      location_id: number | null;
+      since: string;
+    }[];
+  };
+  before: {
+    /** The job here closed last; on a ticket's brief, another one. */
+    last_visit: {
+      id: number;
+      number: number | null;
+      title: string | null;
+      state: PlaceBriefState | null;
+      closed_at: string | null;
+      outcome: string | null;
+    } | null;
+    /** Every job here, open or closed; on a ticket's brief, the others. */
+    jobs: number;
+    /** The place's last five timeline entries. */
+    recent: PlaceTimelineEntry[];
+  };
+  /** Links to send, never to read aloud. Pages are app routes. */
+  hand_off: {
+    apple_maps: string | null;
+    google_maps: string | null;
+    place_page: string | null;
+    ticket_page: string | null;
+  };
+  gaps: PlaceBriefGap[];
+}
+
+/** Where a place's timeline entry comes from. `record` is staff only and
+ *  `edit` reaches readers of the audit log. */
+export type PlaceTimelineSource = 'move' | 'record' | 'ticket' | 'marker' | 'edit';
+
+/** A field an edit changed. Values are never carried. */
+export type PlaceEditChange =
+  | 'name'
+  | 'code'
+  | 'kind'
+  | 'status'
+  | 'address'
+  | 'pin'
+  | 'time_zone'
+  | 'notes'
+  | 'residential'
+  | 'external_ref'
+  | 'parent'
+  | 'archived'
+  | 'restored';
+
+/** The asset an entry is about: its id alone for a credential that can't
+ *  read assets. */
+export interface PlaceTimelineAsset {
+  id: number;
+  name?: string;
+  asset_tag?: string | null;
+}
+
+/** A ticket placed here: its id and where for a credential that can't read
+ *  tickets. */
+export interface PlaceTimelineTicket {
+  id: number;
+  number?: number;
+  title?: string;
+  state?: PlaceBriefState | null;
+  created_at?: string;
+  closed_at?: string | null;
+  place: { site_id: number | null; location_id: number | null; label: string | null };
+}
+
+interface PlaceTimelineEntryBase {
+  /** Unique within the timeline. */
+  key: string;
+  /** The asset a move or record is about. */
+  asset_id: number | null;
+  /** The day it happened, in the workspace timezone. */
+  day: string;
+  at: string | null;
+  recorded_at: string | null;
+  recorded_by: string | null;
+  actor_uuid: string | null;
+}
+
+/** One entry of a place's timeline, in the asset timeline's envelope. */
+export type PlaceTimelineEntry = PlaceTimelineEntryBase &
+  (
+    | {
+        source: 'move';
+        kind: 'in' | 'out' | 'within';
+        data: AssetMove & { asset: PlaceTimelineAsset };
+      }
+    | {
+        source: 'record';
+        data: (AssetRecord | { id: number; asset_id: number }) & { asset: PlaceTimelineAsset };
+      }
+    | { source: 'ticket'; data: PlaceTimelineTicket }
+    | { source: 'marker'; kind: 'added'; data: { location_id: number | null; name: string } }
+    | { source: 'edit'; data: { location_id: number | null; changes: PlaceEditChange[] } }
+  );
+
+/** A page of a place's timeline, newest first. */
+export interface PlaceTimelinePage {
+  entries: PlaceTimelineEntry[];
+  /** Pass as `before` for the next page; null on the last. */
+  next_cursor: string | null;
+  /** With edits: the audit log's retention horizon. */
+  edit_history_from?: string;
 }
