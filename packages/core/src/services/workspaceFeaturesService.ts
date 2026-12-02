@@ -9,9 +9,9 @@ export type WorkspaceFeatureKey =
   | 'sizes'
   | 'recurrence'
   | 'costs'
+  | 'places'
   /** Only from a server with location on (`LOCATION_ENABLED`). */
   | 'maps'
-  | 'places'
 
 /** `shown` (for an engine, on), `tucked` (an area put aside) or `off` (an
  *  engine stopped). */

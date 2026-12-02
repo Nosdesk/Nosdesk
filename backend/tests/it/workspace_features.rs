@@ -251,19 +251,37 @@ async fn an_admin_sets_a_feature_and_each_choice_is_audited_once() {
     assert_eq!(map["costs"], "tucked");
 }
 
-/// The map and places need location on for the server (`LOCATION_ENABLED`),
-/// which no test process sets. Off, they are as absent as a feature that
-/// doesn't exist: not listed, not in the map, and refused when set.
+/// The map needs location on for the server (`LOCATION_ENABLED`), which no
+/// test process sets. Off, it is as absent as a feature that doesn't exist:
+/// not listed, not in the feature map, and refused when set. Places ship with
+/// no map, so the area is listed, starts shown and takes an admin's choice.
 #[actix_web::test]
-async fn the_map_and_places_are_not_offered_while_location_is_off() {
+async fn the_map_is_not_offered_while_location_is_off_and_places_are() {
     assert!(!backend::utils::location_gate::enabled());
     let db = common::TestDb::new();
     let f = seed(&db);
 
-    for (feature, state) in [("maps", "shown"), ("maps", "off"), ("places", "tucked")] {
+    let (status, map) = call_json(&f, f.agent, Method::GET, "/api/workspace/features", None).await;
+    assert_eq!(status, StatusCode::OK, "{map}");
+    assert_eq!(map["places"], "shown", "{map}");
+
+    for (feature, state) in [("maps", "shown"), ("maps", "off")] {
         let (status, body) = set(&f, feature, state).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{feature} {state}: {body}");
     }
+    let before = audit_rows(&f).len();
+    let (status, view) = set(&f, "places", "tucked").await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let places = row(&view, "places");
+    assert_eq!(places["state"], "tucked");
+    assert_eq!(places["kind"], "area");
+    assert_eq!(places["default"], "shown");
+    assert_eq!(
+        audit_rows(&f)[before..],
+        [("places".to_string(), "I".to_string())],
+        "one audit row names the area"
+    );
+
     let (status, view) = call_json(
         &f,
         f.ws.admin_uuid,
@@ -288,12 +306,13 @@ async fn the_map_and_places_are_not_offered_while_location_is_off() {
             "docs",
             "sizes",
             "recurrence",
-            "costs"
+            "costs",
+            "places"
         ]
     );
     let (_, map) = call_json(&f, f.agent, Method::GET, "/api/workspace/features", None).await;
     assert!(map.get("maps").is_none(), "{map}");
-    assert!(map.get("places").is_none(), "{map}");
+    assert_eq!(map["places"], "tucked", "{map}");
 }
 
 /// The resolver: no row is the default, a row wins, and it answers for the

@@ -93,6 +93,7 @@ pub mod yjs_snapshots;
 
 // Security and session management repositories
 pub mod active_sessions;
+pub mod address_pins;
 pub mod addresses;
 pub mod api_tokens;
 pub mod refresh_tokens;

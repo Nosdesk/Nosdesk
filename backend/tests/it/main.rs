@@ -26,6 +26,7 @@ mod account_surface;
 mod account_wide_routes;
 mod add_requester;
 mod address_access_lint;
+mod address_pins_gate_off;
 mod address_standing;
 mod address_standing_flows;
 mod address_standing_migration;

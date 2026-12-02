@@ -584,6 +584,7 @@ pub fn build_state(
         pool.clone(),
         search_service.clone(),
         notification_service.clone(),
+        location_service.clone(),
         scheduler_shutdown.clone(),
         frontend_url.clone(),
     );
