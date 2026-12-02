@@ -51,6 +51,8 @@ pub mod linked_tickets;
 pub mod manufacturers;
 pub mod outbound_emails;
 pub mod passkey_credentials;
+pub mod place_brief;
+pub mod place_timeline;
 pub mod places;
 pub mod projects;
 pub mod push_devices;

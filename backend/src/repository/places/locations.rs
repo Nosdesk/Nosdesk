@@ -224,6 +224,59 @@ pub fn get(
         .optional()
 }
 
+/// A location with the locations it sits inside and those inside it.
+#[derive(Debug, Clone)]
+pub struct Lineage {
+    /// The location's ancestors, outermost first, then the location itself.
+    pub chain: Vec<SiteLocation>,
+    /// The location's id, then every location inside it, archived ones
+    /// included.
+    pub subtree: Vec<i32>,
+}
+
+impl Lineage {
+    /// The location itself.
+    pub fn location(&self) -> Option<&SiteLocation> {
+        self.chain.last()
+    }
+}
+
+/// The location `id` with its ancestors and everything inside it, when
+/// `reader` sees it: what a location's timeline and brief read. One query
+/// over its site's locations.
+pub fn lineage(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    id: i32,
+) -> QueryResult<Option<Lineage>> {
+    let Some(location) = get(conn, reader, id)? else {
+        return Ok(None);
+    };
+    let Some(query) = access::locations_query(reader) else {
+        return Ok(None);
+    };
+    let rows: Vec<SiteLocation> = query
+        .filter(site_locations::site_id.eq(location.site_id))
+        .select(SiteLocation::as_select())
+        .load(conn)?;
+    let by_id: HashMap<i32, &SiteLocation> = rows.iter().map(|l| (l.id, l)).collect();
+    let mut chain = vec![location];
+    // Eight levels at most; the bound only guards a broken tree.
+    while chain.len() < 8 {
+        let Some(parent) = chain
+            .last()
+            .and_then(|l| l.parent_id)
+            .and_then(|p| by_id.get(&p))
+        else {
+            break;
+        };
+        chain.push((*parent).clone());
+    }
+    chain.reverse();
+    let subtree = subtree(&rows, id);
+    Ok(Some(Lineage { chain, subtree }))
+}
+
 /// The location `id` for a change, with its site locked, and whether the
 /// site is residential.
 fn for_change(

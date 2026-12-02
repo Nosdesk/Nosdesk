@@ -573,6 +573,18 @@ mod tests {
             req(Method::POST, "/api/places/sites"),
             Capability(Domain::Places, Action::Write)
         );
+        for brief in [
+            "/api/places/sites/3/brief",
+            "/api/places/sites/3/timeline?sources=move",
+            "/api/places/locations/9/brief",
+            "/api/places/locations/9/timeline",
+        ] {
+            assert_eq!(
+                req(Method::GET, brief),
+                Capability(Domain::Places, Action::Read),
+                "{brief}"
+            );
+        }
         assert_eq!(
             req(Method::PATCH, "/api/clients/5"),
             Capability(Domain::Places, Action::Write)
@@ -596,6 +608,10 @@ mod tests {
         assert_eq!(
             req(Method::POST, "/api/tickets/7/place/refresh"),
             Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place/brief"),
+            Capability(Domain::Places, Action::Read)
         );
         assert_eq!(
             req(Method::GET, "/api/tickets/7"),

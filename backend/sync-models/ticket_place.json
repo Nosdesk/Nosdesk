@@ -20,7 +20,8 @@
     { "type": "ticket_place.pin_followed", "op": "U", "note": "the site's pin correction followed to an open ticket" },
     { "type": "ticket_place.site_moved", "op": "U", "note": "the site's address changed; nothing on the ticket changed. Read the place again: its site_moved asks whether to follow" },
     { "type": "ticket_place.location_deleted", "op": "U", "note": "the location was deleted; the copy and name path stay" },
-    { "type": "ticket_place.erased", "op": "U", "note": "erasure coarsened a residential copy to its suburb and postcode; op D when nothing was left" }
+    { "type": "ticket_place.erased", "op": "U", "note": "erasure coarsened a residential copy to its suburb and postcode; op D when nothing was left" },
+    { "type": "ticket_place.placed", "op": "U", "note": "the map's background job placed an open ticket's copied address, or recorded that it can't be placed" }
   ],
   "groups": [
     "workspace:1",

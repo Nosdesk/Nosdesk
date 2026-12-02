@@ -623,6 +623,62 @@ pub fn sees_move(sight: &SiteSight, mv: &AssetMove) -> bool {
     sight.sees_all_of(&[mv.from_site_id, mv.to_site_id])
 }
 
+/// An asset at a place now, as a place's brief lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable)]
+pub struct AssetHere {
+    pub id: i32,
+    pub name: String,
+    pub asset_tag: Option<String>,
+    pub kind: String,
+    /// The status category.
+    pub status: String,
+    pub location_id: Option<i32>,
+}
+
+/// The assets at site `site_id` now, and inside `location_ids` when given,
+/// when `sight` sees the site: how many, and the first `limit` of them by
+/// location and then name. An asset somewhere else (away for repair) isn't
+/// here, and a disposed asset is nowhere.
+pub fn here(
+    conn: &mut DbConnection,
+    sight: &SiteSight,
+    site_id: i32,
+    location_ids: Option<&[i32]>,
+    limit: i64,
+) -> QueryResult<(i64, Vec<AssetHere>)> {
+    if !sight.sees(site_id) {
+        return Ok((0, Vec::new()));
+    }
+    let at = || {
+        let mut query = assets::table
+            .filter(assets::site_id.eq(site_id))
+            .filter(assets::status.ne(crate::models::AssetStatus::Disposed.as_str()))
+            .into_boxed();
+        if let Some(ids) = location_ids {
+            query = query.filter(assets::location_id.eq_any(ids.to_vec()));
+        }
+        query
+    };
+    let count: i64 = at().count().get_result(conn)?;
+    let rows: Vec<AssetHere> = at()
+        .order((
+            assets::location_id.asc().nulls_first(),
+            assets::name.asc(),
+            assets::id.asc(),
+        ))
+        .limit(limit.clamp(0, 500))
+        .select((
+            assets::id,
+            assets::name,
+            assets::asset_tag,
+            assets::kind,
+            assets::status,
+            assets::location_id,
+        ))
+        .load(conn)?;
+    Ok((count, rows))
+}
+
 /// A place as a reader sees it: its ids and its path now.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlaceView {

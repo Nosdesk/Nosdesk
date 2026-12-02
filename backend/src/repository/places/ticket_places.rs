@@ -38,6 +38,7 @@ use diesel::dsl::sql;
 use diesel::pg::Pg;
 use diesel::prelude::*;
 use diesel::sql_types::Bool;
+use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -51,6 +52,7 @@ use crate::models::{
 };
 use crate::schema::sites as site_rows;
 use crate::schema::{site_locations, ticket_places, tickets};
+use crate::services::location::pin::{PinCounts, PinStatus};
 use crate::sync::emit::{self, SyncEmit};
 use crate::sync::groups;
 
@@ -73,11 +75,15 @@ pub const SITE_MOVED: &str = "ticket_place.site_moved";
 pub const LOCATION_DELETED: &str = "ticket_place.location_deleted";
 /// Erasure coarsened the place, or took it off when nothing was left.
 pub const ERASED: &str = "ticket_place.erased";
+/// The background job placed the copied address on the map, or found it
+/// can't be placed ([`record_geocode`]).
+pub const PLACED: &str = "ticket_place.placed";
 
 /// The events that follow a change made somewhere else (a site, a location,
-/// an erasure). The ticket's history leaves them out: it records the places
-/// people chose ([`ADDED`], [`CHANGED`], [`REMOVED`]).
-pub const QUIET_EVENTS: &[&str] = &[PIN_FOLLOWED, SITE_MOVED, LOCATION_DELETED, ERASED];
+/// an erasure, the map's background job). The ticket's history leaves them
+/// out: it records the places people chose ([`ADDED`], [`CHANGED`],
+/// [`REMOVED`]).
+pub const QUIET_EVENTS: &[&str] = &[PIN_FOLLOWED, SITE_MOVED, LOCATION_DELETED, ERASED, PLACED];
 
 /// Between the names in a place's path ("Head office › Level 2 › Studio B").
 pub const PATH_SEPARATOR: &str = " › ";
@@ -687,6 +693,52 @@ pub fn snapshot_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResu
         .collect())
 }
 
+/// Where a ticket's place is, by name: the link and the name path, never
+/// the address or the pin. What a place's timeline says of a ticket there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlaceLink {
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    /// The name path as chosen; `None` for an unnamed address.
+    pub label: Option<String>,
+}
+
+/// The links of the places of `ticket_ids` that `reader` sees, by ticket.
+pub fn links(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_ids: &[i32],
+) -> QueryResult<HashMap<i32, PlaceLink>> {
+    let Some(query) = access::ticket_places_query(reader) else {
+        return Ok(HashMap::new());
+    };
+    if ticket_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i32, Option<i32>, Option<i32>, Option<String>)> = query
+        .filter(ticket_places::ticket_id.eq_any(ticket_ids.to_vec()))
+        .select((
+            ticket_places::ticket_id,
+            ticket_places::site_id,
+            ticket_places::location_id,
+            ticket_places::label,
+        ))
+        .load(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|(ticket_id, site_id, location_id, label)| {
+            (
+                ticket_id,
+                PlaceLink {
+                    site_id,
+                    location_id,
+                    label: site_id.and(label),
+                },
+            )
+        })
+        .collect())
+}
+
 // ---- Ticket list filters ----------------------------------------------------
 
 /// What a ticket list asks of the tickets' places.
@@ -974,6 +1026,145 @@ pub fn refresh_place(
         emit_place(conn, &ticket, SyncOp::Update, CHANGED, &place)?;
         Ok(place)
     })
+}
+
+// ---- Placing copies on the map ----------------------------------------------
+
+/// The open tickets whose copied address `reader` sees waiting for the
+/// geocoder ([`needs_geocode`]): text, no pin, and no answer for that text.
+/// Up to `limit` after ticket `after`, by ticket: the background job places
+/// them (`services::location::backfill`). A closed ticket's copy is never
+/// among them: it shows what was true on the day.
+pub fn waiting_for_geocoder(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    after: i32,
+    limit: i64,
+) -> QueryResult<Vec<TicketPlace>> {
+    let Some(query) = access::ticket_places_query(reader) else {
+        return Ok(Vec::new());
+    };
+    query
+        .filter(ticket_places::latitude.is_null())
+        .filter(ticket_places::address_hash.is_not_null())
+        .filter(ticket_places::geocoded_hash.is_distinct_from(ticket_places::address_hash))
+        .filter(ticket_places::ticket_id.gt(after))
+        .filter(
+            ticket_places::ticket_id.eq_any(
+                tickets::table
+                    .filter(tickets::closed_at.is_null())
+                    .select(tickets::id),
+            ),
+        )
+        .order(ticket_places::ticket_id)
+        .limit(limit)
+        .select(TicketPlace::as_select())
+        .load(conn)
+}
+
+/// Record what the geocoder made of the copied address of ticket
+/// `ticket_id`, which hashed to `hash`, as a save would have
+/// ([`take_geocoded`]'s rule). Nothing is written once the ticket is closed
+/// or gone, or when its place has moved on since it was read: other text, a
+/// pin (dropped by hand, or followed from its site), or an answer already
+/// settled for this text. The place goes out as [`PLACED`]. Answers the
+/// place when it wrote.
+pub fn record_geocode(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_id: i32,
+    hash: &str,
+    answer: &GeocodeAnswer,
+) -> Result<Option<TicketPlace>, PlaceError> {
+    access::require_writer(reader)?;
+    conn.transaction(|conn| {
+        let ticket = match lock_open_ticket(conn, ticket_id) {
+            Ok(ticket) => ticket,
+            Err(PlaceError::NotFound | PlaceError::TicketClosed) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(place) = current(conn, reader, ticket_id)? else {
+            return Ok(None);
+        };
+        if place.latitude.is_some()
+            || place.address_hash.as_deref() != Some(hash)
+            || place.geocoded_hash.as_deref() == Some(hash)
+        {
+            return Ok(None);
+        }
+        let settled = Some(hash.to_string());
+        let pin = match answer {
+            GeocodeAnswer::Pin {
+                latitude,
+                longitude,
+                precision,
+                source,
+                place_confirmed,
+            } => {
+                check_coordinates(*latitude, *longitude)?;
+                TicketPlacePin {
+                    latitude: Some(*latitude),
+                    longitude: Some(*longitude),
+                    geocode_precision: Some(precision.to_string()),
+                    geocode_source: Some(clip(source.clone(), SOURCE_MAX)),
+                    geocode_place_confirmed: Some(*place_confirmed),
+                    geocoded_at: Some(Utc::now()),
+                    geocoded_hash: settled,
+                }
+            }
+            GeocodeAnswer::NothingFound => TicketPlacePin {
+                latitude: None,
+                longitude: None,
+                geocode_precision: None,
+                geocode_source: None,
+                geocode_place_confirmed: None,
+                geocoded_at: Some(Utc::now()),
+                geocoded_hash: settled,
+            },
+        };
+        let placed: TicketPlace = diesel::update(ticket_places::table.find(ticket_id))
+            .set(&pin)
+            .returning(TicketPlace::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_place.
+        emit_place(conn, &ticket, SyncOp::Update, PLACED, &placed)?;
+        Ok(Some(placed))
+    })
+}
+
+/// How far the copied addresses of open tickets `reader` sees are placed on
+/// the map: the backfill's status. Closed tickets keep what they had and
+/// aren't counted.
+pub fn pin_counts(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<PinCounts> {
+    let Some(query) = access::ticket_places_query(reader) else {
+        return Ok(PinCounts::default());
+    };
+    let rows: Vec<(Option<String>, Option<String>, Option<f64>)> = query
+        .filter(
+            ticket_places::ticket_id.eq_any(
+                tickets::table
+                    .filter(tickets::closed_at.is_null())
+                    .select(tickets::id),
+            ),
+        )
+        .select((
+            ticket_places::address_hash,
+            ticket_places::geocoded_hash,
+            ticket_places::latitude,
+        ))
+        .load(conn)?;
+    let mut counts = PinCounts::default();
+    for (address_hash, geocoded_hash, latitude) in rows {
+        counts.add(match (address_hash, latitude) {
+            (None, _) => PinStatus::None,
+            (Some(_), Some(_)) => PinStatus::Placed,
+            (Some(hash), None) if geocoded_hash.as_deref() == Some(hash.as_str()) => {
+                PinStatus::NotFound
+            }
+            (Some(_), None) => PinStatus::Waiting,
+        });
+    }
+    Ok(counts)
 }
 
 // ---- When a site or location changes ----------------------------------------

@@ -140,8 +140,8 @@ pub enum Rank {
     Replaces = 5,
     Record = 6,
     Status = 7,
-    /// A change to the asset's fields. Appended, so cursors written before
-    /// it read the same.
+    /// A change to the asset's fields (or, on a place's timeline, to the
+    /// place's own). Appended, so cursors written before it read the same.
     Field = 8,
     /// A move between places. Appended, as `Field`.
     Move = 9,
@@ -537,8 +537,9 @@ pub fn ticket_numbers(conn: &mut DbConnection, ids: &[i32]) -> QueryResult<HashM
     Ok(rows.into_iter().collect())
 }
 
-/// A filter condition usable on any of the timeline's queries.
-type Cond<QS> = Box<dyn BoxableExpression<QS, Pg, SqlType = Bool>>;
+/// A filter condition usable on any of the timeline's queries, and on a
+/// place's (`repository::place_timeline`), which pages the same way.
+pub(crate) type Cond<QS> = Box<dyn BoxableExpression<QS, Pg, SqlType = Bool>>;
 
 /// A value a condition compares a column with.
 #[derive(Debug, Clone, Copy)]
@@ -558,7 +559,7 @@ fn cmp<QS: 'static>(column: &'static str, op: &'static str, value: Val) -> Cond<
     }
 }
 
-fn literal<QS: 'static>(value: bool) -> Cond<QS> {
+pub(crate) fn literal<QS: 'static>(value: bool) -> Cond<QS> {
     Box::new(sql::<Bool>(if value { "TRUE" } else { "FALSE" }))
 }
 
@@ -599,7 +600,7 @@ fn below_cursor<QS: 'static>(
 
 /// The condition for a timestamped source (its day is the timestamp's day
 /// in `tz`) to come after cursor `c`.
-fn timed_after<QS: 'static>(
+pub(crate) fn timed_after<QS: 'static>(
     at: &'static str,
     recorded_at: &'static str,
     id: &'static str,
@@ -637,7 +638,7 @@ fn timed_after<QS: 'static>(
 
 /// The condition for a record-shaped source (its day is `occurred_on`, its
 /// time `occurred_at` when known) to come after cursor `c`.
-fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
+pub(crate) fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
     const ON: &str = "asset_records.occurred_on";
     const AT: &str = "asset_records.occurred_at";
     const REC: &str = "asset_records.recorded_at";
@@ -667,6 +668,24 @@ fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
     Box::new(earlier_day.or(cmp(ON, "=", Val::Day(c.day)).and(same_day)))
 }
 
+/// The days `from` to `to` (each optional) of timestamp column `at`, read in
+/// `tz`.
+pub(crate) fn window<QS: 'static>(
+    at: &'static str,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    tz: Tz,
+) -> Cond<QS> {
+    let mut cond = literal(true);
+    if let Some(from) = from {
+        cond = Box::new(cond.and(cmp(at, ">=", Val::At(day_start(from, tz)))));
+    }
+    if let Some(next) = to.and_then(|to| to.succ_opt()) {
+        cond = Box::new(cond.and(cmp(at, "<", Val::At(day_start(next, tz)))));
+    }
+    cond
+}
+
 /// One read of the timeline: the assets, the filter, the cursor and how many
 /// rows each source fetches.
 struct Read<'a> {
@@ -689,14 +708,7 @@ impl Read<'_> {
 
     /// The from/to window on a timestamp column.
     fn window<QS: 'static>(&self, at: &'static str) -> Cond<QS> {
-        let mut cond = literal(true);
-        if let Some(from) = self.filter.from {
-            cond = Box::new(cond.and(cmp(at, ">=", Val::At(day_start(from, self.tz)))));
-        }
-        if let Some(next) = self.filter.to.and_then(|to| to.succ_opt()) {
-            cond = Box::new(cond.and(cmp(at, "<", Val::At(day_start(next, self.tz)))));
-        }
-        cond
+        window(at, self.filter.from, self.filter.to, self.tz)
     }
 
     fn status(&self, conn: &mut DbConnection) -> QueryResult<(Vec<Entry>, bool)> {

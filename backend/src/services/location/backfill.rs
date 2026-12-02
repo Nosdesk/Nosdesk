@@ -1,18 +1,23 @@
-//! Placing people's addresses and sites on the map in the background.
+//! Placing people's addresses, sites and open tickets' places on the map in
+//! the background.
 //!
-//! Saving an address or a site places it inline when the geocoder answers
-//! within its budget. What that leaves is placed here:
+//! Saving an address, a site or a ticket's place places it inline when the
+//! geocoder answers within its budget. What that leaves is placed here:
 //!
 //! - text a directory sync changed: a sync never geocodes, so a sync of
 //!   thousands of people costs no searches while it holds its connection;
 //! - a save whose geocode ran past its budget;
-//! - the backfill: every address and site in a workspace whose map was
-//!   turned on, saved while it was off or before pins existed.
+//! - the backfill: every address, site and open ticket's copied address in
+//!   a workspace whose map was turned on, saved while it was off or before
+//!   pins existed. A closed ticket's place is left as it was: it shows what
+//!   was true on the day.
 //!
 //! The scheduler calls [`run`] every minute, on one machine at a time. For
 //! each workspace whose map is on it either walks (people's addresses in id
-//! batches, then its sites), or places only what waits for the geocoder (an
-//! index finds the addresses). It walks a workspace when its map came on
+//! batches, then its sites, then its open tickets' places), or places only
+//! what waits for the geocoder (an index finds the addresses). Tickets'
+//! places come last, so a place linked to a site the walk just placed has
+//! already taken the site's pin (`ticket_places::follow_site_pin`). It walks a workspace when its map came on
 //! since the last walk, when this process hasn't walked it yet (location may
 //! have been turned on across a restart), and once a day. A walk hashes each
 //! person's address again, since nothing pin-related is written while the
@@ -41,10 +46,10 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::db::{DbConnection, Pool};
-use crate::models::{Site, UserAddress, UserAddressPin};
+use crate::models::{Site, TicketPlace, UserAddress, UserAddressPin};
 use crate::repository::address_pins::{self, MapWorkspace};
 use crate::repository::places::sites::{self, GeocodeAnswer};
-use crate::repository::places::PlaceReader;
+use crate::repository::places::{ticket_places, PlaceReader};
 use crate::repository::{site_settings, workspace_features};
 use crate::services::location::pin::{self, Next};
 use crate::services::location::{AddressFields, GeocodeNow, LocationService};
@@ -68,6 +73,7 @@ const REFERENCE: &str = "background:address_pins";
 enum Kind {
     Address,
     Site,
+    TicketPlace,
 }
 
 /// Which workspaces this process has walked, which it is walking, and the
@@ -241,8 +247,8 @@ pub async fn run(pool: &Pool, location: &LocationService) -> anyhow::Result<Tall
 
 /// Walk `workspace`, `batch` at a time: every person's address (its text
 /// hashed again, pins that describe other text dropped, what isn't placed
-/// placed), then every site waiting for the geocoder. Skipped while this
-/// process is already walking it.
+/// placed), then every site waiting for the geocoder, then every open
+/// ticket's place. Skipped while this process is already walking it.
 pub async fn walk(
     pool: &Pool,
     location: &LocationService,
@@ -262,6 +268,11 @@ pub async fn walk(
         }
         let (sites, on) = waiting_sites(pool, location, ws, batch, false).await?;
         tally += sites;
+        if !on {
+            return Ok((tally, false));
+        }
+        let (places, on) = waiting_ticket_places(pool, location, ws, batch, false).await?;
+        tally += places;
         Ok::<_, anyhow::Error>((tally, on))
     }
     .await;
@@ -270,8 +281,8 @@ pub async fn walk(
 }
 
 /// Place what waits for the geocoder in `workspace_id`, `batch` at a time,
-/// each once: addresses a save or a sync left, and sites. Text this process
-/// got no answer for is left for the next walk.
+/// each once: addresses a save or a sync left, sites, and open tickets'
+/// places. Text this process got no answer for is left for the next walk.
 pub async fn place_waiting(
     pool: &Pool,
     location: &LocationService,
@@ -279,8 +290,13 @@ pub async fn place_waiting(
     batch: i64,
 ) -> anyhow::Result<Tally> {
     let (mut tally, on) = addresses(pool, location, workspace_id, batch, true).await?;
+    if !on {
+        return Ok(tally);
+    }
+    let (sites, on) = waiting_sites(pool, location, workspace_id, batch, true).await?;
+    tally += sites;
     if on {
-        tally += waiting_sites(pool, location, workspace_id, batch, true)
+        tally += waiting_ticket_places(pool, location, workspace_id, batch, true)
             .await?
             .0;
     }
@@ -465,6 +481,78 @@ async fn waiting_sites(
                         workspace_id,
                         error = ?e,
                         "recording a site's place failed"
+                    ),
+                }
+            }
+            Ok(())
+        })?;
+    }
+}
+
+/// Open tickets' places whose copied address waits for the geocoder,
+/// `batch` at a time. A place that took a pin since it was read (from its
+/// site, or by hand), or whose ticket closed, is left as it is
+/// (`ticket_places::record_geocode`). True in the answer when it reached the
+/// end with the map on.
+async fn waiting_ticket_places(
+    pool: &Pool,
+    location: &LocationService,
+    workspace_id: i32,
+    batch: i64,
+    skip_unanswered: bool,
+) -> anyhow::Result<(Tally, bool)> {
+    let work = location.pin_work();
+    let mut after = 0;
+    let mut tally = Tally::default();
+    loop {
+        let read = in_workspace(pool, workspace_id, |conn| {
+            read_batch(conn, workspace_id, |c| {
+                ticket_places::waiting_for_geocoder(c, &PlaceReader::System, after, batch)
+            })
+        })?;
+        let Some((rows, locale)) = read else {
+            return Ok((tally, false));
+        };
+        let Some(last) = rows.last() else {
+            return Ok((tally, true));
+        };
+        after = last.ticket_id;
+        let mut answers: Vec<(TicketPlace, String, GeocodeAnswer)> = Vec::new();
+        for place in rows {
+            let Some(hash) = place.address_hash.clone() else {
+                continue;
+            };
+            if skip_unanswered
+                && work.unanswered(workspace_id, Kind::TicketPlace, place.ticket_id, &hash)
+            {
+                continue;
+            }
+            match ask(location, sites::address_fields(&place), locale.clone()).await {
+                Some(answer) => answers.push((place, hash, answer)),
+                None => {
+                    work.no_answer(workspace_id, Kind::TicketPlace, place.ticket_id, &hash);
+                    tally.left_waiting += 1;
+                }
+            }
+        }
+        in_workspace(pool, workspace_id, |conn| {
+            if !workspace_features::maps_on(conn, workspace_id)? {
+                return Ok(());
+            }
+            for (place, hash, answer) in &answers {
+                match ticket_places::record_geocode(
+                    conn,
+                    &PlaceReader::System,
+                    place.ticket_id,
+                    hash,
+                    answer,
+                ) {
+                    Ok(Some(_)) => count(&mut tally, answer),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!(
+                        workspace_id,
+                        error = ?e,
+                        "recording a ticket's place failed"
                     ),
                 }
             }
