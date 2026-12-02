@@ -405,6 +405,7 @@ fn site_input(after: &Values, ctx: &ImportContext) -> SiteInput {
         source: Some(SiteSource::Import),
         import_job_id: Some(ctx.job_id),
         created_by: ctx.actor,
+        client_id: None,
     }
 }
 
@@ -425,6 +426,7 @@ fn site_edit(changes: &BTreeMap<String, FieldChange>) -> SiteEdit {
         notes: set("notes"),
         residential: set("residential").map(|v| v.as_deref() == Some(YES)),
         external_ref: set("external_ref"),
+        client_id: None,
     }
 }
 

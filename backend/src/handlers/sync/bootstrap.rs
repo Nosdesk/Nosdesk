@@ -241,6 +241,7 @@ fn stream_bootstrap_inner(
                 "has_sites": capabilities.has_sites,
                 "has_site_locations": capabilities.has_site_locations,
                 "has_ticket_places": capabilities.has_ticket_places,
+                "has_clients": capabilities.has_clients,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),
@@ -309,6 +310,13 @@ fn stream_bootstrap_inner(
             .into_iter()
             .filter_map(|p| p.dashboard_layout.map(|dl| (p.user_uuid, dl)))
             .collect();
+    // Each person's client here, as the system reads it; the projection
+    // below keeps it for staff and the person themselves.
+    let client_by_uuid = crate::repository::places::clients::clients_of_people(
+        conn,
+        &crate::repository::places::PlaceReader::System,
+        &roster,
+    )?;
     // Each row carries only what this viewer may see of that person
     // (`sync::user_projection`), as the delta and the live stream do.
     for user in user_rows {
@@ -325,6 +333,7 @@ fn stream_bootstrap_inner(
             "avatar_thumb": user.avatar_thumb,
             "deleted_at": user.deleted_at,
             "dashboard_layout": dashboard_layout_by_uuid.get(&user.uuid),
+            "client_id": client_by_uuid.get(&user.uuid),
         });
         crate::sync::visibility::project_row(
             &viewer,
@@ -463,13 +472,18 @@ fn stream_bootstrap_inner(
         }
     }
 
-    // Places: every site and location the viewer's places reader opens to
-    // them, and the site contacts for staff, with the workspace grant. The
-    // rows are the live emits' payloads: no notes, and no address or pin of
-    // a residential site.
+    // Places: every site, location and client the viewer's places reader
+    // opens to them (a requester's client's, staff every one), and the site
+    // contacts for staff, with the workspace grant. The rows are the live
+    // emits' payloads: no notes, and no address or pin of a residential
+    // site.
     if want_all {
         let places = viewer.places();
         for (model, rows) in [
+            (
+                "client",
+                crate::repository::places::clients::snapshot_rows(conn, &places)?,
+            ),
             (
                 "site",
                 crate::repository::places::sites::snapshot_rows(conn, &places)?,
@@ -736,6 +750,7 @@ fn stream_bootstrap_inner(
                 "requester_uuid": t.requester_uuid,
                 "assignee_uuid": t.assignee_uuid,
                 "category_id": t.category_id,
+                "client_id": t.client_id,
                 "triage_state": t.triage_state,
                 "spam_suspected": t.spam_suspected,
                 "approval_state": t.approval_state,

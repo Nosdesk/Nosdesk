@@ -459,6 +459,14 @@ pub struct ProfileTally {
     pub phones: u64,
     /// Phones not added: the person has one here already.
     pub phones_kept: u64,
+    /// People put in the client their organization became.
+    pub clients_joined: u64,
+    /// People left in the client they had here already.
+    pub clients_kept: u64,
+    /// People whose address is at their organization's domain and isn't
+    /// trusted here yet: they join once it is (the source may have joined
+    /// them on an unverified sender).
+    pub clients_waiting: u64,
 }
 
 impl ProfileTally {
@@ -468,6 +476,9 @@ impl ProfileTally {
         self.directory_synced += o.directory_synced;
         self.phones += o.phones;
         self.phones_kept += o.phones_kept;
+        self.clients_joined += o.clients_joined;
+        self.clients_kept += o.clients_kept;
+        self.clients_waiting += o.clients_waiting;
     }
 }
 
@@ -1011,6 +1022,25 @@ fn write_profile(
     let synced = user_contact::contact_standing(conn, &[account])?
         .get(&account)
         .is_some_and(|s| s.directory_synced);
+    // Their organization's client, which the run made from the bundle's
+    // organizations before anyone was brought across.
+    if let Some(org) = g.rep.organization_id.as_deref() {
+        use crate::repository::places::{clients, PlaceReader};
+        let reference = clients::import_ref(opts.scope.source, opts.scope.instance, org);
+        if let Some(client) = clients::by_external_ref(conn, &PlaceReader::System, &reference)? {
+            match clients::import_membership(conn, &PlaceReader::System, account, client.id) {
+                Ok(clients::ImportedMembership::Joined) => tally.clients_joined += 1,
+                Ok(clients::ImportedMembership::Kept) => tally.clients_kept += 1,
+                Ok(clients::ImportedMembership::Waiting) => tally.clients_waiting += 1,
+                Err(crate::repository::places::PlaceError::Db(e)) => return Err(e),
+                Err(e) => {
+                    return Err(diesel::result::Error::QueryBuilderError(
+                        format!("client not set: {e:?}").into(),
+                    ))
+                }
+            }
+        }
+    }
     if synced {
         // A directory sync owns it and would overwrite it anyway.
         tally.directory_synced += 1;

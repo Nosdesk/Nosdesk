@@ -107,13 +107,17 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::AssetLoan => Audience::StaffAndAddressee,
 
         // Sites and the locations inside them reach whoever the place is
-        // open to (`repository::places::access`): staff, and in 1.2.0 no one
-        // else. Who to contact at a site is staff only whatever the place.
+        // open to (`repository::places::access`): staff, and a requester
+        // their client's. Who to contact at a site is staff only whatever
+        // the place.
         SyncAggregate::Site => Audience::Place,
         SyncAggregate::SiteLocation => Audience::Place,
         SyncAggregate::SiteContact => Audience::Staff,
         // A ticket's place reaches whoever the places rule opens it to:
-        // staff, and in 1.2.0 no one else. The payload names ids only.
+        // staff, and no requester until the portal shows places. The
+        // payload names ids only.
         SyncAggregate::TicketPlace => Audience::Place,
+        // A client reaches staff, and a requester their own.
+        SyncAggregate::Client => Audience::Place,
     }
 }

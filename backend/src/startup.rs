@@ -1323,6 +1323,7 @@ pub fn configure_app(
                     // contact there. Every route reads through the caller's
                     // PlaceReader.
                     .configure(crate::handlers::places::config)
+                    .configure(crate::handlers::clients::config)
 
                     // Backup and restore (admin only)
                     .configure(crate::handlers::backup::config)

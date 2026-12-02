@@ -35,6 +35,7 @@ pub mod canned_responses;
 pub mod categories;
 pub mod channels;
 pub mod client_errors;
+pub mod clients;
 pub mod collab_images;
 pub mod collaboration;
 pub mod csp_reports;

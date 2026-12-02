@@ -3,25 +3,40 @@
 //! Every function in `repository::places` takes a [`PlaceReader`], and the
 //! place tables are read nowhere else (`tests/it/places_reader_lint.rs`), so
 //! the REST routes, the sync snapshot, the delta and live stream, the
-//! capability flags and the export all answer from the rule below.
+//! capability flags, search and the export all answer from the rule below.
 //!
-//! The rule as 1.2.0 ships it (architecture section 6.3):
+//! The rule (architecture section 6.3, with clients, P14):
 //!
-//! | Reader    | Sites and locations | Contacts and notes | Ticket places |
-//! |-----------|---------------------|--------------------|---------------|
-//! | Staff     | every one           | every one          | every one     |
-//! | Requester | none                | none               | none          |
-//! | System    | every one           | every one          | every one     |
+//! | Reader    | Sites and locations | Clients | Contacts, notes | Ticket places |
+//! |-----------|---------------------|---------|-----------------|---------------|
+//! | Staff     | every one           | every one | every one     | every one     |
+//! | Requester | their client's      | their own | none          | none          |
+//! | System    | every one           | every one | every one     | every one     |
 //!
-//! Clients (P14) and the portal (P16) open a requester's own client's
-//! non-residential sites to them; that is a change to [`sites_query`],
-//! [`locations_query`] and [`sees_row`] alone, with the viewer's clients
-//! resolved into the [`ClientSet`] they already carry. Contacts and notes
-//! stay staff only whatever the reader. A ticket's place then reaches a
-//! requester only on their own visible ticket, only when it is a site they
-//! see, and as text ([`ticket_places_query`]); an unnamed address on a
-//! ticket stays staff only for every requester. Staff see a ticket's place
-//! as they see the ticket, which for an agent is every ticket.
+//! A requester's sites, in full:
+//!
+//! - a non-residential site whose client is theirs
+//!   ([`own_clients`]: the client their profile here names);
+//! - while the workspace has no clients at all, a non-residential site with
+//!   no client, so an internal IT team's people see their own offices with
+//!   nobody setting clients up. Once a client exists those sites are staff
+//!   only, so a site someone forgot to assign can't reach every new contact
+//!   (decision A8). Archived clients count: the workspace has started using
+//!   clients;
+//! - a residential site only for the person it was made from.
+//!
+//! The viewer's clients are read in each query rather than once per
+//! request, so a change to someone's client, or the workspace's first
+//! client, holds from the next read on, a live stream's included. A link
+//! table that let someone belong to several clients would change
+//! [`own_clients`] alone.
+//!
+//! What a requester sees of a site is its name, code, kind, status and
+//! address (`sites::requester_json`); notes, contacts, timelines and briefs
+//! stay staff only whatever the reader, and a requester writes no place.
+//! A ticket's place reaches no requester until the portal shows it (P16).
+//! Staff see a ticket's place as they see the ticket, which for an agent is
+//! every ticket. No staff scoping by client in 1.2 (decision A14).
 //!
 //! A place the reader can't see is "not found", never "belongs to someone
 //! else": every refusal here is [`super::PlaceError::NotFound`] or an empty
@@ -29,6 +44,7 @@
 
 use std::collections::BTreeSet;
 
+use diesel::dsl::{exists, not};
 use diesel::pg::Pg;
 use diesel::prelude::*;
 use diesel::QueryResult;
@@ -38,23 +54,7 @@ use super::PlaceError;
 use crate::db::DbConnection;
 use crate::extractors::AuthContext;
 use crate::models::SyncAggregate;
-use crate::schema::{site_contacts, site_locations, sites, ticket_places};
-
-/// The clients whose places a requester may see. Empty until clients exist
-/// (P14); a person then belongs to at most one, but readers take a set so a
-/// link table later changes one function.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClientSet(BTreeSet<i32>);
-
-impl ClientSet {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn contains(&self, client_id: i32) -> bool {
-        self.0.contains(&client_id)
-    }
-}
+use crate::schema::{clients, site_contacts, site_locations, sites, ticket_places, user_profiles};
 
 /// Who is reading places. A required argument of every function in
 /// `repository::places`: there is no unfiltered read.
@@ -62,9 +62,9 @@ impl ClientSet {
 pub enum PlaceReader {
     /// Anyone who can handle tickets: every place in the workspace.
     Staff,
-    /// Anyone else: the places their clients make visible, which in 1.2.0 is
-    /// none.
-    Requester { user: Uuid, clients: ClientSet },
+    /// Anyone else: the places their client makes visible, and a home made
+    /// from their own address.
+    Requester { user: Uuid },
     /// Jobs, the archive and purge: every place. Named so its use shows in
     /// review.
     System,
@@ -83,10 +83,7 @@ impl PlaceReader {
         if is_staff {
             Self::Staff
         } else {
-            Self::Requester {
-                user,
-                clients: ClientSet::default(),
-            }
+            Self::Requester { user }
         }
     }
 
@@ -95,6 +92,19 @@ impl PlaceReader {
     pub fn sees_everything(&self) -> bool {
         matches!(self, Self::Staff | Self::System)
     }
+}
+
+/// The clients `user` belongs to in the pinned workspace, as a subquery: the
+/// one their profile names. "The viewer's clients" is a set everywhere it is
+/// read, so a link table later changes this function alone.
+fn own_clients<'a>(
+    user: Uuid,
+) -> user_profiles::BoxedQuery<'a, Pg, diesel::sql_types::Nullable<diesel::sql_types::Integer>> {
+    user_profiles::table
+        .filter(user_profiles::user_uuid.eq(user))
+        .filter(user_profiles::client_id.is_not_null())
+        .select(user_profiles::client_id)
+        .into_boxed()
 }
 
 /// Refuse a write `reader` may not make, as "not found": a requester can't
@@ -112,17 +122,51 @@ pub(super) fn require_writer(reader: &PlaceReader) -> Result<(), PlaceError> {
 pub(super) fn sites_query<'a>(reader: &PlaceReader) -> Option<sites::BoxedQuery<'a, Pg>> {
     match reader {
         PlaceReader::Staff | PlaceReader::System => Some(sites::table.into_boxed()),
-        PlaceReader::Requester { .. } => None,
+        PlaceReader::Requester { user } => {
+            // Row security pins every table here to the reader's workspace,
+            // so "no clients" is this workspace's.
+            let no_clients = not(exists(clients::table.select(clients::id)));
+            let business = sites::residential.eq(false).and(
+                sites::client_id
+                    .eq_any(own_clients(*user))
+                    .or(sites::client_id.is_null().and(no_clients)),
+            );
+            let their_home = sites::residential
+                .eq(true)
+                .and(sites::origin_person_uuid.eq(*user));
+            Some(sites::table.filter(business.or(their_home)).into_boxed())
+        }
     }
 }
 
-/// Whether `reader` may see any place at all. Search leaves place documents
-/// out of the query of a reader who can't, so hits they could never be given
-/// take none of its result slots; the hits that remain still pass
-/// `search::visible`. False for a requester in 1.2.0; it follows
-/// [`sites_query`] when clients open sites to requesters (P14).
-pub fn sees_any_place(reader: &PlaceReader) -> bool {
-    sites_query(reader).is_some()
+/// Whether `reader` may see any live place or client at all. Search leaves
+/// place documents out of the query of a reader who can't, so hits they
+/// could never be given take none of its result slots; the hits that remain
+/// still pass `search::visible`.
+pub fn sees_any_place(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<bool> {
+    if reader.sees_everything() {
+        return Ok(true);
+    }
+    let Some(sites) = sites_query(reader) else {
+        return Ok(false);
+    };
+    let site = sites
+        .filter(sites::archived_at.is_null())
+        .select(sites::id)
+        .first::<i32>(conn)
+        .optional()?;
+    if site.is_some() {
+        return Ok(true);
+    }
+    let Some(clients) = clients_query(reader) else {
+        return Ok(false);
+    };
+    Ok(clients
+        .filter(clients::archived_at.is_null())
+        .select(clients::id)
+        .first::<i32>(conn)
+        .optional()?
+        .is_some())
 }
 
 /// The locations `reader` may see: those inside a site it sees.
@@ -131,7 +175,28 @@ pub(super) fn locations_query<'a>(
 ) -> Option<site_locations::BoxedQuery<'a, Pg>> {
     match reader {
         PlaceReader::Staff | PlaceReader::System => Some(site_locations::table.into_boxed()),
-        PlaceReader::Requester { .. } => None,
+        PlaceReader::Requester { .. } => {
+            let seen = sites_query(reader)?.select(sites::id);
+            Some(
+                site_locations::table
+                    .filter(site_locations::site_id.eq_any(seen))
+                    .into_boxed(),
+            )
+        }
+    }
+}
+
+/// The clients `reader` may see: every one for staff and the system, their
+/// own for a requester, who is given its name and code only
+/// (`clients::requester_json`).
+pub(super) fn clients_query<'a>(reader: &PlaceReader) -> Option<clients::BoxedQuery<'a, Pg>> {
+    match reader {
+        PlaceReader::Staff | PlaceReader::System => Some(clients::table.into_boxed()),
+        PlaceReader::Requester { user } => Some(
+            clients::table
+                .filter(clients::id.nullable().eq_any(own_clients(*user)))
+                .into_boxed(),
+        ),
     }
 }
 
@@ -145,8 +210,9 @@ pub(super) fn contacts_query<'a>(
 }
 
 /// The ticket places `reader` may see: every one for staff and the system,
-/// none for a requester in 1.2.0 (unnamed addresses on tickets stay staff
-/// only for every requester, and the portal shows no place until P16).
+/// none for a requester (unnamed addresses on tickets stay staff only for
+/// every requester, and a ticket's site reaches its requester only once the
+/// portal shows it, P16).
 pub(super) fn ticket_places_query<'a>(
     reader: &PlaceReader,
 ) -> Option<ticket_places::BoxedQuery<'a, Pg>> {
@@ -157,13 +223,14 @@ pub(super) fn ticket_places_query<'a>(
 }
 
 /// Which sites a reader sees, for rows elsewhere that name one: an asset's
-/// place, a move, a record's snapshot. Built once per request or batch with
-/// [`site_sight`], so projecting many rows asks the database once.
+/// place, a move, a record's snapshot, a sync record. Built once per request
+/// or batch with [`site_sight`], so projecting many rows asks the database
+/// once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiteSight {
     /// Every site: staff and the system.
     All,
-    /// These sites only. Empty for a requester in 1.2.0.
+    /// These sites only: a requester's, archived ones included.
     Only(BTreeSet<i32>),
 }
 
@@ -190,8 +257,7 @@ impl SiteSight {
 }
 
 /// The sites `reader` sees, for projecting rows that name them. Staff and
-/// the system see every site without a query; a requester sees none in
-/// 1.2.0, also without one.
+/// the system see every site without a query; a requester's are read once.
 pub fn site_sight(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<SiteSight> {
     if reader.sees_everything() {
         return Ok(SiteSight::All);
@@ -208,24 +274,98 @@ pub fn site_sight(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<
     ))
 }
 
-/// Whether `reader` receives a sync record of `aggregate`: the bootstrap, the
-/// delta and the live stream ask this for each place row. Not a place
-/// aggregate: false.
-pub fn sees_row(reader: &PlaceReader, aggregate: SyncAggregate) -> bool {
-    match aggregate {
-        SyncAggregate::Site | SyncAggregate::SiteLocation => match reader {
-            PlaceReader::Staff | PlaceReader::System => true,
-            PlaceReader::Requester { .. } => false,
-        },
-        SyncAggregate::SiteContact => reader.sees_everything(),
-        // The record names ids only, but even that says where a requester's
-        // job is: staff only until the portal shows places.
-        SyncAggregate::TicketPlace => match reader {
-            PlaceReader::Staff | PlaceReader::System => true,
-            PlaceReader::Requester { .. } => false,
-        },
+/// Which places a sync viewer may be sent: the sites and clients they see.
+/// Resolved once per batch, so each record's decision asks nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceSight {
+    pub sites: SiteSight,
+    /// The clients they see; `None` for every one.
+    pub clients: Option<BTreeSet<i32>>,
+    /// Staff: contacts and ticket places too.
+    pub staff: bool,
+}
+
+impl PlaceSight {
+    /// Nothing: what a viewer gets when their sight couldn't be read.
+    pub fn none() -> Self {
+        Self {
+            sites: SiteSight::none(),
+            clients: Some(BTreeSet::new()),
+            staff: false,
+        }
+    }
+
+    /// Everything: staff and the system.
+    pub fn all() -> Self {
+        Self {
+            sites: SiteSight::All,
+            clients: None,
+            staff: true,
+        }
+    }
+
+    /// Whether client `id` is one this viewer sees.
+    pub fn sees_client(&self, id: i32) -> bool {
+        self.clients.as_ref().is_none_or(|ids| ids.contains(&id))
+    }
+}
+
+/// What `reader` may be sent of places, read once for a batch of sync
+/// records.
+pub fn place_sight(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<PlaceSight> {
+    if reader.sees_everything() {
+        return Ok(PlaceSight::all());
+    }
+    let sites = site_sight(conn, reader)?;
+    let clients = match clients_query(reader) {
+        Some(query) => query
+            .select(clients::id)
+            .load::<i32>(conn)?
+            .into_iter()
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    Ok(PlaceSight {
+        sites,
+        clients: Some(clients),
+        staff: false,
+    })
+}
+
+/// One place record as sync decides it: its kind, its id, and the site a
+/// location is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceRecord {
+    pub aggregate: SyncAggregate,
+    pub id: Option<i32>,
+    /// `site_id` of a `site_location` record.
+    pub site_id: Option<i32>,
+}
+
+/// Whether a viewer with `sight` receives `record`: the bootstrap, the delta
+/// and the live stream ask this for each place row. A site, a location in it
+/// and a client go to whoever sees them; contacts and ticket places to staff
+/// alone (a ticket place names ids only, but even that says where a
+/// requester's job is). Not a place record: false.
+pub fn sees_row(sight: &PlaceSight, record: PlaceRecord) -> bool {
+    match record.aggregate {
+        SyncAggregate::Site => record.id.is_some_and(|id| sight.sites.sees(id)),
+        SyncAggregate::SiteLocation => record.site_id.is_some_and(|id| sight.sites.sees(id)),
+        SyncAggregate::Client => record.id.is_some_and(|id| sight.sees_client(id)),
+        SyncAggregate::SiteContact | SyncAggregate::TicketPlace => sight.staff,
         _ => false,
     }
+}
+
+/// Whether a place record a viewer may not see is sent to them as a delete
+/// naming only its id, so a client that held it drops it: a site moved to
+/// another client, or no longer the workspace's own once it has clients.
+/// Records only staff ever receive are never retracted.
+pub fn retracts(aggregate: SyncAggregate) -> bool {
+    matches!(
+        aggregate,
+        SyncAggregate::Site | SyncAggregate::SiteLocation | SyncAggregate::Client
+    )
 }
 
 #[cfg(test)]
@@ -237,40 +377,92 @@ mod tests {
     }
 
     #[test]
-    fn staff_and_system_see_every_place_and_requesters_none() {
+    fn staff_and_system_see_every_place() {
         for reader in [PlaceReader::Staff, PlaceReader::System] {
             assert!(reader.sees_everything());
             assert!(sites_query(&reader).is_some());
             assert!(locations_query(&reader).is_some());
+            assert!(clients_query(&reader).is_some());
             assert!(contacts_query(&reader).is_some());
             assert!(ticket_places_query(&reader).is_some());
             assert!(require_writer(&reader).is_ok());
-            for agg in [
-                SyncAggregate::Site,
-                SyncAggregate::SiteLocation,
-                SyncAggregate::SiteContact,
-                SyncAggregate::TicketPlace,
-            ] {
-                assert!(sees_row(&reader, agg), "{agg:?}");
-            }
         }
+    }
+
+    #[test]
+    fn a_requester_reads_through_the_client_rule_and_writes_nothing() {
         let r = requester();
         assert!(!r.sees_everything());
-        assert!(!sees_any_place(&r));
-        assert!(sees_any_place(&PlaceReader::Staff));
-        assert!(sites_query(&r).is_none());
-        assert!(locations_query(&r).is_none());
+        assert!(sites_query(&r).is_some(), "their client's sites");
+        assert!(locations_query(&r).is_some(), "inside those sites");
+        assert!(clients_query(&r).is_some(), "their own client");
         assert!(contacts_query(&r).is_none());
         assert!(ticket_places_query(&r).is_none());
         assert!(matches!(require_writer(&r), Err(PlaceError::NotFound)));
+    }
+
+    #[test]
+    fn sync_sends_what_the_sight_holds() {
+        let all = PlaceSight::all();
+        let record = |aggregate, id, site_id| PlaceRecord {
+            aggregate,
+            id,
+            site_id,
+        };
         for agg in [
             SyncAggregate::Site,
             SyncAggregate::SiteLocation,
             SyncAggregate::SiteContact,
             SyncAggregate::TicketPlace,
+            SyncAggregate::Client,
         ] {
-            assert!(!sees_row(&r, agg), "{agg:?}");
+            assert!(sees_row(&all, record(agg, Some(1), Some(1))), "{agg:?}");
         }
+        let acme = PlaceSight {
+            sites: SiteSight::Only(BTreeSet::from([7])),
+            clients: Some(BTreeSet::from([3])),
+            staff: false,
+        };
+        assert!(sees_row(&acme, record(SyncAggregate::Site, Some(7), None)));
+        assert!(!sees_row(&acme, record(SyncAggregate::Site, Some(8), None)));
+        assert!(sees_row(
+            &acme,
+            record(SyncAggregate::SiteLocation, Some(70), Some(7))
+        ));
+        assert!(!sees_row(
+            &acme,
+            record(SyncAggregate::SiteLocation, Some(80), Some(8))
+        ));
+        assert!(!sees_row(
+            &acme,
+            record(SyncAggregate::SiteLocation, Some(80), None)
+        ));
+        assert!(sees_row(
+            &acme,
+            record(SyncAggregate::Client, Some(3), None)
+        ));
+        assert!(!sees_row(
+            &acme,
+            record(SyncAggregate::Client, Some(4), None)
+        ));
+        for agg in [SyncAggregate::SiteContact, SyncAggregate::TicketPlace] {
+            assert!(!sees_row(&acme, record(agg, Some(1), Some(7))), "{agg:?}");
+        }
+        let none = PlaceSight::none();
+        assert!(!sees_row(&none, record(SyncAggregate::Site, Some(7), None)));
+        assert!(!sees_row(
+            &none,
+            record(SyncAggregate::Client, Some(3), None)
+        ));
+    }
+
+    #[test]
+    fn only_records_a_requester_can_hold_are_retracted() {
+        assert!(retracts(SyncAggregate::Site));
+        assert!(retracts(SyncAggregate::SiteLocation));
+        assert!(retracts(SyncAggregate::Client));
+        assert!(!retracts(SyncAggregate::SiteContact));
+        assert!(!retracts(SyncAggregate::TicketPlace));
     }
 
     #[test]
@@ -285,7 +477,12 @@ mod tests {
 
     #[test]
     fn a_record_that_isnt_a_place_is_no_place_readers_business() {
-        assert!(!sees_row(&PlaceReader::Staff, SyncAggregate::Ticket));
+        let record = PlaceRecord {
+            aggregate: SyncAggregate::Ticket,
+            id: Some(1),
+            site_id: None,
+        };
+        assert!(!sees_row(&PlaceSight::all(), record));
     }
 
     #[test]
@@ -296,10 +493,7 @@ mod tests {
         let member = AuthContext::test_context(me, "member", vec![]);
         assert_eq!(
             PlaceReader::from_auth(&member),
-            PlaceReader::Requester {
-                user: me,
-                clients: ClientSet::default()
-            }
+            PlaceReader::Requester { user: me }
         );
     }
 }

@@ -73,6 +73,10 @@ export interface Asset {
   /** Where the asset usually lives, likewise. */
   home_site_id?: number | null;
   home_location_id?: number | null;
+  /** Whose equipment it is (`Client.id`), set by hand and never from where
+   *  it stands. Null for the workspace's own, or for a viewer who can't see
+   *  the asset's site. */
+  client_id?: number | null;
   /** BigDecimal-as-string. NUMERIC(12,3) on the backend. */
   quantity?: string | null;
   unit?: string | null;

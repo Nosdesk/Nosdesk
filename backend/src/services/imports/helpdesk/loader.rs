@@ -281,6 +281,26 @@ pub struct LoadReport {
     /// People brought across before whom the source has changed since,
     /// left as they are.
     pub changed_at_source: Vec<String>,
+    /// What became of the bundle's organizations: each a client.
+    pub clients: ClientsWritten,
+}
+
+/// The bundle's organizations, brought across as clients (location 1.2,
+/// P14). Their domains are stored and bring people in only once the
+/// workspace trusts their address.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ClientsWritten {
+    /// Clients made by this run.
+    pub created: u64,
+    /// Organizations found as a client already, by reference or name.
+    pub matched: u64,
+    pub domains_added: u64,
+    /// Domains not kept, and why.
+    pub domains_refused: Vec<String>,
+    /// People at an added domain the workspace already trusts, who joined.
+    pub joined_by_domain: u64,
+    /// Organizations that couldn't become a client, and why.
+    pub problems: Vec<String>,
 }
 
 /// Why a bundle lacks someone its tickets name.
@@ -1467,6 +1487,8 @@ async fn close_job(
         })),
         "gone_people": report.gone_people.as_ref().map(|m| m.people),
         "organizations_filled": report.profile.organizations,
+        "clients_created": report.clients.created,
+        "clients_joined": report.profile.clients_joined,
         "phones_added": report.profile.phones,
         "profile_problems": report.profile_problems.len(),
         "changed_at_source": report.changed_at_source.len(),
@@ -1727,6 +1749,23 @@ async fn write_all(
         })
         .await?
     };
+    // Clients next: each live organization the bundle holds, so people and
+    // tickets can be put in theirs.
+    let organizations = bundle.organizations(&opts.limits)?;
+    if !organizations.is_empty() {
+        let (ws, s, i) = scope_parts.clone();
+        let o = opts.clone();
+        report.clients = db(pool, opts.actor_context(), move |conn| {
+            let scope = Scope {
+                workspace_id: ws,
+                source: &s,
+                instance: &i,
+            };
+            idmap::lock_source(conn, scope)?;
+            clients_from_organizations(conn, &o, scope, &organizations)
+        })
+        .await?;
+    }
     let mut resolved: HashMap<String, Resolved> = HashMap::new();
     for chunk in group_batches(&groups, opts.people_batch_size.max(1)) {
         if opts.cancel.is_cancelled() {
@@ -1824,6 +1863,51 @@ async fn write_all(
         progress(&prog);
     }
     Ok(())
+}
+
+/// Each live organization of the bundle as a client, kept under its import
+/// reference so a rerun finds it again (`places::clients::import_organization`).
+fn clients_from_organizations(
+    conn: &mut DbConnection,
+    opts: &LoadOptions,
+    scope: Scope<'_>,
+    organizations: &[bundle::Organization],
+) -> Result<ClientsWritten, LoadError> {
+    use crate::repository::places::{clients, PlaceReader};
+    let mut out = ClientsWritten::default();
+    for org in organizations.iter().filter(|o| !o.deleted) {
+        let import = clients::OrganizationImport {
+            external_ref: clients::import_ref(scope.source, scope.instance, &org.source_id),
+            name: org
+                .name
+                .trim()
+                .chars()
+                .take(clients::CLIENT_NAME_MAX)
+                .collect(),
+            domains: org.domain_names.clone(),
+            import_job_id: opts.job_id,
+            created_by: Some(opts.actor),
+        };
+        match clients::import_organization(conn, &PlaceReader::System, &import) {
+            Ok(done) => {
+                if done.created {
+                    out.created += 1;
+                } else {
+                    out.matched += 1;
+                }
+                out.domains_added += done.domains_added as u64;
+                out.joined_by_domain += done.joined as u64;
+                out.domains_refused.extend(
+                    done.domains_refused
+                        .into_iter()
+                        .map(|(d, why)| format!("{} ({}): {why}", d, org.name)),
+                );
+            }
+            Err(crate::repository::places::PlaceError::Db(e)) => return Err(e.into()),
+            Err(e) => out.problems.push(format!("{}: {e:?}", org.name)),
+        }
+    }
+    Ok(out)
 }
 
 /// `groups` in batches of about `size` people, never splitting a group.
@@ -2239,6 +2323,29 @@ fn write_ticket(
     let who = |id: &Option<String>| id.as_ref().and_then(|i| people.get(i));
     let requester = who(&t.requester);
     let assignee = who(&t.assignee);
+    // Who the job was for: the client the ticket's organization became,
+    // else the requester's (`places::clients::for_new_ticket`).
+    let client_id = {
+        use crate::repository::places::{clients, PlaceReader};
+        let named = match t.organization_id.as_deref() {
+            Some(org) => clients::by_external_ref(
+                conn,
+                &PlaceReader::System,
+                &clients::import_ref(scope.source, scope.instance, org),
+            )?
+            .map(|c| c.id),
+            None => None,
+        };
+        match named {
+            Some(id) => Some(id),
+            None => clients::for_new_ticket(
+                conn,
+                &PlaceReader::System,
+                requester.map(|r| r.uuid),
+                None,
+            )?,
+        }
+    };
     // Only staff can be assigned here. A source assignee without a seat is
     // named in the import note instead.
     let assignee_uuid = assignee.filter(|r| r.staff).map(|r| r.uuid);
@@ -2308,6 +2415,7 @@ fn write_ticket(
             closed_by: closed_at.and(assignee_uuid),
             first_response_at: first_response,
             sla_override: crate::models::initial_sla_override(Some(HELPDESK_IMPORT)).to_string(),
+            client_id,
         },
         scope.source,
     )?;

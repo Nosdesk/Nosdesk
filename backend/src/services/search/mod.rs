@@ -545,6 +545,44 @@ impl SearchService {
         Ok(())
     }
 
+    /// Re-index a client from current database state: its own document
+    /// (taken out once archived), and every site of its, whose documents
+    /// carry its name.
+    pub fn reindex_client(
+        &self,
+        client_id: i32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use crate::repository::places::{search, PlaceReader};
+        // cross-tenant: reindex by entity id from the cross-tenant sync stream (workspace not threaded through).
+        let (client, entries) = crate::sync::session::background_run(
+            &self.pool,
+            "background:search_reindex_client",
+            |conn| {
+                Ok::<_, diesel::result::Error>((
+                    search::client(conn, &PlaceReader::System, client_id)?,
+                    search::client_entries(conn, &PlaceReader::System, client_id)?,
+                ))
+            },
+        )?;
+        let writer = self.writer_lock()?;
+        indexer::delete_document_from_index(
+            &writer,
+            &self.schema,
+            EntityType::Client,
+            &client_id.to_string(),
+        )?;
+        if let Some(doc) = client
+            .as_ref()
+            .and_then(indexer::index_document_from_client)
+        {
+            indexer::add_document_to_index(&writer, &self.schema, &doc)?;
+        }
+        for entry in &entries {
+            indexer::replace_site_documents(&writer, &self.schema, entry)?;
+        }
+        Ok(())
+    }
+
     /// Re-index the site a location is in (its name path is the site's
     /// names), or take a location that is gone out of the index.
     pub fn reindex_site_location(
@@ -644,6 +682,14 @@ impl SearchService {
                     self.delete_site_location(id)
                 } else {
                     self.reindex_site_location(id)
+                }
+            }
+            A::Client => {
+                let id: i32 = aggregate_id.parse()?;
+                if delete {
+                    self.delete_by_key(EntityType::Client, &id.to_string())
+                } else {
+                    self.reindex_client(id)
                 }
             }
             // Not directly searchable; their searchable parents re-index

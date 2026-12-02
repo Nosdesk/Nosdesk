@@ -192,6 +192,12 @@ pub enum SyncAggregate {
     /// `sync_actions` (`repository::places::ticket_places::sync_payload`).
     #[serde(rename = "ticket_place")]
     TicketPlace,
+    /// An organisation the workspace serves (`clients`). Op Insert and
+    /// Update (archiving is an update). Pool-materialised: staff get every
+    /// client, a requester their own. The payload carries its name and code,
+    /// never its notes (`repository::places::clients::sync_payload`).
+    #[serde(rename = "client")]
+    Client,
 }
 
 impl SyncAggregate {
@@ -231,6 +237,7 @@ impl SyncAggregate {
             Self::SiteLocation => "site_location",
             Self::SiteContact => "site_contact",
             Self::TicketPlace => "ticket_place",
+            Self::Client => "client",
         }
     }
 }
@@ -279,6 +286,7 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"site_location" => Ok(Self::SiteLocation),
             b"site_contact" => Ok(Self::SiteContact),
             b"ticket_place" => Ok(Self::TicketPlace),
+            b"client" => Ok(Self::Client),
             other => {
                 Err(format!("unknown sync_aggregate: {}", String::from_utf8_lossy(other)).into())
             }

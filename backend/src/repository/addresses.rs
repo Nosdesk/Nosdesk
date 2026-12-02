@@ -1121,7 +1121,7 @@ pub fn add_address(
     added_by: Option<Uuid>,
     mail: bool,
 ) -> QueryResult<Added> {
-    in_workspace(conn, workspace_id, |conn| {
+    let added = in_workspace(conn, workspace_id, |conn| {
         let email = email.trim();
         release_if_stale(conn, workspace_id, email)?;
         if let Some(row) = row_for(conn, workspace_id, email)? {
@@ -1174,7 +1174,26 @@ pub fn add_address(
             make_mail_address(conn, workspace_id, person, id)?;
         }
         Ok(Added::Added)
-    })
+    })?;
+    if trust >= Trust::Vouched && matches!(added, Added::Added | Added::Already) {
+        trust_earned(conn, workspace_id, person)?;
+    }
+    Ok(added)
+}
+
+/// The workspace now trusts one of `person`'s addresses at `vouched` or
+/// better: the client whose domain their mail address is at takes them in,
+/// when they have none (`places::clients::assign_by_domain`, decision A5).
+/// Every write that raises trust that far ends here; inbound mail alone
+/// never does.
+fn trust_earned(conn: &mut DbConnection, workspace_id: i32, person: Uuid) -> QueryResult<()> {
+    crate::repository::places::clients::assign_by_domain(
+        conn,
+        &crate::repository::places::PlaceReader::System,
+        workspace_id,
+        person,
+    )
+    .map(|_| ())
 }
 
 // sync-audit-only: see add_address
@@ -1297,13 +1316,16 @@ pub fn raise_trust(
 ) -> QueryResult<()> {
     in_workspace(conn, workspace_id, |conn| {
         if let Some(row) = row_for(conn, workspace_id, email)? {
-            if row.user_uuid.is_some() && trust > Trust::from_db(&row.trust) {
+            if let Some(person) = row.user_uuid.filter(|_| trust > Trust::from_db(&row.trust)) {
                 let trust = if trust == Trust::OwnProven && row.kind != "own" {
                     Trust::ProvenHere
                 } else {
                     trust
                 };
                 set_trust(conn, row.id, trust)?;
+                if trust >= Trust::Vouched {
+                    trust_earned(conn, workspace_id, person)?;
+                }
             }
         }
         Ok(())
@@ -1577,6 +1599,7 @@ pub fn prove_here(
             emit_person_created(conn, &contact, Some(&row.email), Some("member"))?;
             crate::repository::users::emit_user_updated_in(conn, workspace_id, user.uuid)
         })?;
+        trust_earned(conn, workspace_id, contact.uuid)?;
         Ok::<_, DieselError>(contact)
     })?;
     tracing::info!(workspace_id, user_uuid = %contact.uuid, "a proof moved account {}'s typed address to the contact that proved it", user.uuid);
@@ -1982,6 +2005,35 @@ pub fn people_with_address_like(
             .load::<Option<Uuid>>(conn)?
             .into_iter()
             .flatten()
+            .collect())
+    })
+}
+
+/// The people of `workspace_id` whose mail address there is at `domain` or
+/// a subdomain of it, each with whether the workspace trusts that address at
+/// `vouched` or better: who a client's domain brings in, and who waits for
+/// trust. `domain` is a checked domain (letters, digits, hyphens and dots),
+/// so it holds no pattern character.
+pub fn people_at_domain(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    domain: &str,
+) -> QueryResult<Vec<(Uuid, bool)>> {
+    let domain = domain.trim().to_ascii_lowercase();
+    in_workspace(conn, workspace_id, |conn| {
+        let rows: Vec<(Option<Uuid>, String)> = person_addresses::table
+            .filter(person_addresses::workspace_id.eq(workspace_id))
+            .filter(person_addresses::is_mail_address.eq(true))
+            .filter(
+                person_addresses::email_key
+                    .like(format!("%@{domain}"))
+                    .or(person_addresses::email_key.like(format!("%@%.{domain}"))),
+            )
+            .select((person_addresses::user_uuid, person_addresses::trust))
+            .load(conn)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(u, trust)| u.map(|u| (u, Trust::from_db(&trust) >= Trust::Vouched)))
             .collect())
     })
 }

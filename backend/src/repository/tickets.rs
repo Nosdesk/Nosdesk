@@ -269,6 +269,7 @@ fn ticket_sync_row_with_sla(
         "requester_uuid": ticket.requester_uuid,
         "assignee_uuid": ticket.assignee_uuid,
         "category_id": ticket.category_id,
+        "client_id": ticket.client_id,
         "triage_state": ticket.triage_state,
         "spam_suspected": ticket.spam_suspected,
         "verification_state": ticket.verification_state,
@@ -424,7 +425,18 @@ pub fn create_ticket_acknowledged(
     acknowledge: bool,
 ) -> QueryResult<Ticket> {
     conn.transaction(|conn| {
-        let new_ticket = crate::services::triage::opening(new_ticket);
+        let mut new_ticket = crate::services::triage::opening(new_ticket);
+        // Who the job is for, set once as it opens: the requester's client,
+        // else the client whose domain their address is at (staff's label,
+        // which grants nothing).
+        if new_ticket.client_id.is_none() {
+            new_ticket.client_id = crate::repository::places::clients::for_new_ticket(
+                conn,
+                &crate::repository::places::PlaceReader::System,
+                new_ticket.requester_uuid,
+                None,
+            )?;
+        }
         // Imported history lands with SLA off, before the stamp below reads
         // it (`initial_sla_override`).
         let sla_override = crate::models::initial_sla_override(new_ticket.submitted_via.as_deref());
@@ -885,6 +897,26 @@ pub fn ensure_requester_here(conn: &mut DbConnection, user: Uuid) -> Result<(), 
     }
 }
 
+/// Why a client that isn't a live one of the workspace's is refused: it
+/// reads as a reference to no record, as a client of another workspace does.
+const UNKNOWN_CLIENT: &str = "the client is not one of the workspace's live clients";
+
+/// Refuse `client` as a ticket's unless it is a live client of the pinned
+/// workspace.
+fn ensure_client(conn: &mut DbConnection, client: i32) -> Result<(), TicketWriteError> {
+    use crate::repository::places::{clients, PlaceError, PlaceReader};
+    match clients::require_live(conn, &PlaceReader::System, client) {
+        Ok(_) => Ok(()),
+        Err(PlaceError::Db(e)) => Err(TicketWriteError::Database(e)),
+        Err(_) => Err(TicketWriteError::Database(
+            diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::ForeignKeyViolation,
+                Box::new(UNKNOWN_CLIENT.to_string()),
+            ),
+        )),
+    }
+}
+
 fn unknown_requester() -> TicketWriteError {
     TicketWriteError::Database(diesel::result::Error::DatabaseError(
         diesel::result::DatabaseErrorKind::ForeignKeyViolation,
@@ -1010,6 +1042,26 @@ pub fn update_ticket_partial(
         if let Some(Some(requester)) = ticket_update.requester_uuid {
             if locked.requester_uuid != Some(requester) {
                 ensure_requester(conn, locked.workspace_id, requester)?;
+            }
+        }
+        // A client named is a live one of the workspace's. A new requester
+        // gives a ticket with no client theirs (`clients::for_new_ticket`),
+        // and never replaces one the ticket has.
+        if let Some(Some(client)) = ticket_update.client_id {
+            if locked.client_id != Some(client) {
+                ensure_client(conn, client)?;
+            }
+        } else if ticket_update.client_id.is_none() && locked.client_id.is_none() {
+            if let Some(Some(requester)) = ticket_update.requester_uuid {
+                if locked.requester_uuid != Some(requester) {
+                    ticket_update.client_id = crate::repository::places::clients::for_new_ticket(
+                        conn,
+                        &crate::repository::places::PlaceReader::System,
+                        Some(requester),
+                        None,
+                    )?
+                    .map(Some);
+                }
             }
         }
         // Whether the ticket was untimed before this write (`services::sla::timing`):
@@ -1512,8 +1564,8 @@ pub fn get_complete_ticket(
     // Devices associated with this ticket through the junction table, as
     // the reader gets them: a requester never gets a raw asset row.
     let mut devices = get_devices_for_ticket(conn, ticket_id).unwrap_or_default();
-    if reader == crate::repository::ticket_visibility::TicketReader::Requester {
-        crate::services::assets::projection::requester_rows(conn, &mut devices);
+    if let crate::repository::ticket_visibility::TicketReader::Requester { .. } = reader {
+        crate::services::assets::projection::requester_rows(conn, &reader.places(), &mut devices);
     }
 
     // Delegate to the enriched assembler so the comments embedded in

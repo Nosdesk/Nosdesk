@@ -92,6 +92,34 @@ pub fn rest_json(location: &SiteLocation) -> Value {
     out
 }
 
+/// A location as a requester is given one inside a site they see: its
+/// place in the tree and its own pin, never its notes or who made it.
+pub fn requester_json(location: &SiteLocation) -> Value {
+    json!({
+        "id": location.id,
+        "site_id": location.site_id,
+        "parent_id": location.parent_id,
+        "name": location.name,
+        "kind": location.kind,
+        "depth": location.depth,
+        "sort_order": location.sort_order,
+        "latitude": location.latitude,
+        "longitude": location.longitude,
+        "has_pin": location.latitude.is_some(),
+        "archived_at": location.archived_at,
+        "updated_at": location.updated_at,
+    })
+}
+
+/// A location as `reader` is given it over REST.
+pub fn json_for(location: &SiteLocation, reader: &PlaceReader) -> Value {
+    if reader.sees_everything() {
+        rest_json(location)
+    } else {
+        requester_json(location)
+    }
+}
+
 fn emit_location(
     conn: &mut DbConnection,
     op: SyncOp,
@@ -706,20 +734,17 @@ pub(super) fn erase_pins(
     Ok(cleared.len())
 }
 
-/// Send again every pinned location of `site_id`, after the site turned
-/// residential (their pins leave the pool) or stopped being so (they come
-/// back). The caller holds the site's lock.
-pub(super) fn resend_pins(
+/// Send again every location of `site_id`, after who sees the site changed
+/// (another client, or it turned residential or back). The caller holds
+/// the site's lock.
+pub(super) fn resend(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_id: i32,
     in_residential_site: bool,
 ) -> Result<(), PlaceError> {
     access::require_writer(reader)?;
-    let pinned = site_rows(conn, site_id)?
-        .into_iter()
-        .filter(|l| l.latitude.is_some());
-    for location in pinned {
+    for location in site_rows(conn, site_id)? {
         // emit::record fires inside emit_location.
         emit_location(
             conn,

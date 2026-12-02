@@ -56,6 +56,9 @@ pub fn asset_sync_payload(device: &Asset) -> serde_json::Value {
         "location_id": device.location_id,
         "home_site_id": device.home_site_id,
         "home_location_id": device.home_location_id,
+        // Whose equipment it is: dropped with the place keys for a reader
+        // who can't see the asset's site.
+        "client_id": device.client_id,
     })
 }
 

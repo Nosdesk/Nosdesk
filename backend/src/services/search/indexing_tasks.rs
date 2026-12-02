@@ -336,6 +336,18 @@ pub fn spawn_reindex_site(search_service: Arc<SearchService>, site_id: i32) {
     );
 }
 
+/// Re-index a client in the background: its own document, and its sites',
+/// which carry its name.
+pub fn spawn_reindex_client(search_service: Arc<SearchService>, client_id: i32) {
+    spawn_indexing_task(
+        search_service,
+        "reindex client",
+        EntityType::Client,
+        client_id.to_string(),
+        move |svc| svc.reindex_client(client_id),
+    );
+}
+
 /// Take deleted locations out of the index in the background.
 pub fn spawn_delete_site_locations(search_service: Arc<SearchService>, location_ids: Vec<i32>) {
     for id in location_ids {

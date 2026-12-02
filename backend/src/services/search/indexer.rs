@@ -374,27 +374,25 @@ fn site_address(site: &models::Site) -> Option<String> {
 }
 
 /// The search document of a site. A business site is found by its name,
-/// its code, its kind and its address; a residential site by its name
-/// alone, with no address in its text or its preview. Notes are never
-/// indexed: requesters search this index too. When clients arrive (P14), a
-/// site's client name joins what finds it, and a client gets a document of
-/// its own beside this one.
-pub fn index_document_from_site(site: &models::Site) -> IndexDocument {
+/// its code, its kind, its address and its client's name; a residential
+/// site by its name alone, with no address in its text or its preview.
+/// Notes are never indexed: requesters search this index too.
+pub fn index_document_from_site(site: &models::Site, client_name: Option<&str>) -> IndexDocument {
     let metadata = if site.residential {
         String::new()
     } else {
         [
-            &site.code,
-            &site.kind,
-            &site.street,
-            &site.city,
-            &site.region,
-            &site.postal_code,
-            &site.country,
+            site.code.as_deref(),
+            site.kind.as_deref(),
+            site.street.as_deref(),
+            site.city.as_deref(),
+            site.region.as_deref(),
+            site.postal_code.as_deref(),
+            site.country.as_deref(),
+            client_name,
         ]
         .into_iter()
         .flatten()
-        .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" ")
     };
@@ -431,7 +429,7 @@ pub fn index_documents_from_site(entry: &SearchEntry) -> Vec<IndexDocument> {
     if site.archived_at.is_some() {
         return Vec::new();
     }
-    std::iter::once(index_document_from_site(site))
+    std::iter::once(index_document_from_site(site, entry.client_name.as_deref()))
         .chain(
             entry
                 .locations
@@ -440,6 +438,23 @@ pub fn index_documents_from_site(entry: &SearchEntry) -> Vec<IndexDocument> {
                 .map(|(location, path)| index_document_from_site_location(site, location, path)),
         )
         .collect()
+}
+
+/// Where a client's hit opens.
+pub fn client_url(client_id: i32) -> String {
+    format!("/clients/{client_id}")
+}
+
+/// The search document of a live client: its name and code, never its notes
+/// (requesters search this index too). An archived client has none.
+pub fn index_document_from_client(client: &models::Client) -> Option<IndexDocument> {
+    client.archived_at.is_none().then(|| {
+        IndexDocument::new(EntityType::Client, client.id as i64, &client.name, "")
+            .metadata(client.code.clone().unwrap_or_default())
+            .url(client_url(client.id))
+            .updated_at(client.updated_at.timestamp())
+            .workspace_id(client.workspace_id as i64)
+    })
 }
 
 /// Replace the documents of a site and every location in `entry` with what
@@ -692,6 +707,19 @@ pub fn rebuild_index(
         }
     }
 
+    // Every live client, as the system.
+    let all_clients =
+        crate::repository::places::search::all_live_clients(conn, &PlaceReader::System)?;
+    for client in &all_clients {
+        if let Some(doc) = index_document_from_client(client) {
+            if let Err(e) = add_document_to_index(writer, schema, &doc) {
+                warn!(id = %doc.id, error = ?e, "Failed to index a client");
+            } else {
+                stats.add_place(doc.entity_type);
+            }
+        }
+    }
+
     // Note: Caller is responsible for committing the writer
 
     info!(
@@ -704,6 +732,7 @@ pub fn rebuild_index(
         projects = stats.projects,
         indexed_sites = stats.sites,
         indexed_site_locations = stats.site_locations,
+        indexed_clients = stats.clients,
         "Index rebuild complete"
     );
 
@@ -722,6 +751,7 @@ pub struct IndexStats {
     pub projects: usize,
     pub sites: usize,
     pub site_locations: usize,
+    pub clients: usize,
 }
 
 impl IndexStats {
@@ -735,13 +765,16 @@ impl IndexStats {
             + self.projects
             + self.sites
             + self.site_locations
+            + self.clients
     }
 
-    /// Count a place document written: a site's, or a location's.
+    /// Count a place document written: a site's, a location's or a
+    /// client's.
     pub fn add_place(&mut self, entity_type: EntityType) {
         match entity_type {
             EntityType::Site => self.sites += 1,
             EntityType::SiteLocation => self.site_locations += 1,
+            EntityType::Client => self.clients += 1,
             _ => {}
         }
     }
@@ -814,6 +847,7 @@ mod tests {
             updated_at: now,
             archived_at: None,
             address_changed_at: None,
+            client_id: None,
         }
     }
 
@@ -847,12 +881,16 @@ mod tests {
                 (l, path)
             })
             .collect();
-        SearchEntry { site, locations }
+        SearchEntry {
+            site,
+            locations,
+            client_name: None,
+        }
     }
 
     #[test]
-    fn a_business_site_is_found_by_its_name_code_and_address_and_never_its_notes() {
-        let doc = index_document_from_site(&site(1, "North depot", false));
+    fn a_business_site_is_found_by_its_name_code_address_and_client_and_never_its_notes() {
+        let doc = index_document_from_site(&site(1, "North depot", false), Some("Kestrel Freight"));
         assert_eq!(doc.id, "site-1");
         assert_eq!(doc.title, "North depot");
         for part in [
@@ -861,6 +899,7 @@ mod tests {
             "9 Wattle Lane",
             "Fernvale",
             "3999",
+            "Kestrel Freight",
         ] {
             assert!(doc.metadata.contains(part), "{part}: {doc:?}");
         }
@@ -871,10 +910,42 @@ mod tests {
     }
 
     #[test]
+    fn a_client_is_found_by_its_name_and_code_and_never_its_notes() {
+        let client = models::Client {
+            id: 3,
+            workspace_id: 4,
+            name: "Kestrel Freight".into(),
+            code: Some("KEST".into()),
+            notes: Some("Gate code 4412".into()),
+            external_ref: None,
+            source: "manual".into(),
+            import_job_id: None,
+            archived_at: None,
+            created_at: chrono::Utc::now(),
+            created_by: None,
+            updated_at: chrono::Utc::now(),
+        };
+        let doc = index_document_from_client(&client).expect("a live client");
+        assert_eq!(doc.id, "client-3");
+        assert_eq!(doc.title, "Kestrel Freight");
+        assert_eq!(doc.metadata, "KEST");
+        assert_eq!(doc.url, "/clients/3");
+        assert!(!format!("{doc:?}").contains("Gate code"));
+        let archived = models::Client {
+            archived_at: Some(chrono::Utc::now()),
+            ..client
+        };
+        assert!(index_document_from_client(&archived).is_none());
+    }
+
+    #[test]
     fn a_residential_site_is_found_by_its_name_alone() {
         let home = site(2, "Fern's place", true);
         let rows = vec![location(5, None, "Study")];
-        let docs = index_documents_from_site(&entry(home, rows));
+        let docs = index_documents_from_site(&SearchEntry {
+            client_name: Some("Kestrel Freight".into()),
+            ..entry(home, rows)
+        });
         assert_eq!(docs.len(), 2);
         assert_eq!(docs[0].title, "Fern's place");
         assert_eq!(docs[0].metadata, "");
@@ -889,6 +960,7 @@ mod tests {
                 "NTH-DEPOT",
                 "Gate code",
                 "Key under",
+                "Kestrel",
             ] {
                 assert!(!text.contains(part), "{part}: {text}");
             }

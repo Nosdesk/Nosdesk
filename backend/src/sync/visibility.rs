@@ -10,9 +10,10 @@
 //! (`repository::directory`) and carries only the fields the viewer may see
 //! ([`crate::sync::user_projection`]), a knowledge gap is left out for a
 //! viewer who can't open a page it names, a requester gets no asset
-//! record when the workspace shows requesters no assets, and a site or a
-//! location inside one reaches whoever `repository::places::access` opens it
-//! to. It is the single place that
+//! record when the workspace shows requesters no assets, and a site, a
+//! location inside one or a client reaches whoever
+//! `repository::places::access` opens it to, a requester who may no longer
+//! see one getting a delete in its place. It is the single place that
 //! decides "can THIS viewer see THIS row", shared by all three read paths:
 //!
 //! - **bootstrap** (snapshot): filters at the query level via
@@ -135,6 +136,8 @@ pub struct ActionView {
     pub addressees: Vec<Uuid>,
     /// `aggregate_id` as a knowledge gap id (gap ids are 64-bit).
     pub gap_id: Option<i64>,
+    /// `data.site_id` when present (a location's site).
+    pub site_id: Option<i32>,
 }
 
 impl ActionView {
@@ -207,6 +210,7 @@ impl ActionView {
                 .filter_map(|u| Uuid::parse_str(u).ok())
                 .collect(),
             gap_id: aggregate_id.parse().ok(),
+            site_id: i32_at("site_id"),
         }
     }
 }
@@ -267,8 +271,15 @@ struct Resolved {
     /// The batch's plugins the viewer is in the audience of
     /// (`services::plugins::access`). A failed lookup leaves it empty.
     visible_plugins: HashSet<Uuid>,
+    /// The sites and clients the viewer sees, read per batch, so a client
+    /// change reaches open streams with their next one. Nothing on a
+    /// failed read.
+    places: places::access::PlaceSight,
     /// Fail-closed flags: a lookup error drops the affected family.
     doc_fail: bool,
+    /// The place sight couldn't be read: a place row is neither sent nor
+    /// retracted (a retraction would drop what the viewer may still see).
+    place_fail: bool,
     ticket_fail: bool,
     gap_fail: bool,
 }
@@ -286,7 +297,9 @@ impl Resolved {
             people: HashSet::new(),
             assets_hidden: !viewer.sees_all(),
             visible_plugins: HashSet::new(),
+            places: places::access::PlaceSight::none(),
             doc_fail: true,
+            place_fail: true,
             ticket_fail: true,
             gap_fail: true,
         }
@@ -325,6 +338,12 @@ fn action_delivery(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> Deliver
     let is_doc = v
         .aggregate
         .is_some_and(|agg| audience(agg) == Audience::Docs);
+    // A place a requester may no longer see (a site moved to another
+    // client) reads as a delete, as a closed page does. A bare-id delete
+    // passes as it is: a prune of a row someone never had is a no-op.
+    let retracts_place = !viewer.sees_all()
+        && v.aggregate.is_some_and(places::access::retracts)
+        && v.aggregate_id.is_some();
     // A documentation row addressed to people (a re-send after a change to
     // one person's roles or groups) is for them alone: no one else's access
     // changed.
@@ -334,10 +353,13 @@ fn action_delivery(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> Deliver
     if is_doc && r.doc_fail {
         return Delivery::Unclassified;
     }
+    if retracts_place && r.place_fail {
+        return Delivery::Unclassified;
+    }
     if action_is_visible(v, viewer, r) {
         return Delivery::Send;
     }
-    if is_doc && v.aggregate_id.is_some() {
+    if (is_doc || retracts_place) && v.aggregate_id.is_some() {
         Delivery::Retract
     } else {
         Delivery::Drop
@@ -372,6 +394,9 @@ impl Retraction {
         let event_type = match aggregate {
             SyncAggregate::DocumentationPage => "documentation_page.deleted",
             SyncAggregate::DocumentationCollection => "documentation_collection.deleted",
+            SyncAggregate::Site => "site.deleted",
+            SyncAggregate::SiteLocation => "site_location.deleted",
+            SyncAggregate::Client => "client.deleted",
             _ => return None,
         };
         let id: i32 = aggregate_id.parse().ok()?;
@@ -477,8 +502,16 @@ fn action_is_visible(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> bool 
             !r.doc_fail && v.aggregate_id.is_none_or(|id| !hidden.contains(&id))
         }
         Audience::Ticket => ticket_row_is_visible(v, agg, r, addressed_to_me),
-        // The places rule, which needs no lookup for the rows 1.2.0 sends.
-        Audience::Place => places::access::sees_row(&viewer.places(), agg),
+        // The places rule, from the sight the batch read. A delete naming
+        // only a location is not sent but retracted, which reads the same.
+        Audience::Place => places::access::sees_row(
+            &r.places,
+            places::access::PlaceRecord {
+                aggregate: agg,
+                id: v.aggregate_id,
+                site_id: v.site_id,
+            },
+        ),
     }
 }
 
@@ -739,6 +772,26 @@ pub fn deliveries<T>(
         }
     };
 
+    // --- Places (only for restricted viewers) ---
+    // The sites and clients the viewer sees, read once for the batch when it
+    // holds a place row. A failed read sends no place (fail-closed).
+    let (places, place_fail) = if sees_all {
+        (places::access::PlaceSight::all(), false)
+    } else if views
+        .iter()
+        .any(|v| v.aggregate.is_some_and(|a| audience(a) == Audience::Place))
+    {
+        match places::access::place_sight(conn, &viewer.places()) {
+            Ok(sight) => (sight, false),
+            Err(e) => {
+                tracing::error!(error = %e, "sync visibility: place lookup failed; holding place rows back (fail-closed)");
+                (places::access::PlaceSight::none(), true)
+            }
+        }
+    } else {
+        (places::access::PlaceSight::none(), false)
+    };
+
     let resolved = Resolved {
         visible_tickets,
         visible_comment_ids,
@@ -748,7 +801,9 @@ pub fn deliveries<T>(
         people,
         assets_hidden,
         visible_plugins,
+        places,
         doc_fail,
+        place_fail,
         ticket_fail,
         gap_fail,
     };
@@ -934,6 +989,7 @@ mod tests {
             bare_id: false,
             addressees: Vec::new(),
             gap_id: None,
+            site_id: None,
         }
     }
 

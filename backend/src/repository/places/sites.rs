@@ -61,6 +61,9 @@ pub struct SiteInput {
     pub source: Option<SiteSource>,
     pub import_job_id: Option<Uuid>,
     pub created_by: Option<Uuid>,
+    /// The client whose site it is; `None` for the workspace's own. A live
+    /// client of the workspace.
+    pub client_id: Option<i32>,
 }
 
 /// An edit. `None` leaves a field; `Some(None)` clears it.
@@ -79,6 +82,8 @@ pub struct SiteEdit {
     pub notes: Option<Option<String>>,
     pub residential: Option<bool>,
     pub external_ref: Option<Option<String>>,
+    /// Another client, or none (`Some(None)`): the workspace's own.
+    pub client_id: Option<Option<i32>>,
 }
 
 /// An area of the map: west and east longitudes, south and north latitudes.
@@ -108,6 +113,9 @@ pub struct SiteFilter {
     pub kind: Option<String>,
     pub has_pin: Option<bool>,
     pub bbox: Option<BoundingBox>,
+    /// One client's sites (`Some(Some(id))`), or the workspace's own, with
+    /// no client (`Some(None)`).
+    pub client: Option<Option<i32>>,
     pub include_archived: bool,
     pub after: Option<SiteCursor>,
     /// At most [`PAGE_MAX`]; 100 when not given.
@@ -130,6 +138,7 @@ pub fn sync_payload(site: &Site) -> Value {
         "id": site.id,
         "name": site.name,
         "code": site.code,
+        "client_id": site.client_id,
         "kind": site.kind,
         "status": site.status,
         "residential": site.residential,
@@ -153,6 +162,7 @@ pub fn rest_json(site: &Site) -> Value {
         "id": site.id,
         "name": site.name,
         "code": site.code,
+        "client_id": site.client_id,
         "kind": site.kind,
         "status": site.status,
         "street": site.street,
@@ -179,6 +189,44 @@ pub fn rest_json(site: &Site) -> Value {
         "archived_at": site.archived_at,
         "address_changed_at": site.address_changed_at,
     })
+}
+
+/// A site as a requester is given one of theirs (their client's, or a home
+/// made from their own address): where it is and what it is called, never
+/// its notes, who made it or where it came from.
+pub fn requester_json(site: &Site) -> Value {
+    json!({
+        "id": site.id,
+        "name": site.name,
+        "code": site.code,
+        "client_id": site.client_id,
+        "kind": site.kind,
+        "status": site.status,
+        "street": site.street,
+        "city": site.city,
+        "region": site.region,
+        "postal_code": site.postal_code,
+        "country": site.country,
+        "address": site.address_line(),
+        "latitude": site.latitude,
+        "longitude": site.longitude,
+        "has_pin": site.latitude.is_some(),
+        "precision": site.precision(),
+        "place_confirmed": site.geocode_place_confirmed,
+        "time_zone": site.time_zone,
+        "residential": site.residential,
+        "updated_at": site.updated_at,
+        "archived_at": site.archived_at,
+    })
+}
+
+/// A site as `reader` is given it over REST.
+pub fn json_for(site: &Site, reader: &PlaceReader) -> Value {
+    if reader.sees_everything() {
+        rest_json(site)
+    } else {
+        requester_json(site)
+    }
 }
 
 // place-reader-exempt: sends the record of a site its caller already read and locked under its reader
@@ -305,6 +353,7 @@ impl SiteInput {
                 .to_string(),
             import_job_id: self.import_job_id,
             created_by: self.created_by,
+            client_id: self.client_id,
         })
     }
 }
@@ -332,6 +381,7 @@ impl SiteEdit {
             residential: self.residential,
             external_ref: text("external_ref", self.external_ref, EXTERNAL_REF_MAX)?,
             archived_at: None,
+            client_id: self.client_id,
         })
     }
 }
@@ -389,6 +439,11 @@ pub fn list(
     }
     if let Some(kind) = filter.kind.as_deref() {
         query = query.filter(sites::kind.eq(kind.to_string()));
+    }
+    match filter.client {
+        Some(Some(client)) => query = query.filter(sites::client_id.eq(client)),
+        Some(None) => query = query.filter(sites::client_id.is_null()),
+        None => {}
     }
     match filter.has_pin {
         Some(true) => query = query.filter(sites::latitude.is_not_null()),
@@ -469,6 +524,9 @@ pub fn create(
     if let Some(person) = new.origin_person_uuid {
         require_person(conn, person)?;
     }
+    if let Some(client) = new.client_id {
+        super::clients::require_live(conn, reader, client)?;
+    }
     conn.transaction(|conn| {
         let site: Site = diesel::insert_into(sites::table)
             .values(&new)
@@ -500,6 +558,11 @@ pub fn update(
         if changes.is_empty() {
             return Ok(before);
         }
+        if let Some(Some(client)) = changes.client_id {
+            if before.client_id != Some(client) {
+                super::clients::require_live(conn, reader, client)?;
+            }
+        }
         let site: Site = diesel::update(sites::table.find(id))
             .set(&changes)
             .returning(Site::as_returning())
@@ -507,10 +570,11 @@ pub fn update(
         let (site, moved) = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
-        // A home's pins stay out of the pool: its locations' own pins go
-        // out again with the site's new answer.
-        if site.residential != before.residential {
-            super::locations::resend_pins(conn, reader, id, site.residential)?;
+        if site.client_id != before.client_id || site.residential != before.residential {
+            // Who sees the site changed: its locations go out again, so a
+            // viewer who now sees it gets them and one who no longer does
+            // drops them. A home's pins stay out of the pool either way.
+            super::locations::resend(conn, reader, id, site.residential)?;
         }
         if moved {
             super::ticket_places::site_moved(conn, reader, &site)?;
@@ -781,6 +845,29 @@ pub fn has_site_locations(conn: &mut DbConnection, reader: &PlaceReader) -> Quer
         .first::<i32>(conn)
         .optional()?
         .is_some())
+}
+
+/// Send again every non-residential site with no client, after the
+/// workspace's first client closed them to requesters (decision A8): each
+/// viewer's sync decides each row anew, so a requester's pool drops them.
+/// Their locations go with them (a client drops a site's locations with
+/// it).
+pub(super) fn resend_unassigned(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+) -> Result<(), PlaceError> {
+    access::require_writer(reader)?;
+    let rows: Vec<Site> = sites::table
+        .filter(sites::client_id.is_null())
+        .filter(sites::residential.eq(false))
+        .order(sites::id)
+        .select(Site::as_select())
+        .load(conn)?;
+    for site in &rows {
+        // emit::record fires inside emit_site.
+        emit_site(conn, SyncOp::Update, "site.updated", site)?;
+    }
+    Ok(())
 }
 
 /// Every site `reader` sees, archived ones too, as sync rows: the bootstrap

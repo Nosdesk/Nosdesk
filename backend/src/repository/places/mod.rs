@@ -19,6 +19,7 @@
 //! places tied to them.
 
 pub mod access;
+pub mod clients;
 pub mod contacts;
 pub mod erasure;
 pub mod locations;
@@ -28,7 +29,7 @@ pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;
 
-pub use access::{ClientSet, PlaceReader, SiteSight};
+pub use access::{PlaceReader, SiteSight};
 
 use diesel::result::{DatabaseErrorKind, Error};
 

@@ -91,6 +91,11 @@ pub struct Asset {
     /// it.
     pub home_site_id: Option<i32>,
     pub home_location_id: Option<i32>,
+    /// Whose equipment it is: a client, NetBox's tenant, or `None` for the
+    /// workspace's own. Set explicitly, never inferred from where it stands
+    /// (decision A13). Reaches a reader who isn't staff only with the place
+    /// keys of a site they see.
+    pub client_id: Option<i32>,
 }
 
 /// An [`Asset`] as it is written to JSON wherever a row is embedded (a
@@ -128,6 +133,7 @@ pub struct AssetWire {
     pub location_id: Option<i32>,
     pub home_site_id: Option<i32>,
     pub home_location_id: Option<i32>,
+    pub client_id: Option<i32>,
 }
 
 impl From<Asset> for AssetWire {
@@ -163,6 +169,7 @@ impl From<Asset> for AssetWire {
             location_id: a.location_id,
             home_site_id: a.home_site_id,
             home_location_id: a.home_location_id,
+            client_id: a.client_id,
         }
     }
 }

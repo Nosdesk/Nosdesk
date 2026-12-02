@@ -7,6 +7,7 @@
     "id": { "rust": "i32", "ts": "number", "primary": true },
     "name": { "rust": "String", "ts": "string" },
     "code": { "rust": "Option<String>", "ts": "string | null" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null" },
     "kind": { "rust": "Option<String>", "ts": "string | null" },
     "status": { "rust": "String", "ts": "'planned' | 'active' | 'closed'" },
     "residential": { "rust": "bool", "ts": "boolean" },
@@ -30,5 +31,7 @@
   "groups": [
     "workspace:1"
   ],
-  "references": []
+  "references": [
+    { "field": "client_id", "aggregate": "client" }
+  ]
 }

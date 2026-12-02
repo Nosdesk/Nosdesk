@@ -111,6 +111,27 @@ async fn places_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn clients_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::clients::config,
+        &[
+            ("GET", "/clients"),
+            ("POST", "/clients"),
+            ("GET", "/clients/1"),
+            ("PATCH", "/clients/1"),
+            ("POST", "/clients/1/archive"),
+            ("POST", "/clients/1/restore"),
+            ("GET", "/clients/1/domains"),
+            ("PUT", "/clients/1/domains"),
+            ("GET", "/clients/1/brief"),
+            ("PUT", "/users/019a0000-0000-7000-8000-00000000000a/client"),
+            ("PUT", "/assets/1/client"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn ticket_places_config_routes_registered() {
     assert_config_registers(
         crate::handlers::ticket_places::config,

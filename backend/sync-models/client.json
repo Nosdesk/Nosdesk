@@ -1,0 +1,23 @@
+{
+  "name": "client",
+  "schema_version": 1,
+  "audience": "place",
+  "note": "An organisation the workspace serves (location 1.2, P14). Staff receive every client, a requester their own. No notes ever: staff read them over REST.",
+  "fields": {
+    "id": { "rust": "i32", "ts": "number", "primary": true },
+    "name": { "rust": "String", "ts": "string" },
+    "code": { "rust": "Option<String>", "ts": "string | null" },
+    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null" },
+    "updated_at": { "rust": "DateTime<Utc>", "ts": "string" }
+  },
+  "events": [
+    { "type": "client.created", "op": "I" },
+    { "type": "client.updated", "op": "U" },
+    { "type": "client.archived", "op": "U" },
+    { "type": "client.restored", "op": "U" }
+  ],
+  "groups": [
+    "workspace:1"
+  ],
+  "references": []
+}

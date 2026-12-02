@@ -50,5 +50,6 @@ pub fn schema_version_for(aggregate: SyncAggregate) -> i16 {
         SyncAggregate::SiteLocation => 1,
         SyncAggregate::SiteContact => 1,
         SyncAggregate::TicketPlace => 1,
+        SyncAggregate::Client => 1,
     }
 }

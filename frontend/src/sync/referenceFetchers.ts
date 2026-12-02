@@ -169,6 +169,7 @@ function toAssetCacheRow(asset: import('@nosdesk/core/types/asset').Asset): Reco
     location_id: asset.location_id ?? null,
     home_site_id: asset.home_site_id ?? null,
     home_location_id: asset.home_location_id ?? null,
+    client_id: asset.client_id ?? null,
   }
 }
 

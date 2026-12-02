@@ -428,6 +428,24 @@ impl SearchService {
                 break;
             }
         }
+        let mut after = 0;
+        loop {
+            let page = run_in_workspace(&self.pool, REF, workspace_id, |conn| {
+                search::live_clients_after(conn, &PlaceReader::System, workspace_id, after, PAGE)
+            })?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = last.id;
+            let docs: Vec<IndexDocument> = page
+                .iter()
+                .filter_map(indexer::index_document_from_client)
+                .collect();
+            stats.clients += self.write_docs(&docs, seen)?;
+            if (page.len() as i64) < PAGE {
+                break;
+            }
+        }
         Ok(())
     }
 

@@ -12,8 +12,10 @@
 //! as ticket hits pass `visible_ticket_ids`. So a reader who can't see a
 //! place never gets its hit, whatever the index holds.
 //!
-//! Clients (P14) add a client document beside these; [`visible`] then takes
-//! the client hits too, and [`PlaceReader`]'s client set decides them.
+//! Each live client has a document of its own (its name and code, never its
+//! notes), and a site's document carries its client's name, so "Acme" finds
+//! Acme's sites. [`visible`] takes the client hits too: staff are given
+//! every live client, a requester their own.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +24,8 @@ use diesel::QueryResult;
 
 use super::access::{self, PlaceReader};
 use crate::db::DbConnection;
-use crate::models::{Site, SiteLocation};
-use crate::schema::{site_locations, sites};
+use crate::models::{Client, Site, SiteLocation};
+use crate::schema::{clients, site_locations, sites};
 
 /// A site as the index reads it: the site, and every location inside it,
 /// archived ones too, each with its name path ("Head office › Level 2 ›
@@ -32,14 +34,17 @@ use crate::schema::{site_locations, sites};
 pub struct SearchEntry {
     pub site: Site,
     pub locations: Vec<(SiteLocation, String)>,
+    /// The name of the site's client, which finds the site too.
+    pub client_name: Option<String>,
 }
 
-/// The place hits a reader may be given: live sites they see, and live
-/// locations inside them.
+/// The place hits a reader may be given: live sites they see, live
+/// locations inside them, and live clients they see.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Visible {
     pub sites: HashSet<i32>,
     pub locations: HashSet<i32>,
+    pub clients: HashSet<i32>,
 }
 
 /// `sites` with the locations inside each that `reader` sees.
@@ -48,6 +53,16 @@ fn with_locations(
     reader: &PlaceReader,
     sites: Vec<Site>,
 ) -> QueryResult<Vec<SearchEntry>> {
+    let client_ids: Vec<i32> = sites.iter().filter_map(|s| s.client_id).collect();
+    let client_names: HashMap<i32, String> = match access::clients_query(reader) {
+        Some(query) if !client_ids.is_empty() => query
+            .filter(clients::id.eq_any(client_ids))
+            .select((clients::id, clients::name))
+            .load::<(i32, String)>(conn)?
+            .into_iter()
+            .collect(),
+        _ => HashMap::new(),
+    };
     let mut by_site: HashMap<i32, Vec<SiteLocation>> = HashMap::new();
     if let (Some(query), false) = (access::locations_query(reader), sites.is_empty()) {
         let ids: Vec<i32> = sites.iter().map(|s| s.id).collect();
@@ -72,7 +87,12 @@ fn with_locations(
                     (l, path)
                 })
                 .collect();
-            SearchEntry { site, locations }
+            let client_name = site.client_id.and_then(|c| client_names.get(&c).cloned());
+            SearchEntry {
+                site,
+                locations,
+                client_name,
+            }
         })
         .collect())
 }
@@ -130,17 +150,91 @@ pub fn all_live_entries(
     with_locations(conn, reader, rows)
 }
 
-/// Which of the place hits `site_ids` and `location_ids` `reader` may be
-/// given: a site they see that is live, and a live location inside one. An
-/// archived site is no hit even for staff, since the index on this machine
-/// can hold one another machine has archived.
+/// The client `id`, when `reader` sees it, archived or not: what
+/// reindexing one client writes or takes out.
+pub fn client(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    id: i32,
+) -> QueryResult<Option<Client>> {
+    super::clients::get(conn, reader, id)
+}
+
+/// The live sites of client `id`, with the locations inside each: what a
+/// renamed client's sites are reindexed with.
+pub fn client_entries(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    id: i32,
+) -> QueryResult<Vec<SearchEntry>> {
+    let Some(query) = access::sites_query(reader) else {
+        return Ok(Vec::new());
+    };
+    let rows: Vec<Site> = query
+        .filter(sites::client_id.eq(id))
+        .order(sites::id.asc())
+        .select(Site::as_select())
+        .load(conn)?;
+    with_locations(conn, reader, rows)
+}
+
+/// Up to `limit` of `workspace_id`'s live clients after `after`, by id: a
+/// page of a workspace reindex.
+pub fn live_clients_after(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    workspace_id: i32,
+    after: i32,
+    limit: i64,
+) -> QueryResult<Vec<Client>> {
+    let Some(query) = access::clients_query(reader) else {
+        return Ok(Vec::new());
+    };
+    query
+        .filter(clients::workspace_id.eq(workspace_id))
+        .filter(clients::archived_at.is_null())
+        .filter(clients::id.gt(after))
+        .order(clients::id.asc())
+        .limit(limit)
+        .select(Client::as_select())
+        .load(conn)
+}
+
+/// Every live client `reader` sees: a full rebuild's, on a connection that
+/// sees every workspace.
+pub fn all_live_clients(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<Client>> {
+    let Some(query) = access::clients_query(reader) else {
+        return Ok(Vec::new());
+    };
+    query
+        .filter(clients::archived_at.is_null())
+        .order(clients::id.asc())
+        .select(Client::as_select())
+        .load(conn)
+}
+
+/// Which of the place hits `site_ids`, `location_ids` and `client_ids`
+/// `reader` may be given: a site they see that is live, a live location
+/// inside one, and a live client they see. An archived site or client is
+/// no hit even for staff, since the index on this machine can hold one
+/// another machine has archived.
 pub fn visible(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_ids: &[i32],
     location_ids: &[i32],
+    client_ids: &[i32],
 ) -> QueryResult<Visible> {
     let mut out = Visible::default();
+    if let (Some(query), false) = (access::clients_query(reader), client_ids.is_empty()) {
+        out.clients = query
+            .filter(clients::id.eq_any(client_ids.to_vec()))
+            .filter(clients::archived_at.is_null())
+            .select(clients::id)
+            .load::<i32>(conn)?
+            .into_iter()
+            .collect();
+    }
     if site_ids.is_empty() && location_ids.is_empty() {
         return Ok(out);
     }

@@ -145,7 +145,9 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("asset_records", Move),
     t("asset_usage_log", Move),
     t("manufacturers", Move),
-    // Places.
+    // Places, and the clients they belong to.
+    t("clients", Move),
+    t("client_domains", Move),
     t("sites", Move),
     t("site_locations", Move),
     t("site_contacts", Move),

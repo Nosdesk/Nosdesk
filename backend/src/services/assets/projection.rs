@@ -250,6 +250,19 @@ fn places_for_viewer(asset: &mut Value, visible: &VisibleAttributes) {
     let Some(fields) = asset.as_object_mut() else {
         return;
     };
+    // Whose equipment it is goes with where it is: a viewer who isn't staff
+    // gets the client only of an asset at a site they see.
+    let client_shown = visible.shows_staff_fields()
+        || fields
+            .get("site_id")
+            .and_then(Value::as_i64)
+            .and_then(|id| i32::try_from(id).ok())
+            .is_some_and(|id| visible.sees_site(id));
+    if !client_shown {
+        if let Some(v) = fields.get_mut("client_id") {
+            *v = Value::Null;
+        }
+    }
     for (i, (site, location)) in PLACE_PAIRS.iter().enumerate() {
         let site_id = fields.get(*site).and_then(Value::as_i64);
         let Some(site_id) = site_id else {
@@ -291,18 +304,19 @@ pub fn for_viewer(asset: &mut Value, visible: &VisibleAttributes) {
     }
 }
 
-/// Asset rows embedded in a response for someone who isn't staff (a
+/// Asset rows embedded in a response for `reader`, who isn't staff (a
 /// ticket's devices): none when the workspace shows requesters no assets,
 /// else each without its notes, its purchase cost and the attributes its
-/// kind keeps for staff, as the asset routes give them.
-pub fn requester_rows(conn: &mut DbConnection, rows: &mut Vec<Asset>) {
+/// kind keeps for staff, with the places and client of an asset at a site
+/// their client opens to them, as the asset routes give them.
+pub fn requester_rows(conn: &mut DbConnection, reader: &PlaceReader, rows: &mut Vec<Asset>) {
     let shown = crate::repository::assets::requester_asset_visibility(conn)
         .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
     if !shown {
         rows.clear();
         return;
     }
-    let visible = VisibleAttributes::for_viewer(conn, false);
+    let visible = VisibleAttributes::for_reader(conn, reader);
     for row in rows.iter_mut() {
         row.notes = None;
         row_for_viewer(row, &visible);
@@ -315,6 +329,9 @@ pub fn row_for_viewer(asset: &mut Asset, visible: &VisibleAttributes) {
     if !visible.shows_staff_fields() {
         asset.purchase_cost_minor = None;
         asset.purchase_cost_currency = None;
+        if !asset.site_id.is_some_and(|id| visible.sees_site(id)) {
+            asset.client_id = None;
+        }
     }
     if asset.site_id.is_some_and(|id| !visible.sees_site(id)) {
         asset.site_id = None;
