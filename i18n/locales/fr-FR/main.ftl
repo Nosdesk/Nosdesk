@@ -13603,3 +13603,240 @@ import-map-switch-sites = Passer aux sites
 import-map-switch-sites-help = Les colonnes sont associées à nouveau pour les sites.
 # MT: pending native review (fr-FR)
 import-template-sites-help = Placez chaque emplacement d'un site sur sa propre ligne avec le nom du site, sous forme de chemin depuis le haut du site, par exemple Niveau 2 > Local technique. Les lignes peuvent répéter les informations du site ou les laisser vides.
+
+# Lieux : arborescence des sites, page d'un site et emplacements (location 1.2, P11) (machine, à relire par un locuteur natif).
+nav-places = Lieux
+nav-group-more = Plus
+route-title-places = Lieux
+route-title-place-view = Lieu
+search-entity-type-sites = Sites
+search-entity-type-site-locations = Emplacements
+search-global-filter-places = Lieux
+places-title = Lieux
+places-add = Ajouter
+places-add-place = Ajouter un lieu
+places-find = Trouver un lieu
+places-find-none = Aucun lieu nommé « { $query } ».
+places-segment-label = Afficher
+places-segment-sites = Sites
+places-segment-jobs = Interventions
+places-empty = Rien ici pour le moment. Les lieux apparaissent quand les interventions et les équipements reçoivent une adresse.
+places-choose = Choisissez un lieu pour voir où il se trouve et ce qui s’y trouve.
+places-archived = Archivé
+places-archived-note = Archivé. Il reste dans l’historique et n’est plus proposé dans les sélecteurs.
+places-show-archived = { $count ->
+        [one] Afficher 1 site archivé
+       *[other] Afficher { $count } sites archivés
+    }
+places-hide-archived = Masquer les sites archivés
+places-only-on-map = Afficher seulement ce qui est sur la carte
+places-no-fixed-address = Pas d’adresse fixe
+places-site-home = Un domicile
+places-job-address = Une adresse
+places-count-assets = { $count ->
+        [one] 1 équipement
+       *[other] { $count } équipements
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 ticket ouvert
+       *[other] { $count } tickets ouverts
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 autre intervention ici
+       *[other] { $count } autres interventions ici
+    }
+places-count-standins = { $count ->
+        [one] 1 remplaçant
+       *[other] { $count } remplaçants
+    }
+places-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+places-count-jobs = { $count ->
+        [one] 1 intervention
+       *[other] { $count } interventions
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 intervention aujourd’hui
+       *[other] { $count } interventions aujourd’hui
+    }
+places-jobs-earlier = Plus tôt
+places-jobs-today = Aujourd’hui
+places-jobs-tomorrow = Demain
+places-jobs-later = Plus tard
+places-jobs-none = Sans date
+places-jobs-here = Autres interventions ici
+places-map-sites = Carte des sites
+places-map-jobs = Carte des interventions ouvertes
+places-map-of = Carte de { $name }
+places-tree-expand = Afficher ce que contient { $name }
+places-tree-collapse = Masquer ce que contient { $name }
+places-sheet-resize = Redimensionner la liste
+places-back-to-list = Retour à la liste
+places-open-page = Ouvrir la page
+places-open-ticket = Ouvrir le ticket
+places-move-pin = Déplacer le repère
+places-set-pin = Placer le repère
+places-pin-title = Repère de { $name }
+places-pin-use = Utiliser cet endroit
+places-pin-remove = Retirer le repère
+places-here-now = Ici en ce moment
+places-inside = À l’intérieur
+places-inside-empty = Aucun emplacement à l’intérieur pour le moment.
+places-inside-add-short = Ajouter
+places-save-failed = L’enregistrement a échoué. Réessayez.
+places-off-title = Les lieux sont désactivés
+places-off-body = Les lieux sont désactivés dans cet espace de travail. Ses sites et emplacements sont conservés et réapparaissent quand un administrateur réactive les lieux.
+places-off-back = Retour au tableau de bord
+places-missing-title = Ce lieu est introuvable
+places-missing-body = Il a peut-être été supprimé, ou le lien est incorrect.
+places-section-where = Où il se trouve
+places-section-getting-in = Comment y accéder
+places-notes-label = Accès
+places-notes-hint = Stationnement, accueil, clés, personne à contacter. Réservé à l’équipe.
+places-notes-add = Ajouter des notes sur l’accès
+places-standins = Remplaçants ici
+places-standin-since = depuis le { $date }
+places-open-tickets = Tickets ouverts
+places-assets = Équipements
+places-assets-all = Tous
+places-assets-by-location = Équipements par emplacement
+places-assets-empty = Rien n’est enregistré ici.
+places-assets-no-location = Sans emplacement
+places-assets-show-all = Afficher les { $count }
+places-fact-client = Client
+places-fact-time-zone = Fuseau horaire
+places-fact-contact = Contact
+places-menu = Actions du lieu
+places-menu-edit-site = Modifier le site
+places-menu-arrange = Organiser l’intérieur
+places-menu-archive = Archiver le site
+places-menu-restore = Restaurer le site
+places-menu-delete-location = Supprimer l’emplacement
+places-archive-title = Archiver { $name } ?
+places-archive-body = Il quitte l’arborescence et les sélecteurs. Son historique est conservé et il peut être restauré.
+places-site-add-title = Ajouter un lieu
+places-site-edit-title = Modifier le site
+places-site-name = Nom
+places-site-name-placeholder = Siège
+places-site-name-required = Donnez un nom au lieu.
+places-site-address = Adresse
+places-site-street = Adresse
+places-site-address-hint = Laissez l’adresse vide pour un lieu mobile, comme une camionnette.
+places-site-city = Ville
+places-site-region = Région
+places-site-postal-code = Code postal
+places-site-country = Pays
+places-site-residential = C’est le domicile de quelqu’un
+places-site-residential-hint = L’adresse d’un domicile reste réservée à l’équipe et est réduite à la ville si les données de cette personne sont effacées.
+places-inside-title = À l’intérieur de { $name }
+places-inside-tabs = Que faire
+places-inside-tab-arrange = Organiser
+places-inside-tab-type = Saisir
+places-inside-tab-catalogue = Catalogue
+places-inside-tab-assets = Depuis les équipements
+places-inside-none = Rien à l’intérieur pour le moment. Ajoutez des emplacements en les saisissant, depuis le catalogue, ou à partir de ce qu’indiquent déjà les équipements.
+places-inside-type-label = Emplacements dans { $name }
+places-inside-type-hint = Un par ligne. Indentez une ligne pour la placer dans celle du dessus. Une liste collée fonctionne aussi.
+places-inside-type-placeholder = Niveau 1
+      Accueil
+      Studio A
+    Niveau 2
+places-inside-add = Ajouter les emplacements
+places-inside-add-count = { $count ->
+        [one] Ajouter 1 emplacement
+       *[other] Ajouter { $count } emplacements
+    }
+places-inside-added = { $count ->
+        [one] 1 emplacement ajouté.
+       *[other] { $count } emplacements ajoutés.
+    }
+places-inside-added-reused = { $count } ajoutés. { $reused } existaient déjà.
+places-inside-moved-assets = { $count ->
+        [one] 1 équipement déplacé.
+       *[other] { $count } équipements déplacés.
+    }
+places-inside-catalogue-hint = Choisissez un modèle, cochez ce que ce lieu possède et renommez ce que vous voulez. Seuls les éléments cochés sont ajoutés.
+places-inside-catalogue-name = Nom pour { $name }
+places-inside-assets-hint = Texte d’emplacement déjà présent sur les équipements. Cochez ceux qui se trouvent dans { $name }.
+places-inside-assets-none = Aucun équipement ne porte d’emplacement en texte.
+places-inside-assets-move = Déplacer aussi ces équipements ici
+places-inside-assets-move-hint = Seulement les équipements qui ne sont pas encore sur un site. Le texte reste sur chaque équipement comme note.
+places-inside-move-up = Monter { $name }
+places-inside-move-down = Descendre { $name }
+places-inside-move-in = Placer { $name } dans celui du dessus
+places-inside-move-out = Sortir { $name } d’un niveau
+places-inside-rename = Renommer { $name }
+places-inside-done = Terminé
+places-inside-delete-title = Supprimer { $name } ?
+places-inside-delete-body = Les équipements et tickets placés ici restent sur le site. Cette action est irréversible.
+places-inside-delete-body-inside = { $count ->
+        [one] L’emplacement qu’il contient est aussi supprimé. Les équipements et tickets qui s’y trouvent restent sur le site. Cette action est irréversible.
+       *[other] Les { $count } emplacements qu’il contient sont aussi supprimés. Les équipements et tickets qui s’y trouvent restent sur le site. Cette action est irréversible.
+    }
+places-timeline = Chronologie
+places-timeline-filter = Afficher dans la chronologie
+places-timeline-filter-all = Tout
+places-timeline-filter-moves = Déplacements
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Travaux
+places-timeline-filter-changes = Modifications
+places-timeline-empty = Rien ne s’est encore passé ici.
+places-timeline-older = Afficher les plus anciens
+places-timeline-an-asset = Un équipement
+places-timeline-a-ticket = Un ticket
+places-timeline-arrived = { $asset } est arrivé
+places-timeline-arrived-from = { $asset } est arrivé de { $from }
+places-timeline-left = { $asset } est parti
+places-timeline-left-for = { $asset } est parti pour { $to }
+places-timeline-moved = { $asset } a été déplacé
+places-timeline-moved-to = { $asset } a été déplacé vers { $to }
+places-timeline-from = depuis { $from }
+places-timeline-work = Travaux sur { $asset }
+places-timeline-added = Ajouté à Nosdesk
+places-timeline-location-added = { $name } ajouté
+places-timeline-archived = Archivé
+places-timeline-restored = Restauré
+places-timeline-edited = Détails modifiés
+places-timeline-changed = Modifié : { $what }
+places-change-name = nom
+places-change-address = adresse
+places-change-pin = repère
+places-change-notes = notes
+places-change-code = code
+places-change-kind = type
+places-change-status = statut
+places-change-time-zone = fuseau horaire
+places-change-residential = marqueur de domicile
+places-change-external-ref = référence
+places-change-parent = position
+places-catalogue-office = Bureau
+places-catalogue-office-reception = Accueil
+places-catalogue-office-meeting-room = Salle de réunion
+places-catalogue-office-comms-room = Local technique
+places-catalogue-office-store-room = Réserve
+places-catalogue-office-kitchen = Cuisine
+places-catalogue-levels = Étages
+places-catalogue-levels-ground-floor = Rez-de-chaussée
+places-catalogue-levels-level-1 = Niveau 1
+places-catalogue-levels-level-2 = Niveau 2
+places-catalogue-levels-basement = Sous-sol
+places-catalogue-school = École
+places-catalogue-school-front-office = Secrétariat
+places-catalogue-school-block-a = Bâtiment A
+places-catalogue-school-room-1 = Salle 1
+places-catalogue-school-room-2 = Salle 2
+places-catalogue-school-library = Bibliothèque
+places-catalogue-school-hall = Grande salle
+places-catalogue-broadcast = Audiovisuel
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Régie
+places-catalogue-broadcast-rack-room = Salle des baies
+places-catalogue-broadcast-edit-suite = Salle de montage
+places-catalogue-workshop = Atelier
+places-catalogue-workshop-bench = Établi
+places-catalogue-workshop-loan-shelf = Étagère de prêt
+places-catalogue-workshop-quarantine = Quarantaine
+places-catalogue-workshop-parts-store = Magasin de pièces

@@ -41,6 +41,8 @@ const iconClasses = computed(() => {
     device:        { bg: 'bg-[rgba(44,128,255,0.15)]', text: 'text-brand-blue' },
     user:          { bg: 'bg-[rgba(255,102,179,0.15)]', text: 'text-brand-pink' },
     project:       { bg: 'bg-accent-muted',          text: 'text-accent' },
+    site:          { bg: 'bg-surface-hover',         text: 'text-secondary' },
+    site_location: { bg: 'bg-surface-hover',         text: 'text-secondary' },
   };
   return styles[props.result.entity_type] ?? { bg: 'bg-surface-alt', text: 'text-tertiary' };
 });

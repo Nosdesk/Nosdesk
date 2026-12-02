@@ -107,6 +107,20 @@ describe('MapEngine tiles', () => {
     expect(urls).toContain('https://tiles.test/14/14789/10053.base.svg')
   })
 
+  it('asks only for the tiles of the view a long zoom ends on', () => {
+    // A world view that gains pins zooms to fit them. The level it heads
+    // for is filled for where it lands, not for the world it starts from.
+    const { e, base } = setup({ minZoom: 2 })
+    e.setSize(512, 512)
+    e.setView({ lat: 20, lon: 0 }, 2)
+    flush()
+    e.setView(CENTRE, 14, true)
+    flush()
+    const z14 = base().filter((i) => i.getAttribute('src')!.includes('/14/'))
+    expect(z14.length).toBeGreaterThan(0)
+    expect(z14.length).toBeLessThanOrEqual(16)
+  })
+
   it('requests nothing while it has no size', () => {
     const m = setup()
     m.e.setView(CENTRE, 14)
