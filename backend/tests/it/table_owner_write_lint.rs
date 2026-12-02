@@ -60,6 +60,13 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[
          `asset.updated` through the asset repository's emitter",
     ),
     (
+        "repository/asset_places.rs",
+        "assets",
+        "caches the move ledger's place in `site_id`, `location_id` and the usual place's \
+         pair, which only `move_asset` may write (`asset_place_write_lint`), and sends \
+         `asset.updated` through the asset repository's emitter",
+    ),
+    (
         "repository/feature_flags.rs",
         "users",
         "sets a person's `feature_flag_overrides`, which the synced user row doesn't carry",

@@ -3295,6 +3295,7 @@ mod tests {
         const NOT_PEOPLE: &[(&str, &str)] = &[
             // A CSV import job, cleared by `refs` (import history never
             // moves).
+            ("asset_moves", "import_job_id"),
             ("asset_records", "import_job_id"),
             ("comments", "client_id"),
             ("outbound_emails", "correlation_id"),

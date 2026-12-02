@@ -1419,11 +1419,12 @@ mod tests {
                 1,
             ),
             key("1900-01-01", None, Rank::Marker, 0),
+            key("2026-12-02", Some("2026-12-02T01:00:00Z"), Rank::Move, 4),
         ] {
             assert_eq!(EntryKey::decode(&k.encode()), Some(k));
         }
         assert_eq!(EntryKey::decode("nonsense"), None);
-        assert_eq!(EntryKey::decode("2023-05-03~~1~9~1~1"), None);
+        assert_eq!(EntryKey::decode("2023-05-03~~1~10~1~1"), None);
         assert_eq!(EntryKey::decode("2023-05-03~~1~5~1~1~1"), None);
         // Days and moments the database can't hold.
         assert_eq!(

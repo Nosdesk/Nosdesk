@@ -150,23 +150,15 @@ fn check_ticket(
     conn: &mut crate::db::DbConnection,
     auth: &AuthContext,
     ticket_id: Option<i32>,
-) -> Result<(), HttpResponse> {
+) -> Result<(), Refused> {
     let Some(id) = ticket_id else {
         return Ok(());
     };
     let ctx = ticket_visibility::VisibilityContext::from_auth(auth);
-    match ticket_visibility::visible_ticket_ids(conn, &ctx, &[id]) {
-        Ok(ids) if ids.contains(&id) => Ok(()),
-        Ok(_) => Err(errors::with_fields(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "TICKET_NOT_FOUND",
-            "No such ticket",
-            json!({ "ticket_id": id }),
-        )),
-        Err(e) => {
-            error!(error = ?e, "failed to check a move's ticket");
-            Err(errors::internal("Failed to move the asset"))
-        }
+    if ticket_visibility::visible_ticket_ids(conn, &ctx, &[id])?.contains(&id) {
+        Ok(())
+    } else {
+        Err(Refused::TicketNotFound(id))
     }
 }
 
@@ -242,7 +234,10 @@ pub async fn list(
 
 /// Why a move route answered without moving.
 enum Refused {
-    Response(HttpResponse),
+    /// The move names a ticket the mover can't see, or none.
+    TicketNotFound(i32),
+    /// A bulk move names an asset that isn't there.
+    AssetNotFound(i32),
     Move(MoveError),
 }
 
@@ -261,7 +256,18 @@ impl From<diesel::result::Error> for Refused {
 fn answer(result: Result<HttpResponse, Refused>) -> HttpResponse {
     match result {
         Ok(r) => r,
-        Err(Refused::Response(r)) => r,
+        Err(Refused::TicketNotFound(id)) => errors::with_fields(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "TICKET_NOT_FOUND",
+            "No such ticket",
+            json!({ "ticket_id": id }),
+        ),
+        Err(Refused::AssetNotFound(id)) => errors::with_fields(
+            StatusCode::NOT_FOUND,
+            "ASSET_NOT_FOUND",
+            "Asset not found",
+            json!({ "asset_id": id }),
+        ),
         Err(Refused::Move(e)) => move_error(e),
     }
 }
@@ -285,7 +291,7 @@ pub async fn create(
         return site_required();
     };
     answer(tc.run_result(|conn| -> Result<HttpResponse, Refused> {
-        check_ticket(conn, &auth, body.ticket_id).map_err(Refused::Response)?;
+        check_ticket(conn, &auth, body.ticket_id)?;
         let moved = repo::move_asset(conn, &reader, input)?;
         let status = if moved.written.is_some() {
             StatusCode::CREATED
@@ -316,7 +322,7 @@ pub async fn bulk(
         return site_required();
     };
     answer(tc.run_result(|conn| -> Result<HttpResponse, Refused> {
-        check_ticket(conn, &auth, details.ticket_id).map_err(Refused::Response)?;
+        check_ticket(conn, &auth, details.ticket_id)?;
         match repo::move_assets(conn, &reader, &asset_ids, &template) {
             Ok(moved) => Ok(HttpResponse::Ok().json(json!({
                 "moved": moved
@@ -332,12 +338,7 @@ pub async fn bulk(
             Err(repo::BulkRefusal {
                 asset_id: Some(asset_id),
                 error: MoveError::AssetNotFound,
-            }) => Err(Refused::Response(errors::with_fields(
-                StatusCode::NOT_FOUND,
-                "ASSET_NOT_FOUND",
-                "Asset not found",
-                json!({ "asset_id": asset_id }),
-            ))),
+            }) => Err(Refused::AssetNotFound(asset_id)),
             Err(refused) => Err(Refused::Move(refused.error)),
         }
     }))
