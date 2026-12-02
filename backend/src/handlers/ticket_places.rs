@@ -7,8 +7,9 @@
 //!   - `{ "site_id": 3, "location_id": 9 }` (either alone too): link the site,
 //!     or a location inside it, and copy its address, pin and name path;
 //!   - `{ "address_id": 12 }`: copy one of a person's addresses, which the
-//!     caller may read (`guard_contact_access`): the suggested requester's
-//!     address the card offers is copied this way, on a tap;
+//!     caller may read (`guard_contact_access`), with its pin while the
+//!     workspace's map is on and the pin stands for its text: the suggested
+//!     requester's address the card offers is copied this way, on a tap;
 //!   - `{ "address": { street, city, region, postal_code, country } }`: an
 //!     address typed, with `"pin": { latitude, longitude }` when one was
 //!     dropped for it, or `"candidate"` (an address search candidate as
@@ -41,7 +42,7 @@ use tracing::error;
 use crate::errors;
 use crate::extractors::{TenantConn, TicketAccess};
 use crate::handlers::places::{geocoding_locale, not_found, place_error, Location};
-use crate::models::{AddressParts, TicketPlaceCopy};
+use crate::models::{AddressParts, TicketPlaceCopy, TicketPlacePin};
 use crate::repository::places::sites;
 use crate::repository::places::ticket_places::{
     self, Geocoded, GivenPin, PlaceInput, PlaceSource, PlaceView,
@@ -223,9 +224,28 @@ fn source_of(
         {
             return Err(Box::new(not_found()));
         }
+        // Its pin, while the workspace's map is on and the pin stands for
+        // the text (`repository::address_pins`); the copy checks the hash.
+        let pin = match tc.run(crate::repository::address_pins::map_on) {
+            Ok(true) => Some(TicketPlacePin {
+                latitude: address.latitude,
+                longitude: address.longitude,
+                geocode_precision: address.geocode_precision.clone(),
+                geocode_source: address.geocode_source.clone(),
+                geocode_place_confirmed: address.geocode_place_confirmed,
+                geocoded_at: address.geocoded_at,
+                geocoded_hash: address.geocoded_hash.clone(),
+            }),
+            Ok(false) => None,
+            Err(e) => {
+                error!(error = %e, "reading the workspace's map for a ticket's place failed");
+                None
+            }
+        };
         return Ok(PlaceSource::PersonAddress {
             person: address.user_uuid,
             address_type: address.address_type,
+            pin,
             address: AddressParts {
                 street: address.street,
                 city: address.city,

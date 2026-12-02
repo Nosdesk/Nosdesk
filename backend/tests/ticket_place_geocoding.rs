@@ -253,6 +253,51 @@ async fn a_copy_with_no_pin_is_placed_while_the_workspaces_map_is_on() {
     assert_eq!(got["latitude"], -31.9);
     assert_eq!(got["precision"], "manual");
 
+    // A person's address copies its own pin while it stands for the text,
+    // and nothing is searched for it.
+    let parts = backend::models::AddressParts {
+        street: Some("5 Hay St".into()),
+        city: Some("Perth".into()),
+        region: Some("WA".into()),
+        postal_code: Some("6000".into()),
+        country: Some("AU".into()),
+    };
+    let hash = sites::address_fields(&parts)
+        .address_hash()
+        .expect("hashed");
+    let address_id: i32 = run_in_workspace(&pool, REF, on.workspace_id, |c| {
+        #[derive(QueryableByName)]
+        struct Id {
+            #[diesel(sql_type = diesel::sql_types::Integer)]
+            id: i32,
+        }
+        diesel::sql_query(
+            "INSERT INTO user_addresses (user_uuid, address_type, is_primary, street, city, \
+               region, postal_code, country, latitude, longitude, geocode_source, \
+               geocoded_at, geocoded_hash, address_hash) \
+             VALUES ($1, 'home', true, '5 Hay St', 'Perth', 'WA', '6000', 'AU', -31.951, \
+               115.861, 'manual', now(), $2, $2) RETURNING id",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(on.member_uuid)
+        .bind::<diesel::sql_types::Text, _>(&hash)
+        .get_result::<Id>(c)
+        .map(|r| r.id)
+    })
+    .expect("an address");
+    let homed = ticket(&pool, on.workspace_id);
+    let (status, got) = put(
+        &pool,
+        &on,
+        location.clone(),
+        homed,
+        json!({ "address_id": address_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["latitude"], -31.951, "{got}");
+    assert_eq!(got["precision"], "manual");
+    assert_eq!(got["residential"], true);
+
     // The other workspace's map is off: nothing is searched.
     let elsewhere = ticket(&pool, off.workspace_id);
     let (status, got) = put(&pool, &off, location, elsewhere, perth).await;

@@ -1262,6 +1262,7 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
 
     let by_address = |kind: i32| PlaceSource::PersonAddress {
         person,
+        pin: None,
         address_type: if kind == home_addr { "home" } else { "work" }.into(),
         address: backend::models::AddressParts {
             street: Some(

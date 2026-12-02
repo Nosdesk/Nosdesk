@@ -114,12 +114,15 @@ pub enum PlaceSource {
         location_id: Option<i32>,
     },
     /// One of a person's addresses, read under the contact rule by the
-    /// caller (`handlers::user_contact::guard_contact_access`).
+    /// caller (`handlers::user_contact::guard_contact_access`), with its pin
+    /// while the workspace's map is on and the pin stands for this text
+    /// (`repository::address_pins`): placed, or settled as not found.
     PersonAddress {
         person: Uuid,
         /// `work`, `home` or `other`.
         address_type: String,
         address: AddressParts,
+        pin: Option<TicketPlacePin>,
     },
     /// An address typed, or found by search, with its pin if one was given.
     Typed {
@@ -474,6 +477,7 @@ fn resolve_with(
             person,
             address_type,
             address,
+            pin,
         } => {
             let address = clean_address(address.clone())?;
             let origin_type = match address_type.trim() {
@@ -486,6 +490,18 @@ fn resolve_with(
                 }
             };
             let mut copy = unpinned(PlaceOrigin::PersonAddress, &address);
+            // The address's own pin, only while it stands for the text copied.
+            if let Some(pin) = pin.clone().filter(|p| {
+                p.geocoded_hash.is_some()
+                    && p.geocoded_hash == copy.address_hash
+                    && match (p.latitude, p.longitude) {
+                        (Some(lat), Some(lon)) => check_coordinates(lat, lon).is_ok(),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }) {
+                set_pin(&mut copy, pin);
+            }
             copy.residential = origin_type == "home";
             copy.origin_type = Some(origin_type);
             copy.origin_person_uuid = Some(*person);
