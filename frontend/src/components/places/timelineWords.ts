@@ -36,6 +36,8 @@ export interface TimelineLine {
 export const TIMELINE_FILTERS: { id: string; sources?: PlaceTimelineSource[] }[] = [
   { id: 'all' },
   { id: 'moves', sources: ['move'] },
+  // The swap history: each span's start and end.
+  { id: 'standins', sources: ['standin'] },
   { id: 'tickets', sources: ['ticket'] },
   { id: 'work', sources: ['record'] },
   { id: 'changes', sources: ['edit', 'marker'] },
@@ -126,6 +128,25 @@ export function timelineLine(entry: PlaceTimelineEntry, t: Translate, siteName: 
         strong: false,
         facts: [],
       }
+    case 'standin': {
+      // A minimal sentence until P10's stand-in rows: who stood in for whom.
+      const span = entry.data
+      const original = assetName(span.original, t)
+      const standin = span.standin ? assetName(span.standin, t) : (span.standin_label ?? t('places-timeline-an-asset'))
+      const facts: TimelineFact[] = []
+      const where = leaf(span.place?.label)
+      if (where && where !== siteName) facts.push({ key: 'where', text: where })
+      if (entry.kind === 'ended') facts.push({ key: 'days', text: t('places-timeline-standin-days', { count: span.days }) })
+      return {
+        text:
+          entry.kind === 'ended'
+            ? t('places-timeline-standin-ended', { standin, original })
+            : t('places-timeline-standin-started', { standin, original }),
+        to: `/assets/${span.standin?.id ?? span.original.id}`,
+        strong: false,
+        facts,
+      }
+    }
     case 'edit': {
       const changes = entry.data.changes
       if (changes.includes('archived')) return { text: t('places-timeline-archived'), strong: false, facts: [] }

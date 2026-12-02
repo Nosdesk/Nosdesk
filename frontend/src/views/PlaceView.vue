@@ -552,7 +552,7 @@ function deleteLocation(): Promise<void> {
             <li v-for="s in standins" :key="s.id" class="flex flex-col gap-x-3 px-3 py-2 text-sm sm:flex-row sm:flex-wrap sm:items-baseline">
               <RouterLink v-if="s.standin_asset_id != null" :to="`/assets/${s.standin_asset_id}`" class="font-medium text-primary hover:underline max-sm:text-base">{{ s.label }}</RouterLink>
               <span v-else class="font-medium text-primary max-sm:text-base">{{ s.label }}</span>
-              <span class="text-secondary">{{ [whereName(s.location_id), $t('places-standin-since', { date: formatDay(s.since.slice(0, 10), 'monthDay') })].filter(Boolean).join(' · ') }}</span>
+              <span class="text-secondary">{{ [s.original ? $t('places-standin-for', { original: s.original }) : null, whereName(s.location_id), $t('places-standin-since', { date: formatDay(s.since.slice(0, 10), 'monthDay') })].filter(Boolean).join(' · ') }}</span>
             </li>
           </ul>
         </section>
