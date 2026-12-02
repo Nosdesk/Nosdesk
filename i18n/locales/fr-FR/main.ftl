@@ -13864,3 +13864,166 @@ places-catalogue-workshop-bench = Établi
 places-catalogue-workshop-loan-shelf = Étagère de prêt
 places-catalogue-workshop-quarantine = Quarantaine
 places-catalogue-workshop-parts-store = Magasin de pièces
+
+# Lieux : le sélecteur de lieu, le lieu d'un ticket et d'un équipement, les déplacements, les remplaçants et la ville dans Ma journée (location 1.2, P10) (machine, à relire par un locuteur natif).
+place-picker-aria = Choisir un lieu
+place-picker-title = Lieu
+place-picker-back = Retour
+place-picker-find = Trouver un lieu ou une adresse
+place-picker-find-names = Trouver un lieu
+place-picker-for = Pour { $name }
+place-picker-address-home = Domicile
+place-picker-address-work = Travail
+place-picker-address-other = Autre adresse
+place-picker-sites = Sites
+place-picker-more-sites = { $count ->
+    [one] 1 autre site. Saisissez son nom pour le trouver.
+   *[other] { $count } autres sites. Saisissez un nom pour en trouver un.
+}
+place-picker-more-matches = { $count ->
+    [one] 1 autre résultat. Continuez à saisir pour préciser.
+   *[other] { $count } autres résultats. Continuez à saisir pour préciser.
+}
+place-picker-recent = Récents
+place-picker-drop-pin = Placer un repère sur la carte
+place-picker-name-this = Nommer ce lieu
+place-picker-search-addresses = Rechercher l’adresse « { $query } »
+place-picker-no-match-search = Aucun lieu nommé « { $query } ». Rechercher parmi les adresses
+place-picker-no-match = Aucun lieu nommé « { $query } ».
+place-picker-use-typed = Utiliser « { $query } » tel que saisi
+place-picker-addresses = Adresses
+place-picker-searching = Recherche d’adresses en cours
+place-picker-search-failed = La recherche d’adresses n’a pas répondu. Réessayez.
+place-picker-search-in = Rechercher en { $country }
+place-picker-precision-house = Numéro
+place-picker-precision-house-unconfirmed = Numéro, approximatif : vérifiez la commune
+place-picker-precision-street = Rue seulement, approximatif
+place-picker-precision-town = Ville seulement, approximatif
+place-picker-declined-po-box = Une boîte postale ne peut pas être placée sur une carte.
+place-picker-declined-not-found-pin = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal, ou placez un repère.
+place-picker-declined-not-found-plain = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal.
+place-picker-declined-unreadable = Cela ne ressemble pas à une adresse. Essayez une rue, une ville et un code postal.
+place-picker-declined-country-pin = La recherche d’adresses n’est pas encore disponible pour ce pays ({ $country }). Placez plutôt un repère.
+place-picker-declined-country-plain = La recherche d’adresses n’est pas encore disponible pour ce pays ({ $country }).
+place-picker-declined-country-unnamed-pin = La recherche d’adresses n’est pas encore disponible pour ce pays. Placez plutôt un repère.
+place-picker-declined-country-unnamed-plain = La recherche d’adresses n’est pas encore disponible pour ce pays.
+place-picker-declined-country-needed = Dans quel pays se trouve-t-elle ?
+place-picker-declined-off = La recherche d’adresses n’est pas activée ici.
+place-picker-empty = Aucun lieu pour l’instant. Trouvez un site par son nom, ou ajoutez-en un dans Lieux.
+place-picker-empty-sites = Aucun site pour l’instant. Ajoutez-en un dans Lieux, puis choisissez-le ici.
+place-picker-where-at = Où, à { $site } ?
+place-picker-anywhere = N’importe où à { $site }
+place-picker-use-place = Utiliser ce lieu
+place-picker-pin-title = Placer un repère
+place-picker-pin-hint = Déplacez la carte pour choisir l’endroit
+place-picker-pin-exact = Un repère placé à la main est exact.
+place-picker-use-where-i-am = Utiliser ma position
+place-picker-locate-failed = Impossible de trouver votre position. Déplacez plutôt la carte.
+place-picker-dropped-pin = Repère placé
+place-picker-name-title = Nommer ce lieu
+place-picker-name-label = Nom
+place-picker-name-placeholder = Siège
+place-picker-name-why = Un nom permet de le choisir à nouveau.
+place-picker-name-why-site = Le lieu d’un équipement a besoin d’un nom, pour être retrouvé et choisi à nouveau.
+place-picker-name-save = Enregistrer
+place-picker-name-failed = Ce lieu n’a pas pu être enregistré. Réessayez.
+ticket-place-heading = Lieu
+ticket-place-add = Ajouter un lieu
+ticket-place-change = Modifier
+ticket-place-remove = Retirer le lieu
+ticket-place-use = Utiliser pour cette intervention
+ticket-place-update = Mettre à jour
+ticket-place-keep = Conserver
+ticket-place-site-moved = { $site } a déménagé le { $date }. Mettre à jour cette intervention ?
+ticket-place-the-site = Le site
+ticket-place-the-requester = le demandeur
+ticket-place-suggested = Suggestion : adresse de { $name } ({ $kind })
+ticket-place-suggested-plain = Suggestion : adresse du demandeur ({ $kind })
+ticket-place-pin-only = Un repère sur la carte
+ticket-place-open-place = Ouvrir ce lieu
+ticket-place-call = Appeler { $name }
+ticket-place-call-plain = Appeler
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 autre intervention ici
+   *[other] { $count } autres interventions ici
+}
+ticket-place-save-failed = Le lieu n’a pas pu être enregistré. Réessayez.
+ticket-place-remove-failed = Le lieu n’a pas pu être retiré. Réessayez.
+asset-place-heading = Lieu
+asset-place-move = Déplacer
+asset-place-set = Définir le lieu
+asset-place-none = Pas encore de lieu
+asset-place-away = Hors de son lieu habituel
+asset-place-away-since = Hors de son lieu habituel depuis le { $date }
+asset-place-now-at = Actuellement
+asset-place-usually = D’habitude
+asset-place-note = Emplacement saisi
+asset-place-standing-in-for = Remplace temporairement
+asset-place-is-standing-in = le remplace temporairement
+asset-move-title = Déplacer { $name }
+asset-move-title-many = { $count ->
+    [one] Déplacer { $count } actif
+   *[other] Déplacer { $count } actifs
+}
+asset-move-bulk-action = { $count ->
+    [one] Déplacer { $count } actif
+   *[other] Déplacer { $count } actifs
+}
+asset-move-back-many = Déplacer
+asset-move-to = Vers
+asset-move-to-placeholder = Choisir un lieu
+asset-move-when = Quand
+asset-move-note = Note
+asset-move-note-placeholder = Facultatif
+asset-move-usual = C’est désormais son lieu habituel
+asset-move-usual-many = C’est désormais leur lieu habituel
+asset-move-usual-on = Ce lieu devient celui où il se trouve d’habitude.
+asset-move-usual-off = Un déplacement temporaire : son lieu habituel ne change pas.
+asset-move-submit = Déplacer
+asset-move-failed = Ce déplacement n’a pas pu être enregistré. Réessayez.
+asset-move-already-there = { $name } se trouve déjà à { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } actif déplacé
+   *[other] { $count } actifs déplacés
+}
+asset-move-done-many-some = { $moved } déplacés, { $there } déjà sur place
+asset-standin-something = Un élément
+asset-standin-this-asset = cet actif
+asset-standin-end = Terminer le remplacement
+asset-standin-end-title = Terminer le remplacement temporaire
+asset-standin-end-return-original = Remettre { $asset } à son lieu habituel
+asset-standin-end-return-standin = Renvoyer { $standin } à son lieu habituel
+asset-standin-end-hint = Décochez une ligne pour laisser cet élément où il est.
+asset-standin-end-failed = Le remplacement n’a pas pu être terminé. Réessayez.
+asset-standin-where-going = Où va-t-il ?
+asset-standin-where-going-placeholder = Choisir un lieu, ou le laisser où il est
+asset-standin-where-going-clear = Effacer le lieu
+asset-standin-while-away = Remplaçant pendant son absence
+asset-standin-find = Trouver un actif
+asset-standin-none-found = Aucun actif disponible ne correspond.
+asset-standin-change = Modifier
+asset-standin-describe-instead = Pas dans Nosdesk ? Décrivez-le plutôt
+asset-standin-choose-instead = Choisir plutôt un actif
+asset-standin-describe-label = Décrire le remplaçant
+asset-standin-describe-placeholder = Location chez Videocraft, numéro de série 88214
+asset-standin-described-hint = Une seule ligne. Elle apparaît sur { $asset } et sur le lieu, sans page propre.
+asset-standin-goes-to = Va à { $place }, où se trouve { $asset } actuellement.
+asset-standin-goes-nowhere = { $asset } n’a pas encore de lieu : le remplaçant reste où il est.
+asset-standin-set-status = Passer { $standin } à En service
+asset-standin-copy-assignment = Lui attribuer aussi l’utilisateur principal et les groupes de { $asset }
+asset-standin-return-usual = Remettre { $asset } à { $place }
+asset-standin-return-end = Terminer le remplacement : renvoyer { $standin } à { $place }
+asset-standin-return-end-came-from = Terminer le remplacement : renvoyer { $standin } d’où il vient
+asset-standin-return-end-described = Terminer le remplacement : { $standin }
+asset-standin-return-hint = Laissez le remplacement décoché pour garder { $standin } sur place jusqu’à ce que quelqu’un le récupère.
+asset-standin-timeline-left-for-repair = Parti en réparation. { $standin } le remplace
+asset-standin-timeline-returned-ended = De retour à { $place }. Remplacement terminé
+asset-standin-timeline-ended-returned = Remplacement terminé. De retour à { $place }
+asset-standin-timeline-became-replacement = Devenu le remplaçant définitif de { $original }
+asset-standin-timeline-replaced-by-standin = Remplacement terminé. { $standin } est devenu le remplaçant définitif
+asset-standin-timeline-cancelled = Remplacement annulé
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } est parti en réparation. { $standin } le remplace
+places-timeline-standin-became-replacement = { $standin } est devenu le remplaçant définitif de { $original }
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.

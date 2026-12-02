@@ -56,7 +56,7 @@ import type {
 import AssetRecordDetail from './AssetRecordDetail.vue'
 import AssetRecordFormModal from './AssetRecordFormModal.vue'
 import AssetTimelineEntryRow from './AssetTimelineEntry.vue'
-import { dayOf, formatDay, typeName } from './assetTimeline'
+import { dayOf, foldStandinMoves, formatDay, typeName } from './assetTimeline'
 
 const props = defineProps<{
   asset: Asset
@@ -326,6 +326,9 @@ const moves = computed(() => {
   return { marks, folded, imported }
 })
 
+/** The moves a stand-in's row tells of: left out as rows, carried by it. */
+const standinMoves = computed(() => foldStandinMoves(entries.value, props.asset.id))
+
 /** The asset that replaced this one, on the record that says so. */
 function replacedByOf(record: AssetRecord) {
   if (!record.replacement_asset_id || record.asset_id !== props.asset.id) return null
@@ -380,6 +383,7 @@ const groups = computed<Group[]>(() => {
     if (entry.source === 'replacement' && entry.kind === 'replaced_by' && recordIdsInView.value.has(entry.data.record_id)) continue
     if (entry.source === 'ticket' && foldedTickets.value.has(entry.data.id)) continue
     if (moves.value.folded.has(entry.key)) continue
+    if (standinMoves.value.folded.has(entry.key)) continue
     const year = entry.day.slice(0, 4)
     let group = out[out.length - 1]
     if (!group || group.year !== year) {
@@ -766,6 +770,7 @@ defineExpose({ openAdd, openRecord, reload })
               :ticket="row.entry.source === 'record' ? ticketOf(row.entry.data) : null"
               :moved-to="moves.marks.get(row.entry.key) ?? null"
               :imported-to="moves.imported.get(row.entry.key) ?? null"
+              :place-move="standinMoves.moves.get(row.entry.key) ?? null"
               :can-edit="canEdit && row.entry.asset_id === asset.id"
               :highlighted="highlightKey === row.entry.key"
               @open="openRecord"

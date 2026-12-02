@@ -55,6 +55,21 @@ export interface UserAddress {
   country: string | null;
   source: string | null;
   label: string | null;
+  /** Where the address is on the map, while the workspace's map is on.
+   *  Personal location: it comes over REST and nowhere else. */
+  pin?: UserAddressPin | null;
+}
+
+/** An address's pin: `placed` with coordinates, or why it has none yet. */
+export interface UserAddressPin {
+  status: string;
+  latitude?: number;
+  longitude?: number;
+  /** `house`, `street`, `locality`, or `manual` for one set by hand. */
+  precision?: 'house' | 'street' | 'locality' | 'manual';
+  place_confirmed?: boolean;
+  approximate?: boolean;
+  settled_at?: string;
 }
 
 export interface UserAddressInput {

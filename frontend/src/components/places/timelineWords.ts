@@ -129,7 +129,11 @@ export function timelineLine(entry: PlaceTimelineEntry, t: Translate, siteName: 
         facts: [],
       }
     case 'standin': {
-      // A minimal sentence until P10's stand-in rows: who stood in for whom.
+      // One span, as the site saw it: the original left and something
+      // stood in where it was, then stopped. A span opened with a repair
+      // record says the original left for repair; the site is not told
+      // more than the span knows, so the end doesn't claim the original is
+      // back (its own arrival is a row of its own).
       const span = entry.data
       const original = assetName(span.original, t)
       const standin = span.standin ? assetName(span.standin, t) : (span.standin_label ?? t('places-timeline-an-asset'))
@@ -137,11 +141,19 @@ export function timelineLine(entry: PlaceTimelineEntry, t: Translate, siteName: 
       const where = leaf(span.place?.label)
       if (where && where !== siteName) facts.push({ key: 'where', text: where })
       if (entry.kind === 'ended') facts.push({ key: 'days', text: t('places-timeline-standin-days', { count: span.days }) })
+      let text: string
+      if (entry.kind === 'started') {
+        text =
+          span.record_id != null
+            ? t('places-timeline-standin-left-for-repair', { standin, original })
+            : t('places-timeline-standin-started', { standin, original })
+      } else if (span.end_reason === 'became_replacement') {
+        text = t('places-timeline-standin-became-replacement', { standin, original })
+      } else {
+        text = t('places-timeline-standin-ended', { standin, original })
+      }
       return {
-        text:
-          entry.kind === 'ended'
-            ? t('places-timeline-standin-ended', { standin, original })
-            : t('places-timeline-standin-started', { standin, original }),
+        text,
         to: `/assets/${span.standin?.id ?? span.original.id}`,
         strong: false,
         facts,

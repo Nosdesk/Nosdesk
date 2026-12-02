@@ -35,7 +35,7 @@ import { formatMoney } from '@nosdesk/core/utils/money'
 import { ticketRoute, ticketRouteById } from '@nosdesk/core/utils/ticketRoutes'
 import { numberForTicketId, titleForTicketId } from '@/composables/useTicketNumberLookup'
 import { ticketLabel } from '@/utils/ticketNumbers'
-import type { Asset, AssetRecordType, AssetTimelineEntry, AssetTimelineTicket } from '@nosdesk/core/types/asset'
+import type { Asset, AssetMove, AssetRecordType, AssetTimelineEntry, AssetTimelineTicket } from '@nosdesk/core/types/asset'
 import {
   dayOf,
   fieldChangeText,
@@ -44,6 +44,7 @@ import {
   formatDay,
   outcomeCategory,
   outcomeName,
+  placeLeaf,
   readings,
   recordedLater,
   statusMark,
@@ -74,6 +75,10 @@ const props = defineProps<{
   /** On the "Added to Nosdesk" marker: the state an import created the
    *  asset in, when the arrival was an import. */
   importedTo?: string | null
+  /** On a stand-in's entry: the move of this asset made with it (away for
+   *  repair, into the original's place, or back), which the row tells
+   *  instead of a row of its own. */
+  placeMove?: AssetMove | null
 }>()
 
 const emit = defineEmits<{
@@ -131,20 +136,35 @@ const title = computed(() => {
     case 'field':
       return fieldChangesTitle(t, e.data.changes)
     case 'move':
-      // A minimal row until the place screens (P10): where it went, by name.
+      // Where it went, by name. A place is named, never a street address.
       return e.data.to?.label
         ? t('asset-timeline-move-to', { place: e.data.to.label })
         : t('asset-timeline-move-nowhere')
     case 'standin': {
-      // A minimal row until the stand-in screens (P10): the sentence turned
-      // to face this asset.
-      if (e.kind === 'ended') return t('asset-timeline-standin-ended')
-      if (e.data.role === 'standin') {
-        const original = e.data.original.name ?? `#${e.data.original.id}`
-        return t('asset-timeline-standin-for', { original })
+      // One span, written as a sentence turned to face this asset: the
+      // original left and something stands in; the stand-in stands in for
+      // it; then each went back.
+      const span = e.data
+      const move = props.placeMove ?? null
+      const original = span.original.name ?? `#${span.original.id}`
+      const standin = span.standin?.name ?? span.standin_label ?? t('asset-timeline-someone')
+      const back = placeLeaf(move?.to?.label)
+      if (e.kind === 'started') {
+        if (span.role === 'standin') return t('asset-timeline-standin-for', { original })
+        return move?.reason === 'repair'
+          ? t('asset-standin-timeline-left-for-repair', { standin })
+          : t('asset-timeline-standin-started', { standin })
       }
-      const standin = e.data.standin?.name ?? e.data.standin_label ?? t('asset-timeline-someone')
-      return t('asset-timeline-standin-started', { standin })
+      if (span.end_reason === 'became_replacement') {
+        return span.role === 'standin'
+          ? t('asset-standin-timeline-became-replacement', { original })
+          : t('asset-standin-timeline-replaced-by-standin', { standin })
+      }
+      if (span.end_reason === 'cancelled') return t('asset-standin-timeline-cancelled')
+      if (!back) return t('asset-timeline-standin-ended')
+      return span.role === 'standin'
+        ? t('asset-standin-timeline-ended-returned', { place: back })
+        : t('asset-standin-timeline-returned-ended', { place: back })
     }
     default:
       if (e.kind === 'purchased') return t('asset-timeline-marker-purchased')
@@ -166,6 +186,20 @@ interface Fact {
   hint?: string
   /** Kept to one line, cut short, with the whole text as its hint. */
   clip?: boolean
+}
+
+/** The ticket a move or a stand-in was for, as a link: staff only. */
+function pushTicket(out: Fact[], ticketId: number | null): void {
+  if (!ticketId || !props.canEdit) return
+  const number = numberForTicketId(ticketId)
+  const text = number !== undefined ? ticketLabel(number, titleForTicketId(ticketId)) : `#${ticketId}`
+  out.push({
+    key: 'ticket',
+    text,
+    to: number !== undefined ? ticketRoute(number) : ticketRouteById(ticketId),
+    hint: text,
+    clip: true,
+  })
 }
 
 /** The line under the main one: short facts, in a fixed order. */
@@ -273,18 +307,29 @@ const facts = computed<Fact[]>(() => {
       out.push({ key: 'from', text: t('asset-timeline-move-from-fact', { place: e.data.from.label }) })
     }
     if (e.data.sets_home) out.push({ key: 'usual', text: t('asset-timeline-move-usual-fact') })
+    pushTicket(out, e.data.ticket_id)
     if (e.data.note) out.push({ key: 'note', text: e.data.note, tone: 'quiet' })
   } else if (e.source === 'standin') {
-    if (e.data.place?.label) out.push({ key: 'place', text: e.data.place.label })
-    // The other side, named, on the end: what stood in, or what for.
-    if (e.kind === 'ended') {
-      const other =
-        e.data.role === 'standin'
-          ? e.data.original.name
-          : (e.data.standin?.name ?? e.data.standin_label)
-      if (other) out.push({ key: 'other', text: other })
-      out.push({ key: 'days', text: t('asset-timeline-standin-days', { count: e.data.days }) })
+    const span = e.data
+    const move = props.placeMove ?? null
+    if (e.kind === 'started') {
+      // The original's trip, "Studio B → Workshop"; else where the
+      // stand-in stands.
+      const from = placeLeaf(move?.from?.label)
+      const to = move?.to?.label ?? null
+      if (span.role !== 'standin' && from && to) {
+        out.push({ key: 'route', text: t('asset-standin-timeline-route', { from, to }) })
+      } else if (span.place?.label) {
+        out.push({ key: 'place', text: span.place.label })
+      }
+    } else {
+      // The other side, named, on the end: what stood in, or what for.
+      const other = span.role === 'standin' ? span.original : span.standin
+      const name = other?.name ?? (span.role === 'standin' ? null : span.standin_label)
+      if (name) out.push({ key: 'other', text: name, to: other ? `/assets/${other.id}` : undefined })
+      out.push({ key: 'days', text: t('asset-timeline-standin-days', { count: span.days }) })
     }
+    pushTicket(out, span.ticket_id)
   } else if (e.source === 'field') {
     const names = e.data.names
     for (const change of e.data.changes) {

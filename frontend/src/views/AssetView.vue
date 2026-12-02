@@ -28,6 +28,7 @@ import AssetLoanPanel from '@/components/assets/AssetLoanPanel.vue';
 import AssetStateHeader from '@/components/assets/AssetStateHeader.vue';
 import AssetUsageHistory from '@/components/assets/AssetUsageHistory.vue';
 import AssetModelField from '@/components/assets/AssetModelField.vue';
+import AssetPlaceRow from '@/components/assets/AssetPlaceRow.vue';
 import { kindIconName } from '@/components/assets/assetKindIcon';
 import {
   SYNC_OWNED_ATTRIBUTE_KEYS,
@@ -44,6 +45,7 @@ import { useSyncActions } from '@/composables/useSyncActions';
 import { useAssetRecordTypes, useAssetTimelineInvalidate } from '@/composables/useAssetTimeline';
 import { useAssetDetail } from '@/composables/useAssetDetail';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures';
 import type { Asset } from '@nosdesk/core/types/asset';
 import DynamicAttributeForm from '@/components/assets/DynamicAttributeForm.vue';
 import { inFieldOrder } from '@/components/assetKindComponents/attributeSchema';
@@ -253,7 +255,15 @@ function propHasValue(key: PropKey): boolean {
 // Properties the user explicitly added this session.
 const revealed = ref<Set<PropKey>>(new Set());
 
+const auth = useAuthStore();
+const { isOff: featureOff } = useWorkspaceFeatures();
+// The Place row, in place of the free-text Location: staff only, and only
+// while the workspace has Places. A requester sees no place.
+const showsPlace = computed(() => auth.isTechnician && !featureOff('places'));
+
 function isPropVisible(key: PropKey): boolean {
+  // Staff always see where an asset is, or that it has no place yet.
+  if (key === 'location' && showsPlace.value) return true;
   return propHasValue(key) || isDefaultProp(key) || revealed.value.has(key);
 }
 
@@ -612,8 +622,11 @@ watch(() => route.params.id, () => {
   revealedAttrs.value = new Set();
 });
 
-const auth = useAuthStore();
 const invalidateTimeline = useAssetTimelineInvalidate();
+function onPlaceChanged() {
+  void invalidateAsset();
+  if (device.value) void invalidateTimeline(device.value.id);
+}
 const canChangeLifecycle = computed(() => auth.isTechnician);
 // The currency a money attribute is first entered in: the one the server
 // would fill. Staff only, as the endpoint is.
@@ -684,6 +697,7 @@ useSyncActions(
           :asset-id="device.id"
           :status="device.status"
           :kind="device.kind"
+          :name="device.name"
           :can-edit="canChangeLifecycle"
           @loan-changed="() => invalidateAsset()"
           @transitioned="onAssetTransitioned"
@@ -874,6 +888,30 @@ useSyncActions(
                       @update:modelValue="() => saveField('asset_tag')"
                     />
                   </div>
+
+                  <!-- Place. For staff, where the asset is and usually
+                       lives; the text someone typed stays under it as a
+                       note. Anyone else keeps the plain Location row. -->
+                  <AssetPlaceRow
+                    v-else-if="key === 'location' && showsPlace"
+                    class="sm:col-span-2"
+                    :asset-id="device.id"
+                    :asset-name="device.name"
+                    :status="device.status"
+                    :location-text="device.location"
+                    can-move
+                    @changed="onPlaceChanged"
+                  >
+                    <template #note>
+                      <InlineEdit
+                        v-model="editValues.location"
+                        :placeholder="$t('asset-detail-field-location-placeholder-edit')"
+                        text-size="sm"
+                        :can-edit="isEditable"
+                        @update:modelValue="() => saveField('location')"
+                      />
+                    </template>
+                  </AssetPlaceRow>
 
                   <!-- Location -->
                   <div v-else-if="key === 'location'" class="flex flex-col gap-1 sm:col-span-2">

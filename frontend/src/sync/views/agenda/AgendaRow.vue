@@ -9,13 +9,20 @@
  * their own columns; where it is not they wrap under it, on the title's
  * line. That is the row's only response to width, and it is the browser's
  * wrap, not a breakpoint.
+ *
+ * A job with a place says where in the same details: its town, or the
+ * site's name. The next job of today alone has a line more, its street
+ * and the way to the maps app, so the extra line is itself what says
+ * "next".
  */
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import Icon from '@/components/common/Icon.vue'
+import LinkButton from '@/components/common/LinkButton.vue'
 import PriorityIndicator from '@/components/common/PriorityIndicator.vue'
 import SizeChip from '@/components/planning/SizeChip.vue'
 import WorkflowStateGlyph from '@/components/views/WorkflowStateGlyph.vue'
+import { openExternalUrl } from '@/platform'
 import { useUsersDirectory } from '@/composables/useUsersDirectory'
 import { priorityForBadge, priorityLabel } from '@/utils/priorityHelpers'
 import { dueChipLabel, dueDay, formatDay, type Day } from '@nosdesk/core/utils/ticketDates'
@@ -39,6 +46,11 @@ const props = defineProps<{
   /** Shown without its time (a job carried in from an earlier day, whose
    *  time belongs to that day). */
   timeless?: boolean
+  /** Where the job is: a town, or a site's name. */
+  place?: string | null
+  /** The next job of today: its street and the maps link, on a line of
+   *  their own. */
+  next?: { street: string; maps: string } | null
 }>()
 
 const emit = defineEmits<{
@@ -59,6 +71,10 @@ const timeLabel = computed(() => (time.value ? formatWallTime(time.value) : ''))
 const requester = computed(() =>
   props.card.requester_uuid ? (getUserHandle(props.card.requester_uuid).user.value?.name ?? '') : '',
 )
+
+function openMaps(): void {
+  if (props.next) void openExternalUrl(props.next.maps)
+}
 
 /** A click with no pointer behind it (a screen reader's, or one sent
  *  from the keyboard) opens the job; a pointer's click is the drag
@@ -199,6 +215,12 @@ function onKeydown(event: KeyboardEvent): void {
             <!-- At the 12px floor on a phone, so medium weight in the
                  secondary colour rather than the smallest and faintest. -->
             <span class="min-w-11 shrink-0 font-mono text-2xs tabular-nums whitespace-nowrap max-md:font-medium max-md:text-secondary">#{{ card.number }}</span>
+            <span
+              v-if="place"
+              class="max-w-[50%] min-w-0 flex-[0_1_auto] max-md:max-w-none max-md:[overflow-wrap:anywhere] md:truncate"
+              :title="place"
+              data-row-place
+            >{{ place }}</span>
             <span class="min-w-0 flex-1 max-md:flex-[0_1_auto] max-md:[overflow-wrap:anywhere] md:truncate">{{ requester }}</span>
             <span
               v-if="due"
@@ -207,6 +229,21 @@ function onKeydown(event: KeyboardEvent): void {
               :title="due.title"
             >{{ due.label }}</span>
           </span>
+          <!-- The next job only: where to go, and the way there. The
+               control keeps its own press, so it neither drags nor opens
+               the row. -->
+          <div
+            v-if="next"
+            class="flex basis-full items-center justify-between gap-3 pt-0.5"
+            data-row-next
+          >
+            <span class="min-w-0 text-sm leading-5 text-primary [overflow-wrap:anywhere]">{{ next.street }}</span>
+            <span class="flex shrink-0 items-center max-md:min-h-11" data-no-drag @pointerdown.stop @click.stop>
+              <LinkButton :href="next.maps" size="sm" data-row-maps @click.prevent="openMaps">
+                {{ $t('location-map-open-in-maps') }}
+              </LinkButton>
+            </span>
+          </div>
         </div>
       </div>
     </div>

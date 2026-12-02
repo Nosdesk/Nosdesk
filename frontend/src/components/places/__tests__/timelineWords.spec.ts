@@ -98,6 +98,19 @@ describe('a place timeline entry in words', () => {
     const ended = timelineLine(span('ended', null), t, 'Head office')
     expect([ended.text, ended.to]).toEqual(['places-timeline-standin-ended(Rental from Videocraft,Camera 2)', '/assets/7'])
     expect(ended.facts.map((f) => f.text)).toEqual(['Studio B', 'places-timeline-standin-days(14)'])
+
+    // A span opened with a repair record says the original left for repair.
+    const repair = span('started', { id: 21, name: 'Loaner camera 4' })
+    if (repair.source === 'standin') repair.data.record_id = 40
+    expect(timelineLine(repair, t, 'Head office').text).toBe(
+      'places-timeline-standin-left-for-repair(Loaner camera 4,Camera 2)',
+    )
+    // One that became the replacement says so, and never that anything came back.
+    const kept = span('ended', { id: 21, name: 'Loaner camera 4' })
+    if (kept.source === 'standin') kept.data.end_reason = 'became_replacement'
+    expect(timelineLine(kept, t, 'Head office').text).toBe(
+      'places-timeline-standin-became-replacement(Loaner camera 4,Camera 2)',
+    )
   })
 
   it('links a ticket by its number', () => {

@@ -11952,3 +11952,166 @@ places-catalogue-workshop-bench = Bench
 places-catalogue-workshop-loan-shelf = Loan shelf
 places-catalogue-workshop-quarantine = Quarantine
 places-catalogue-workshop-parts-store = Parts store
+
+# Location 1.2, P10: the place picker, a ticket's place, an asset's place and moves, stand-ins, and the town on My day.
+place-picker-aria = Choose a place
+place-picker-title = Place
+place-picker-back = Back
+place-picker-find = Find a place or address
+place-picker-find-names = Find a place
+place-picker-for = For { $name }
+place-picker-address-home = Home
+place-picker-address-work = Work
+place-picker-address-other = Other address
+place-picker-sites = Sites
+place-picker-more-sites = { $count ->
+    [one] 1 more site. Type to find it.
+   *[other] { $count } more sites. Type to find one.
+}
+place-picker-more-matches = { $count ->
+    [one] 1 more match. Keep typing to narrow it down.
+   *[other] { $count } more matches. Keep typing to narrow them down.
+}
+place-picker-recent = Recent
+place-picker-drop-pin = Drop a pin on the map
+place-picker-name-this = Name this place
+place-picker-search-addresses = Search addresses for “{ $query }”
+place-picker-no-match-search = No place called “{ $query }”. Search addresses instead
+place-picker-no-match = No place called “{ $query }”.
+place-picker-use-typed = Use “{ $query }” as typed
+place-picker-addresses = Addresses
+place-picker-searching = Searching addresses
+place-picker-search-failed = The address search didn’t answer. Try again.
+place-picker-search-in = Search in { $country }
+place-picker-precision-house = House
+place-picker-precision-house-unconfirmed = House, approximate: check the suburb
+place-picker-precision-street = Street only, approximate
+place-picker-precision-town = Town only, approximate
+place-picker-declined-po-box = PO boxes can’t be placed on a map.
+place-picker-declined-not-found-pin = No address matches. Check the street, town and postcode, or drop a pin.
+place-picker-declined-not-found-plain = No address matches. Check the street, town and postcode.
+place-picker-declined-unreadable = That doesn’t read as an address. Try a street, a town and a postcode.
+place-picker-declined-country-pin = Address search isn’t available for { $country } yet. Drop a pin instead.
+place-picker-declined-country-plain = Address search isn’t available for { $country } yet.
+place-picker-declined-country-unnamed-pin = Address search isn’t available for that country yet. Drop a pin instead.
+place-picker-declined-country-unnamed-plain = Address search isn’t available for that country yet.
+place-picker-declined-country-needed = Which country is it in?
+place-picker-declined-off = Address search isn’t turned on here.
+place-picker-empty = No places yet. Find a site by name, or add one in Places.
+place-picker-empty-sites = No sites yet. Add one in Places, then choose it here.
+place-picker-where-at = Where at { $site }?
+place-picker-anywhere = Anywhere at { $site }
+place-picker-use-place = Use this place
+place-picker-pin-title = Drop a pin
+place-picker-pin-hint = Move the map to set the spot
+place-picker-pin-exact = A pin you set is exact.
+place-picker-use-where-i-am = Use where I am
+place-picker-locate-failed = Couldn’t find where you are. Move the map instead.
+place-picker-dropped-pin = Dropped pin
+place-picker-name-title = Name this place
+place-picker-name-label = Name
+place-picker-name-placeholder = Head office
+place-picker-name-why = A name lets you pick it again.
+place-picker-name-why-site = An asset’s place needs a name, so it can be found and picked again.
+place-picker-name-save = Save
+place-picker-name-failed = That place couldn’t be saved. Try again.
+ticket-place-heading = Place
+ticket-place-add = Add place
+ticket-place-change = Change
+ticket-place-remove = Remove the place
+ticket-place-use = Use for this job
+ticket-place-update = Update
+ticket-place-keep = Keep
+ticket-place-site-moved = { $site } moved on { $date }. Update this job?
+ticket-place-the-site = The site
+ticket-place-the-requester = the requester
+ticket-place-suggested = Suggested: { $name }’s { $kind } address
+ticket-place-suggested-plain = Suggested: the requester’s { $kind } address
+ticket-place-pin-only = A pin on the map
+ticket-place-open-place = Open this place
+ticket-place-call = Call { $name }
+ticket-place-call-plain = Call
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 other job here
+   *[other] { $count } other jobs here
+}
+ticket-place-save-failed = The place couldn’t be saved. Try again.
+ticket-place-remove-failed = The place couldn’t be removed. Try again.
+asset-place-heading = Place
+asset-place-move = Move
+asset-place-set = Set place
+asset-place-none = No place yet
+asset-place-away = Away from its usual place
+asset-place-away-since = Away from its usual place since { $date }
+asset-place-now-at = Now at
+asset-place-usually = Usually
+asset-place-note = Location as typed
+asset-place-standing-in-for = Standing in for
+asset-place-is-standing-in = is standing in
+asset-move-title = Move { $name }
+asset-move-title-many = { $count ->
+    [one] Move { $count } asset
+   *[other] Move { $count } assets
+}
+asset-move-bulk-action = { $count ->
+    [one] Move { $count } asset
+   *[other] Move { $count } assets
+}
+asset-move-back-many = Move
+asset-move-to = To
+asset-move-to-placeholder = Choose a place
+asset-move-when = When
+asset-move-note = Note
+asset-move-note-placeholder = Optional
+asset-move-usual = This is its usual place from now on
+asset-move-usual-many = This is their usual place from now on
+asset-move-usual-on = The place becomes where it lives.
+asset-move-usual-off = A trip: its usual place stays as it is.
+asset-move-submit = Move
+asset-move-failed = That move couldn’t be saved. Try again.
+asset-move-already-there = { $name } is already at { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } asset moved
+   *[other] { $count } assets moved
+}
+asset-move-done-many-some = { $moved } moved, { $there } already there
+asset-standin-something = Something
+asset-standin-this-asset = this asset
+asset-standin-end = End stand-in
+asset-standin-end-title = End the stand-in
+asset-standin-end-return-original = Return { $asset } to its usual place
+asset-standin-end-return-standin = Send { $standin } back to its usual place
+asset-standin-end-hint = Untick a line to leave that one where it is.
+asset-standin-end-failed = The stand-in couldn’t be ended. Try again.
+asset-standin-where-going = Where is it going?
+asset-standin-where-going-placeholder = Choose a place, or leave it where it is
+asset-standin-where-going-clear = Clear the place
+asset-standin-while-away = Stand-in while it’s away
+asset-standin-find = Find an asset
+asset-standin-none-found = No spare asset matches.
+asset-standin-change = Change
+asset-standin-describe-instead = Not in Nosdesk? Describe it instead
+asset-standin-choose-instead = Choose an asset instead
+asset-standin-describe-label = Describe the stand-in
+asset-standin-describe-placeholder = Rental from Videocraft, serial 88214
+asset-standin-described-hint = One line. It shows on { $asset } and on the place, and has no page of its own.
+asset-standin-goes-to = Goes to { $place }, where { $asset } is now.
+asset-standin-goes-nowhere = { $asset } has no place yet, so the stand-in stays where it is.
+asset-standin-set-status = Mark { $standin } as In service
+asset-standin-copy-assignment = Also give it { $asset }’s primary user and groups
+asset-standin-return-usual = Return { $asset } to { $place }
+asset-standin-return-end = End the stand-in: send { $standin } back to { $place }
+asset-standin-return-end-came-from = End the stand-in: send { $standin } back to where it came from
+asset-standin-return-end-described = End the stand-in: { $standin }
+asset-standin-return-hint = Leave the stand-in unticked to keep { $standin } in place until someone collects it.
+asset-standin-timeline-left-for-repair = Left for repair. { $standin } standing in
+asset-standin-timeline-returned-ended = Returned to { $place }. Stand-in ended
+asset-standin-timeline-ended-returned = Stand-in ended. Returned to { $place }
+asset-standin-timeline-became-replacement = Became the replacement for { $original }
+asset-standin-timeline-replaced-by-standin = Stand-in ended. { $standin } became the replacement
+asset-standin-timeline-cancelled = Stand-in cancelled
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } left for repair. { $standin } standing in
+places-timeline-standin-became-replacement = { $standin } became the replacement for { $original }
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.
