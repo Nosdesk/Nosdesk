@@ -4,6 +4,7 @@ import { PiniaColada } from '@pinia/colada'
 import { flushPromises, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import type { TicketPlace } from '@nosdesk/core/types/places'
 import { mountWithProviders } from '@/test/mountWithProviders'
+import { applyWorkspaceFeatures, resetWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { brief } from '@/views/__tests__/placesTestKit'
 import TicketPlaceCard from '../TicketPlaceCard.vue'
 
@@ -32,7 +33,8 @@ vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   workspaceReady: () => true,
   activeWorkspaceSlug: () => null,
 }))
-const env = vi.hoisted(() => ({ map: { value: true } }))
+const env = vi.hoisted(() => ({ map: { value: true }, staff: true }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isTechnician: env.staff }) }))
 vi.mock('@/composables/usePlacesMap', async () => {
   const { computed } = await import('vue')
   return {
@@ -78,6 +80,8 @@ const picker = () => wrapper.findComponent({ name: 'PlacePickerHost' })
 beforeEach(() => {
   localStorage.clear()
   env.map.value = true
+  env.staff = true
+  resetWorkspaceFeatures()
   for (const fn of [...Object.values(places), ...Object.values(contact)]) fn.mockReset()
   places.ticketPlaceBrief.mockResolvedValue(brief())
   contact.listUserAddresses.mockResolvedValue([HOME])
@@ -200,5 +204,24 @@ describe('a closed ticket', () => {
     await mountCard({ readonly: true })
     expect(card().exists()).toBe(false)
     expect(contact.listUserAddresses).not.toHaveBeenCalled()
+  })
+})
+
+describe('who sees it', () => {
+  it('a requester sees nothing and asks the server nothing', async () => {
+    env.staff = false
+    places.getTicketPlace.mockResolvedValue(place())
+    await mountCard()
+    expect(card().exists()).toBe(false)
+    expect(places.getTicketPlace).not.toHaveBeenCalled()
+    expect(contact.listUserAddresses).not.toHaveBeenCalled()
+  })
+
+  it('nothing shows while the Places area is off', async () => {
+    applyWorkspaceFeatures({ places: 'off' })
+    places.getTicketPlace.mockResolvedValue(place())
+    await mountCard()
+    expect(card().exists()).toBe(false)
+    expect(places.getTicketPlace).not.toHaveBeenCalled()
   })
 })

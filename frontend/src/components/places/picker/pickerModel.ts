@@ -515,12 +515,15 @@ export function declinedView(
     case 'country_needed':
     case 'unknown_country':
       return { message: t('place-picker-declined-country-needed'), countries: result.countries }
+    // The search ran in one country, which may be one this device
+    // remembered: the others stay a tap away, or an address elsewhere
+    // could never be found from here.
     case 'unreadable':
-      return { message: t('place-picker-declined-unreadable'), countries: [] }
+      return { message: t('place-picker-declined-unreadable'), countries: others }
     case 'off':
       return { message: t('place-picker-declined-off'), countries: [] }
     default:
-      return { message: t(`place-picker-declined-not-found-${pin}`), countries: [] }
+      return { message: t(`place-picker-declined-not-found-${pin}`), countries: others }
   }
 }
 

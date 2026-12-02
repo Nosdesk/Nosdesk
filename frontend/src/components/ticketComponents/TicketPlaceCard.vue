@@ -42,6 +42,8 @@ import { approximateWordsOf, isApproximate, mapsHrefOf } from '@/components/plac
 import { countsText, pinOf, type Translate } from '@/components/places/placesModel'
 import { TEXT_ACTION } from '@/components/places/styles'
 import { usePlacesMap } from '@/composables/usePlacesMap'
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
+import { useAuthStore } from '@/stores/auth'
 import { useSyncActions } from '@/composables/useSyncActions'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { openExternalUrl } from '@/platform'
@@ -69,14 +71,21 @@ const { mapOn, tileSource } = usePlacesMap()
 
 // ---- What the ticket holds --------------------------------------------------
 
+/** Staff only, and nothing while the Places area is off. Held here as well
+ *  as where the card is mounted: a requester asks the server nothing. */
+const auth = useAuthStore()
+const { isOff } = useWorkspaceFeatures()
+const allowed = computed(() => auth.isTechnician && !isOff('places'))
+
 const placeQuery = useWorkspaceQuery({
   key: () => placesKeys.ticketPlace(props.ticketId),
   query: () => placesService.getTicketPlace(props.ticketId),
+  enabled: () => allowed.value,
 })
-const place = computed<TicketPlace | null>(() => placeQuery.data.value ?? null)
+const place = computed<TicketPlace | null>(() => (allowed.value ? (placeQuery.data.value ?? null) : null))
 /** The first answer is in: until then nothing is drawn, so a suggestion
  *  never flashes on a ticket that has a place. */
-const settled = computed(() => placeQuery.data.value !== undefined)
+const settled = computed(() => allowed.value && placeQuery.data.value !== undefined)
 
 const briefQuery = useWorkspaceQuery({
   key: () => placesKeys.ticketPlaceBrief(props.ticketId),
@@ -268,7 +277,7 @@ const pickerAnchor = ref<HTMLElement | null>(null)
 const movingPin = ref(false)
 
 function openPicker(anchor?: HTMLElement | null, pin = false): void {
-  if (props.readonly) return
+  if (props.readonly || !allowed.value) return
   movingPin.value = pin
   pickerAnchor.value = anchor ?? pickerAnchor.value
   pickerOpen.value = true

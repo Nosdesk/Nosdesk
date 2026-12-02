@@ -133,10 +133,14 @@ describe('address search', () => {
     expect(country.countries).toEqual(['AU', 'NZ'])
     expect(declinedView(result({ reason: 'country_needed', country: null }), t, { canPin: false }).countries).toEqual(['AU', 'NZ'])
     expect(declinedView(result({ reason: 'not_found' }), t, { canPin: false }).message).toBe('place-picker-declined-not-found-plain')
+    // Not found in the country searched: the others are still offered.
+    expect(declinedView(result({ reason: 'not_found' }), t, { canPin: false }).countries).toEqual(['NZ'])
+    expect(declinedView(result({ reason: 'unreadable' }), t, { canPin: false }).countries).toEqual(['NZ'])
   })
 
   it('reads the street from a candidate, and none from a town', () => {
     expect(candidateStreet(candidate())).toBe('3/12 Raleigh St')
+    expect(candidateStreet(candidate({ label: 'Unit 3, 12 Raleigh St, Windsor VIC 3181' }))).toBe('Unit 3, 12 Raleigh St')
     expect(candidateStreet(candidate({ precision: 'locality', label: 'Windsor VIC 3181' }))).toBeNull()
   })
 })

@@ -71,8 +71,13 @@ const OFF: LocationSearchResult = {
  *  candidate carries the town, postcode, region and country only. */
 export function candidateStreet(candidate: LocationCandidate): string | null {
   if (candidate.precision === 'locality') return null;
-  const street = candidate.label.split(',')[0]?.trim() ?? '';
-  return street && street !== candidate.locality ? street : null;
+  // The label is the street, then ", {town} {region} {postcode}". Cut at the
+  // town when it is named, so a comma inside the street line survives.
+  const label = candidate.label;
+  const town = candidate.locality ? label.lastIndexOf(`, ${candidate.locality}`) : -1;
+  const cut = town >= 0 ? town : label.lastIndexOf(',');
+  const street = (cut >= 0 ? label.slice(0, cut) : '').trim();
+  return street || null;
 }
 
 /** The candidate as `PUT /api/tickets/{id}/place` takes it. */
