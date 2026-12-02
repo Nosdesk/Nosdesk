@@ -39,6 +39,7 @@ use crate::repository::asset_record_types::{self as record_types_repo, RecordTyp
 use crate::repository::asset_records::{
     self as records_repo, Cost, NewRecord, RecordChanges, RecordError, WorkDate,
 };
+use crate::repository::asset_standins::{self, EndInput, Item, StandinError, StartInput};
 use crate::repository::asset_statuses as named_repo;
 use crate::repository::assets as assets_repo;
 use crate::repository::places::PlaceReader;
@@ -370,8 +371,8 @@ pub struct TransitionInput {
 }
 
 /// The place side of a transition (location 1.2): who asks, for the places
-/// rule, and where the asset goes. Each part is optional, so a caller sets
-/// only what it moves.
+/// rule, where the asset goes, and the stand-in that covers for it while it
+/// is away. Each part is optional, so a caller sets only what it moves.
 #[derive(Debug, Clone)]
 pub struct TransitionPlaces {
     pub reader: PlaceReader,
@@ -379,6 +380,16 @@ pub struct TransitionPlaces {
     /// transition, linked to its ticket and the record it opens. A move into
     /// `in_repair` is a repair trip and leaves the usual place as it is.
     pub move_to: Option<Place>,
+    /// Start a stand-in for the asset ("Stand-in while it's away"), at the
+    /// place it is leaving (else where it lives), read before it moves,
+    /// linked to the transition's ticket and the record it opens.
+    pub standin: Option<StandinStart>,
+    /// Move the asset back to its usual place ("Return Camera 2 to Studio
+    /// B"), at the moment of the transition. Refused beside `move_to`.
+    pub return_to_usual: bool,
+    /// End the asset's live stand-in ("End the stand-in"), before the asset
+    /// returns. Refused when none is live.
+    pub end_standin: Option<StandinEnd>,
 }
 
 impl TransitionPlaces {
@@ -387,6 +398,54 @@ impl TransitionPlaces {
         Self {
             reader,
             move_to: None,
+            standin: None,
+            return_to_usual: false,
+            end_standin: None,
+        }
+    }
+}
+
+/// The stand-in a transition starts. [`StandinStart::new`] sets decision
+/// A12's defaults: status ticked; holder, groups and a loan unticked.
+#[derive(Debug, Clone)]
+pub struct StandinStart {
+    pub item: Item,
+    /// Move a stand-in asset in stock into service.
+    pub set_status: bool,
+    /// Copy the asset's holder and groups to the stand-in asset.
+    pub copy_assignment: bool,
+    /// Lend the stand-in asset to the asset's holder.
+    pub lend_to_holder: bool,
+    pub notes: Option<String>,
+}
+
+impl StandinStart {
+    pub fn new(item: Item) -> Self {
+        Self {
+            item,
+            set_status: true,
+            copy_assignment: false,
+            lend_to_holder: false,
+            notes: None,
+        }
+    }
+}
+
+/// How a transition ends its asset's stand-in. [`StandinEnd::default`] ticks
+/// both parts, as the dialog does.
+#[derive(Debug, Clone, Copy)]
+pub struct StandinEnd {
+    /// The stand-in asset back to its usual place.
+    pub return_standin: bool,
+    /// Its status back to what it was before the start.
+    pub restore_status: bool,
+}
+
+impl Default for StandinEnd {
+    fn default() -> Self {
+        Self {
+            return_standin: true,
+            restore_status: true,
         }
     }
 }
@@ -462,6 +521,10 @@ pub enum TransitionError {
     Record(RecordError),
     /// The move to a place the transition asked for was refused.
     Move(PlaceMoveError),
+    /// `move_to` and `return_to_usual` both asked for.
+    PlaceConflict,
+    /// The stand-in the transition starts or ends was refused.
+    Standin(StandinError),
     Db(Error),
 }
 
@@ -485,6 +548,15 @@ impl From<PlaceMoveError> for TransitionError {
         match e {
             PlaceMoveError::Db(e) => TransitionError::Db(e),
             e => TransitionError::Move(e),
+        }
+    }
+}
+
+impl From<StandinError> for TransitionError {
+    fn from(e: StandinError) -> Self {
+        match e {
+            StandinError::Db(e) => TransitionError::Db(e),
+            e => TransitionError::Standin(e),
         }
     }
 }
@@ -531,9 +603,11 @@ fn check_sanitization(disposal: Option<&DisposalInput>) -> Result<(), Transition
 /// (`record_id`) beside the repair keys older readers know (`vendor`,
 /// `rma_number`, `offsite`, `expected_return`).
 ///
-/// With `places.move_to`, the asset also moves there through
-/// [`asset_places::move_asset`] at the moment of the transition, under the
-/// same lock, linked to the transition's ticket and the record it opened.
+/// With `places`, the place side runs at the moment of the transition,
+/// under the same lock ([`apply_places`]): a live stand-in ends, a new one
+/// starts at the place the asset lives, and the asset moves (`move_to`) or
+/// goes back to its usual place (`return_to_usual`), each through its
+/// writer.
 pub fn transition(
     conn: &mut DbConnection,
     input: TransitionInput,
@@ -541,6 +615,13 @@ pub fn transition(
     let to = AssetStatus::from_str_opt(&input.to_status)
         .ok_or_else(|| TransitionError::UnknownStatus(input.to_status.clone()))?;
     check_sanitization(input.disposal.as_ref())?;
+    if input
+        .places
+        .as_ref()
+        .is_some_and(|p| p.move_to.is_some() && p.return_to_usual)
+    {
+        return Err(TransitionError::PlaceConflict);
+    }
 
     // emit::record fires for both writes inside this transaction.
     conn.transaction::<(Asset, AssetLifecycleEvent), TransitionError, _>(|conn| {
@@ -666,26 +747,17 @@ pub fn transition(
         )?;
 
         let updated = match input.places {
-            Some(TransitionPlaces {
-                reader,
-                move_to: Some(to_place),
-            }) => {
-                let reason = if to == AssetStatus::InRepair {
-                    MoveReason::Repair
-                } else {
-                    MoveReason::Move
-                };
-                let mv = MoveInput {
-                    occurred_at: Some(event.occurred_at),
-                    ticket_id: event.ticket_id,
-                    record_id: opened_record,
-                    source: MoveSource::Transition,
-                    recorded_by: input.actor_uuid,
-                    ..MoveInput::new(input.asset_id, to_place, reason)
-                };
-                asset_places::move_asset(conn, &reader, mv)?.asset
-            }
-            _ => updated,
+            Some(places) => apply_places(
+                conn,
+                &current,
+                updated,
+                &event,
+                opened_record,
+                to,
+                input.actor_uuid,
+                places,
+            )?,
+            None => updated,
         };
 
         // Capture the disposal record in the same transaction, linked to the
@@ -708,6 +780,106 @@ pub fn transition(
 
         Ok((updated, event))
     })
+}
+
+/// The place side of a transition of `current` (locked, as it stood before
+/// the move) to `to`, at the moment of `event`. In order:
+///
+/// 1. the asset's live stand-in ends, sending the stand-in back and putting
+///    its status back as asked;
+/// 2. a new stand-in starts at the place the asset is leaving, read before
+///    it moves, so the stand-in goes to the studio and not the workshop;
+/// 3. the asset moves (`move_to`, a repair trip into `in_repair`) or goes
+///    back to its usual place (`return_to_usual`), naming the span it
+///    started or ended.
+#[allow(clippy::too_many_arguments)]
+fn apply_places(
+    conn: &mut DbConnection,
+    current: &Asset,
+    updated: Asset,
+    event: &AssetLifecycleEvent,
+    opened_record: Option<i32>,
+    to: AssetStatus,
+    actor: Option<uuid::Uuid>,
+    places: TransitionPlaces,
+) -> Result<Asset, TransitionError> {
+    let TransitionPlaces {
+        reader,
+        move_to,
+        standin,
+        return_to_usual,
+        end_standin,
+    } = places;
+    let mut span_id = None;
+    if let Some(end) = end_standin {
+        let live =
+            asset_standins::live_for_original(conn, current.id)?.ok_or(StandinError::NoneLive)?;
+        let ended = asset_standins::end_locked(
+            conn,
+            &reader,
+            live.id,
+            EndInput {
+                ended_at: Some(event.occurred_at),
+                return_original: false,
+                return_standin: end.return_standin,
+                restore_status: end.restore_status,
+                source: MoveSource::Transition,
+                ended_by: actor,
+                ..EndInput::new(crate::models::StandinEndReason::Returned)
+            },
+            event.occurred_at,
+        )?;
+        span_id = Some(ended.standin.id);
+    }
+    if let Some(start) = standin {
+        let started = asset_standins::start_locked(
+            conn,
+            &reader,
+            current,
+            asset_standins::place_leaving(current),
+            StartInput {
+                started_at: Some(event.occurred_at),
+                set_status: start.set_status,
+                copy_assignment: start.copy_assignment,
+                lend_to_holder: start.lend_to_holder,
+                ticket_id: event.ticket_id,
+                record_id: opened_record,
+                notes: start.notes,
+                source: MoveSource::Transition,
+                started_by: actor,
+                ..StartInput::new(current.id, start.item)
+            },
+            event.occurred_at,
+        )?;
+        span_id = Some(started.standin.id);
+    }
+    let target = match move_to {
+        Some(place) => Some((
+            place,
+            if to == AssetStatus::InRepair {
+                MoveReason::Repair
+            } else {
+                MoveReason::Move
+            },
+        )),
+        None if return_to_usual => Some(Place::home_of(current))
+            .filter(|home| !home.is_nowhere())
+            .map(|home| (home, MoveReason::Move)),
+        None => None,
+    };
+    let Some((place, reason)) = target else {
+        return Ok(updated);
+    };
+    let mv = MoveInput {
+        occurred_at: Some(event.occurred_at),
+        standin_id: span_id,
+        ticket_id: event.ticket_id,
+        record_id: opened_record,
+        source: MoveSource::Transition,
+        recorded_by: actor,
+        ..MoveInput::new(current.id, place, reason)
+    };
+    Ok(asset_places::move_asset(conn, &reader, mv)?.asset)
 }
 
 /// The live type a move into `status` opens a record of. When the workspace

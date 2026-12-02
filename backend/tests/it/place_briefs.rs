@@ -351,6 +351,13 @@ fn names(entries: &[place_timeline::Entry]) -> Vec<String> {
             EntryData::Ticket(t) => format!("ticket:{}", t.id),
             EntryData::Marker { name, .. } => format!("marker:{name}"),
             EntryData::Edit(edit) => format!("edit:{}", edit.changes.join("+")),
+            EntryData::Standin { span, ended, .. } => {
+                format!(
+                    "standin:{}:{}",
+                    if *ended { "ended" } else { "started" },
+                    span.id
+                )
+            }
         })
         .collect()
 }

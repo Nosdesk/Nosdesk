@@ -1,0 +1,31 @@
+{
+  "name": "asset_standin",
+  "schema_version": 1,
+  "audience": "staff",
+  "note": "Ids, the place's ids, the dates and why it ended. No free text: the stand-in's name, a described item's line and the notes stay over REST, since purge can't reach a sync row. The bootstrap carries the live spans.",
+  "fields": {
+    "id": { "rust": "i32", "ts": "number", "primary": true },
+    "original_asset_id": { "rust": "i32", "ts": "number" },
+    "standin_asset_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "started_at": { "rust": "DateTime<Utc>", "ts": "string" },
+    "ended_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null" },
+    "end_reason": { "rust": "Option<String>", "ts": "string | null" },
+    "ticket_id": { "rust": "Option<i32>", "ts": "number | null" }
+  },
+  "events": [
+    { "type": "asset_standin.started", "op": "I" },
+    { "type": "asset_standin.ended", "op": "U" }
+  ],
+  "groups": [
+    "workspace:1"
+  ],
+  "references": [
+    { "field": "original_asset_id", "aggregate": "asset" },
+    { "field": "standin_asset_id", "aggregate": "asset" },
+    { "field": "site_id", "aggregate": "site" },
+    { "field": "location_id", "aggregate": "site_location" },
+    { "field": "ticket_id", "aggregate": "ticket" }
+  ]
+}

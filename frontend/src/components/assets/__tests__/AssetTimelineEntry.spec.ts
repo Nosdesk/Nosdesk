@@ -130,6 +130,14 @@ asset-timeline-move-to = Moved to { $place }
 asset-timeline-move-nowhere = Place cleared
 asset-timeline-move-from-fact = from { $place }
 asset-timeline-move-usual-fact = now its usual place
+asset-timeline-standin-started = { $standin } standing in
+asset-timeline-standin-for = Standing in for { $original }
+asset-timeline-standin-ended = Stand-in ended
+asset-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
+asset-timeline-someone = someone
 `
 
 function render(props: Record<string, unknown>) {
@@ -454,6 +462,52 @@ describe('AssetTimelineEntry', () => {
     expect(home.text()).toContain('now its usual place')
     const cleared = render({ entry: entry(null, false) })
     expect(cleared.text()).toContain('Place cleared')
+  })
+
+  it('reads a stand-in as the sentence turned to face the asset', () => {
+    const entry = (
+      kind: 'started' | 'ended',
+      role: 'original' | 'standin',
+      standin: { id: number; name: string; asset_tag: string | null } | null,
+    ): AssetTimelineEntry => ({
+      key: `standin:5:${kind}@14`,
+      source: 'standin',
+      kind,
+      asset_id: 14,
+      day: kind === 'started' ? '2026-03-03' : '2026-03-17',
+      at: kind === 'started' ? '2026-03-03T01:00:00Z' : '2026-03-17T01:00:00Z',
+      recorded_at: '2026-03-03T01:00:00Z',
+      recorded_by: 'dev',
+      actor_uuid: 'dev',
+      data: {
+        id: 5,
+        role,
+        original: { id: 14, name: 'Camera 2', asset_tag: 'CAM-002' },
+        standin,
+        standin_label: standin?.name ?? 'Rental from Videocraft',
+        described: standin === null,
+        place: { site_id: 3, location_id: 9, label: 'Head office › Studio B' },
+        started_at: '2026-03-03T01:00:00Z',
+        ended_at: kind === 'ended' ? '2026-03-17T01:00:00Z' : null,
+        end_reason: kind === 'ended' ? 'returned' : null,
+        days: 14,
+        ticket_id: 412,
+        record_id: null,
+        loan_id: null,
+      },
+    })
+    const loaner = { id: 21, name: 'Loaner camera 4', asset_tag: 'CAM-L04' }
+    const started = render({ entry: entry('started', 'original', loaner) })
+    expect(started.text()).toContain('Loaner camera 4 standing in')
+    expect(started.text()).toContain('Head office › Studio B')
+    const facing = render({ entry: entry('started', 'standin', loaner) })
+    expect(facing.text()).toContain('Standing in for Camera 2')
+    const described = render({ entry: entry('started', 'original', null) })
+    expect(described.text()).toContain('Rental from Videocraft standing in')
+    const ended = render({ entry: entry('ended', 'standin', loaner) })
+    expect(ended.text()).toContain('Stand-in ended')
+    expect(ended.text()).toContain('Camera 2')
+    expect(ended.text()).toContain('14 days')
   })
 
   it('counts past three fields in its title', () => {

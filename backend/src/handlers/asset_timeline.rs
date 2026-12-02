@@ -5,8 +5,8 @@
 //! loans, linked tickets and markers. Query parameters:
 //!
 //! - `sources`: a comma-separated subset of `status`, `record`,
-//!   `replacement`, `loan`, `ticket`, `marker`, `field`, `move`; all when
-//!   absent.
+//!   `replacement`, `loan`, `ticket`, `marker`, `field`, `move`, `standin`;
+//!   all when absent.
 //! - `record_type`: records (and replacements) of this type only, by slug or
 //!   id.
 //! - `from`, `to`: entries on or after, on or before these days.
@@ -16,8 +16,8 @@
 //!   replaced, each entry naming its asset.
 //!
 //! Each entry carries the row as its own endpoint gives it to the viewer.
-//! Anyone shown assets reads the timeline; records, replacements and
-//! predecessors are staff only, tickets are the ones the viewer can see,
+//! Anyone shown assets reads the timeline; records, replacements, stand-ins
+//! and predecessors are staff only, tickets are the ones the viewer can see,
 //! moves are those naming only sites the viewer sees (none for a requester in
 //! 1.2.0), and anyone but staff gets status changes, loans and disposals
 //! without their staff fields. The record card and the timeline export read entries
@@ -216,6 +216,14 @@ impl Projected {
         let k = &self.key;
         match self.source {
             Source::Ticket => format!("ticket:{}@{}", k.id, k.asset_id),
+            // One span is an entry on both of its assets when they are read
+            // together.
+            Source::Standin => format!(
+                "standin:{}:{}@{}",
+                k.id,
+                self.kind.unwrap_or(""),
+                k.asset_id
+            ),
             Source::Marker => format!("marker:{}@{}", self.kind.unwrap_or(""), k.asset_id),
             _ => match self.kind {
                 Some(kind) => format!("{}:{}:{kind}", self.source.as_str(), k.id),
@@ -462,6 +470,31 @@ pub(crate) fn project(
                 recorded_by: mv.recorded_by,
                 data: move_json(&mv),
             },
+            EntryData::Standin(s) => {
+                if !staff {
+                    continue;
+                }
+                let actor = if s.ended {
+                    s.span.ended_by
+                } else {
+                    s.span.started_by
+                };
+                Projected {
+                    key,
+                    source,
+                    kind: Some(if s.ended { "ended" } else { "started" }),
+                    timed: true,
+                    actor_uuid: actor,
+                    recorded_by: actor,
+                    data: crate::handlers::asset_standins::entry_data(
+                        &s.span,
+                        s.original.as_ref(),
+                        s.standin.as_ref(),
+                        Some(if s.stands_in { "standin" } else { "original" }),
+                        true,
+                    ),
+                }
+            }
             EntryData::Field(mut field) => {
                 // Only admins read the source; what they read still goes
                 // through the asset projection, so a staff-only value never
@@ -598,6 +631,16 @@ pub(crate) fn export_rows(
                     row.kind = text(&d["reason"]);
                     // Where it went, by name.
                     row.summary = text(&d["to"]["label"]);
+                    row.ticket_id = d["ticket_id"].as_i64().map(|t| t as i32);
+                }
+                Source::Standin => {
+                    // The other side, by name: what stood in, on the
+                    // original's row; what it stood in for, on the stand-in's.
+                    row.summary = if d["role"] == "standin" {
+                        text(&d["original"]["name"])
+                    } else {
+                        text(&d["standin_label"])
+                    };
                     row.ticket_id = d["ticket_id"].as_i64().map(|t| t as i32);
                 }
                 Source::Field => {

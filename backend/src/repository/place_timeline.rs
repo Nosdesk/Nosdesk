@@ -20,9 +20,10 @@
 //!   (the log itself keeps no address or pin value). Workspace admins whose
 //!   credential reads the audit log, as the asset timeline's `field`, as far
 //!   back as the log keeps rows.
-//!
-//! A stand-in source (P9) appends to [`Source`] and [`Rank`] the way `move`
-//! did, so cursors written before it read the same.
+//! - `standin`: stand-in spans here starting and ending ("Camera 2 left for
+//!   repair. Loaner camera 4 standing in"), by the place the span took at
+//!   its start (staff only). Appended to [`Source`] and [`Rank`], so cursors
+//!   written before it read the same.
 //!
 //! **Who.** The place is resolved through the viewer's [`PlaceReader`]: a
 //! place the reader can't see is [`PlaceError::NotFound`], and a requester
@@ -40,8 +41,9 @@ use diesel::sql_types::Bool;
 use diesel::QueryResult;
 
 use crate::db::DbConnection;
-use crate::models::{AssetMove, AssetRecord, Site, SiteLocation, WorkflowStateCategory};
-use crate::repository::asset_places;
+use crate::models::{
+    AssetMove, AssetRecord, AssetStandin, Site, SiteLocation, WorkflowStateCategory,
+};
 use crate::repository::asset_records::workspace_timezone;
 use crate::repository::asset_timeline::{
     dated_after, timed_after, window, AssetRef, EntryKey, Rank, TicketState,
@@ -49,7 +51,11 @@ use crate::repository::asset_timeline::{
 use crate::repository::places::ticket_places::{self, PlaceFilter, PlaceLink};
 use crate::repository::places::{access, locations, sites, PlaceError, PlaceReader, SiteSight};
 use crate::repository::ticket_visibility::{visible_tickets_query, VisibilityContext};
-use crate::schema::{asset_moves, asset_records, assets, audit_log, tickets, workflow_states};
+use crate::repository::{asset_places, asset_standins};
+use crate::schema::{
+    asset_moves, asset_records, asset_standins as standins, assets, audit_log, tickets,
+    workflow_states,
+};
 
 /// Where a place's timeline entry comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,15 +66,18 @@ pub enum Source {
     Marker,
     /// Changes to the place's own fields, from the audit log.
     Edit,
+    /// Stand-in spans here starting and ending.
+    Standin,
 }
 
 impl Source {
-    pub const ALL: [Source; 5] = [
+    pub const ALL: [Source; 6] = [
         Source::Move,
         Source::Record,
         Source::Ticket,
         Source::Marker,
         Source::Edit,
+        Source::Standin,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -78,6 +87,7 @@ impl Source {
             Source::Ticket => "ticket",
             Source::Marker => "marker",
             Source::Edit => "edit",
+            Source::Standin => "standin",
         }
     }
 
@@ -87,7 +97,7 @@ impl Source {
 
     /// Sources only staff see.
     pub fn staff_only(self) -> bool {
-        self == Source::Record
+        matches!(self, Source::Record | Source::Standin)
     }
 
     /// Sources only a viewer who reads the audit log sees.
@@ -252,6 +262,16 @@ pub enum EntryData {
         name: String,
     },
     Edit(PlaceEdit),
+    /// A stand-in span here started, or (`ended`) ended.
+    Standin {
+        span: AssetStandin,
+        ended: bool,
+        /// The original; `None` once it is gone.
+        original: Option<AssetRef>,
+        /// The stand-in asset; `None` for a described item, or once it is
+        /// gone.
+        standin: Option<AssetRef>,
+    },
 }
 
 impl EntryData {
@@ -262,6 +282,7 @@ impl EntryData {
             EntryData::Ticket(_) => Source::Ticket,
             EntryData::Marker { .. } => Source::Marker,
             EntryData::Edit(_) => Source::Edit,
+            EntryData::Standin { .. } => Source::Standin,
         }
     }
 }
@@ -384,6 +405,10 @@ pub fn page_of(
     }
     if viewer.wants(filter, Source::Edit) {
         add(read.edits(conn)?);
+    }
+    if viewer.wants(filter, Source::Standin) {
+        add(read.standins(conn, &sight, false)?);
+        add(read.standins(conn, &sight, true)?);
     }
 
     // A source's query admits the cursor's own ties; drop them here.
@@ -561,6 +586,81 @@ impl Read<'_> {
                         asset: None,
                     },
                 }
+            })
+            .collect();
+        Ok((entries, more))
+    }
+
+    /// Stand-in spans that took this place at their start: their starts, or
+    /// (`ended`) their ends, each only when `sight` sees the site.
+    fn standins(
+        &self,
+        conn: &mut DbConnection,
+        sight: &SiteSight,
+        ended: bool,
+    ) -> QueryResult<(Vec<Entry>, bool)> {
+        const STARTED: &str = "asset_standins.started_at";
+        const ENDED: &str = "asset_standins.ended_at";
+        const REC: &str = "asset_standins.recorded_at";
+        const ID: &str = "asset_standins.id";
+        let (at, rec, rank) = if ended {
+            (ENDED, ENDED, Rank::StandinEnded)
+        } else {
+            (STARTED, REC, Rank::StandinStarted)
+        };
+        let mut query = standins::table
+            .filter(window(at, self.filter.from, self.filter.to, self.tz))
+            .into_boxed();
+        query = match &self.place.location_ids {
+            None => query.filter(standins::site_id.eq(self.place.site.id)),
+            Some(ids) => query.filter(standins::location_id.eq_any(ids.clone())),
+        };
+        if ended {
+            query = query.filter(standins::ended_at.is_not_null());
+        }
+        if let Some(c) = self.after {
+            query = query.filter(timed_after(at, rec, ID, rank, c, self.tz, false));
+        }
+        query = if ended {
+            query.order((standins::ended_at.desc(), standins::id.desc()))
+        } else {
+            query.order((
+                standins::started_at.desc(),
+                standins::recorded_at.desc(),
+                standins::id.desc(),
+            ))
+        };
+        if let Some(fetch) = self.fetch {
+            query = query.limit(fetch);
+        }
+        let rows: Vec<AssetStandin> = query.select(AssetStandin::as_select()).load(conn)?;
+        let more = self.more(rows.len());
+        let entries = rows
+            .into_iter()
+            .filter(|span| asset_standins::sees_span(sight, span))
+            .filter_map(|span| {
+                let (moment, recorded_at) = if ended {
+                    let end = span.ended_at?;
+                    (end, end)
+                } else {
+                    (span.started_at, span.recorded_at)
+                };
+                Some(Entry {
+                    key: EntryKey {
+                        day: self.day_of(moment),
+                        at: Some(moment),
+                        recorded_at,
+                        rank,
+                        id: i64::from(span.id),
+                        asset_id: span.original_asset_id,
+                    },
+                    data: EntryData::Standin {
+                        span,
+                        ended,
+                        original: None,
+                        standin: None,
+                    },
+                })
             })
             .collect();
         Ok((entries, more))
@@ -856,14 +956,21 @@ pub(crate) fn ticket_states(
         .collect())
 }
 
-/// Name the asset each move and record entry is about, with one read.
+/// Name the asset each move and record entry is about, and both assets of
+/// each stand-in entry, with one read.
 fn attach_assets(conn: &mut DbConnection, entries: &mut [Entry]) -> QueryResult<()> {
     let ids: Vec<i32> = entries
         .iter()
-        .filter_map(|e| match &e.data {
-            EntryData::Move { mv, .. } => Some(mv.asset_id),
-            EntryData::Record { record, .. } => Some(record.asset_id),
-            _ => None,
+        .flat_map(|e| match &e.data {
+            EntryData::Move { mv, .. } => vec![mv.asset_id],
+            EntryData::Record { record, .. } => vec![record.asset_id],
+            EntryData::Standin { span, .. } => {
+                [Some(span.original_asset_id), span.standin_asset_id]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
+            _ => Vec::new(),
         })
         .collect();
     if ids.is_empty() {
@@ -889,6 +996,15 @@ fn attach_assets(conn: &mut DbConnection, entries: &mut [Entry]) -> QueryResult<
         match &mut entry.data {
             EntryData::Move { mv, asset, .. } => *asset = named.get(&mv.asset_id).cloned(),
             EntryData::Record { record, asset } => *asset = named.get(&record.asset_id).cloned(),
+            EntryData::Standin {
+                span,
+                original,
+                standin,
+                ..
+            } => {
+                *original = named.get(&span.original_asset_id).cloned();
+                *standin = span.standin_asset_id.and_then(|id| named.get(&id).cloned());
+            }
             _ => {}
         }
     }
@@ -904,9 +1020,10 @@ mod tests {
         for s in Source::ALL {
             assert_eq!(Source::parse(s.as_str()), Some(s));
         }
-        assert_eq!(Source::parse("standin"), None, "P9 appends it");
+        assert_eq!(Source::parse("standin"), Some(Source::Standin));
+        assert_eq!(Source::ALL.last(), Some(&Source::Standin), "appended");
         assert!(Source::Edit.audit_only() && !Source::Edit.staff_only());
-        assert!(Source::Record.staff_only());
+        assert!(Source::Record.staff_only() && Source::Standin.staff_only());
     }
 
     #[test]

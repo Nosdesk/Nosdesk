@@ -11370,6 +11370,13 @@ asset-timeline-sentence-cost-last = { $records }, { $costs } in all. Last work {
 asset-timeline-sentence-last = { $records }. Last work { $date }.
 asset-timeline-show-older-than = Show entries before { $date }
 asset-timeline-someone = someone
+asset-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
+asset-timeline-standin-ended = Stand-in ended
+asset-timeline-standin-for = Standing in for { $original }
+asset-timeline-standin-started = { $standin } standing in
 asset-timeline-status-moved = Moved to { $status }
 asset-timeline-ticket-closed = Closed { $date }
 asset-timeline-ticket-untitled = Ticket
@@ -11795,6 +11802,7 @@ places-notes-hint = Parking, reception, keys, who to ask. Staff only.
 places-notes-add = Add notes about getting in
 places-standins = Stand-ins here
 places-standin-since = since { $date }
+places-standin-for = for { $original }
 places-open-tickets = Open tickets
 places-assets = Assets
 places-assets-all = All
@@ -11876,6 +11884,7 @@ places-timeline = Timeline
 places-timeline-filter = Show in the timeline
 places-timeline-filter-all = All
 places-timeline-filter-moves = Moves
+places-timeline-filter-standins = Stand-ins
 places-timeline-filter-tickets = Tickets
 places-timeline-filter-work = Work
 places-timeline-filter-changes = Changes
@@ -11895,6 +11904,12 @@ places-timeline-added = Added to Nosdesk
 places-timeline-location-added = { $name } added
 places-timeline-archived = Archived
 places-timeline-restored = Restored
+places-timeline-standin-started = { $standin } standing in for { $original }
+places-timeline-standin-ended = { $standin } no longer standing in for { $original }
+places-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
 places-timeline-edited = Details changed
 places-timeline-changed = Changed: { $what }
 places-change-name = name

@@ -449,6 +449,36 @@ diesel::table! {
 }
 
 diesel::table! {
+    asset_standins (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        original_asset_id -> Int4,
+        standin_asset_id -> Nullable<Int4>,
+        #[max_length = 255]
+        standin_label -> Varchar,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        place_label -> Nullable<Text>,
+        started_at -> Timestamptz,
+        ended_at -> Nullable<Timestamptz>,
+        #[max_length = 24]
+        end_reason -> Nullable<Varchar>,
+        #[max_length = 32]
+        standin_status_before -> Nullable<Varchar>,
+        standin_status_id_before -> Nullable<Int4>,
+        record_id -> Nullable<Int4>,
+        ticket_id -> Nullable<Int4>,
+        loan_id -> Nullable<Int4>,
+        notes -> Nullable<Text>,
+        #[max_length = 16]
+        source -> Varchar,
+        started_by -> Nullable<Uuid>,
+        ended_by -> Nullable<Uuid>,
+        recorded_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     asset_statuses (id) {
         id -> Int4,
         workspace_id -> Int4,
@@ -2925,6 +2955,7 @@ diesel::joinable!(asset_moves -> workspaces (workspace_id));
 diesel::joinable!(asset_record_types -> users (created_by));
 diesel::joinable!(asset_record_types -> workspaces (workspace_id));
 diesel::joinable!(asset_records -> workspaces (workspace_id));
+diesel::joinable!(asset_standins -> workspaces (workspace_id));
 diesel::joinable!(asset_statuses -> users (created_by));
 diesel::joinable!(asset_statuses -> workspaces (workspace_id));
 diesel::joinable!(asset_usage_log -> users (recorded_by));
@@ -3119,6 +3150,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     asset_moves,
     asset_record_types,
     asset_records,
+    asset_standins,
     asset_statuses,
     asset_usage_log,
     assets,

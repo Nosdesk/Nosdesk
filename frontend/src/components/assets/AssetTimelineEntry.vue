@@ -135,6 +135,17 @@ const title = computed(() => {
       return e.data.to?.label
         ? t('asset-timeline-move-to', { place: e.data.to.label })
         : t('asset-timeline-move-nowhere')
+    case 'standin': {
+      // A minimal row until the stand-in screens (P10): the sentence turned
+      // to face this asset.
+      if (e.kind === 'ended') return t('asset-timeline-standin-ended')
+      if (e.data.role === 'standin') {
+        const original = e.data.original.name ?? `#${e.data.original.id}`
+        return t('asset-timeline-standin-for', { original })
+      }
+      const standin = e.data.standin?.name ?? e.data.standin_label ?? t('asset-timeline-someone')
+      return t('asset-timeline-standin-started', { standin })
+    }
     default:
       if (e.kind === 'purchased') return t('asset-timeline-marker-purchased')
       return props.importedTo
@@ -263,6 +274,17 @@ const facts = computed<Fact[]>(() => {
     }
     if (e.data.sets_home) out.push({ key: 'usual', text: t('asset-timeline-move-usual-fact') })
     if (e.data.note) out.push({ key: 'note', text: e.data.note, tone: 'quiet' })
+  } else if (e.source === 'standin') {
+    if (e.data.place?.label) out.push({ key: 'place', text: e.data.place.label })
+    // The other side, named, on the end: what stood in, or what for.
+    if (e.kind === 'ended') {
+      const other =
+        e.data.role === 'standin'
+          ? e.data.original.name
+          : (e.data.standin?.name ?? e.data.standin_label)
+      if (other) out.push({ key: 'other', text: other })
+      out.push({ key: 'days', text: t('asset-timeline-standin-days', { count: e.data.days }) })
+    }
   } else if (e.source === 'field') {
     const names = e.data.names
     for (const change of e.data.changes) {

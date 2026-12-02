@@ -292,6 +292,7 @@ fn apply_transaction(
         | SyncAggregate::AssetLoan
         | SyncAggregate::AssetRecord
         | SyncAggregate::AssetMove
+        | SyncAggregate::AssetStandin
         | SyncAggregate::Site
         | SyncAggregate::SiteLocation
         | SyncAggregate::SiteContact

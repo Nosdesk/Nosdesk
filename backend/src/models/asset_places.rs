@@ -125,6 +125,7 @@ pub struct NewAssetMove {
     pub occurred_at: DateTime<Utc>,
     pub sets_home: bool,
     pub reason: String,
+    pub standin_id: Option<i32>,
     pub ticket_id: Option<i32>,
     pub record_id: Option<i32>,
     pub loan_id: Option<i32>,

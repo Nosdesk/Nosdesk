@@ -940,12 +940,16 @@ async fn get_asset_route(f: &Fixture, viewer: Uuid, uri: &str) -> (StatusCode, S
 /// The asset and move actions recorded, shaped as the live stream carries
 /// them.
 fn asset_actions(f: &Fixture) -> Vec<Value> {
+    actions_where(f, "aggregate::text IN ('asset', 'asset_move')")
+}
+
+/// The actions `filter` (fixed SQL) picks, shaped as the live stream
+/// carries them.
+fn actions_where(f: &Fixture, filter: &'static str) -> Vec<Value> {
     use backend::schema::sync_actions;
     let rows: Vec<ActionRow> = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
         sync_actions::table
-            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
-                "aggregate::text IN ('asset', 'asset_move')",
-            ))
+            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter))
             .order(sync_actions::sync_id.asc())
             .select((
                 sync_actions::sync_id,
@@ -1136,6 +1140,263 @@ async fn asset_rows_carry_no_place_the_reader_cant_see() {
         leaks(&f, &serde_json::to_string(&requester).expect("json")),
         Vec::<&str>::new()
     );
+}
+
+/// A described stand-in's line: what no requester is given.
+const RENTAL: &str = "Rental from Videocraft, serial 88214";
+
+/// A loaner standing in for the exit camera at Acme's comms room, where the
+/// camera lives, and a rental described in a line standing in for a second
+/// camera at Acme's head office. The camera's id, the loaner's, and the
+/// spans'.
+fn stand_in(f: &Fixture) -> (i32, i32, [i32; 2]) {
+    use backend::models::{MoveReason, NewAsset};
+    use backend::repository::asset_places::{self, MoveInput, Place};
+    use backend::repository::asset_standins::{self, Item, StartInput};
+    let (camera, ticket) = place_an_asset(f);
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let new = |name: &str, tag: &str| NewAsset {
+            name: name.to_string(),
+            serial_number: None,
+            manufacturer: None,
+            model: None,
+            location: None,
+            notes: None,
+            primary_user_uuid: None,
+            purchase_date: None,
+            asset_tag: Some(tag.to_string()),
+            kind: "device".to_string(),
+            attributes: json!({}),
+            quantity: None,
+            unit: None,
+            external_sync_source: None,
+            low_stock_threshold: None,
+            created_by: None,
+            purchase_cost_minor: None,
+            purchase_cost_currency: None,
+        };
+        let loaner =
+            backend::repository::assets::create_device(c, new("Exit loaner", "EXIT-L"))?.id;
+        let second =
+            backend::repository::assets::create_device(c, new("Exit camera 2", "EXIT-C2"))?.id;
+        let err = |e: &dyn std::fmt::Debug| {
+            diesel::result::Error::QueryBuilderError(format!("{e:?}").into())
+        };
+        asset_places::move_asset(
+            c,
+            &PlaceReader::Staff,
+            MoveInput {
+                sets_home: true,
+                ..MoveInput::new(second, Place::site(f.site_ids[0], None), MoveReason::Move)
+            },
+        )
+        .map_err(|e| err(&e))?;
+        let staff = PlaceReader::Staff;
+        let first = asset_standins::start(
+            c,
+            &staff,
+            StartInput {
+                ticket_id: Some(ticket),
+                notes: Some("Ask Sam for the gate code".to_string()),
+                started_by: Some(f.agent),
+                ..StartInput::new(camera, Item::Asset(loaner))
+            },
+        )
+        .map_err(|e| err(&e))?;
+        let described = asset_standins::start(
+            c,
+            &staff,
+            StartInput::new(second, Item::Described(RENTAL.to_string())),
+        )
+        .map_err(|e| err(&e))?;
+        out = Some((loaner, [first.standin.id, described.standin.id]));
+        Ok(())
+    })
+    .expect("stand in");
+    let (loaner, spans) = out.expect("stood in");
+    (camera, loaner, spans)
+}
+
+/// Exit: stand-ins over REST, the asset and place timelines, briefs, the
+/// swap-history export, and sync (P9). A requester gets none of them, and no
+/// described item's line; staff get both spans; a token without the assets
+/// scope reads the stand-ins at a place by id, a described line apart.
+#[actix_web::test]
+async fn standins_reach_staff_and_no_requester() {
+    let db = common::TestDb::new();
+    let mut f = seed(&db);
+    f.secrets.push(RENTAL);
+    let (camera, loaner, spans) = stand_in(&f);
+    let acme = f.site_ids[0];
+
+    // REST through the asset routes.
+    for uri in [
+        "/api/assets/standins".to_string(),
+        format!("/api/assets/{camera}/timeline"),
+        format!("/api/assets/{loaner}/timeline"),
+        format!("/api/assets/{camera}/place"),
+        format!("/api/assets/{loaner}/place"),
+        "/api/assets/export?scope=standins".to_string(),
+        "/api/assets/export?scope=standins&format=json".to_string(),
+        "/api/assets/export?scope=timeline".to_string(),
+    ] {
+        let (status, body) = get_asset_route(&f, f.requester, &uri).await;
+        assert!(
+            status.is_success() || status == StatusCode::NOT_FOUND,
+            "GET {uri}: {status} {body}"
+        );
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new(), "GET {uri}: {body}");
+        assert!(
+            !body.contains("\"source\":\"standin\"") && !body.contains("standin_label"),
+            "GET {uri} names a stand-in: {body}"
+        );
+        if uri.ends_with("/place") {
+            let place: Value = serde_json::from_str(&body).expect("json");
+            assert_eq!(place["standin"], Value::Null, "GET {uri}: {body}");
+        }
+    }
+    let (status, _) = get_asset_route(&f, f.requester, "/api/assets/standins").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, csv) = get_asset_route(&f, f.requester, "/api/assets/export?scope=standins").await;
+    assert_eq!(csv.lines().count(), 1, "the columns, no rows: {csv}");
+
+    // Staff get both spans, the place by name, and the line.
+    let (_, list) = get_asset_route(&f, f.agent, "/api/assets/standins").await;
+    let list: Value = serde_json::from_str(&list).expect("json");
+    let ids: HashSet<i64> = list["standins"]
+        .as_array()
+        .expect("standins")
+        .iter()
+        .filter_map(|s| s["id"].as_i64())
+        .collect();
+    assert_eq!(
+        ids,
+        HashSet::from([i64::from(spans[0]), i64::from(spans[1])])
+    );
+    assert!(list
+        .to_string()
+        .contains("Acme Head office › Acme comms room"));
+    assert!(list.to_string().contains(RENTAL));
+    let (_, csv) = get_asset_route(&f, f.agent, "/api/assets/export?scope=standins").await;
+    assert!(csv.contains(RENTAL) && csv.contains("Exit loaner"), "{csv}");
+
+    // The place routes: a requester's are all missing places (P8); staff
+    // read the stand-ins here and on the site's timeline.
+    for uri in [
+        format!("/api/places/sites/{acme}/brief"),
+        format!("/api/places/sites/{acme}/timeline?sources=standin"),
+    ] {
+        let (status, body) = call(&f, f.requester, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+    }
+    let (_, brief) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/places/sites/{acme}/brief"),
+        None,
+    )
+    .await;
+    let brief: Value = serde_json::from_str(&brief).expect("json");
+    assert_eq!(brief["here_now"]["counts"]["standins"], 2, "{brief}");
+    let (_, timeline) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/places/sites/{acme}/timeline?sources=standin"),
+        None,
+    )
+    .await;
+    let timeline: Value = serde_json::from_str(&timeline).expect("json");
+    assert_eq!(
+        timeline["entries"].as_array().map(Vec::len),
+        Some(2),
+        "{timeline}"
+    );
+    assert!(!timeline.to_string().contains("gate code"), "no notes");
+
+    // A token without the assets scope reads stand-ins at a place by id,
+    // and a described item's line, which names no asset.
+    let places_only = mint(&f.pool, &f.ws, f.agent, &["places:read"]).await;
+    let (status, brief) = with_token(
+        &f.pool,
+        &f.ws,
+        &places_only,
+        Method::GET,
+        &format!("/api/places/sites/{acme}/brief"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    let brief: Value = serde_json::from_str(&brief).expect("json");
+    let here = brief["here_now"]["standins"].as_array().expect("standins");
+    assert_eq!(here.len(), 2);
+    for s in here {
+        assert_eq!(s["original"], Value::Null, "{s}");
+        if s["described"] == true {
+            assert_eq!(s["label"], RENTAL);
+        } else {
+            assert_eq!(s["label"], Value::Null, "{s}");
+        }
+    }
+    assert!(!brief.to_string().contains("Exit camera"), "{brief}");
+    let (_, timeline) = with_token(
+        &f.pool,
+        &f.ws,
+        &places_only,
+        Method::GET,
+        &format!("/api/places/sites/{acme}/timeline?sources=standin"),
+        None,
+    )
+    .await;
+    assert!(
+        !timeline.contains("Exit camera") && !timeline.contains("Exit loaner"),
+        "{timeline}"
+    );
+    assert!(timeline.contains(RENTAL), "{timeline}");
+
+    // The bootstrap: staff get the live spans with no notes and the flag;
+    // a requester gets neither.
+    let staff = bootstrap(&f, f.agent).await;
+    let rows: Vec<&Value> = staff
+        .iter()
+        .filter(|r| r["__model__"] == "asset_standin")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .all(|r| r.get("notes").is_none() && r.get("standin_label").is_none()));
+    assert!(!serde_json::to_string(&staff)
+        .expect("json")
+        .contains(RENTAL));
+    assert_eq!(staff[0]["__meta__"]["has_standins"], true);
+    let requester = bootstrap(&f, f.requester).await;
+    assert!(!requester.iter().any(|r| r["__model__"] == "asset_standin"));
+    assert_eq!(requester[0]["__meta__"]["has_standins"], false);
+    assert_eq!(
+        leaks(&f, &serde_json::to_string(&requester).expect("json")),
+        Vec::<&str>::new()
+    );
+
+    // The delta and the live stream.
+    let newest = newest_action(&f);
+    let staff = delta(&f, f.agent, newest).await;
+    assert!(aggregates(staff["actions"].as_array().expect("actions")).contains("asset_standin"));
+    assert_eq!(staff["capabilities"]["has_standins"], true);
+    let requester = delta(&f, f.requester, newest).await;
+    assert!(
+        !aggregates(requester["actions"].as_array().expect("actions")).contains("asset_standin")
+    );
+    assert_eq!(requester["capabilities"]["has_standins"], false);
+    assert_eq!(leaks(&f, &requester.to_string()), Vec::<&str>::new());
+    let actions = actions_where(&f, "aggregate::text = 'asset_standin'");
+    assert_eq!(actions.len(), 2);
+    let staff = stream(&f, f.agent, actions.clone()).await;
+    assert_eq!(staff.len(), 2);
+    let requester = stream(&f, f.requester, actions).await;
+    assert_eq!(requester, Vec::<Value>::new());
 }
 
 /// A typed home address on the requester's own ticket: what no sync row,

@@ -2496,7 +2496,9 @@ fn transition_failed(
         | TransitionError::RecordChoiceRequired { .. }
         | TransitionError::RecordNotOpen(_)
         | TransitionError::Record(_)
-        | TransitionError::Move(_) => asset_refused(index, asset, "can't change status"),
+        | TransitionError::Move(_)
+        | TransitionError::PlaceConflict
+        | TransitionError::Standin(_) => asset_refused(index, asset, "can't change status"),
     }
 }
 
