@@ -18,7 +18,9 @@
 //! gets candidates with their precision, and decides what to store.
 
 pub mod address;
+pub mod backfill;
 mod country;
+pub mod pin;
 
 #[cfg(test)]
 mod load;
@@ -48,6 +50,27 @@ pub enum Precision {
     House,
     Street,
     Locality,
+}
+
+impl Precision {
+    /// As stored in a record's `geocode_precision`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::House => "house",
+            Self::Street => "street",
+            Self::Locality => "locality",
+        }
+    }
+
+    /// From a record's `geocode_precision`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "house" => Some(Self::House),
+            "street" => Some(Self::Street),
+            "locality" => Some(Self::Locality),
+            _ => None,
+        }
+    }
 }
 
 impl From<woopwoop::Precision> for Precision {
@@ -419,6 +442,8 @@ pub struct LocationService {
     enabled: bool,
     geocoder: Arc<Geocoder>,
     slots: Arc<Semaphore>,
+    /// What the background job has placed on the map in this process.
+    pin_work: backfill::PinWork,
 }
 
 /// Searches allowed at once: one per core, at least two.
@@ -441,6 +466,7 @@ impl LocationService {
             enabled: true,
             geocoder: Arc::new(geocoder),
             slots: Arc::new(Semaphore::new(search_slots())),
+            pin_work: backfill::PinWork::default(),
         }
     }
 
@@ -469,6 +495,11 @@ impl LocationService {
 
     pub fn geocoder(&self) -> &Geocoder {
         &self.geocoder
+    }
+
+    /// The background job's record of which workspaces it has walked.
+    pub fn pin_work(&self) -> &backfill::PinWork {
+        &self.pin_work
     }
 
     /// Run `f` on the blocking pool once a slot is free. The slot is held

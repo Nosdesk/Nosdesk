@@ -23,6 +23,7 @@ use crate::models::{
     MANUAL_PIN_SOURCE,
 };
 use crate::schema::{site_locations, sites};
+use crate::services::location::pin::{PinCounts, PinStatus};
 use crate::services::location::AddressFields;
 use crate::sync::emit::{self, SyncEmit};
 use crate::sync::groups;
@@ -643,6 +644,56 @@ pub fn record_geocode(
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
         Ok(Some(site))
     })
+}
+
+/// Live sites `reader` sees whose address waits for the geocoder: hashed,
+/// with no answer for that hash and no pin set by hand. Up to `limit` after
+/// `after_id`, by id: the background job places them
+/// (`services::location::backfill`).
+pub fn waiting_for_geocoder(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    after_id: i32,
+    limit: i64,
+) -> QueryResult<Vec<Site>> {
+    let Some(query) = access::sites_query(reader) else {
+        return Ok(Vec::new());
+    };
+    query
+        .filter(sites::archived_at.is_null())
+        .filter(sites::address_hash.is_not_null())
+        .filter(sites::geocoded_hash.is_distinct_from(sites::address_hash))
+        .filter(sites::geocode_source.is_distinct_from(MANUAL_PIN_SOURCE))
+        .filter(sites::id.gt(after_id))
+        .order(sites::id.asc())
+        .limit(limit)
+        .select(Site::as_select())
+        .load(conn)
+}
+
+/// How far the live sites `reader` sees are placed on the map: the
+/// backfill's status. A pin always marks the address as it is, since a new
+/// address drops it.
+pub fn pin_counts(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<PinCounts> {
+    let Some(query) = access::sites_query(reader) else {
+        return Ok(PinCounts::default());
+    };
+    let rows: Vec<(Option<String>, Option<String>, Option<f64>)> = query
+        .filter(sites::archived_at.is_null())
+        .select((sites::address_hash, sites::geocoded_hash, sites::latitude))
+        .load(conn)?;
+    let mut counts = PinCounts::default();
+    for (address_hash, geocoded_hash, latitude) in rows {
+        counts.add(match (address_hash, latitude) {
+            (None, _) => PinStatus::None,
+            (Some(_), Some(_)) => PinStatus::Placed,
+            (Some(hash), None) if geocoded_hash.as_deref() == Some(hash.as_str()) => {
+                PinStatus::NotFound
+            }
+            (Some(_), None) => PinStatus::Waiting,
+        });
+    }
+    Ok(counts)
 }
 
 /// Whether `reader` sees a live site: the `has_sites` capability flag.

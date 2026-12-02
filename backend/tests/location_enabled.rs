@@ -17,6 +17,7 @@
 //! - a requester is refused, and an API token needs `places:read`;
 //! - a site saved with an address is placed while the workspace's map is
 //!   on, and not while it is off;
+//! - saving a requester's address places it on the map;
 //! - no search reaches the network: every HTTP client that honours the proxy
 //!   settings is pointed at a trap that counts connections.
 //!
@@ -422,6 +423,29 @@ async fn location_through_the_real_server() {
     assert_eq!(got["status"], "found");
     let (status, _) = client.search(&tickets_token, perth).await;
     assert_eq!(status, 403);
+
+    // Saving a requester's address places it on the map as it is saved.
+    let resp = client
+        .http
+        .post(format!(
+            "{}/api/users/{}/addresses",
+            client.base, requester.uuid
+        ))
+        .bearer_auth(&agent_s)
+        .json(&json!({
+            "street": "100 St Georges Terrace",
+            "city": "Perth",
+            "region": "WA",
+            "postal_code": "6000",
+            "country": "Australia",
+        }))
+        .send()
+        .await
+        .expect("POST an address");
+    assert_eq!(resp.status().as_u16(), 200);
+    let address: Value = resp.json().await.expect("address json");
+    assert_eq!(address["pin"]["status"], "placed", "{address}");
+    assert_eq!(address["pin"]["precision"], "house", "{address}");
 
     // Nothing above went out.
     assert_eq!(
