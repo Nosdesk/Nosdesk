@@ -3,7 +3,7 @@ import { useRouter } from 'vue-router';
 import { useDebouncedRef } from '@/composables/useDebouncedRef';
 import { searchService } from '@nosdesk/core/services/searchService';
 import type { SearchResult, SearchResponse, GroupedSearchResults, SearchEntityType, SearchSortOrder } from '@nosdesk/core/types/search';
-import { groupResultsByType, emptyGroupedResults, ENTITY_DISPLAY_ORDER, ENTITY_TYPE_CONFIG } from '@nosdesk/core/types/search';
+import { groupResultsByType, emptyGroupedResults, knownResults, ENTITY_DISPLAY_ORDER, ENTITY_TYPE_CONFIG } from '@nosdesk/core/types/search';
 import { translate } from '@/i18n';
 import { primeKeyboard } from '@/composables/keyboardPrimer';
 
@@ -192,11 +192,14 @@ function startSearchEffects() {
           author: authorFilter.value?.uuid,
         });
 
-        results.value = response.results;
-        groupedResults.value = groupResultsByType(response.results);
-        totalResults.value = response.total;
+        // A kind the palette has no row for yet is left out, and out of the
+        // count, in either order.
+        const shown = knownResults(response.results);
+        results.value = shown;
+        groupedResults.value = groupResultsByType(shown);
+        totalResults.value = Math.max(0, response.total - (response.results.length - shown.length));
         searchTookMs.value = response.took_ms;
-        selectedIndex.value = response.results.length > 0 ? 0 : -1;
+        selectedIndex.value = shown.length > 0 ? 0 : -1;
       } catch (err) {
         console.error('Search error:', err);
         error.value = translate('search-failed', undefined, 'Search failed. Please try again.');

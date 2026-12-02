@@ -13,6 +13,11 @@ pub enum EntityType {
     Asset,
     User,
     Project,
+    /// A site (location 1.2): a named place.
+    Site,
+    /// A location inside a site, found by its name path.
+    #[serde(rename = "site_location")]
+    SiteLocation,
 }
 
 impl EntityType {
@@ -25,6 +30,8 @@ impl EntityType {
             EntityType::Asset => "device",
             EntityType::User => "user",
             EntityType::Project => "project",
+            EntityType::Site => "site",
+            EntityType::SiteLocation => "site_location",
         }
     }
 
@@ -37,6 +44,8 @@ impl EntityType {
             "device" => Some(EntityType::Asset),
             "user" => Some(EntityType::User),
             "project" => Some(EntityType::Project),
+            "site" => Some(EntityType::Site),
+            "site_location" => Some(EntityType::SiteLocation),
             _ => None,
         }
     }
@@ -306,6 +315,8 @@ mod tests {
             EntityType::Asset,
             EntityType::User,
             EntityType::Project,
+            EntityType::Site,
+            EntityType::SiteLocation,
         ];
         for variant in &variants {
             let s = variant.as_str();

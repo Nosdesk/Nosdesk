@@ -42,6 +42,7 @@ use backend::repository::places::locations::{self, LocationInput};
 use backend::repository::places::sites::{self, SiteInput};
 use backend::repository::places::{PlaceError, PlaceReader};
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
+use backend::services::search::SearchService;
 use backend::sync::actor::ActorContext;
 use backend::sync::session::run_in_workspace;
 use backend::sync::visibility::SyncViewer;
@@ -1512,10 +1513,232 @@ fn timelines_and_briefs_name_only_what_the_reader_sees() {}
 #[ignore = "P12 (map surfaces)"]
 fn map_pins_and_nearby_give_a_requester_nothing() {}
 
-/// Exit: search documents for sites and clients, post-filtered.
-#[test]
-#[ignore = "P20 (search)"]
-fn search_finds_no_place_the_reader_cant_see() {}
+/// A search index built over the fixture once it is seeded: its first build
+/// is the backfill an index empty of places gets.
+fn search_index(pool: &TestPool) -> (tempfile::TempDir, Arc<SearchService>) {
+    let dir = tempfile::tempdir().expect("index dir");
+    let search = Arc::new(SearchService::new(dir.path(), pool).expect("search index"));
+    search.reload().expect("reload");
+    (dir, search)
+}
+
+/// `GET /api/search?q=` as `viewer`: status and body.
+async fn search_as(
+    f: &Fixture,
+    pool: &TestPool,
+    search: &Arc<SearchService>,
+    viewer: Uuid,
+    q: &str,
+) -> (StatusCode, Value) {
+    let claims = Claims {
+        sub: viewer.to_string(),
+        name: "Viewer".to_string(),
+        email: format!("{viewer}@example.com"),
+        platform_role: "user".to_string(),
+        scope: "full".to_string(),
+        sid: None,
+        workspace_uuid: None,
+        exp: (chrono::Utc::now().timestamp() + 3600) as usize,
+        iat: chrono::Utc::now().timestamp() as usize,
+        file_path: None,
+    };
+    let workspace = workspace_context(&f.ws);
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(viewer, Some(corr)).with_workspace(f.ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(Arc::clone(search)))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(claims.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::search::config)),
+    )
+    .await;
+    let req = http_test::TestRequest::get()
+        .uri(&format!(
+            "/api/search?q={}&limit=50",
+            urlencoding::encode(q)
+        ))
+        .to_request();
+    let resp = http_test::call_service(&app, req).await;
+    let status = resp.status();
+    let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+    (status, serde_json::from_str(&raw).unwrap_or(Value::Null))
+}
+
+/// `GET /api/search?q=` with `token`, through the real auth middleware.
+async fn search_with_token(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    search: &Arc<SearchService>,
+    token: &str,
+    q: &str,
+) -> (StatusCode, String) {
+    let workspace = workspace_context(ws);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(Arc::clone(search)))
+            .wrap(actix_web::middleware::from_fn(
+                backend::middleware::dual_auth_middleware,
+            ))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::search::config)),
+    )
+    .await;
+    let req = http_test::TestRequest::get()
+        .uri(&format!(
+            "/api/search?q={}&limit=50",
+            urlencoding::encode(q)
+        ))
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .to_request();
+    match http_test::try_call_service(&app, req).await {
+        Ok(resp) => {
+            let status = resp.status();
+            let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+            (status, raw)
+        }
+        Err(e) => (e.as_response_error().status_code(), String::new()),
+    }
+}
+
+/// The place hits in a search answer: (kind, id).
+fn place_hits(body: &Value) -> HashSet<(String, i64)> {
+    body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter(|r| r["entity_type"] == "site" || r["entity_type"] == "site_location")
+        .map(|r| {
+            (
+                r["entity_type"].as_str().expect("kind").to_string(),
+                r["entity_id"].as_i64().expect("id"),
+            )
+        })
+        .collect()
+}
+
+fn site_hit(id: i32) -> (String, i64) {
+    ("site".to_string(), i64::from(id))
+}
+
+fn location_hit(id: i32) -> (String, i64) {
+    ("site_location".to_string(), i64::from(id))
+}
+
+/// Exit: search documents for sites and the locations inside them, each hit
+/// post-filtered through the place rule with the caller's reader. Staff find
+/// a site by its name, a business site by its street and town, and a
+/// location by its name path; a residential site by its name only, never by
+/// its address; notes never. A requester finds no place, and no total counts
+/// one. A token finds places only with the Places scope: one scoped to
+/// tickets can't search, and one that can search without the Places scope
+/// gets no place. P14 adds client documents to this row.
+#[actix_web::test]
+async fn search_finds_no_place_the_reader_cant_see() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let pool = db.runtime_pool(4);
+    let (_dir, search) = search_index(&pool);
+    let [acme, bolt, home] = [f.site_ids[0], f.site_ids[1], f.site_ids[2]];
+    let [acme_room, _, home_study] = [f.location_ids[0], f.location_ids[1], f.location_ids[2]];
+
+    // Staff: by name, by a business site's street and town, by a location's
+    // name path. The total counts what is given.
+    for (q, want) in [
+        ("Acme", vec![site_hit(acme), location_hit(acme_room)]),
+        ("Church", vec![site_hit(acme)]),
+        ("Quarry", vec![site_hit(bolt)]),
+        ("Richmond", vec![site_hit(acme), site_hit(bolt)]),
+        ("comms", vec![location_hit(acme_room)]),
+        ("ACME-HQ", vec![site_hit(acme)]),
+    ] {
+        let (status, body) = search_as(&f, &pool, &search, f.agent, q).await;
+        assert_eq!(status, StatusCode::OK, "{q}: {body}");
+        assert_eq!(
+            place_hits(&body),
+            want.into_iter().collect::<HashSet<_>>(),
+            "{q}: {body}"
+        );
+        assert_eq!(
+            body["total"].as_u64(),
+            Some(body["results"].as_array().expect("results").len() as u64),
+            "{q}: {body}"
+        );
+    }
+    let (_, body) = search_as(&f, &pool, &search, f.agent, "Acme").await;
+    let room = body["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .find(|r| r["entity_type"] == "site_location")
+        .expect("the room");
+    assert_eq!(room["title"], "Acme Head office › Acme comms room");
+
+    // A residential site by its name, and the room inside it by its path;
+    // never by its street, and nothing of the home's address on any hit.
+    let (_, body) = search_as(&f, &pool, &search, f.agent, "Requester").await;
+    assert_eq!(
+        place_hits(&body),
+        [site_hit(home), location_hit(home_study)]
+            .into_iter()
+            .collect::<HashSet<_>>(),
+        "{body}"
+    );
+    assert!(!body.to_string().contains("12 High St"), "{body}");
+    for q in ["High", "HOME-1"] {
+        let (_, body) = search_as(&f, &pool, &search, f.agent, q).await;
+        assert_eq!(place_hits(&body), HashSet::new(), "{q}: {body}");
+    }
+
+    // Notes reach no one through search, staff included.
+    for q in ["Sam", "gate", "rack", "forklift", "Dog", "Router"] {
+        let (_, body) = search_as(&f, &pool, &search, f.agent, q).await;
+        assert_eq!(place_hits(&body), HashSet::new(), "{q}: {body}");
+    }
+
+    // The requester: nothing of any place, and no total that counts one.
+    for q in ["Acme", "Bolt", "Church", "Richmond", "comms", "Requester"] {
+        let (status, body) = search_as(&f, &pool, &search, f.requester, q).await;
+        assert_eq!(status, StatusCode::OK, "{q}: {body}");
+        assert_eq!(body["results"], json!([]), "{q}: {body}");
+        assert_eq!(body["total"], 0, "{q}: {body}");
+        assert_eq!(leaks(&f, &body.to_string()), Vec::<&str>::new(), "{q}");
+    }
+
+    // Tokens. A token scoped to tickets can't search at all.
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read"]).await;
+    let (status, body) = search_with_token(&pool, &f.ws, &search, &tickets, "Acme").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+    // One that can search, without the Places scope, gets no place.
+    let analytics = mint(&pool, &f.ws, f.agent, &["analytics:read"]).await;
+    let (status, raw) = search_with_token(&pool, &f.ws, &search, &analytics, "Acme").await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body: Value = serde_json::from_str(&raw).expect("json");
+    assert_eq!(place_hits(&body), HashSet::new(), "{raw}");
+    assert_eq!(body["total"], 0, "{raw}");
+    assert_eq!(leaks(&f, &raw), Vec::<&str>::new());
+    // With the Places scope it finds them.
+    let places = mint(&pool, &f.ws, f.agent, &["analytics:read", "places:read"]).await;
+    let (status, raw) = search_with_token(&pool, &f.ws, &search, &places, "Church").await;
+    assert_eq!(status, StatusCode::OK, "{raw}");
+    let body: Value = serde_json::from_str(&raw).expect("json");
+    assert_eq!(
+        place_hits(&body),
+        [site_hit(acme)].into_iter().collect::<HashSet<_>>(),
+        "{raw}"
+    );
+}
 
 /// Exit: webhooks carry ids and names, never a copied or residential
 /// address. No place event raises one yet (checked for ticket places in

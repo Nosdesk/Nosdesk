@@ -173,6 +173,31 @@ fn outline_order(rows: Vec<SiteLocation>) -> Vec<SiteLocation> {
     out
 }
 
+/// The name path of each location in `rows`, which are the rows of one site
+/// named `site_name`: "Head office › Level 2 › Studio B". A chain whose
+/// parent isn't in `rows` stops there.
+pub fn name_paths(site_name: &str, rows: &[SiteLocation]) -> HashMap<i32, String> {
+    let by_id: HashMap<i32, &SiteLocation> = rows.iter().map(|l| (l.id, l)).collect();
+    rows.iter()
+        .map(|location| {
+            let mut chain = Vec::new();
+            let mut at = Some(location.id);
+            // Eight levels at most; the bound only guards a broken tree.
+            while let Some(id) = at.filter(|_| chain.len() < 8) {
+                let Some(row) = by_id.get(&id) else { break };
+                chain.push(row.name.as_str());
+                at = row.parent_id;
+            }
+            chain.push(site_name);
+            chain.reverse();
+            (
+                location.id,
+                chain.join(super::ticket_places::PATH_SEPARATOR),
+            )
+        })
+        .collect()
+}
+
 /// The ids of `root` and every location inside it.
 pub(super) fn subtree(rows: &[SiteLocation], root: i32) -> Vec<i32> {
     let mut out = vec![root];
@@ -707,6 +732,22 @@ mod tests {
         ];
         let order: Vec<i32> = outline_order(rows).iter().map(|l| l.id).collect();
         assert_eq!(order, vec![2, 4, 3, 6, 1, 5]);
+    }
+
+    #[test]
+    fn each_location_is_named_by_the_names_above_it() {
+        let rows = vec![
+            row(1, None, 0, "Level 2"),
+            row(2, Some(1), 0, "Comms room"),
+            row(3, Some(2), 0, "Rack 1"),
+            // Inside a location the rows left out.
+            row(4, Some(99), 0, "Orphan"),
+        ];
+        let paths = name_paths("Head office", &rows);
+        assert_eq!(paths[&1], "Head office › Level 2");
+        assert_eq!(paths[&3], "Head office › Level 2 › Comms room › Rack 1");
+        assert_eq!(paths[&4], "Head office › Orphan");
+        assert!(name_paths("Head office", &[]).is_empty());
     }
 
     #[test]

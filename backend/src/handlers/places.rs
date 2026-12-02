@@ -28,6 +28,11 @@
 //! the address within its time budget and the answer is recorded
 //! (`services::places::geocode`). Otherwise, or past the budget, the site
 //! keeps no pin until a backfill or a person places it.
+//!
+//! Once a write to a site or a location in it commits, the site's search
+//! documents are written again (`indexing_tasks::spawn_reindex_site`): each
+//! location's is titled by the names above it, and an archived site's go.
+//! A deleted location's document goes with it. Pins change no document.
 
 use std::sync::Arc;
 
@@ -52,6 +57,7 @@ use crate::repository::{site_settings, workspace_features};
 use crate::services::location::{GeocodeNow, LocationService};
 use crate::services::places::outline::{self, OutlineError};
 use crate::services::places::{export, geocode};
+use crate::services::search::{indexing_tasks, SearchService};
 
 pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/places/sites", web::get().to(list_sites))
@@ -188,6 +194,18 @@ pub(crate) fn place_error(e: PlaceError) -> HttpResponse {
 
 fn reader(auth: &AuthContext) -> PlaceReader {
     PlaceReader::from_auth(auth)
+}
+
+/// The search index a place write updates, when the app has one.
+pub(crate) type Search = Option<web::Data<Arc<SearchService>>>;
+
+/// After a write to a site or a location in it commits: the site's search
+/// document and its locations', each titled by the names above it, are
+/// written again, or taken out once archived.
+fn reindex_site(search: &Search, site_id: i32) {
+    if let Some(search) = search {
+        indexing_tasks::spawn_reindex_site(search.get_ref().clone(), site_id);
+    }
 }
 
 /// The geocoder, when the server has location on.
@@ -413,6 +431,7 @@ pub async fn create_site(
     mut tc: TenantConn,
     auth: AuthContext,
     location: Location,
+    search: Search,
     body: web::Json<CreateSiteBody>,
 ) -> HttpResponse {
     let b = body.into_inner();
@@ -438,6 +457,7 @@ pub async fn create_site(
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::create(conn, &reader, input)) {
         Ok(site) => {
+            reindex_site(&search, site.id);
             let site = place_saved(&mut tc, &location, &reader, site).await;
             HttpResponse::Created().json(sites::rest_json(&site))
         }
@@ -493,6 +513,7 @@ pub async fn update_site(
     mut tc: TenantConn,
     auth: AuthContext,
     location: Location,
+    search: Search,
     path: web::Path<i32>,
     body: web::Json<UpdateSiteBody>,
 ) -> HttpResponse {
@@ -516,6 +537,7 @@ pub async fn update_site(
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::update(conn, &reader, id, edit)) {
         Ok(site) => {
+            reindex_site(&search, site.id);
             let site = place_saved(&mut tc, &location, &reader, site).await;
             HttpResponse::Ok().json(sites::rest_json(&site))
         }
@@ -527,12 +549,16 @@ pub async fn update_site(
 pub async fn archive_site(
     mut tc: TenantConn,
     auth: AuthContext,
+    search: Search,
     path: web::Path<i32>,
 ) -> HttpResponse {
     let id = path.into_inner();
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::archive(conn, &reader, id)) {
-        Ok(site) => HttpResponse::Ok().json(sites::rest_json(&site)),
+        Ok(site) => {
+            reindex_site(&search, site.id);
+            HttpResponse::Ok().json(sites::rest_json(&site))
+        }
         Err(e) => place_error(e),
     }
 }
@@ -541,12 +567,16 @@ pub async fn archive_site(
 pub async fn restore_site(
     mut tc: TenantConn,
     auth: AuthContext,
+    search: Search,
     path: web::Path<i32>,
 ) -> HttpResponse {
     let id = path.into_inner();
     let reader = reader(&auth);
     match tc.run_result(|conn| sites::restore(conn, &reader, id)) {
-        Ok(site) => HttpResponse::Ok().json(sites::rest_json(&site)),
+        Ok(site) => {
+            reindex_site(&search, site.id);
+            HttpResponse::Ok().json(sites::rest_json(&site))
+        }
         Err(e) => place_error(e),
     }
 }
@@ -655,6 +685,7 @@ fn placed_json(placed: &Placed) -> Value {
 pub async fn create_locations(
     mut tc: TenantConn,
     auth: AuthContext,
+    search: Search,
     path: web::Path<i32>,
     body: web::Json<CreateLocationsBody>,
 ) -> HttpResponse {
@@ -675,7 +706,10 @@ pub async fn create_locations(
                 created_by,
             };
             match tc.run_result(|conn| locations::create(conn, &reader, site_id, input)) {
-                Ok(location) => HttpResponse::Created().json(locations::rest_json(&location)),
+                Ok(location) => {
+                    reindex_site(&search, site_id);
+                    HttpResponse::Created().json(locations::rest_json(&location))
+                }
                 Err(e) => place_error(e),
             }
         }
@@ -704,9 +738,12 @@ pub async fn create_locations(
             match tc.run_result(|conn| {
                 locations::create_outline(conn, &reader, site_id, parent_id, &nodes, created_by)
             }) {
-                Ok(placed) => HttpResponse::Created().json(json!({
-                    "locations": placed.iter().map(placed_json).collect::<Vec<_>>(),
-                })),
+                Ok(placed) => {
+                    reindex_site(&search, site_id);
+                    HttpResponse::Created().json(json!({
+                        "locations": placed.iter().map(placed_json).collect::<Vec<_>>(),
+                    }))
+                }
                 Err(e) => place_error(e),
             }
         }
@@ -767,6 +804,7 @@ pub async fn locations_from_text(
     mut tc: TenantConn,
     auth: AuthContext,
     req: HttpRequest,
+    search: Search,
     path: web::Path<i32>,
     body: web::Json<FromTextBody>,
 ) -> HttpResponse {
@@ -801,19 +839,22 @@ pub async fn locations_from_text(
         }
         Ok((made, moved))
     }) {
-        Ok((made, moved)) => HttpResponse::Created().json(json!({
-            "locations": made
-                .iter()
-                .zip(moved)
-                .map(|(m, moved)| json!({
-                    "text": m.text,
-                    "location": locations::rest_json(&m.placed.location),
-                    "created": m.placed.created,
-                    "asset_ids": m.asset_ids,
-                    "moved_asset_ids": moved,
-                }))
-                .collect::<Vec<_>>(),
-        })),
+        Ok((made, moved)) => {
+            reindex_site(&search, site_id);
+            HttpResponse::Created().json(json!({
+                "locations": made
+                    .iter()
+                    .zip(moved)
+                    .map(|(m, moved)| json!({
+                        "text": m.text,
+                        "location": locations::rest_json(&m.placed.location),
+                        "created": m.placed.created,
+                        "asset_ids": m.asset_ids,
+                        "moved_asset_ids": moved,
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
+        }
         Err(FromTextRefusal::Place(e)) => place_error(e),
         Err(FromTextRefusal::Move(e)) => crate::handlers::asset_places::move_error(e),
     }
@@ -839,6 +880,7 @@ pub struct UpdateLocationBody {
 pub async fn update_location(
     mut tc: TenantConn,
     auth: AuthContext,
+    search: Search,
     path: web::Path<i32>,
     body: web::Json<UpdateLocationBody>,
 ) -> HttpResponse {
@@ -853,7 +895,10 @@ pub async fn update_location(
     };
     let reader = reader(&auth);
     match tc.run_result(|conn| locations::update(conn, &reader, id, edit)) {
-        Ok(location) => HttpResponse::Ok().json(locations::rest_json(&location)),
+        Ok(location) => {
+            reindex_site(&search, location.site_id);
+            HttpResponse::Ok().json(locations::rest_json(&location))
+        }
         Err(e) => place_error(e),
     }
 }
@@ -863,12 +908,21 @@ pub async fn update_location(
 pub async fn delete_location(
     mut tc: TenantConn,
     auth: AuthContext,
+    search: Search,
     path: web::Path<i32>,
 ) -> HttpResponse {
     let id = path.into_inner();
     let reader = reader(&auth);
     match tc.run_result(|conn| locations::delete(conn, &reader, id)) {
-        Ok(deleted) => HttpResponse::Ok().json(json!({ "deleted": deleted })),
+        Ok(deleted) => {
+            if let Some(search) = &search {
+                indexing_tasks::spawn_delete_site_locations(
+                    search.get_ref().clone(),
+                    deleted.clone(),
+                );
+            }
+            HttpResponse::Ok().json(json!({ "deleted": deleted }))
+        }
         Err(e) => place_error(e),
     }
 }

@@ -27,6 +27,72 @@ fn hit_ticket_id(r: &crate::services::search::types::SearchResult) -> Option<i32
     }
 }
 
+/// Whether a hit is a place: a site, or a location inside one.
+fn is_place_hit(r: &crate::services::search::types::SearchResult) -> bool {
+    matches!(r.entity_type.as_str(), "site" | "site_location")
+}
+
+/// Whether the request's credential may read places. Sessions and
+/// unnarrowed tokens may; an API token narrowed to other scopes may not, so
+/// an `analytics:read` token, which can search, gets no place hit.
+fn reads_places(req: &HttpRequest) -> bool {
+    req.extensions().get::<Claims>().is_some_and(|c| {
+        crate::middleware::token_scope::claims_may_call(
+            c,
+            &actix_web::http::Method::GET,
+            "/api/places/sites",
+        )
+    })
+}
+
+/// Keep the place hits `auth` may be given, by the place rule
+/// (`repository::places::search::visible`) with their `PlaceReader`: none
+/// on a credential that can't read places, and only live places, since the
+/// index on this machine can hold one another machine has archived. Answers
+/// how many hits were dropped.
+fn filter_place_hits(
+    pool: &web::Data<Pool>,
+    auth: &AuthContext,
+    workspace_id: i32,
+    reads_places: bool,
+    results: &mut Vec<crate::services::search::types::SearchResult>,
+) -> Result<usize, ApiError> {
+    use crate::repository::places::{search, PlaceReader};
+
+    let ids = |kind: &str| -> Vec<i32> {
+        results
+            .iter()
+            .filter(|r| r.entity_type == kind)
+            .filter_map(|r| i32::try_from(r.entity_id).ok())
+            .collect()
+    };
+    let (site_ids, location_ids) = (ids("site"), ids("site_location"));
+    if site_ids.is_empty() && location_ids.is_empty() {
+        return Ok(0);
+    }
+    let visible = if reads_places {
+        let mut conn = helpers::db_conn(pool)?;
+        helpers::pin_workspace(&mut conn, workspace_id);
+        let reader = PlaceReader::from_auth(auth);
+        search::visible(&mut conn, &reader, &site_ids, &location_ids).map_err(|e| {
+            error!(error = ?e, "search place filter failed");
+            ApiError::Internal("Search failed".into())
+        })?
+    } else {
+        search::Visible::default()
+    };
+    let before = results.len();
+    results.retain(|r| {
+        let id = i32::try_from(r.entity_id).ok();
+        match r.entity_type.as_str() {
+            "site" => id.is_some_and(|id| visible.sites.contains(&id)),
+            "site_location" => id.is_some_and(|id| visible.locations.contains(&id)),
+            _ => true,
+        }
+    });
+    Ok(before - results.len())
+}
+
 /// The ticket a query names by number ("83" or "#83"), as a search hit, when
 /// the caller can see it. Not for a search narrowed to other entity types or
 /// to one author.
@@ -163,6 +229,19 @@ pub async fn search(
                 response.results.insert(0, hit);
             }
 
+            // Places (a site, a location inside one) reach every caller,
+            // staff included, only through the place rule, and only on a
+            // credential that may read places. The total counts only what
+            // is left. A requester sees no place in 1.2.0.
+            let dropped = filter_place_hits(
+                &pool,
+                &auth,
+                ws.workspace_id,
+                reads_places(&req),
+                &mut response.results,
+            )?;
+            response.total = response.total.saturating_sub(dropped);
+
             // AUD-011: end-users must not learn about tickets they
             // can't read via search. Staff bypass this filter (their
             // visibility predicate matches every ticket). Comment
@@ -173,12 +252,14 @@ pub async fn search(
 
                 // Assets, people and projects are staff views. The total
                 // counts only what is left, so it tells nothing of them (an
-                // asset's document holds its records' references).
+                // asset's document holds its records' references). Places
+                // passed the place rule above.
                 response.results.retain(|r| {
-                    matches!(
-                        r.entity_type.as_str(),
-                        "ticket" | "comment" | "attachment" | "documentation"
-                    )
+                    is_place_hit(r)
+                        || matches!(
+                            r.entity_type.as_str(),
+                            "ticket" | "comment" | "attachment" | "documentation"
+                        )
                 });
                 response.total = response.results.len();
 
@@ -202,6 +283,8 @@ pub async fn search(
                                 }
                                 // Documentation is filtered below for everyone.
                                 "documentation" => true,
+                                // Places passed the place rule above.
+                                "site" | "site_location" => true,
                                 // Assets, people and projects are staff views.
                                 _ => false,
                             });
@@ -418,6 +501,8 @@ pub async fn rebuild_index(
                 devices = stats.devices,
                 users = stats.users,
                 projects = stats.projects,
+                indexed_sites = stats.sites,
+                indexed_site_locations = stats.site_locations,
                 total = stats.total(),
                 "Search index rebuilt"
             );
@@ -438,6 +523,8 @@ pub async fn rebuild_index(
                     "devices": stats.devices,
                     "users": stats.users,
                     "projects": stats.projects,
+                    "sites": stats.sites,
+                    "site_locations": stats.site_locations,
                     "total": stats.total()
                 }
             })))
@@ -487,6 +574,8 @@ async fn rebuild_workspace(
                     "devices": indexed.devices,
                     "users": indexed.users,
                     "projects": indexed.projects,
+                    "sites": indexed.sites,
+                    "site_locations": indexed.site_locations,
                     "total": indexed.total(),
                     "removed": stats.removed,
                 }

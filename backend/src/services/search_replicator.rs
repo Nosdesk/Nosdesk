@@ -55,6 +55,20 @@ struct IndexRow {
     /// `data.asset_id`: an asset record's asset, whose document carries the
     /// record's text. A deleted record can't be read back for it.
     asset_id: Option<String>,
+    /// `data.site_id`: a location's site, whose names its document's title
+    /// carries. A deleted location's record names only its id.
+    site_id: Option<String>,
+}
+
+/// The site a row of a batch asks to reindex: a site's own write, or a
+/// written (not deleted) location's, by its site. `None` for anything else.
+fn place_site(row: &IndexRow) -> Option<i32> {
+    match (row.aggregate, row.op) {
+        (_, SyncOp::Delete) => None,
+        (SyncAggregate::Site, _) => row.aggregate_id.parse().ok(),
+        (SyncAggregate::SiteLocation, _) => row.site_id.as_deref()?.parse().ok(),
+        _ => None,
+    }
 }
 
 /// Spawn the replicator. Returns immediately; the task runs for the
@@ -194,6 +208,9 @@ async fn drain_since(
                                 diesel::dsl::sql::<
                                     diesel::sql_types::Nullable<diesel::sql_types::Text>,
                                 >("data->>'asset_id'"),
+                                diesel::dsl::sql::<
+                                    diesel::sql_types::Nullable<diesel::sql_types::Text>,
+                                >("data->>'site_id'"),
                             ))
                             .load::<IndexRow>(conn)
                     },
@@ -208,7 +225,15 @@ async fn drain_since(
                 // A record's text lives in its asset's document: each asset
                 // the batch's records touched is reindexed once.
                 let mut record_assets = std::collections::BTreeSet::new();
+                // A site's documents are rewritten whole (each location's
+                // title carries the names above it): each site the batch's
+                // site and location writes touched is reindexed once.
+                let mut place_sites = std::collections::BTreeSet::new();
                 for row in &rows {
+                    if let Some(site_id) = place_site(row) {
+                        place_sites.insert(site_id);
+                        continue;
+                    }
                     if row.aggregate == SyncAggregate::AssetRecord {
                         if let Some(asset_id) = row
                             .asset_id
@@ -242,6 +267,15 @@ async fn drain_since(
                         );
                     }
                 }
+                for site_id in place_sites {
+                    if let Err(e) = search.reindex_site(site_id) {
+                        warn!(
+                            site_id,
+                            error = %e,
+                            "search replicator: failed to reindex a site"
+                        );
+                    }
+                }
                 // One commit per drained batch rather than per row.
                 if let Err(e) = search.commit() {
                     return Err(anyhow::anyhow!("search index commit failed: {e}"));
@@ -260,5 +294,36 @@ async fn drain_since(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(aggregate: SyncAggregate, op: SyncOp, id: &str, site_id: Option<&str>) -> IndexRow {
+        IndexRow {
+            sync_id: 1,
+            aggregate,
+            aggregate_id: id.to_string(),
+            op,
+            asset_id: None,
+            site_id: site_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn site_and_location_writes_reindex_their_site_and_deletes_go_by_id() {
+        use SyncAggregate::{Site, SiteLocation, Ticket};
+        assert_eq!(place_site(&row(Site, SyncOp::Update, "7", None)), Some(7));
+        assert_eq!(
+            place_site(&row(SiteLocation, SyncOp::Insert, "40", Some("7"))),
+            Some(7)
+        );
+        assert_eq!(
+            place_site(&row(SiteLocation, SyncOp::Delete, "40", None)),
+            None
+        );
+        assert_eq!(place_site(&row(Ticket, SyncOp::Update, "7", None)), None);
     }
 }
