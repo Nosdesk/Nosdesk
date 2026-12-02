@@ -190,7 +190,7 @@ pub async fn backfill(
     let read = tc.run(|conn| {
         let maps_on = workspace_features::maps_on(conn, workspace_id)?;
         let addresses = address_pins::counts(conn)?;
-        let sites = sites::pin_counts(conn, &PlaceReader::System)?;
+        let sites = sites::pin_counts(conn, &PlaceReader::from_auth(&auth))?;
         Ok((maps_on, addresses, sites))
     });
     let (maps_on, addresses, sites) = match read {

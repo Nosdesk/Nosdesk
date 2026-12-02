@@ -8,8 +8,7 @@
 --   geocode_source           the dataset a pin came from, or 'manual' for a
 --                            pin set by hand.
 --   geocode_place_confirmed  false when the match sits in another suburb or
---                            postcode than the one asked for, or when the
---                            text matched more than one place.
+--                            postcode than the one asked for.
 --   geocoded_at              when the pin, or the finding that there is
 --                            none, was settled.
 --   geocoded_hash            the address hash the pin was settled for. A

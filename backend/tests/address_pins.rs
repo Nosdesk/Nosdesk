@@ -9,8 +9,11 @@
 //! - a directory sync keeps its row in place, leaves new text to the job,
 //!   and keeps a hand-set pin while the text hashes the same;
 //! - turning the map on walks every address in batches, catching text
-//!   edited while it was off, and searches again what found nothing before;
-//! - with the workspace's map off nothing is pinned;
+//!   edited while it was off, and doesn't search again what was recorded as
+//!   tried;
+//! - turning the map on places the workspace's sites, keeps a site's
+//!   hand-set pin, and keeps a home's coordinates out of its sync records;
+//! - with the workspace's map off nothing is pinned, sites included;
 //! - no coordinate reaches a sync action or an audit value.
 //!
 //! Its own binary: `LOCATION_ENABLED` is read once per process, and every
@@ -715,8 +718,10 @@ async fn turning_the_map_on_places_the_workspaces_sites() {
         "{before}"
     );
 
-    let tally = backfill::run(&f.pool, &f.location).await.expect("run");
-    assert_eq!(tally.placed, 2, "{tally:?}");
+    // The scheduled job, on the pool and role production runs it with.
+    backend::services::scheduled_jobs::place_address_pins(f.db.job_pool(), f.location.clone())
+        .await
+        .expect("the scheduled job");
     let office = f.site_now(office.id);
     assert_eq!(
         (office.latitude, office.longitude),
