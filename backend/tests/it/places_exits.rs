@@ -1434,6 +1434,7 @@ async fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {
         ticket_places::SITE_MOVED,
         ticket_places::LOCATION_DELETED,
         ticket_places::ERASED,
+        ticket_places::PLACED,
     ] {
         assert!(
             backend::services::webhooks::WebhookEventType::from_sync_action(event).is_none(),

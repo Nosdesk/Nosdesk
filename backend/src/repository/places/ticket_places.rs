@@ -1122,10 +1122,23 @@ pub fn record_geocode(
                 geocoded_hash: settled,
             },
         };
-        let placed: TicketPlace = diesel::update(ticket_places::table.find(ticket_id))
-            .set(&pin)
-            .returning(TicketPlace::as_returning())
-            .get_result(conn)?;
+        // The conditions again in the write: a site's pin correction doesn't
+        // take the ticket's lock, so it may have reached the copy since the
+        // read.
+        let placed: Option<TicketPlace> = diesel::update(
+            ticket_places::table
+                .find(ticket_id)
+                .filter(ticket_places::latitude.is_null())
+                .filter(ticket_places::address_hash.eq(hash))
+                .filter(ticket_places::geocoded_hash.is_distinct_from(hash)),
+        )
+        .set(&pin)
+        .returning(TicketPlace::as_returning())
+        .get_result(conn)
+        .optional()?;
+        let Some(placed) = placed else {
+            return Ok(None);
+        };
         // emit::record fires inside emit_place.
         emit_place(conn, &ticket, SyncOp::Update, PLACED, &placed)?;
         Ok(Some(placed))

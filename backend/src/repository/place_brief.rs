@@ -676,14 +676,11 @@ fn here_and_before(
 }
 
 /// Where a site, or a location inside one, is: the site's address, and the
-/// location's own pin when it has one, else the site's.
+/// location's own pin when it has one, else the site's, as a ticket's copy
+/// takes it (decision E13).
 fn where_of(place: &ResolvedPlace) -> Where {
     let site = &place.site;
-    let own = place
-        .chain
-        .iter()
-        .rev()
-        .find_map(|l| l.latitude.zip(l.longitude));
+    let own = place.location().and_then(|l| l.latitude.zip(l.longitude));
     let (latitude, longitude, precision) = match own {
         Some((lat, lon)) => (Some(lat), Some(lon), Some(Precision::Exact)),
         None => (

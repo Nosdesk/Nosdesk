@@ -16,6 +16,8 @@
 //! - turning the map on places open tickets' copied addresses, a job at a
 //!   site taking the site's pin, and leaves closed tickets and pins set by
 //!   hand as they were;
+//! - a brief says a place with no pin waits for one, and that no pack
+//!   covers it when its country has none loaded;
 //! - with the workspace's map off nothing is pinned, sites included;
 //! - no coordinate reaches a sync action or an audit value.
 //!
@@ -221,7 +223,8 @@ impl Fixture {
                 .service(
                     web::scope("/api")
                         .configure(backend::handlers::users::config)
-                        .configure(backend::handlers::location::config),
+                        .configure(backend::handlers::location::config)
+                        .configure(backend::handlers::places::config),
                 ),
         )
         .await;
@@ -1060,4 +1063,41 @@ async fn turning_the_map_on_places_open_tickets_places_and_leaves_closed_ones() 
             assert!(!record.text.contains(needle), "{needle} in {}", record.text);
         }
     }
+}
+
+#[actix_web::test]
+async fn a_brief_says_when_no_pack_covers_a_places_country() {
+    let f = seed();
+    let perth = f.site(site_input(
+        "Head office",
+        Some("100 St Georges Terrace"),
+        false,
+    ));
+    let auckland = f.site(SiteInput {
+        name: "Auckland office".into(),
+        street: Some("1 Queen St".into()),
+        city: Some("Auckland".into()),
+        country: Some("NZ".into()),
+        ..SiteInput::default()
+    });
+    let (status, brief) = f
+        .call(
+            f.agent,
+            "GET",
+            &format!("/api/places/sites/{}/brief", perth.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert_eq!(brief["gaps"], json!(["no_pin"]), "a pack covers Australia");
+    let (status, brief) = f
+        .call(
+            f.agent,
+            "GET",
+            &format!("/api/places/sites/{}/brief", auckland.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{brief}");
+    assert_eq!(brief["gaps"], json!(["no_pin", "no_pack"]), "{brief}");
 }
