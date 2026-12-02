@@ -723,6 +723,71 @@ async fn a_pin_correction_follows_to_open_tickets_at_the_same_address_only() {
         sites::set_pin(c, &PlaceReader::Staff, van.id, -37.71, 145.01)
     });
     assert_eq!(stored(&f, job).expect("van").latitude, Some(-37.71));
+
+    // A site with no pin yet, whose copy was placed on its own (geocoded in
+    // the write): a pin set on another location there leaves the copy's
+    // alone, and the site's own pin, once set, replaces it.
+    let (depot, dock) = places(&f.pool, f.ws.workspace_id, |c| {
+        let depot = sites::create(
+            c,
+            &PlaceReader::Staff,
+            SiteInput {
+                name: "Depot".into(),
+                street: Some("77 Quarry Rd".into()),
+                city: Some("Laverton North".into()),
+                ..Default::default()
+            },
+        )?;
+        let dock = locations::create(
+            c,
+            &PlaceReader::Staff,
+            depot.id,
+            LocationInput {
+                name: "Dock".into(),
+                ..Default::default()
+            },
+        )?;
+        Ok((depot, dock))
+    });
+    let placed = ticket(&f, None, false);
+    places(&f.pool, f.ws.workspace_id, |c| {
+        ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            placed,
+            &PlaceInput {
+                source: PlaceSource::Site {
+                    site_id: Some(depot.id),
+                    location_id: None,
+                },
+                residential: None,
+            },
+            Some(&ticket_places::Geocoded {
+                hash: depot.address_hash.clone().expect("hashed"),
+                answer: sites::GeocodeAnswer::Pin {
+                    latitude: -37.80,
+                    longitude: 144.75,
+                    precision: "street",
+                    source: "Test G-NAF".into(),
+                    place_confirmed: true,
+                },
+            }),
+            None,
+        )
+    });
+    assert_eq!(stored(&f, placed).expect("placed").latitude, Some(-37.80));
+    places(&f.pool, f.ws.workspace_id, |c| {
+        locations::set_pin(c, &PlaceReader::Staff, dock.id, Some((-37.801, 144.751)))
+    });
+    assert_eq!(
+        stored(&f, placed).expect("placed").latitude,
+        Some(-37.80),
+        "another location's pin leaves it"
+    );
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::set_pin(c, &PlaceReader::Staff, depot.id, -37.805, 144.755)
+    });
+    assert_eq!(stored(&f, placed).expect("placed").latitude, Some(-37.805));
 }
 
 #[actix_web::test]
@@ -765,7 +830,12 @@ async fn the_correction_reaches_every_open_ticket_of_a_large_site_a_page_at_a_ti
     let moved = places(&f.pool, f.ws.workspace_id, |c| {
         let site = sites::set_pin(c, &PlaceReader::Staff, f.site.id, -37.8400, 144.9500)?;
         // Again: nothing left to move.
-        ticket_places::follow_site_pin(c, &PlaceReader::Staff, &site)
+        ticket_places::follow_site_pin(
+            c,
+            &PlaceReader::Staff,
+            &site,
+            ticket_places::Follow::SitePinned,
+        )
     });
     assert_eq!(moved, 0, "every place already follows");
     let followed = events_named(&f, ticket_places::PIN_FOLLOWED);
@@ -1221,6 +1291,44 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
         }),
     };
 
+    // Their studio, chosen as a business place before anyone marked it
+    // their home.
+    let studio_site = places(&f.pool, f.ws.workspace_id, |c| {
+        sites::create(
+            c,
+            &staff,
+            SiteInput {
+                name: "Jane's studio".into(),
+                street: Some("3 Loft Lane".into()),
+                city: Some("Windsor".into()),
+                postal_code: Some("3181".into()),
+                origin_person_uuid: Some(person),
+                ..Default::default()
+            },
+        )
+    });
+    let at_studio_then_home = ticket(&f, None, false);
+    set(
+        &f,
+        at_studio_then_home,
+        PlaceSource::Site {
+            site_id: Some(studio_site.id),
+            location_id: None,
+        },
+    );
+    assert!(!stored(&f, at_studio_then_home).expect("placed").residential);
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::update(
+            c,
+            &staff,
+            studio_site.id,
+            SiteEdit {
+                residential: Some(true),
+                ..Default::default()
+            },
+        )
+    });
+
     let home_open = ticket(&f, Some(person), false);
     let home_closed = ticket(&f, Some(person), false);
     let work_copy = ticket(&f, Some(person), false);
@@ -1282,6 +1390,13 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
         stored(&f, pin_on_theirs).is_none(),
         "nothing was left to keep"
     );
+    let late = stored(&f, at_studio_then_home).expect("their studio's job");
+    assert_eq!(
+        late.street, None,
+        "linked to their home, whatever its own flag"
+    );
+    assert_eq!(late.city.as_deref(), Some("Windsor"));
+    assert_eq!(site_row(&f, studio_site.id).street, None);
 
     // Business places, and a home that isn't theirs, are kept whole.
     for (t, before) in [
@@ -1327,6 +1442,7 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
         at_their_site,
         typed_on_theirs,
         pin_on_theirs,
+        at_studio_then_home,
     ];
     expected.sort();
     assert_eq!(erased_ids, expected);

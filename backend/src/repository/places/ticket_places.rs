@@ -969,6 +969,7 @@ fn open_page(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_id: i32,
+    location_id: Option<i32>,
     same_address: Option<Option<String>>,
     after: i32,
 ) -> QueryResult<Vec<TicketPlace>> {
@@ -985,6 +986,9 @@ fn open_page(
                     .select(tickets::id),
             ),
         );
+    if let Some(location_id) = location_id {
+        query = query.filter(ticket_places::location_id.eq(location_id));
+    }
     if let Some(hash) = same_address {
         // An addressless site and its copies both hash to nothing, and are
         // the same address.
@@ -997,19 +1001,41 @@ fn open_page(
         .load(conn)
 }
 
-/// Follow `site`'s pin, as it now stands, to its open tickets whose copied
-/// address is still the site's: each takes its location's own pin when the
-/// location has one, else the site's (none, when the site's was cleared).
-/// Closed tickets, and copies of an address the site has since left, keep
-/// theirs. Reached in the transaction of the write that moved the pin, which
-/// holds the site's lock. Pages of [`FANOUT_BATCH`] tickets; each changed
-/// place goes out as [`PIN_FOLLOWED`]. Answers how many changed.
+/// Which pin moved, and so which open tickets follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    /// The site's pin was set or found: its tickets take it, or their
+    /// location's own. A copy placed on its own (geocoded when the site had
+    /// no pin) is never left without one by this.
+    SitePinned,
+    /// The site's pin was cleared as wrong: its tickets lose it too, unless
+    /// their location has its own.
+    SiteCleared,
+    /// A location's own pin was set or cleared: the tickets at that
+    /// location take it, or the site's (none, when the site has none).
+    Location(i32),
+}
+
+/// Follow a pin correction at `site`, as it now stands, to its open tickets
+/// whose copied address is still the site's: each takes its location's own
+/// pin when the location has one, else the site's. Closed tickets, and
+/// copies of an address the site has since left, keep theirs. Reached in the
+/// transaction of the write that moved the pin, which holds the site's lock.
+/// Pages of [`FANOUT_BATCH`] tickets; each changed place goes out as
+/// [`PIN_FOLLOWED`]. Answers how many changed.
 pub fn follow_site_pin(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site: &Site,
+    follow: Follow,
 ) -> Result<usize, PlaceError> {
     access::require_writer(reader)?;
+    let at_location = match follow {
+        Follow::Location(id) => Some(id),
+        Follow::SitePinned | Follow::SiteCleared => None,
+    };
+    // Only a pin someone cleared takes a copy's pin away.
+    let clears = follow != Follow::SitePinned;
     let Some(locations) = access::locations_query(reader) else {
         return Ok(0);
     };
@@ -1028,6 +1054,7 @@ pub fn follow_site_pin(
             conn,
             reader,
             site.id,
+            at_location,
             Some(site.address_hash.clone()),
             after,
         )?;
@@ -1038,7 +1065,7 @@ pub fn follow_site_pin(
         let mut moves: Vec<(TicketPlacePin, Vec<i32>)> = Vec::new();
         for place in &page {
             let want = place_pin(site, place.location_id.and_then(|l| own.get(&l).copied()));
-            if TicketPlacePin::of(place) == want {
+            if TicketPlacePin::of(place) == want || (want.latitude.is_none() && !clears) {
                 continue;
             }
             match moves.iter_mut().find(|(pin, _)| *pin == want) {
@@ -1080,7 +1107,7 @@ pub fn site_moved(
     let mut after = 0;
     let mut told = 0;
     loop {
-        let page = open_page(conn, reader, site.id, None, after)?;
+        let page = open_page(conn, reader, site.id, None, None, after)?;
         let Some(last) = page.last() else { break };
         after = last.ticket_id;
         // emit::record fires inside emit_places.
@@ -1165,10 +1192,12 @@ pub(super) fn coarsened(place: &TicketPlace) -> Option<TicketPlaceCopy> {
     Some(copy)
 }
 
-/// The residential ticket places tied to `person`: copied from their
-/// address, linked to one of `homes` (their residential sites), or an
-/// unnamed address on a ticket they requested. Every workspace's, on the
-/// bypass connection purge holds.
+/// The ticket places tied to `person`'s home: every place linked to one of
+/// `homes` (their residential sites), whatever its own flag says (the site
+/// may have been marked a home after the place was chosen), and the
+/// residential places copied from their address or typed, unnamed, on a
+/// ticket they requested. Every workspace's, on the bypass connection purge
+/// holds.
 pub(super) fn tied_to(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -1182,15 +1211,17 @@ pub(super) fn tied_to(
         .filter(tickets::requester_uuid.eq(person))
         .select(tickets::id);
     query
-        .filter(ticket_places::residential.eq(true))
         .filter(
-            ticket_places::origin_person_uuid
-                .eq(person)
-                .or(ticket_places::site_id.eq_any(homes.to_vec()))
-                .or(ticket_places::site_id
-                    .is_null()
-                    .and(ticket_places::origin_person_uuid.is_null())
-                    .and(ticket_places::ticket_id.eq_any(requested))),
+            ticket_places::site_id
+                .eq_any(homes.to_vec())
+                .or(ticket_places::residential.eq(true).and(
+                    ticket_places::origin_person_uuid
+                        .eq(person)
+                        .or(ticket_places::site_id
+                            .is_null()
+                            .and(ticket_places::origin_person_uuid.is_null())
+                            .and(ticket_places::ticket_id.eq_any(requested))),
+                )),
         )
         .order(ticket_places::ticket_id)
         .select(TicketPlace::as_select())

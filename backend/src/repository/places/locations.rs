@@ -548,7 +548,7 @@ pub fn delete(
 }
 
 /// Set a location's own pin, or clear it (`None`) so it reads as the site's.
-/// The change follows to the open tickets at the location whose copied
+/// The change follows to the open tickets at this location whose copied
 /// address is still the site's (`ticket_places::follow_site_pin`).
 pub fn set_pin(
     conn: &mut DbConnection,
@@ -577,7 +577,12 @@ pub fn set_pin(
         )?;
         let site =
             super::sites::get(conn, reader, location.site_id)?.ok_or(PlaceError::NotFound)?;
-        super::ticket_places::follow_site_pin(conn, reader, &site)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::Location(location.id),
+        )?;
         Ok(location)
     })
 }

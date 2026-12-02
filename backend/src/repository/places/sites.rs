@@ -561,7 +561,12 @@ pub fn set_pin(
             .get_result(conn)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
-        super::ticket_places::follow_site_pin(conn, reader, &site)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::SitePinned,
+        )?;
         Ok(site)
     })
 }
@@ -590,7 +595,12 @@ pub fn clear_pin(
             .get_result(conn)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
-        super::ticket_places::follow_site_pin(conn, reader, &site)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::SiteCleared,
+        )?;
         Ok(site)
     })
 }
@@ -666,7 +676,12 @@ pub fn record_geocode(
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
         if site.latitude.is_some() {
-            super::ticket_places::follow_site_pin(conn, reader, &site)?;
+            super::ticket_places::follow_site_pin(
+                conn,
+                reader,
+                &site,
+                super::ticket_places::Follow::SitePinned,
+            )?;
         }
         Ok(Some(site))
     })

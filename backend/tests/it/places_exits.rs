@@ -1114,6 +1114,18 @@ async fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {
     assert_eq!(status, StatusCode::OK);
     assert!(history.contains(ticket_places::ADDED), "{history}");
     assert_eq!(home_leaks(&history), Vec::<&str>::new());
+    // The requester's own ticket's history has no place line at all.
+    let (status, history) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        &format!("/api/tickets/{}/activity", jobs.at_home),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert!(!history.contains("ticket_place"), "{history}");
+    assert_eq!(home_leaks(&history), Vec::<&str>::new());
 }
 
 /// Exit: a ticket's place through an API token. It can be someone's home,
