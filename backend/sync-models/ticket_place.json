@@ -1,0 +1,34 @@
+{
+  "name": "ticket_place",
+  "schema_version": 1,
+  "audience": "place",
+  "note": "Ids and flags only: never the copied address, its pin or the name path, which staff read over REST (GET /api/tickets/{id}/place), because purge can't reach sync_actions. Staff only in 1.2.0. A delete names only the ticket_id. The ticket's history shows added, changed and removed as 'place changed'; the other events follow a change made elsewhere and stay out of it.",
+  "fields": {
+    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null", "note": "the linked site; null for an unnamed address" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "origin": { "rust": "String", "ts": "'site' | 'person_address' | 'typed' | 'pin'" },
+    "residential": { "rust": "bool", "ts": "boolean" },
+    "has_point": { "rust": "bool", "ts": "boolean" },
+    "precision": { "rust": "Option<String>", "ts": "'manual' | 'house' | 'street' | 'locality' | null" },
+    "updated_at": { "rust": "DateTime<Utc>", "ts": "string" }
+  },
+  "events": [
+    { "type": "ticket_place.added", "op": "I" },
+    { "type": "ticket_place.changed", "op": "U", "note": "replaced, or copied again from its site (Update)" },
+    { "type": "ticket_place.removed", "op": "D" },
+    { "type": "ticket_place.pin_followed", "op": "U", "note": "the site's pin correction followed to an open ticket" },
+    { "type": "ticket_place.site_moved", "op": "U", "note": "the site's address changed; nothing on the ticket changed. Read the place again: its site_moved asks whether to follow" },
+    { "type": "ticket_place.location_deleted", "op": "U", "note": "the location was deleted; the copy and name path stay" },
+    { "type": "ticket_place.erased", "op": "U", "note": "erasure coarsened a residential copy to its suburb and postcode; op D when nothing was left" }
+  ],
+  "groups": [
+    "workspace:1",
+    "ticket:<ticket_id>"
+  ],
+  "references": [
+    { "field": "ticket_id", "aggregate": "ticket" },
+    { "field": "site_id", "aggregate": "site" },
+    { "field": "location_id", "aggregate": "site_location" }
+  ]
+}

@@ -7,7 +7,7 @@ use diesel::prelude::*;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::schema::{site_contacts, site_locations, sites};
+use crate::schema::{site_contacts, site_locations, sites, ticket_places};
 
 /// Where a site is in its life. Archiving is separate (`archived_at`): an
 /// archived site keeps its status.
@@ -96,12 +96,28 @@ pub struct Site {
     pub created_by: Option<Uuid>,
     pub updated_at: DateTime<Utc>,
     pub archived_at: Option<DateTime<Utc>>,
+    /// When the address text last changed (by its hash). `None` for a site
+    /// whose address hasn't changed since the column arrived.
+    pub address_changed_at: Option<DateTime<Utc>>,
 }
 
-impl Site {
+/// An address split into its parts, as sites and ticket places hold one.
+/// Every record of an address hashes through these parts
+/// (`repository::places::sites::address_fields`), so a site and a ticket's
+/// copy of it hash the same.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AddressParts {
+    pub street: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+}
+
+impl AddressParts {
     /// The address as one line: the street, then the town with its region
-    /// and postcode, then the country. `None` for a site with no address.
-    pub fn address_line(&self) -> Option<String> {
+    /// and postcode, then the country. `None` with no text.
+    pub fn line(&self) -> Option<String> {
         fn part(s: &Option<String>) -> Option<&str> {
             s.as_deref().map(str::trim).filter(|s| !s.is_empty())
         }
@@ -121,15 +137,74 @@ impl Site {
         (!line.is_empty()).then(|| line.join(", "))
     }
 
+    /// Whether there is no address text at all.
+    pub fn is_empty(&self) -> bool {
+        self.line().is_none()
+    }
+
+    /// The address with its street gone: the suburb, region, postcode and
+    /// country, which is what erasure keeps of someone's home.
+    pub fn coarsened(&self) -> Self {
+        Self {
+            street: None,
+            ..self.clone()
+        }
+    }
+}
+
+/// A record that holds an address in parts.
+pub trait AddressText {
+    fn address_parts(&self) -> AddressParts;
+}
+
+impl AddressText for AddressParts {
+    fn address_parts(&self) -> AddressParts {
+        self.clone()
+    }
+}
+
+impl AddressText for Site {
+    fn address_parts(&self) -> AddressParts {
+        AddressParts {
+            street: self.street.clone(),
+            city: self.city.clone(),
+            region: self.region.clone(),
+            postal_code: self.postal_code.clone(),
+            country: self.country.clone(),
+        }
+    }
+}
+
+/// How close a pin is, in one word: `manual` for a pin set by hand, else the
+/// geocoder's `house`, `street` or `locality`. `None` with no pin.
+fn pin_precision<'a>(
+    latitude: Option<f64>,
+    source: Option<&str>,
+    precision: Option<&'a str>,
+) -> Option<&'a str> {
+    latitude?;
+    if source == Some(MANUAL_PIN_SOURCE) {
+        return Some(MANUAL_PIN_SOURCE);
+    }
+    precision
+}
+
+impl Site {
+    /// The address as one line: the street, then the town with its region
+    /// and postcode, then the country. `None` for a site with no address.
+    pub fn address_line(&self) -> Option<String> {
+        self.address_parts().line()
+    }
+
     /// How close the pin is, in one word: `manual` for a pin set by hand,
     /// else the geocoder's `house`, `street` or `locality`. `None` with no
     /// pin.
     pub fn precision(&self) -> Option<&str> {
-        self.latitude?;
-        if self.geocode_source.as_deref() == Some(MANUAL_PIN_SOURCE) {
-            return Some(MANUAL_PIN_SOURCE);
-        }
-        self.geocode_precision.as_deref()
+        pin_precision(
+            self.latitude,
+            self.geocode_source.as_deref(),
+            self.geocode_precision.as_deref(),
+        )
     }
 }
 
@@ -325,6 +400,170 @@ pub struct NewSiteContact {
     pub created_by: Option<Uuid>,
 }
 
+/// What a ticket's place was chosen from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceOrigin {
+    /// A site, or a location inside one: linked, and its address copied.
+    Site,
+    /// One of a person's addresses, copied.
+    PersonAddress,
+    /// An address typed or found by search.
+    Typed,
+    /// A pin dropped on the map, with no address.
+    Pin,
+}
+
+impl PlaceOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Site => "site",
+            Self::PersonAddress => "person_address",
+            Self::Typed => "typed",
+            Self::Pin => "pin",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "site" => Self::Site,
+            "person_address" => Self::PersonAddress,
+            "typed" => Self::Typed,
+            "pin" => Self::Pin,
+            _ => return None,
+        })
+    }
+}
+
+/// A ticket's place: the link to a site and a location inside it, when it is
+/// one, and the copy of the address, pin and name path as they were chosen.
+#[derive(Debug, Clone, Queryable, Selectable)]
+#[diesel(table_name = ticket_places)]
+pub struct TicketPlace {
+    pub ticket_id: i32,
+    pub workspace_id: i32,
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    pub label: Option<String>,
+    pub street: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub geocode_precision: Option<String>,
+    pub geocode_source: Option<String>,
+    pub geocode_place_confirmed: Option<bool>,
+    pub geocoded_at: Option<DateTime<Utc>>,
+    pub geocoded_hash: Option<String>,
+    pub address_hash: Option<String>,
+    pub origin: String,
+    pub origin_type: Option<String>,
+    pub origin_person_uuid: Option<Uuid>,
+    pub residential: bool,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl AddressText for TicketPlace {
+    fn address_parts(&self) -> AddressParts {
+        AddressParts {
+            street: self.street.clone(),
+            city: self.city.clone(),
+            region: self.region.clone(),
+            postal_code: self.postal_code.clone(),
+            country: self.country.clone(),
+        }
+    }
+}
+
+impl TicketPlace {
+    /// The copied address as one line, `None` with no text.
+    pub fn address_line(&self) -> Option<String> {
+        self.address_parts().line()
+    }
+
+    /// How close the copied pin is: `manual`, `house`, `street` or
+    /// `locality`, `None` with no pin.
+    pub fn precision(&self) -> Option<&str> {
+        pin_precision(
+            self.latitude,
+            self.geocode_source.as_deref(),
+            self.geocode_precision.as_deref(),
+        )
+    }
+}
+
+/// A ticket place as a write leaves it: the link and the copy. The creator
+/// is written once, beside it.
+#[derive(Debug, Clone, PartialEq, Insertable, AsChangeset)]
+#[diesel(table_name = ticket_places, treat_none_as_null = true)]
+pub struct TicketPlaceCopy {
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    pub label: Option<String>,
+    pub street: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub postal_code: Option<String>,
+    pub country: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub geocode_precision: Option<String>,
+    pub geocode_source: Option<String>,
+    pub geocode_place_confirmed: Option<bool>,
+    pub geocoded_at: Option<DateTime<Utc>>,
+    pub geocoded_hash: Option<String>,
+    pub address_hash: Option<String>,
+    pub origin: String,
+    pub origin_type: Option<String>,
+    pub origin_person_uuid: Option<Uuid>,
+    pub residential: bool,
+}
+
+impl AddressText for TicketPlaceCopy {
+    fn address_parts(&self) -> AddressParts {
+        AddressParts {
+            street: self.street.clone(),
+            city: self.city.clone(),
+            region: self.region.clone(),
+            postal_code: self.postal_code.clone(),
+            country: self.country.clone(),
+        }
+    }
+}
+
+/// A ticket place's pin and where it came from, written together: what a
+/// site's pin correction moves.
+#[derive(Debug, Clone, PartialEq, AsChangeset)]
+#[diesel(table_name = ticket_places, treat_none_as_null = true)]
+pub struct TicketPlacePin {
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub geocode_precision: Option<String>,
+    pub geocode_source: Option<String>,
+    pub geocode_place_confirmed: Option<bool>,
+    pub geocoded_at: Option<DateTime<Utc>>,
+    pub geocoded_hash: Option<String>,
+}
+
+impl TicketPlacePin {
+    /// The pin `place` holds now.
+    pub fn of(place: &TicketPlace) -> Self {
+        Self {
+            latitude: place.latitude,
+            longitude: place.longitude,
+            geocode_precision: place.geocode_precision.clone(),
+            geocode_source: place.geocode_source.clone(),
+            geocode_place_confirmed: place.geocode_place_confirmed,
+            geocoded_at: place.geocoded_at,
+            geocoded_hash: place.geocoded_hash.clone(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +600,7 @@ mod tests {
             created_by: None,
             updated_at: Utc::now(),
             archived_at: None,
+            address_changed_at: None,
         }
     }
 

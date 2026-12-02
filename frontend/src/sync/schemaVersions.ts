@@ -32,6 +32,7 @@ export const SCHEMA_VERSIONS: Partial<Record<SyncAggregate, number>> = {
   site: 1,
   site_location: 1,
   site_contact: 1,
+  ticket_place: 1,
 }
 
 /**

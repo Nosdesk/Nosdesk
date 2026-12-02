@@ -6108,6 +6108,10 @@ ticket-activity-phrase-merged = merged { $count ->
   } into this one
 ticket-activity-phrase-merged-into = merged this ticket into #{ $target_id }
 ticket-activity-phrase-merge-notice-sent = sent a merge notice
+# A ticket's place: what a person chose, never the address.
+ticket-activity-phrase-place-set = set the place
+ticket-activity-phrase-place-changed = changed the place
+ticket-activity-phrase-place-removed = removed the place
 ticket-activity-phrase-generic = made a change
 
 # Ticket: tag picker sidebar surface (TicketTagsField).

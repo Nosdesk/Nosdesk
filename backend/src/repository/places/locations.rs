@@ -174,7 +174,7 @@ fn outline_order(rows: Vec<SiteLocation>) -> Vec<SiteLocation> {
 }
 
 /// The ids of `root` and every location inside it.
-fn subtree(rows: &[SiteLocation], root: i32) -> Vec<i32> {
+pub(super) fn subtree(rows: &[SiteLocation], root: i32) -> Vec<i32> {
     let mut out = vec![root];
     let mut i = 0;
     while let Some(id) = out.get(i).copied() {
@@ -513,7 +513,9 @@ pub fn update(
     })
 }
 
-/// Delete a location and the ones inside it. Answers the ids deleted.
+/// Delete a location and the ones inside it. Answers the ids deleted. A
+/// ticket whose place was one of them keeps its copy and its name path, and
+/// stays linked to the site; the pools hear it lost the location.
 pub fn delete(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -524,7 +526,9 @@ pub fn delete(
         let (location, _) = for_change(conn, reader, id)?;
         let rows = site_rows(conn, location.site_id)?;
         let gone = subtree(&rows, id);
+        let unlinked = super::ticket_places::at_locations(conn, reader, &gone)?;
         diesel::delete(site_locations::table.find(id)).execute(conn)?;
+        super::ticket_places::location_deleted(conn, reader, &unlinked)?;
         for removed in &gone {
             emit::record(
                 conn,
@@ -544,6 +548,8 @@ pub fn delete(
 }
 
 /// Set a location's own pin, or clear it (`None`) so it reads as the site's.
+/// The change follows to the open tickets at this location whose copied
+/// address is still the site's (`ticket_places::follow_site_pin`).
 pub fn set_pin(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -569,8 +575,49 @@ pub fn set_pin(
             &location,
             residential,
         )?;
+        let site =
+            super::sites::get(conn, reader, location.site_id)?.ok_or(PlaceError::NotFound)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::Location(location.id),
+        )?;
         Ok(location)
     })
+}
+
+/// Clear the own pins of `site_id`'s locations: erasure of the home they're
+/// in. Each goes out again, without a pin, as a residential site's locations
+/// always do. Answers how many had one.
+pub(super) fn erase_pins(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site_id: i32,
+) -> Result<usize, PlaceError> {
+    access::require_writer(reader)?;
+    let cleared: Vec<SiteLocation> = diesel::update(
+        site_locations::table
+            .filter(site_locations::site_id.eq(site_id))
+            .filter(site_locations::latitude.is_not_null()),
+    )
+    .set(&SiteLocationPin {
+        latitude: None,
+        longitude: None,
+    })
+    .returning(SiteLocation::as_returning())
+    .get_results(conn)?;
+    for location in &cleared {
+        // emit::record fires inside emit_location.
+        emit_location(
+            conn,
+            SyncOp::Update,
+            "site_location.updated",
+            location,
+            true,
+        )?;
+    }
+    Ok(cleared.len())
 }
 
 /// Send again every pinned location of `site_id`, after the site turned

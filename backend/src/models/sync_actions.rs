@@ -180,6 +180,13 @@ pub enum SyncAggregate {
     /// Delete. Pool-materialised, for staff.
     #[serde(rename = "site_contact")]
     SiteContact,
+    /// A ticket's place (`ticket_places`), keyed by `ticket_id`. Op Insert,
+    /// Update and Delete. Pool-materialised, for staff in 1.2.0. The payload
+    /// names ids and flags only: never the copied address, its pin or the
+    /// name path, which staff read over REST, because purge can't reach
+    /// `sync_actions` (`repository::places::ticket_places::sync_payload`).
+    #[serde(rename = "ticket_place")]
+    TicketPlace,
 }
 
 impl SyncAggregate {
@@ -217,6 +224,7 @@ impl SyncAggregate {
             Self::Site => "site",
             Self::SiteLocation => "site_location",
             Self::SiteContact => "site_contact",
+            Self::TicketPlace => "ticket_place",
         }
     }
 }
@@ -263,6 +271,7 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"site" => Ok(Self::Site),
             b"site_location" => Ok(Self::SiteLocation),
             b"site_contact" => Ok(Self::SiteContact),
+            b"ticket_place" => Ok(Self::TicketPlace),
             other => {
                 Err(format!("unknown sync_aggregate: {}", String::from_utf8_lossy(other)).into())
             }

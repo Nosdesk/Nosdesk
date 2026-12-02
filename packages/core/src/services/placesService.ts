@@ -1,6 +1,8 @@
-// Places over REST (`/api/places`). Sites, their locations and contacts also
-// reach the sync pool; these routes carry what the pool leaves out (notes,
-// residential addresses) and the writes.
+// Places over REST (`/api/places`, and a ticket's place under
+// `/api/tickets/{id}/place`). Sites, their locations and contacts, and the ids
+// of a ticket's place, also reach the sync pool; these routes carry what the
+// pool leaves out (notes, residential addresses, a ticket's copied address)
+// and the writes.
 import apiClient from '../apiClient';
 import type {
   LocationSuggestion,
@@ -9,6 +11,7 @@ import type {
   SiteLocation,
   SitePage,
   SiteStatus,
+  TicketPlace,
 } from '../types/places';
 
 /** Pinia Colada cache keys. */
@@ -17,6 +20,43 @@ export const placesKeys = {
   locations: (siteId: number) => ['places', 'site', siteId, 'locations'] as const,
   contacts: (siteId: number) => ['places', 'site', siteId, 'contacts'] as const,
   suggestions: ['places', 'location-suggestions'] as const,
+  /** Invalidate on any `ticket_place` action for the ticket. */
+  ticketPlace: (ticketId: number) => ['places', 'ticket', ticketId] as const,
+};
+
+/** An address split into parts. */
+export interface AddressPartsBody {
+  street?: string | null;
+  city?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+}
+
+/** An address search candidate, as `POST /api/location/search` returns it. */
+export interface CandidateBody {
+  position: { lat: number; lon: number };
+  precision: 'house' | 'street' | 'locality';
+  source: string;
+  place_confirmed: boolean;
+  locality?: string;
+  postcode?: string;
+  region?: string;
+  country?: string;
+}
+
+/** What a ticket's place is chosen from: one of a site (or a location in
+ *  it), a person's address (copied on a tap), an address typed (with a pin
+ *  dropped for it, or the search candidate it was found as) or a pin. */
+export type TicketPlaceBody = (
+  | { site_id?: number; location_id?: number }
+  | { address_id: number }
+  | { address: AddressPartsBody; pin?: { latitude: number; longitude: number } }
+  | { address?: AddressPartsBody; candidate: CandidateBody }
+  | { pin: { latitude: number; longitude: number } }
+) & {
+  /** Someone's home, when the source's answer is wrong. */
+  residential?: boolean;
 };
 
 export interface SiteListParams {
@@ -215,5 +255,31 @@ export const placesService = {
       { texts, parent_id: parentId },
     );
     return data.locations;
+  },
+
+  /** A ticket's place; null when it has none. */
+  async getTicketPlace(ticketId: number): Promise<TicketPlace | null> {
+    try {
+      const { data } = await apiClient.get<TicketPlace>(`/tickets/${ticketId}/place`);
+      return data;
+    } catch (e) {
+      if ((e as { response?: { status?: number } }).response?.status === 404) return null;
+      throw e;
+    }
+  },
+
+  async setTicketPlace(ticketId: number, body: TicketPlaceBody): Promise<TicketPlace> {
+    const { data } = await apiClient.put<TicketPlace>(`/tickets/${ticketId}/place`, body);
+    return data;
+  },
+
+  async clearTicketPlace(ticketId: number): Promise<void> {
+    await apiClient.delete(`/tickets/${ticketId}/place`);
+  },
+
+  /** Copy the linked site again: the Update answer to `site_moved`. */
+  async refreshTicketPlace(ticketId: number): Promise<TicketPlace> {
+    const { data } = await apiClient.post<TicketPlace>(`/tickets/${ticketId}/place/refresh`);
+    return data;
   },
 };

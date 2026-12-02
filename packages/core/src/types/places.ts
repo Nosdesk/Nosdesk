@@ -111,3 +111,51 @@ export interface LocationSuggestion {
   text: string;
   asset_count: number;
 }
+
+/** What a ticket's place was chosen from. */
+export type TicketPlaceOrigin = 'site' | 'person_address' | 'typed' | 'pin';
+
+/** A ticket's place in the sync pool (staff only), keyed by `ticket_id`.
+ *  Ids and flags only: the copied address, pin and name path come over
+ *  REST (`TicketPlace`). */
+export interface TicketPlaceRow {
+  ticket_id: number;
+  /** The linked site; null for an unnamed address. */
+  site_id: number | null;
+  location_id: number | null;
+  origin: TicketPlaceOrigin;
+  /** Someone's home. */
+  residential: boolean;
+  has_point: boolean;
+  precision: PlacePrecision | null;
+  updated_at: string;
+}
+
+/** A ticket's place as the REST route gives it to staff: the link, the copy
+ *  of the address and pin as they were chosen, and `site_moved` while the
+ *  ticket is open and its site has since moved (the card offers Update or
+ *  Keep). */
+export interface TicketPlace extends TicketPlaceRow {
+  /** The name path as chosen ("Head office › Level 2 › Studio B"); null
+   *  for an unnamed address. */
+  label: string | null;
+  street: string | null;
+  city: string | null;
+  region: string | null;
+  postal_code: string | null;
+  country: string | null;
+  /** The copied address as one line. */
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  place_confirmed: boolean | null;
+  geocode_source: string | null;
+  /** Matches other jobs at this address (`addressHash` on the ticket list). */
+  address_hash: string | null;
+  /** The copied person's address type. */
+  origin_type: 'work' | 'home' | 'other' | null;
+  origin_person_uuid: string | null;
+  site_moved: { at: string } | null;
+  created_by: string | null;
+  created_at: string;
+}

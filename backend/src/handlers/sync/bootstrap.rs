@@ -240,6 +240,7 @@ fn stream_bootstrap_inner(
                 "features": capabilities.features,
                 "has_sites": capabilities.has_sites,
                 "has_site_locations": capabilities.has_site_locations,
+                "has_ticket_places": capabilities.has_ticket_places,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
             }
         }),
@@ -480,6 +481,12 @@ fn stream_bootstrap_inner(
             (
                 "site_contact",
                 crate::repository::places::contacts::snapshot_rows(conn, &places)?,
+            ),
+            // Ids and flags only: the copied address and pin stay over
+            // REST.
+            (
+                "ticket_place",
+                crate::repository::places::ticket_places::snapshot_rows(conn, &places)?,
             ),
         ] {
             for mut row in rows {
