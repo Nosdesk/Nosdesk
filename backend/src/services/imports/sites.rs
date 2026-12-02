@@ -3,7 +3,9 @@
 //!
 //! A row names one site and, optionally, one location inside it. The site
 //! is found by its external reference, else its code, else the name of a
-//! live site; a row that finds none makes one. A location is a path from
+//! live site of the workspace's own (with no client: names are unique per
+//! client, so a client's site is found by its code or reference); a row
+//! that finds none makes one, with no client. A location is a path from
 //! the top of the site ("Level 2 > Comms room", `>` or `›` between levels),
 //! or a name under the path in the Parent location column. Each level a
 //! path names is found by name under the one above it, or made. So the same
@@ -465,6 +467,11 @@ struct PlannedSite {
     values: Values,
     /// The row of the file that first set each field.
     set_by: HashMap<&'static str, usize>,
+    /// It belongs to a client. A file names the workspace's own sites, so a
+    /// client's site is found by its code or external reference, never its
+    /// name: names are unique per client (two clients can each have a "Head
+    /// office"), and a name alone can't say whose.
+    client: bool,
 }
 
 /// A live location the file can name.
@@ -592,6 +599,7 @@ impl Planner {
                 existed: true,
                 values: values_of(site),
                 set_by: HashMap::new(),
+                client: site.client_id.is_some(),
             });
         }
         // Parents before children: by depth.
@@ -641,7 +649,7 @@ impl Planner {
         if let Some(Some(code)) = site.values.get("code") {
             self.by_code.insert(code.to_lowercase(), index);
         }
-        if let Some(Some(name)) = site.values.get("name") {
+        if let Some(Some(name)) = site.values.get("name").filter(|_| !site.client) {
             if site.archived {
                 self.archived_names.insert(name.to_lowercase(), index);
             } else {
@@ -1111,6 +1119,7 @@ impl Planner {
                 existed: false,
                 values: work.after.clone(),
                 set_by: work.set.iter().map(|f| (*f, row)).collect(),
+                client: false,
             }),
             SiteRef::Planned(index) => {
                 let mut site = self.sites[index].clone();

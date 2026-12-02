@@ -1023,9 +1023,11 @@ mod tests {
             people: HashSet::new(),
             assets_hidden: false,
             visible_plugins: HashSet::new(),
+            places: places::access::PlaceSight::none(),
             doc_fail: false,
             ticket_fail: false,
             gap_fail: false,
+            place_fail: false,
         }
     }
 

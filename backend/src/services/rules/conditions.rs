@@ -1584,6 +1584,7 @@ mod tests {
                 category_ids: [3, 4].into(),
                 workflow_state_ids: [9].into(),
                 tag_ids: [5, 6].into(),
+                client_ids: Default::default(),
             }
         );
     }

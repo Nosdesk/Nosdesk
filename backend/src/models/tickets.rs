@@ -1495,6 +1495,7 @@ mod new_ticket_write_tests {
             sla_clock_started_at: None,
             sla_paused_at: None,
             sla_timed_from: None,
+            client_id: Some(7),
             sla_override: "none".into(),
             approval_state: None,
             number: 1,
@@ -1533,6 +1534,7 @@ mod new_ticket_write_tests {
             start_time: None,
             estimate_minutes: None,
             acknowledge: Some(false),
+            client_id: Some(993),
         }
     }
 
@@ -1559,6 +1561,7 @@ mod new_ticket_write_tests {
             start_time: existing.start_time,
             estimate_minutes: existing.estimate_minutes,
             acknowledge: None,
+            client_id: existing.client_id,
         }
     }
 

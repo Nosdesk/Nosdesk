@@ -940,7 +940,7 @@ impl Read<'_> {
         let more = self.more(rows.len());
         let entries = rows
             .into_iter()
-            .filter(|mv| asset_places::sees_move(sight, mv))
+            .filter_map(|mv| asset_places::move_for(sight, mv))
             .map(|mv| Entry {
                 key: EntryKey {
                     day: self.day_of(mv.occurred_at),

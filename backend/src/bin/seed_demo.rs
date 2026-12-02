@@ -501,6 +501,7 @@ fn seed(
             start_time: None,
             estimate_minutes: None,
             acknowledge: None,
+            client_id: None,
         };
 
         let project_id = match &dt.project {
@@ -757,6 +758,7 @@ fn seed_history(
                 start_time: None,
                 estimate_minutes: None,
                 acknowledge: None,
+                client_id: None,
             };
             let ticket = repository::tickets::create_ticket(conn, new_ticket)?;
 
