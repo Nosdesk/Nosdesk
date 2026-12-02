@@ -4,6 +4,9 @@ Development only. Frame 5: Places on a phone (02-experience.md 5.2).
 A full map with a sheet at three heights. Peek: Find and a one-line count.
 Half: the selected site's summary, with the page's one filled button.
 Full: the same tree as desktop. The map's credit rides above the sheet.
+
+The map's box ends just under the sheet's top edge, so the map fits and
+centres its pins in the part a person can see, at every sheet height.
 -->
 <script setup lang="ts">
 import { computed, ref } from 'vue'

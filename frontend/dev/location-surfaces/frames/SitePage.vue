@@ -123,7 +123,7 @@ const facts = [
       <aside class="flex shrink-0 flex-col gap-4" :style="{ width: '340px' }">
         <div class="flex flex-col gap-2">
           <div class="aspect-[4/3] overflow-hidden rounded-xl border border-default">
-            <MapBox :pins="[HEAD_OFFICE.pin!]" :zoom="15" :label="`Map of ${title}`" />
+            <MapBox :pins="[HEAD_OFFICE.pin!]" :fallback-foot="false" :zoom="15" :label="`Map of ${title}`" />
           </div>
           <TextAction class="self-start text-sm">Move pin</TextAction>
         </div>
@@ -154,7 +154,7 @@ const facts = [
     <div class="flex flex-col gap-5 p-4">
       <section class="flex flex-col gap-3" aria-label="Where it is">
         <div class="aspect-video overflow-hidden rounded-xl border border-default">
-          <MapBox :pins="[HEAD_OFFICE.pin!]" :interactive="false" :zoom="15" :label="`Map of ${title}`" />
+          <MapBox :pins="[HEAD_OFFICE.pin!]" :interactive="false" :fallback-foot="false" :zoom="15" :label="`Map of ${title}`" />
         </div>
         <p class="text-base font-medium">{{ HEAD_OFFICE.address }}</p>
         <div class="flex items-center gap-5">

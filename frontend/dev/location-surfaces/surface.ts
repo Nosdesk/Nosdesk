@@ -66,7 +66,6 @@ export const FRAMES: FrameDef[] = [
       { id: 'failed', label: 'Tiles failed' },
       { id: 'site', label: 'At a site' },
     ],
-    note: 'The reason is said in words beside the address, so the chip the map component draws over a lone approximate pin is hidden on this card. That is a proposal: the component still draws it.',
   },
   {
     id: 'day',
@@ -87,7 +86,7 @@ export const FRAMES: FrameDef[] = [
     title: 'The place picker',
     brief:
       'One component: a pushed page on a phone, a 420 px popover on desktop. The likely answer is at the top; typing filters names; address search is explicit and says how close each match is.',
-    tests: 'E3 the requester’s addresses first, E13 a location is never forced, E18 Use where I am, G3 country fallback, A2 words',
+    tests: 'E3 the requester’s addresses first, A4 then their client’s sites, E13 a location is never forced, E18 Use where I am, G3 country fallback, A2 words',
     forms: ['phone', 'desktop'],
     states: [
       { id: 'suggest', label: 'Suggestions' },
@@ -150,14 +149,17 @@ export const FRAMES: FrameDef[] = [
     brief:
       'Camera 2 in Studio B fails and goes to the workshop; Loaner camera 4 stands in. One span, said as one sentence on three timelines (#736).',
     tests: 'A11 an asset or a described item, A12 takes the original’s place and nothing else by default, A6 current and usual place',
-    forms: ['desktop'],
+    forms: ['desktop', 'phone'],
     states: [
       { id: 'swap', label: 'Swap out' },
+      { id: 'describe', label: 'Swap out, described item' },
       { id: 'during', label: 'During' },
+      { id: 'described', label: 'During, described item' },
       { id: 'return', label: 'Return' },
       { id: 'after', label: 'Three timelines' },
       { id: 'history', label: 'Swap history' },
     ],
+    height: { phone: 1240 },
   },
 ]
 

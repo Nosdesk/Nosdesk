@@ -57,7 +57,7 @@ const stepBack = computed(() => props.state === 'where' || props.state === 'pin'
           <template #header>Place</template>
           <div class="flex flex-col gap-3">
             <div class="aspect-video overflow-hidden rounded-lg border border-default">
-              <MapBox :pins="[HEAD_OFFICE.pin!]" :interactive="false" :zoom="15" label="Map of Head office" />
+              <MapBox :pins="[HEAD_OFFICE.pin!]" :interactive="false" :fallback-foot="false" :zoom="15" label="Map of Head office" />
             </div>
             <div class="flex flex-col gap-0.5">
               <p class="text-sm font-medium"><PlacePath :parts="['Head office', 'Studio B']" /></p>

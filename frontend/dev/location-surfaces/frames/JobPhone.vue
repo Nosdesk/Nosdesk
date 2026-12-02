@@ -84,8 +84,8 @@ const job = computed(() =>
       </div>
 
       <section v-if="place" class="flex flex-col gap-3" aria-label="Place">
-        <div class="surf-reason-in-words aspect-video overflow-hidden rounded-xl border border-default">
-          <MapBox :pins="[place.pin]" :interactive="false" :dead="state === 'failed'" :zoom="place.reason ? null : 15" :label="`Map of ${place.address}`" />
+        <div class="aspect-video overflow-hidden rounded-xl border border-default">
+          <MapBox :pins="[place.pin]" :interactive="false" :dead="state === 'failed'" :approximate-chip="false" :fallback-foot="false" :zoom="place.reason ? null : 15" :label="`Map of ${place.address}`" />
         </div>
 
         <div class="flex flex-col gap-0.5">
@@ -122,10 +122,3 @@ const job = computed(() =>
   </PhoneShell>
 </template>
 
-<style scoped>
-/* A proposal, not the component: on a card whose address line says why the
-   pin is approximate, the chip the map draws for the same thing is put away. */
-.surf-reason-in-words :deep([data-testid='location-map-approximate']) {
-  display: none;
-}
-</style>

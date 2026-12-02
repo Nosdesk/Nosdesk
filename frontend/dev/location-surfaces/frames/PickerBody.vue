@@ -2,7 +2,7 @@
 Development only: the place picker's contents (02-experience.md 6.3), the
 same in a pushed page on a phone and a 420 px popover on desktop.
 
-Order: the requester's own addresses, then the sites, then what this agent
+Order: the requester's own addresses, then their client's sites, then what this agent
 used recently, then the pin. On a phone a row is two lines at 44 px; on
 desktop the name and its detail share a line on two fixed columns.
 -->
@@ -87,17 +87,17 @@ const groups = computed<Group[]>(() => {
           heading: 'For Tess Marino',
           rows: [
             { name: 'Home', detail: '9 Raleigh St, Windsor' },
-            { name: 'Work', detail: 'Head office' },
+            { name: 'Work', detail: 'Northbank College › City campus' },
           ],
         },
         {
-          heading: 'Sites',
+          heading: 'Northbank College',
           rows: [
-            { name: 'Head office', detail: '40 Moray St, Southbank' },
-            { name: 'Workshop', detail: '5 Bridge St, Port Melbourne' },
+            { name: 'City campus', detail: '12 Kavanagh St, Southbank' },
+            { name: 'Media annexe', detail: '88 Dodds St, Southbank' },
           ],
         },
-        { heading: 'Recent', rows: [{ name: 'OB van 1', detail: 'No fixed address' }] },
+        { heading: 'Recent', rows: [{ name: 'Studio B', detail: 'Head office › Level 1' }] },
         { rows: [pinRow] },
       ]
   }
