@@ -137,10 +137,10 @@ fn user_by_email(conn: &mut PgConnection, email: &str) -> Uuid {
         .user_uuid
 }
 
-/// People, tickets and assets from spreadsheets: every row the commit writes
-/// is recorded and credited to the admin who committed it, and none reaches
-/// an outbox. Imported tickets land with SLA off, and an agent can switch it
-/// back on per ticket.
+/// People, tickets, assets and sites from spreadsheets: every row the
+/// commit writes is recorded and credited to the admin who committed it, and
+/// none reaches an outbox. Imported tickets land with SLA off, and an agent
+/// can switch it back on per ticket.
 #[test]
 fn a_spreadsheet_import_is_quiet_for_every_type() {
     let db = TestDb::new();
@@ -181,6 +181,9 @@ fn a_spreadsheet_import_is_quiet_for_every_type() {
 
     let assets = commit(&mut conn, ImportType::Assets, "imports/assets_valid.csv");
     assert_quiet(&mut conn, assets, "assets");
+
+    let sites = commit(&mut conn, ImportType::Sites, "imports/sites_valid.csv");
+    assert_quiet(&mut conn, sites, "sites");
 
     // SLA off on every imported ticket.
     let with_sla = count(

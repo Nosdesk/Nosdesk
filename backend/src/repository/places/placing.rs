@@ -163,6 +163,17 @@ impl PlaceDirectory {
         self.sites.iter().all(|s| s.archived_at.is_some())
     }
 
+    /// Every site the reader sees, archived ones too: what an import plans
+    /// its rows against.
+    pub fn sites(&self) -> &[Site] {
+        &self.sites
+    }
+
+    /// Every location the reader sees, archived ones too.
+    pub fn locations(&self) -> &[SiteLocation] {
+        &self.locations
+    }
+
     /// The site `text` names: by code, ignoring case, else by the name of a
     /// live site.
     pub fn find_site(&self, text: &str) -> Result<&Site, FindError> {
@@ -292,8 +303,17 @@ impl PlaceDirectory {
 /// Split a typed path into its names, lowercased: `>` or `›` between
 /// levels.
 fn split_path(text: &str) -> Vec<String> {
+    path_names(text)
+        .into_iter()
+        .map(|part| part.to_lowercase())
+        .collect()
+}
+
+/// The names of a typed path as typed, trimmed: `>` or `›` between levels
+/// ("Level 2 > Comms room"). Empty levels are dropped.
+pub fn path_names(text: &str) -> Vec<String> {
     text.split(['>', '›'])
-        .map(|part| part.trim().to_lowercase())
+        .map(|part| part.trim().to_string())
         .filter(|part| !part.is_empty())
         .collect()
 }

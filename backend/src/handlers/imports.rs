@@ -205,7 +205,9 @@ pub struct UploadQuery {
 
 fn parse_type(raw: &str) -> Result<ImportType, String> {
     ImportType::from_str(raw).ok_or_else(|| {
-        format!("unknown import type '{raw}'; must be assets, users, tickets or asset_records")
+        format!(
+            "unknown import type '{raw}'; must be assets, users, tickets, asset_records or sites"
+        )
     })
 }
 
@@ -1225,6 +1227,7 @@ fn resolve_options(
             job_type.as_str(),
             match job_type {
                 ImportType::Users => "match people by email",
+                ImportType::Sites => "match sites by external reference, code or name",
                 _ => "always create",
             }
         ));
@@ -1682,6 +1685,14 @@ fn index_imported_records(search_service: &Arc<SearchService>, records: Imported
             assets.dedup();
             for asset in assets {
                 indexing_tasks::spawn_reindex_device(Arc::clone(search_service), asset);
+            }
+        }
+        // A site's documents hold its locations' names: each site once.
+        ImportedRecords::Sites(mut sites) => {
+            sites.sort_unstable();
+            sites.dedup();
+            for site in sites {
+                indexing_tasks::spawn_reindex_site(Arc::clone(search_service), site);
             }
         }
     }

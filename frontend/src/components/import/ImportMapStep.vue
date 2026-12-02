@@ -605,11 +605,11 @@ const matchHelp = computed(() => {
     ? t('import-options-match-serial-help')
     : t('import-options-match-asset-tag-help')
 })
-const fixedMatchText = computed(() =>
-  props.job.job_type === 'users'
-    ? t('import-options-match-users')
-    : t('import-options-match-tickets'),
-)
+const fixedMatchText = computed(() => {
+  if (props.job.job_type === 'users') return t('import-options-match-users')
+  if (props.job.job_type === 'sites') return t('import-options-match-sites')
+  return t('import-options-match-tickets')
+})
 
 const MODES: ImportMode[] = ['create_update', 'create_only', 'update_only']
 const modeKey = (m: ImportMode) => m.replace('_', '-')

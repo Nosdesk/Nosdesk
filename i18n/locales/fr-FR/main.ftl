@@ -2139,7 +2139,7 @@ admin-data-import-microsoft-description = Des utilisateurs, des groupes et des a
 # MT: pending native review (fr-FR)
 admin-data-import-csv-title = Feuille de calcul
 # MT: pending native review (fr-FR)
-admin-data-import-csv-description = Des actifs, des utilisateurs et des tickets depuis un fichier .csv ou .xlsx.
+admin-data-import-csv-description = Des actifs, des utilisateurs, des tickets et des sites depuis un fichier .csv ou .xlsx.
 admin-data-import-ad-title = LDAP / Active Directory
 # MT: pending native review (fr-FR)
 admin-data-import-ad-description = Des utilisateurs et des groupes depuis Active Directory ou un autre annuaire LDAP.
@@ -4034,7 +4034,7 @@ csv-import-type-tickets = Tickets
 # MT: pending native review (fr-FR)
 import-title = Importer des données
 # MT: pending native review (fr-FR)
-import-subtitle = Importez des actifs, des utilisateurs ou des tickets depuis un tableur.
+import-subtitle = Importez des actifs, des utilisateurs, des tickets ou des sites depuis un tableur.
 # MT: pending native review (fr-FR)
 import-stepper-label = Étapes de l'import
 # MT: pending native review (fr-FR)
@@ -4408,6 +4408,7 @@ import-options-heading = Options d'import
 import-options-match-label = { $type ->
     [users] Retrouver les utilisateurs existants par
     [tickets] Tickets existants
+    [sites] Retrouver le site de chaque ligne par
     [asset_records] Retrouver l'actif de chaque ligne par
    *[other] Retrouver les actifs existants par
    }
@@ -4669,6 +4670,7 @@ import-values-footer-link = Correspondances enregistrées
 import-matches-noun = { $type ->
     [users] d'utilisateurs
     [tickets] de tickets
+    [sites] de sites
     [asset_records] d'historique des interventions
    *[assets] de ressources
 }
@@ -4677,6 +4679,7 @@ import-matches-nouns = { $type ->
     [users] les utilisateurs
     [tickets] les tickets
     [documentation] la documentation
+    [sites] les sites
     [asset_records] l'historique des interventions
    *[assets] les ressources
 }
@@ -4694,6 +4697,7 @@ import-matches-type-label = Type d'import
 import-matches-type-option = { $type ->
     [users] Utilisateurs
     [tickets] Tickets
+    [sites] Sites
     [asset_records] Historique des interventions
    *[assets] Ressources
 } · { $count }
@@ -5018,6 +5022,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 lieu
+       *[other] { $count } lieux
+       }
     [asset_records] { $count ->
         [one] 1 intervention
        *[other] { $count } interventions
@@ -5044,6 +5052,7 @@ import-review-empty-skipped = Aucune ligne ignorée. Toutes les lignes sont vali
 import-review-empty-new = { $type ->
     [users] Aucun nouvel utilisateur. Chaque ligne correspond à un utilisateur existant.
     [tickets] Aucun nouveau ticket.
+    [sites] Aucun nouveau site ni emplacement.
     [asset_records] Aucune nouvelle intervention.
    *[other] Aucun nouvel actif. Chaque ligne correspond à un actif existant.
    }
@@ -5069,6 +5078,10 @@ import-review-confirm-both = { $type ->
         [one] 1 personne sera ajoutée et { $updated } mises à jour.
        *[other] { $created } personnes seront ajoutées et { $updated } mises à jour.
        }
+    [sites] { $created ->
+        [one] 1 lieu sera créé et { $updated } mis à jour.
+       *[other] { $created } lieux seront créés et { $updated } mis à jour.
+       }
     [asset_records] { $created ->
         [one] 1 intervention sera créée et { $updated } mises à jour.
        *[other] { $created } interventions seront créées et { $updated } mises à jour.
@@ -5088,6 +5101,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket sera créé.
        *[other] { $count } tickets seront créés.
        }
+    [sites] { $count ->
+        [one] 1 lieu sera créé.
+       *[other] { $count } lieux seront créés.
+       }
     [asset_records] { $count ->
         [one] 1 intervention sera créée.
        *[other] { $count } interventions seront créées.
@@ -5103,6 +5120,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 personne sera mise à jour.
        *[other] { $count } personnes seront mises à jour.
        }
+    [sites] { $count ->
+        [one] 1 lieu sera mis à jour.
+       *[other] { $count } lieux seront mis à jour.
+       }
     [asset_records] { $count ->
         [one] 1 intervention sera mise à jour.
        *[other] { $count } interventions seront mises à jour.
@@ -5117,6 +5138,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 ligne correspond à un utilisateur existant et reste inchangée.
        *[other] { $count } lignes correspondent à des utilisateurs existants et restent inchangées.
+       }
+    [sites] { $count ->
+        [one] 1 ligne correspond à un lieu existant et reste inchangée.
+       *[other] { $count } lignes correspondent à des lieux existants et restent inchangées.
        }
     [asset_records] { $count ->
         [one] 1 ligne correspond à une intervention déjà enregistrée et reste inchangée.
@@ -5176,6 +5201,10 @@ import-done-created = { $type ->
         [one] 1 ticket créé
        *[other] { $count } tickets créés
        }
+    [sites] { $count ->
+        [one] 1 lieu créé
+       *[other] { $count } lieux créés
+       }
     [asset_records] { $count ->
         [one] 1 intervention créée
        *[other] { $count } interventions créées
@@ -5199,6 +5228,7 @@ import-done-created-title = Créé dans votre espace de travail
 import-done-view = { $type ->
     [users] Voir ces utilisateurs
     [tickets] Voir ces tickets
+    [sites] Voir les lieux
     [asset_records] Voir les actifs
    *[other] Voir ces actifs
    }
@@ -13507,6 +13537,72 @@ location-search-country-not-covered = Ce serveur ne peut pas rechercher d'adress
 location-search-country-needed = Choisissez le pays dans lequel rechercher.
 location-search-unknown-country = Ce pays n'est pas reconnu par ce serveur. Utilisez un code à deux lettres, par exemple AU.
 location-search-off = La recherche d'adresses n'est pas activée ici.
+
+# Importer des sites : les sites et les emplacements qu'ils contiennent,
+# depuis un tableur (location 1.2).
+# MT: pending native review (fr-FR)
+csv-import-type-sites = Sites et emplacements
+# MT: pending native review (fr-FR)
+import-field-sites-name = Nom
+# MT: pending native review (fr-FR)
+import-field-sites-code = Code
+# MT: pending native review (fr-FR)
+import-field-sites-external-ref = Référence externe
+# MT: pending native review (fr-FR)
+import-field-sites-kind = Type
+# MT: pending native review (fr-FR)
+import-field-sites-status = Statut
+# MT: pending native review (fr-FR)
+import-field-sites-street = Rue
+# MT: pending native review (fr-FR)
+import-field-sites-city = Ville
+# MT: pending native review (fr-FR)
+import-field-sites-region = Région
+# MT: pending native review (fr-FR)
+import-field-sites-postal-code = Code postal
+# MT: pending native review (fr-FR)
+import-field-sites-country = Pays
+# MT: pending native review (fr-FR)
+import-field-sites-latitude = Latitude
+# MT: pending native review (fr-FR)
+import-field-sites-longitude = Longitude
+# MT: pending native review (fr-FR)
+import-field-sites-time-zone = Fuseau horaire
+# MT: pending native review (fr-FR)
+import-field-sites-residential = Résidentiel
+# MT: pending native review (fr-FR)
+import-field-sites-notes = Notes
+# MT: pending native review (fr-FR)
+import-field-sites-parent = Emplacement parent
+# MT: pending native review (fr-FR)
+import-field-sites-location = Emplacement
+# MT: pending native review (fr-FR)
+import-field-sites-location-kind = Type d'emplacement
+# MT: pending native review (fr-FR)
+import-sites-status-planned = Prévu
+# MT: pending native review (fr-FR)
+import-sites-status-active = Actif
+# MT: pending native review (fr-FR)
+import-sites-status-closed = Fermé
+# MT: pending native review (fr-FR)
+import-options-match-sites = Chaque ligne retrouve son site par sa référence externe, puis son code, puis son nom. Une ligne qui n'en trouve aucun crée un nouveau site.
+# MT: pending native review (fr-FR)
+import-map-summary-match-sites = Sites retrouvés par référence externe, code ou nom
+# MT: pending native review (fr-FR)
+import-map-create-heading-sites = Les nouveaux sites ont besoin de { $fields }
+# MT: pending native review (fr-FR)
+import-map-create-sites = Rien ne { $count ->
+    [one] le fournit
+   *[other] les fournit
+   }, donc les lignes qui retrouvent un site le mettent à jour, et celles des nouveaux sites seront signalées à l'étape Vérifier.
+# MT: pending native review (fr-FR)
+import-map-detect-sites = Ce fichier contient les colonnes { $headers }. Vous importez des sites ?
+# MT: pending native review (fr-FR)
+import-map-switch-sites = Passer aux sites
+# MT: pending native review (fr-FR)
+import-map-switch-sites-help = Les colonnes sont associées à nouveau pour les sites.
+# MT: pending native review (fr-FR)
+import-template-sites-help = Placez chaque emplacement d'un site sur sa propre ligne avec le nom du site, sous forme de chemin depuis le haut du site, par exemple Niveau 2 > Local technique. Les lignes peuvent répéter les informations du site ou les laisser vides.
 
 # Lieux : arborescence des sites, page d'un site et emplacements (location 1.2, P11) (machine, à relire par un locuteur natif).
 nav-places = Lieux

@@ -373,6 +373,14 @@ fn pin(latitude: Option<f64>, longitude: Option<f64>) -> Result<SiteLocationPin,
     }
 }
 
+/// Check a location's name and kind as [`create`] does, writing nothing: an
+/// import's dry run refuses what the commit would.
+pub fn check_input(name: &str, kind: Option<&str>) -> Result<(), PlaceError> {
+    required_name("name", name, LOCATION_NAME_MAX)?;
+    optional_text("kind", kind.map(str::to_string), KIND_MAX)?;
+    Ok(())
+}
+
 /// Add a location to a site.
 pub fn create(
     conn: &mut DbConnection,

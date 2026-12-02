@@ -49,8 +49,10 @@
 //! Where an asset is and usually lives (location 1.2): a site, by its code
 //! or else its name, and a location inside it, by its path ("Level 2 >
 //! Comms room") or a name only one of its locations has ([`SITE`] and the
-//! three beside it). The fields are offered once the workspace has a live
-//! site. The commit moves the asset through the move ledger
+//! three beside it). A whole path in a site column ("Head office › Level 2
+//! › Comms room") names both while its location column is blank. The
+//! fields are offered once the workspace has a live site. The commit moves
+//! the asset through the move ledger
 //! ([`asset_places::move_asset`], reason `import`, naming the job); a
 //! usual site alone puts the asset there too, since a move to the usual
 //! place is how the ledger records one. A blank cell leaves the place.
@@ -700,6 +702,12 @@ impl Importer for AssetImporter {
             ("modelnumber", "model"),
             ("room", "location"),
             ("site", "location"),
+            // The place columns, once the workspace has a site; until then
+            // nothing takes them.
+            ("currentsite", SITE),
+            ("homesite", USUAL_SITE),
+            ("homelocation", USUAL_SITE_LOCATION),
+            ("usuallocation", USUAL_SITE_LOCATION),
             ("comments", "notes"),
             ("comment", "notes"),
             ("note", "notes"),
@@ -2516,8 +2524,10 @@ fn plan_row(
 
 /// The place a row's `site_column` and `location_column` name: a live site
 /// by code or name, and a live location inside it by path or a name only
-/// one of its locations has. `None` when both are blank. The error names the
-/// column it is about.
+/// one of its locations has. A whole path in the site column ("Head office
+/// › Level 2 › Studio B", as a place's path is written) names both, when the
+/// location column is blank and no site is called that. `None` when both
+/// are blank. The error names the column it is about.
 fn read_place(
     row: &HashMap<String, String>,
     places: &PlaceDirectory,
@@ -2525,13 +2535,25 @@ fn read_place(
     location_column: &'static str,
 ) -> Result<Option<Place>, (&'static str, String)> {
     let site_cell = opt_string(row, site_column);
-    let location_cell = opt_string(row, location_column);
-    let Some(site_cell) = site_cell else {
+    let mut location_cell = opt_string(row, location_column);
+    let Some(mut site_cell) = site_cell else {
         return match location_cell {
             Some(cell) => Err((location_column, format!("'{cell}' needs its site"))),
             None => Ok(None),
         };
     };
+    // Where a problem with the location is reported: the column it came
+    // from.
+    let mut location_column = location_column;
+    if location_cell.is_none() && places.find_site(&site_cell).is_err() {
+        if let [site, inside @ ..] = placing::path_names(&site_cell).as_slice() {
+            if !inside.is_empty() {
+                location_cell = Some(inside.join(" > "));
+                site_cell = site.clone();
+                location_column = site_column;
+            }
+        }
+    }
     let site = match places.find_site(&site_cell) {
         Ok(site) => site,
         Err(FindError::Archived) => {

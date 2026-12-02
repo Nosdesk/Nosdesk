@@ -336,6 +336,18 @@ impl SiteEdit {
     }
 }
 
+/// Check a new site's fields as [`create`] does, writing nothing: an
+/// import's dry run refuses what the commit would. A person it names, and
+/// names taken by other sites, are the caller's to check.
+pub fn check_input(input: SiteInput) -> Result<(), PlaceError> {
+    input.validate().map(|_| ())
+}
+
+/// Check an edit's fields as [`update`] does, writing nothing.
+pub fn check_edit(edit: SiteEdit) -> Result<(), PlaceError> {
+    edit.validate().map(|_| ())
+}
+
 /// Refuse a person who isn't one of this workspace's people.
 fn require_person(conn: &mut DbConnection, person: Uuid) -> Result<(), PlaceError> {
     let Some(workspace) = crate::sync::session::current_workspace_id(conn)? else {
