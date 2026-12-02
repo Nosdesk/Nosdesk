@@ -27,6 +27,7 @@ import {
   jobKey,
   locationPath,
   pinOf,
+  siteKey,
   type JobView,
   type PlaceCounts,
   type SiteView,
@@ -75,8 +76,12 @@ export interface UsePlaces {
   counts: ComputedRef<PlaceCounts>
   /** Open tickets with a place, in no order. */
   jobs: ComputedRef<JobView[]>
-  /** A pin for each job that has somewhere to draw one. */
+  /** One pin for each place that has an open job and somewhere to draw it.
+   *  Jobs at one site (or one address) share its pin: pins at the same
+   *  point would only ever stack, and none could be chosen. */
   jobPins: ComputedRef<MapPin[]>
+  /** The pin each job is drawn by, by ticket id. */
+  jobPinIds: ComputedRef<Map<number, string>>
   /** Open tickets by id, for the lists on a place's page. */
   openTickets: ComputedRef<Map<number, SyncTicket>>
   ticketPlaces: ComputedRef<TicketPlaceRow[]>
@@ -171,21 +176,35 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     }),
   )
 
-  const jobPins = computed<MapPin[]>(() => {
-    const pins: MapPin[] = []
-    for (const place of openPlaces.value) {
+  const jobMap = computed(() => {
+    const pins = new Map<string, MapPin>()
+    const ids = new Map<number, string>()
+    // A site's jobs share the site's pin. Jobs at one unnamed address share
+    // the pin of the first of them, found by where it is.
+    const byPoint = new Map<string, string>()
+    for (const place of [...openPlaces.value].sort((a, b) => a.ticket_id - b.ticket_id)) {
       const ticket = openTickets.value.get(place.ticket_id)!
-      const key = jobKey(ticket.id)
       const site = place.site_id == null ? undefined : siteById.value.get(place.site_id)
+      if (site) {
+        const pin = pinOf(siteKey(site.id), site.name, site, site.address, site.city)
+        if (!pin) continue
+        pins.set(pin.id, pin)
+        ids.set(ticket.id, pin.id)
+        continue
+      }
       const copy = addresses.value.get(place.ticket_id)
-      const pin = site
-        ? pinOf(key, ticket.title, site, site.address, site.city)
-        : copy
-          ? pinOf(key, ticket.title, copy, copy.address, copy.city)
-          : null
-      if (pin) pins.push(pin)
+      const pin = copy ? pinOf(jobKey(ticket.id), copy.address ?? ticket.title, copy, copy.address, copy.city) : null
+      if (!pin) continue
+      const point = `${pin.lat},${pin.lon}`
+      const shared = byPoint.get(point)
+      if (shared) ids.set(ticket.id, shared)
+      else {
+        byPoint.set(point, pin.id)
+        pins.set(pin.id, pin)
+        ids.set(ticket.id, pin.id)
+      }
     }
-    return pins
+    return { pins: [...pins.values()], ids }
   })
 
   return {
@@ -194,7 +213,8 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     assets,
     counts,
     jobs,
-    jobPins,
+    jobPins: computed(() => jobMap.value.pins),
+    jobPinIds: computed(() => jobMap.value.ids),
     openTickets,
     ticketPlaces,
     archivedCount: computed(() => poolSites.value.filter((s) => s.archived_at).length),

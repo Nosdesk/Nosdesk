@@ -69,7 +69,7 @@ const { isOff } = useWorkspaceFeatures()
 const off = computed(() => isOff('places'))
 const { mapOn, tileSource } = usePlacesMap()
 const { isMobile: phone } = useMobileDetection('md')
-const { sites, locations, counts, jobs, jobPins, archivedCount } = usePlaces(() => !off.value)
+const { sites, locations, counts, jobs, jobPins, jobPinIds, archivedCount } = usePlaces(() => !off.value)
 
 const canEdit = computed(() => auth.isTechnician)
 
@@ -171,6 +171,15 @@ const siteRows = computed(() =>
 )
 
 const pinById = computed(() => new Map(jobPins.value.map((p) => [p.id, p])))
+/** The pin a row is drawn by: a job's is its place's, shared with the other jobs there. */
+function pinOfRow(key: string | null): string | null {
+  const p = parseKey(key)
+  return p?.kind === 'job' ? (jobPinIds.value.get(p.id) ?? null) : key
+}
+/** The jobs drawn by a pin. */
+function jobsAtPin(pinId: string): number[] {
+  return jobs.value.filter((job) => jobPinIds.value.get(job.ticketId) === pinId).map((job) => job.ticketId)
+}
 function inView(point: LatLon): boolean {
   const b = bounds.value
   if (!b) return true
@@ -180,7 +189,7 @@ const jobGroups = computed(() => {
   const narrowed =
     onlyOnMap.value && mapOn.value
       ? jobs.value.filter((job) => {
-          const pin = pinById.value.get(jobKey(job.ticketId))
+          const pin = pinById.value.get(jobPinIds.value.get(job.ticketId) ?? '')
           return pin ? inView(pin) : false
         })
       : jobs.value
@@ -211,7 +220,7 @@ const pins = computed(() =>
 /** The pin that stands for the chosen row: a location with no pin of its
  *  own is shown by its site's. */
 const selectedPin = computed<string | null>(() => {
-  const key = selected.value
+  const key = pinOfRow(selected.value)
   if (!key) return null
   if (pins.value.some((p) => p.id === key)) return key
   const site = selectedSiteId.value
@@ -219,8 +228,27 @@ const selectedPin = computed<string | null>(() => {
 })
 const mapLabel = computed(() => (shownSegment.value === 'jobs' ? t('places-map-jobs') : t('places-map-sites')))
 
+/** The row the pointer is over lifts its pin; a pin under the pointer tints
+ *  its row, or the first of the jobs it stands for. */
+const highlightedPin = computed<string | null>({
+  get: () => pinOfRow(highlighted.value),
+  set: (id) => {
+    if (!id || shownSegment.value !== 'jobs') highlighted.value = id
+    else {
+      const first = jobsAtPin(id)[0]
+      highlighted.value = first != null ? jobKey(first) : id
+    }
+  },
+})
+
+/** A pin chosen on the map. In Jobs, a pin with one job chooses that job;
+ *  a site's pin with several chooses the site, whose summary lists them. */
 function onMapSelect(id: string | null): void {
   if (id === selectedPin.value) return
+  if (id && shownSegment.value === 'jobs') {
+    const here = jobsAtPin(id)
+    if (here.length === 1 || (here.length > 1 && parseKey(id)?.kind === 'job')) return select(jobKey(here[0]))
+  }
   select(id)
 }
 
@@ -430,7 +458,7 @@ async function removePin(): Promise<void> {
       <!-- The rest of the page: the map, or with no map the chosen place. -->
       <div v-if="!phone && mapOn" class="min-w-0 flex-1" data-testid="places-map">
         <LocationMap
-          v-model:highlighted="highlighted"
+          v-model:highlighted="highlightedPin"
           :selected="selectedPin"
           :pins="pins"
           selectable

@@ -178,7 +178,41 @@ describe('the Jobs segment', () => {
     expect(w.findAll('[role="radio"]')).toHaveLength(2)
     expect(rowNames(w)).toEqual(['Lens fault on Camera 2'])
     expect(w.find('[data-row="job:400"]').text()).toContain('Head office › Level 1 › Studio B')
-    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['job:400'])
+    // A job at a site is drawn by the site's pin.
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
+  })
+
+  it('draws jobs at one site as one pin, which every one of them selects', async () => {
+    seedPlaces()
+    seedJob(400, 412, 'Lens fault on Camera 2', 1, 13)
+    seedJob(401, 418, 'Projector won’t wake', 1, 14)
+    const w = await mountAt('/places?show=jobs')
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
+    await w.find('[data-row="job:401"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ show: 'jobs', job: '401' })
+    expect(mapProps.value!.selected).toBe('site:1')
+    // Pointing at a row lifts the pin it shares.
+    await router.push('/places?show=jobs')
+    await flushPromises()
+    await w.find('[data-row="job:400"]').trigger('pointerenter')
+    expect(mapProps.value!.highlighted).toBe('site:1')
+  })
+
+  it('a pin with several jobs chooses its site; a pin with one chooses the job', async () => {
+    seedPlaces()
+    seedJob(400, 412, 'Lens fault on Camera 2', 1, 13)
+    seedJob(401, 418, 'Projector won’t wake', 1, 14)
+    const w = await mountAt('/places?show=jobs')
+    w.findComponent({ name: 'LocationMap' }).vm.$emit('update:selected', 'site:1')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ show: 'jobs', site: '1' })
+    pool.remove('ticket_place', 401)
+    await router.push('/places?show=jobs')
+    await flushPromises()
+    w.findComponent({ name: 'LocationMap' }).vm.$emit('update:selected', 'site:1')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ show: 'jobs', job: '400' })
   })
 
   it('is the whole list for a workspace with jobs and no sites, with no segment control', async () => {

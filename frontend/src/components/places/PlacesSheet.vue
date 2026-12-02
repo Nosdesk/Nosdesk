@@ -57,6 +57,8 @@ onMounted(() => {
 onBeforeUnmount(() => observer?.disconnect())
 
 function onDown(event: PointerEvent): void {
+  // A touch drag ends with no click, so the flag from the last one is spent here.
+  justDragged = false
   dragStart = { y: event.clientY, height: settled.value, moved: false }
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
