@@ -297,9 +297,14 @@ impl Resolved {
             people: HashSet::new(),
             assets_hidden: !viewer.sees_all(),
             visible_plugins: HashSet::new(),
-            places: places::access::PlaceSight::none(),
+            // Staff see every place without a lookup, so theirs can't fail.
+            places: if viewer.sees_all() {
+                places::access::PlaceSight::all()
+            } else {
+                places::access::PlaceSight::none()
+            },
             doc_fail: true,
-            place_fail: true,
+            place_fail: !viewer.sees_all(),
             ticket_fail: true,
             gap_fail: true,
         }
@@ -1023,7 +1028,17 @@ mod tests {
             people: HashSet::new(),
             assets_hidden: false,
             visible_plugins: HashSet::new(),
-            places: places::access::PlaceSight::none(),
+            places: if viewer.sees_all() {
+                places::access::PlaceSight::all()
+            } else {
+                // A requester who sees site 1 (and the locations in it) and
+                // client 3.
+                places::access::PlaceSight {
+                    sites: places::SiteSight::Only(std::collections::BTreeSet::from([1])),
+                    clients: Some(std::collections::BTreeSet::from([3])),
+                    staff: false,
+                }
+            },
             doc_fail: false,
             ticket_fail: false,
             gap_fail: false,
@@ -1246,20 +1261,83 @@ mod tests {
         }
     }
 
-    /// Sites and the locations inside them reach staff; in 1.2.0 a
-    /// requester gets none, a delete included, and none fails closed.
+    /// Sites, the locations inside them and clients reach staff, and a
+    /// requester only those their sight holds; staff never fail closed.
     #[test]
-    fn place_records_reach_staff_and_no_requester() {
-        for agg in [SyncAggregate::Site, SyncAggregate::SiteLocation] {
+    fn place_records_reach_staff_and_a_requester_by_their_sight() {
+        for agg in [
+            SyncAggregate::Site,
+            SyncAggregate::SiteLocation,
+            SyncAggregate::Client,
+        ] {
             for is_delete in [false, true] {
                 let row = view(agg, is_delete);
-                assert!(!check(&row, &member()), "{agg:?} hidden from a member");
+                assert!(!check(&row, &member()), "{agg:?} with no id: a member");
                 assert!(check(&row, &staff()), "{agg:?} reaches an agent");
                 assert!(check(&row, &admin()), "{agg:?} reaches an admin");
                 let failed = Resolved::failed(&staff());
                 assert!(action_is_visible(&row, &staff(), &failed), "{agg:?}");
             }
         }
+        let theirs = |agg, id, site_id| ActionView {
+            aggregate_id: Some(id),
+            site_id,
+            ..view(agg, false)
+        };
+        assert!(check(&theirs(SyncAggregate::Site, 1, None), &member()));
+        assert!(!check(&theirs(SyncAggregate::Site, 2, None), &member()));
+        assert!(check(
+            &theirs(SyncAggregate::SiteLocation, 10, Some(1)),
+            &member()
+        ));
+        assert!(!check(
+            &theirs(SyncAggregate::SiteLocation, 20, Some(2)),
+            &member()
+        ));
+        assert!(check(&theirs(SyncAggregate::Client, 3, None), &member()));
+        assert!(!check(&theirs(SyncAggregate::Client, 4, None), &member()));
+        assert!(!check(
+            &theirs(SyncAggregate::SiteContact, 5, Some(1)),
+            &member()
+        ));
+    }
+
+    /// A place record a requester may not see is retracted (a delete naming
+    /// only its id), so a site moved to another client leaves their pool; a
+    /// contact, which they never held, is dropped; and a failed sight
+    /// neither sends nor retracts.
+    #[test]
+    fn a_place_a_requester_no_longer_sees_is_retracted() {
+        let row = |agg, id| ActionView {
+            aggregate_id: Some(id),
+            ..view(agg, false)
+        };
+        let member = member();
+        let r = resolved(&member);
+        assert_eq!(
+            action_delivery(&row(SyncAggregate::Site, 2), &member, &r),
+            Delivery::Retract
+        );
+        assert_eq!(
+            action_delivery(&row(SyncAggregate::Client, 4), &member, &r),
+            Delivery::Retract
+        );
+        assert_eq!(
+            action_delivery(&row(SyncAggregate::SiteContact, 5), &member, &r),
+            Delivery::Drop
+        );
+        assert_eq!(
+            action_delivery(&row(SyncAggregate::Site, 1), &member, &r),
+            Delivery::Send
+        );
+        let failed = Resolved::failed(&member);
+        assert_eq!(
+            action_delivery(&row(SyncAggregate::Site, 1), &member, &failed),
+            Delivery::Unclassified
+        );
+        assert!(Retraction::of(1, SyncAggregate::Site, "2", 1, Vec::new()).is_some());
+        assert!(Retraction::of(1, SyncAggregate::Client, "4", 1, Vec::new()).is_some());
+        assert!(Retraction::of(1, SyncAggregate::SiteContact, "5", 1, Vec::new()).is_none());
     }
 
     #[test]

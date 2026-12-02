@@ -18,6 +18,9 @@ export interface SiteRow {
   id: number;
   name: string;
   code: string | null;
+  /** The client whose site it is (`ClientRow.id`); null for the
+   *  workspace's own. Absent from a row cached before clients. */
+  client_id?: number | null;
   kind: string | null;
   status: SiteStatus;
   residential: boolean;
@@ -68,6 +71,8 @@ export interface Site {
   id: number;
   name: string;
   code: string | null;
+  /** The client whose site it is; null for the workspace's own. */
+  client_id?: number | null;
   kind: string | null;
   status: SiteStatus;
   street: string | null;

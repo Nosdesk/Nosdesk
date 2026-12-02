@@ -421,7 +421,7 @@ mod tests {
         let mut asset = placed.clone();
         for_viewer(&mut asset, &VisibleAttributes::everything());
         assert_eq!(asset, placed);
-        // A requester in 1.2.0 sees no site: every place key and the text go.
+        // A requester who sees no site: every place key and the text go.
         let mut asset = placed.clone();
         for_viewer(&mut asset, &visible());
         for key in ["site_id", "location_id", "home_site_id", "location"] {

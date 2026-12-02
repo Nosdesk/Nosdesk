@@ -107,8 +107,8 @@ fn own_clients<'a>(
         .into_boxed()
 }
 
-/// Refuse a write `reader` may not make, as "not found": a requester can't
-/// name a site they can't see, and in 1.2.0 sees none.
+/// Refuse a write `reader` may not make, as "not found": a requester writes
+/// no place, their client's included, until the portal's Where field (P16).
 pub(super) fn require_writer(reader: &PlaceReader) -> Result<(), PlaceError> {
     if reader.sees_everything() {
         Ok(())
@@ -349,6 +349,15 @@ pub struct PlaceRecord {
 /// requester's job is). Not a place record: false.
 pub fn sees_row(sight: &PlaceSight, record: PlaceRecord) -> bool {
     match record.aggregate {
+        SyncAggregate::Site
+        | SyncAggregate::SiteLocation
+        | SyncAggregate::Client
+        | SyncAggregate::SiteContact
+        | SyncAggregate::TicketPlace
+            if sight.staff =>
+        {
+            true
+        }
         SyncAggregate::Site => record.id.is_some_and(|id| sight.sites.sees(id)),
         SyncAggregate::SiteLocation => record.site_id.is_some_and(|id| sight.sites.sees(id)),
         SyncAggregate::Client => record.id.is_some_and(|id| sight.sees_client(id)),

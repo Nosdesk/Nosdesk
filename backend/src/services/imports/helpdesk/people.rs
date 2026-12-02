@@ -324,6 +324,9 @@ pub struct PeopleOptions<'a> {
     pub agent_map: &'a HashMap<String, String>,
     /// Create unmatched active source staff as agents. Refused on Cloud.
     pub create_agents: bool,
+    /// Organization source id to the client it became this run (location
+    /// 1.2, P14). Empty in a plan or a preview, which bring none across.
+    pub clients: &'a HashMap<String, i32>,
 }
 
 /// A planned decision, before anything is written.
@@ -1024,20 +1027,22 @@ fn write_profile(
         .is_some_and(|s| s.directory_synced);
     // Their organization's client, which the run made from the bundle's
     // organizations before anyone was brought across.
-    if let Some(org) = g.rep.organization_id.as_deref() {
+    if let Some(client) = g
+        .rep
+        .organization_id
+        .as_deref()
+        .and_then(|org| opts.clients.get(org))
+    {
         use crate::repository::places::{clients, PlaceReader};
-        let reference = clients::import_ref(opts.scope.source, opts.scope.instance, org);
-        if let Some(client) = clients::by_external_ref(conn, &PlaceReader::System, &reference)? {
-            match clients::import_membership(conn, &PlaceReader::System, account, client.id) {
-                Ok(clients::ImportedMembership::Joined) => tally.clients_joined += 1,
-                Ok(clients::ImportedMembership::Kept) => tally.clients_kept += 1,
-                Ok(clients::ImportedMembership::Waiting) => tally.clients_waiting += 1,
-                Err(crate::repository::places::PlaceError::Db(e)) => return Err(e),
-                Err(e) => {
-                    return Err(diesel::result::Error::QueryBuilderError(
-                        format!("client not set: {e:?}").into(),
-                    ))
-                }
+        match clients::import_membership(conn, &PlaceReader::System, account, *client) {
+            Ok(clients::ImportedMembership::Joined) => tally.clients_joined += 1,
+            Ok(clients::ImportedMembership::Kept) => tally.clients_kept += 1,
+            Ok(clients::ImportedMembership::Waiting) => tally.clients_waiting += 1,
+            Err(crate::repository::places::PlaceError::Db(e)) => return Err(e),
+            Err(e) => {
+                return Err(diesel::result::Error::QueryBuilderError(
+                    format!("client not set: {e:?}").into(),
+                ))
             }
         }
     }
@@ -1373,6 +1378,8 @@ mod tests {
     }
 
     fn opts(map: &HashMap<String, String>, create: bool) -> PeopleOptions<'_> {
+        static NO_CLIENTS: std::sync::LazyLock<HashMap<String, i32>> =
+            std::sync::LazyLock::new(HashMap::new);
         PeopleOptions {
             scope: Scope {
                 workspace_id: 1,
@@ -1382,6 +1389,7 @@ mod tests {
             job_id: Uuid::nil(),
             agent_map: map,
             create_agents: create,
+            clients: &NO_CLIENTS,
         }
     }
 

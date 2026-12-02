@@ -36,6 +36,9 @@ interface CapabilityState {
   /** The viewer sees a ticket's place: the Jobs segment and place counts
    * appear. */
   hasTicketPlaces: boolean
+  /** The viewer sees a live client: client labels appear. A requester sees
+   * their own. */
+  hasClients: boolean
 }
 
 const DEFAULT_STATE: CapabilityState = {
@@ -46,6 +49,7 @@ const DEFAULT_STATE: CapabilityState = {
   hasSites: false,
   hasSiteLocations: false,
   hasTicketPlaces: false,
+  hasClients: false,
 }
 
 const state: Ref<CapabilityState> = ref({ ...DEFAULT_STATE })
@@ -61,6 +65,7 @@ export function applyWorkspaceCapabilities(meta: {
   has_sites?: boolean
   has_site_locations?: boolean
   has_ticket_places?: boolean
+  has_clients?: boolean
 }): void {
   const next: CapabilityState = {
     slaEnabled: meta.sla_enabled ?? false,
@@ -71,6 +76,7 @@ export function applyWorkspaceCapabilities(meta: {
     hasSites: meta.has_sites ?? false,
     hasSiteLocations: meta.has_site_locations ?? false,
     hasTicketPlaces: meta.has_ticket_places ?? false,
+    hasClients: meta.has_clients ?? false,
   }
   // Flags now arrive on every delta poll; only swap the ref when a flag
   // actually changed so watchers don't fire every 10 seconds.
@@ -81,7 +87,8 @@ export function applyWorkspaceCapabilities(meta: {
     next.assetsVisible === state.value.assetsVisible &&
     next.hasSites === state.value.hasSites &&
     next.hasSiteLocations === state.value.hasSiteLocations &&
-    next.hasTicketPlaces === state.value.hasTicketPlaces
+    next.hasTicketPlaces === state.value.hasTicketPlaces &&
+    next.hasClients === state.value.hasClients
   )
     return
   state.value = next
@@ -109,6 +116,8 @@ export interface UseWorkspaceCapabilities {
   hasSiteLocations: ComputedRef<boolean>
   /** The viewer sees a ticket's place. */
   hasTicketPlaces: ComputedRef<boolean>
+  /** The viewer sees a live client. */
+  hasClients: ComputedRef<boolean>
   /** Read-only access to the underlying state for cases that
    * need to watch / react to multi-flag changes at once. */
   capabilities: Readonly<Ref<Readonly<CapabilityState>>>
@@ -123,6 +132,7 @@ export function useWorkspaceCapabilities(): UseWorkspaceCapabilities {
     hasSites: computed(() => state.value.hasSites),
     hasSiteLocations: computed(() => state.value.hasSiteLocations),
     hasTicketPlaces: computed(() => state.value.hasTicketPlaces),
+    hasClients: computed(() => state.value.hasClients),
     capabilities: readonly(state),
   }
 }

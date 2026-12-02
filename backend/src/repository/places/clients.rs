@@ -472,7 +472,8 @@ pub struct DomainPeople {
     /// At the domain with no client, whose address the workspace doesn't
     /// trust yet: they join once it does.
     pub waiting: usize,
-    /// At the domain with a client already, which a domain never replaces.
+    /// At the domain in another client already, which a domain never
+    /// replaces. People already in this client are in no count.
     pub elsewhere: usize,
 }
 
@@ -558,10 +559,16 @@ pub fn replace_domains(
                 ..Default::default()
             };
             for (person, trusted) in at {
-                let has = profiles
+                let current = profiles
                     .get(&person)
-                    .is_some_and(|c| c.is_some() && !leaving.contains(&person));
-                if has {
+                    .copied()
+                    .flatten()
+                    .filter(|_| !leaving.contains(&person));
+                if current == Some(id) {
+                    // In the client already: the domain changes nothing.
+                    continue;
+                }
+                if current.is_some() {
                     people.elsewhere += 1;
                 } else if trusted && client.archived_at.is_none() {
                     people.joining += 1;

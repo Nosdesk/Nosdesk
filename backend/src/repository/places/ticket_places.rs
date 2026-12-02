@@ -29,7 +29,8 @@
 //! address, coordinate, label and hash columns changed, never their values.
 //!
 //! **Who.** Every read and write takes a [`PlaceReader`]: staff see every
-//! ticket's place, a requester none in 1.2.0 (`access::ticket_places_query`).
+//! ticket's place, a requester none until the portal shows a ticket's place
+//! (P16, `access::ticket_places_query`).
 
 use std::collections::HashMap;
 

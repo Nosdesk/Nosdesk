@@ -71,6 +71,10 @@ pub struct TicketQuery {
     assignee_uuid: Option<Uuid>,
     assignee_unassigned: bool,
     requester_uuid: Option<Uuid>,
+    /// One client's jobs (`Some(Some(id))`), or those with no client
+    /// (`Some(None)`). A ticket's client is on its row, so the list's own
+    /// visibility already holds it to tickets the viewer sees.
+    client: Option<Option<i32>>,
     /// Leave out requests held for approval, when the workspace holds them
     /// back, as the working queues do.
     hide_held: bool,
@@ -145,6 +149,17 @@ impl TicketQuery {
     /// Filter by status (comma-separated for multiple)
     pub fn status(mut self, status: Option<String>) -> Self {
         self.status = status.filter(|s| s != "all");
+        self
+    }
+
+    /// Filter by client: an id, or `none` for tickets with no client.
+    pub fn client(mut self, client: Option<String>) -> Self {
+        self.client = match client.as_deref().map(str::trim) {
+            None | Some("") | Some("all") => None,
+            Some("none") => Some(None),
+            // A value that isn't an id names no client, so finds nothing.
+            Some(id) => Some(Some(id.parse().unwrap_or(-1))),
+        };
         self
     }
 
@@ -480,6 +495,13 @@ impl TicketQuery {
         // Requester filter
         if let Some(requester) = self.requester_uuid {
             query = query.filter(tickets::requester_uuid.eq(Some(requester)));
+        }
+
+        // Client filter
+        match self.client {
+            Some(Some(client)) => query = query.filter(tickets::client_id.eq(Some(client))),
+            Some(None) => query = query.filter(tickets::client_id.is_null()),
+            None => {}
         }
 
         // Date filters

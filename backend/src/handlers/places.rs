@@ -2,8 +2,10 @@
 //! site, location strings assets already carry, and the sites export.
 //!
 //! - `GET  /api/places/sites` (`q`, `status`, `kind`, `has_pin`,
-//!   `bbox=west,south,east,north`, `include_archived`, `cursor`, `limit`):
-//!   a page of sites by name, and `next_cursor`.
+//!   `bbox=west,south,east,north`, `client` (an id, or `none`),
+//!   `include_archived`, `cursor`, `limit`): a page of sites by name, and
+//!   `next_cursor`. A requester gets their client's sites and their own
+//!   home, without notes or provenance (`sites::requester_json`).
 //! - `POST /api/places/sites`; `GET|PATCH /api/places/sites/{id}`;
 //!   `POST /api/places/sites/{id}/archive|restore`.
 //! - `PUT /api/places/sites/{id}/pin` sets a pin by hand; `DELETE` drops it.
@@ -23,7 +25,9 @@
 //!
 //! Every route reads through `repository::places` with the caller's
 //! `PlaceReader`. A place the caller can't see answers exactly as one that
-//! doesn't exist: the same 404 and body, and an empty list.
+//! doesn't exist: the same 404 and body, and an empty list. Contacts,
+//! suggestions, the export, briefs and timelines are staff's whatever the
+//! reader, and every write is staff's.
 //!
 //! A site saved with a new address, or whose pin was cleared, is placed
 //! once its write commits: while the server has location on

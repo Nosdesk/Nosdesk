@@ -257,6 +257,9 @@ pub struct PaginationParams {
     /// Leave out requests held for approval, as the working queues do.
     #[serde(rename = "hideHeld", default)]
     hide_held: bool,
+    /// Jobs for this client (an id, or `none`).
+    #[serde(rename = "clientId", alias = "client_id")]
+    client_id: Option<String>,
     /// Jobs at this site, wherever inside it.
     #[serde(rename = "siteId", alias = "site_id")]
     site_id: Option<i32>,
@@ -318,6 +321,7 @@ pub async fn get_paginated_tickets(
             .closed_between(query.closed_after.clone(), query.closed_before.clone())
             .closed_on(query.closed_on.clone())
             .hide_held(query.hide_held)
+            .client(query.client_id.clone())
             .place(crate::repository::places::ticket_places::PlaceFilter {
                 site_id: query.site_id,
                 location_id: query.location_id,
