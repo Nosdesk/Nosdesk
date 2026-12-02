@@ -40,7 +40,7 @@ use actix_web::http::StatusCode;
 /// which contradicted the contract stated at the top of this module and left
 /// any workspace member able to read any other member's phone numbers and
 /// postal addresses. One gate, both directions, so they cannot drift again.
-fn guard_contact_access(
+pub(crate) fn guard_contact_access(
     auth: &AuthContext,
     tc: &mut TenantConn,
     user_uuid: Uuid,

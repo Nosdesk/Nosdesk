@@ -33,6 +33,9 @@ interface CapabilityState {
   hasSites: boolean
   /** The viewer sees a live location inside a live site. */
   hasSiteLocations: boolean
+  /** The viewer sees a ticket's place: the Jobs segment and place counts
+   * appear. */
+  hasTicketPlaces: boolean
 }
 
 const DEFAULT_STATE: CapabilityState = {
@@ -42,6 +45,7 @@ const DEFAULT_STATE: CapabilityState = {
   assetsVisible: true,
   hasSites: false,
   hasSiteLocations: false,
+  hasTicketPlaces: false,
 }
 
 const state: Ref<CapabilityState> = ref({ ...DEFAULT_STATE })
@@ -56,6 +60,7 @@ export function applyWorkspaceCapabilities(meta: {
   assets_visible?: boolean
   has_sites?: boolean
   has_site_locations?: boolean
+  has_ticket_places?: boolean
 }): void {
   const next: CapabilityState = {
     slaEnabled: meta.sla_enabled ?? false,
@@ -65,6 +70,7 @@ export function applyWorkspaceCapabilities(meta: {
     assetsVisible: meta.assets_visible ?? true,
     hasSites: meta.has_sites ?? false,
     hasSiteLocations: meta.has_site_locations ?? false,
+    hasTicketPlaces: meta.has_ticket_places ?? false,
   }
   // Flags now arrive on every delta poll; only swap the ref when a flag
   // actually changed so watchers don't fire every 10 seconds.
@@ -74,7 +80,8 @@ export function applyWorkspaceCapabilities(meta: {
     next.approvalsHeld === state.value.approvalsHeld &&
     next.assetsVisible === state.value.assetsVisible &&
     next.hasSites === state.value.hasSites &&
-    next.hasSiteLocations === state.value.hasSiteLocations
+    next.hasSiteLocations === state.value.hasSiteLocations &&
+    next.hasTicketPlaces === state.value.hasTicketPlaces
   )
     return
   state.value = next
@@ -100,6 +107,8 @@ export interface UseWorkspaceCapabilities {
   hasSites: ComputedRef<boolean>
   /** The viewer sees a live location inside a live site. */
   hasSiteLocations: ComputedRef<boolean>
+  /** The viewer sees a ticket's place. */
+  hasTicketPlaces: ComputedRef<boolean>
   /** Read-only access to the underlying state for cases that
    * need to watch / react to multi-flag changes at once. */
   capabilities: Readonly<Ref<Readonly<CapabilityState>>>
@@ -113,6 +122,7 @@ export function useWorkspaceCapabilities(): UseWorkspaceCapabilities {
     assetsVisible: computed(() => state.value.assetsVisible),
     hasSites: computed(() => state.value.hasSites),
     hasSiteLocations: computed(() => state.value.hasSiteLocations),
+    hasTicketPlaces: computed(() => state.value.hasTicketPlaces),
     capabilities: readonly(state),
   }
 }

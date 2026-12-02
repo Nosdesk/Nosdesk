@@ -294,7 +294,8 @@ fn apply_transaction(
         | SyncAggregate::AssetMove
         | SyncAggregate::Site
         | SyncAggregate::SiteLocation
-        | SyncAggregate::SiteContact => Err(TxReject(
+        | SyncAggregate::SiteContact
+        | SyncAggregate::TicketPlace => Err(TxReject(
             "unsupported_aggregate",
             format!(
                 "push for aggregate `{}` is not yet wired",

@@ -1878,10 +1878,11 @@ async fn a_source_on_the_default_shape_turns_the_targets_seeded_sla_back_on() {
     );
 }
 
-/// A site with a two-level tree of locations, its contact and someone who
-/// works there ride the archive: each lands on the target's new ids, the
-/// tree keeps its shape and depths, and the CSV import the site named stays
-/// behind.
+/// A site with a two-level tree of locations, its contact, someone who
+/// works there and a ticket's place at the desk ride the archive: each lands
+/// on the target's new ids, the tree keeps its shape and depths, the ticket's
+/// copy and its address hash carry across unchanged, and the CSV import the
+/// site named stays behind.
 #[actix_web::test]
 async fn places_ride_the_archive() {
     let db = TestDb::new();
@@ -1937,6 +1938,25 @@ async fn places_ride_the_archive() {
         ),
         ws,
     );
+    let job = id_in(
+        &mut conn,
+        "INSERT INTO tickets (workspace_id, title, workflow_state_id) VALUES ($1, 'At the desk', \
+           (SELECT id FROM workflow_states WHERE workspace_id = $1 ORDER BY id LIMIT 1)) \
+         RETURNING id",
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO ticket_places (workspace_id, ticket_id, site_id, location_id, label, \
+               street, latitude, longitude, geocode_source, address_hash, origin, \
+               origin_person_uuid, residential) \
+             VALUES ($1, {job}, {site}, {desk}, 'Head office › Level 2 › Desk 4', \
+               '14 Church St', -37.81, 144.96, 'manual', 'v1:abc', 'site', '{}', false)",
+            seed.admin_uuid
+        ),
+        ws,
+    );
     drop(conn);
 
     let archive = export(&pool, &seed, ws).await;
@@ -1949,6 +1969,19 @@ async fn places_ride_the_archive() {
         applied.report.refusals
     );
     let t = target.id;
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', tk.title, s.name, l.name, p.label, p.street, p.address_hash, \
+               p.origin, p.origin_person_uuid IS NOT NULL) AS value \
+             FROM ticket_places p JOIN tickets tk ON tk.id = p.ticket_id \
+             JOIN sites s ON s.id = p.site_id JOIN site_locations l ON l.id = p.location_id \
+             WHERE p.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("At the desk Head office Desk 4 Head office › Level 2 › Desk 4 14 Church St v1:abc site t")
+    );
     assert_eq!(
         text(
             &pool,

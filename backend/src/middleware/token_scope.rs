@@ -93,6 +93,13 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
     if action == Action::Read && rest.split('?').next() == Some("workspace/features") {
         return ScopeRequirement::Capability(Domain::Tickets, Action::Read);
     }
+    // A ticket's place (`tickets/{id}/place`, and its refresh) is a place:
+    // the copied address can be someone's home, so a token scoped to
+    // tickets alone doesn't read or write it.
+    let mut parts = rest.split('?').next().unwrap_or("").split('/');
+    if parts.next() == Some("tickets") && parts.nth(1) == Some("place") {
+        return ScopeRequirement::Capability(Domain::Places, action);
+    }
     let segment = rest.split(['/', '?']).next().unwrap_or("");
 
     // Identity / self routes: reading your own context needs only
@@ -569,6 +576,38 @@ mod tests {
         assert_eq!(
             req(Method::PATCH, "/api/clients/5"),
             Capability(Domain::Places, Action::Write)
+        );
+    }
+
+    #[test]
+    fn a_tickets_place_is_a_places_route_and_the_ticket_stays_a_tickets_one() {
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::PUT, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::DELETE, "/api/tickets/7/place?x=1"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/tickets/7/place/refresh"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7"),
+            Capability(Domain::Tickets, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/paginated?siteId=3"),
+            Capability(Domain::Tickets, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/places"),
+            Capability(Domain::Tickets, Action::Read)
         );
     }
 

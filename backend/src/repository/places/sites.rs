@@ -19,8 +19,8 @@ use super::{check_coordinates, check_len, required_name, trimmed, PlaceError};
 use super::{CODE_MAX, KIND_MAX, NOTES_MAX, SITE_NAME_MAX};
 use crate::db::DbConnection;
 use crate::models::{
-    NewSite, Site, SiteChanges, SitePin, SiteSource, SiteStatus, SyncAggregate, SyncOp,
-    MANUAL_PIN_SOURCE,
+    AddressText, NewSite, Site, SiteChanges, SitePin, SiteSource, SiteStatus, SyncAggregate,
+    SyncOp, MANUAL_PIN_SOURCE,
 };
 use crate::schema::{site_locations, sites};
 use crate::services::location::pin::{PinCounts, PinStatus};
@@ -28,10 +28,11 @@ use crate::services::location::AddressFields;
 use crate::sync::emit::{self, SyncEmit};
 use crate::sync::groups;
 
-/// The longest address parts and time zone, as their columns hold them.
-const STREET_MAX: usize = 255;
-const TOWN_MAX: usize = 128;
-const POSTAL_CODE_MAX: usize = 32;
+/// The longest address parts and time zone, as their columns hold them. A
+/// ticket's copy of an address has the same columns.
+pub(super) const STREET_MAX: usize = 255;
+pub(super) const TOWN_MAX: usize = 128;
+pub(super) const POSTAL_CODE_MAX: usize = 32;
 const TIME_ZONE_MAX: usize = 64;
 const EXTERNAL_REF_MAX: usize = 255;
 
@@ -176,10 +177,12 @@ pub fn rest_json(site: &Site) -> Value {
         "created_by": site.created_by,
         "updated_at": site.updated_at,
         "archived_at": site.archived_at,
+        "address_changed_at": site.address_changed_at,
     })
 }
 
-fn emit_site(
+// place-reader-exempt: sends the record of a site its caller already read and locked under its reader
+pub(super) fn emit_site(
     conn: &mut DbConnection,
     op: SyncOp,
     event_type: &'static str,
@@ -200,34 +203,43 @@ fn emit_site(
     Ok(())
 }
 
-/// A site's address as the geocoder and the normaliser read it.
-pub fn address_fields(site: &Site) -> AddressFields {
-    let text = |s: &Option<String>| s.clone().unwrap_or_default();
+/// An address as the geocoder and the normaliser read it: a site's, a
+/// ticket's copy of one, or the parts a caller gives. Every record of an
+/// address hashes through here, so a site and a ticket's copy of it hash the
+/// same.
+pub fn address_fields<A: AddressText + ?Sized>(place: &A) -> AddressFields {
+    let parts = place.address_parts();
     AddressFields {
-        street: text(&site.street),
-        locality: text(&site.city),
-        region: text(&site.region),
-        postcode: text(&site.postal_code),
-        country: site.country.clone(),
+        street: parts.street.unwrap_or_default(),
+        locality: parts.city.unwrap_or_default(),
+        region: parts.region.unwrap_or_default(),
+        postcode: parts.postal_code.unwrap_or_default(),
+        country: parts.country,
     }
 }
 
 /// Reached in the same transaction by every write that saves a site's
 /// address text, with the site as saved. The address's hash (the shared
 /// normaliser's, `services::location::address`) decides whether the address
-/// changed: when it did, the hash is stored and the pin, which marked the
-/// old address, is dropped, a pin set by hand included. Spelling, case and
-/// spacing the normaliser folds change nothing. Placing the new address is
-/// the handler's (`handlers::places`), once this transaction commits.
-fn address_saved(conn: &mut DbConnection, site: Site) -> Result<Site, PlaceError> {
+/// changed: when it did, the hash and the time are stored and the pin,
+/// which marked the old address, is dropped, a pin set by hand included.
+/// Spelling, case and spacing the normaliser folds change nothing. Placing
+/// the new address is the handler's (`handlers::places`), once this
+/// transaction commits. Answers the site and whether its address changed.
+fn address_saved(conn: &mut DbConnection, site: Site) -> Result<(Site, bool), PlaceError> {
     let hash = address_fields(&site).address_hash();
     if hash == site.address_hash {
-        return Ok(site);
+        return Ok((site, false));
     }
-    Ok(diesel::update(sites::table.find(site.id))
-        .set((sites::address_hash.eq(hash), &SitePin::none()))
+    let site = diesel::update(sites::table.find(site.id))
+        .set((
+            sites::address_hash.eq(hash),
+            sites::address_changed_at.eq(Some(Utc::now())),
+            &SitePin::none(),
+        ))
         .returning(Site::as_returning())
-        .get_result(conn)?)
+        .get_result(conn)?;
+    Ok((site, true))
 }
 
 fn optional_text(
@@ -450,7 +462,7 @@ pub fn create(
             .values(&new)
             .returning(Site::as_returning())
             .get_result(conn)?;
-        let site = address_saved(conn, site)?;
+        let (site, _) = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Insert, "site.created", &site)?;
         Ok(site)
@@ -458,9 +470,11 @@ pub fn create(
 }
 
 /// Edit a site. A new address (by its hash) drops the pin, which marked the
-/// old address. Turning a site
-/// residential, or back, sends its locations' own pins again with or without
-/// their coordinates. An edit that changes nothing writes nothing.
+/// old address, and asks each open ticket at the site whether to follow
+/// (`ticket_places::site_moved`); nothing on a ticket changes until someone
+/// answers. Turning a site residential, or back, sends its locations' own
+/// pins again with or without their coordinates. An edit that changes
+/// nothing writes nothing.
 pub fn update(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -478,13 +492,16 @@ pub fn update(
             .set(&changes)
             .returning(Site::as_returning())
             .get_result(conn)?;
-        let site = address_saved(conn, site)?;
+        let (site, moved) = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
         // A home's pins stay out of the pool: its locations' own pins go
         // out again with the site's new answer.
         if site.residential != before.residential {
             super::locations::resend_pins(conn, reader, id, site.residential)?;
+        }
+        if moved {
+            super::ticket_places::site_moved(conn, reader, &site)?;
         }
         Ok(site)
     })
@@ -526,7 +543,9 @@ pub fn restore(conn: &mut DbConnection, reader: &PlaceReader, id: i32) -> Result
 }
 
 /// Set a site's pin by hand. It is exact by definition and lasts until the
-/// address text changes.
+/// address text changes. The correction follows, in the same transaction, to
+/// the site's open tickets whose copied address is still the site's
+/// (`ticket_places::follow_site_pin`).
 pub fn set_pin(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -543,13 +562,21 @@ pub fn set_pin(
             .get_result(conn)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::SitePinned,
+        )?;
         Ok(site)
     })
 }
 
 /// Drop a site's pin, and what the geocoder tried for this address, so the
 /// handler places it again from the address while the workspace's map is
-/// on; otherwise the site has no pin.
+/// on; otherwise the site has no pin. The site's open tickets whose copied
+/// address is still the site's lose the pin with it: a pin someone cleared
+/// as wrong mustn't send a technician there.
 pub fn clear_pin(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -569,6 +596,12 @@ pub fn clear_pin(
             .get_result(conn)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        super::ticket_places::follow_site_pin(
+            conn,
+            reader,
+            &site,
+            super::ticket_places::Follow::SiteCleared,
+        )?;
         Ok(site)
     })
 }
@@ -594,8 +627,9 @@ pub enum GeocodeAnswer {
 
 /// Record what the geocoder made of the address hashed `hash`. Nothing is
 /// written when the site has moved on since (another address, or a pin set
-/// by hand) or already has an answer for this address. Answers the site
-/// when it wrote.
+/// by hand) or already has an answer for this address. A pin found follows
+/// to the site's open tickets whose copied address is still the site's.
+/// Answers the site when it wrote.
 pub fn record_geocode(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -642,6 +676,14 @@ pub fn record_geocode(
             .get_result(conn)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        if site.latitude.is_some() {
+            super::ticket_places::follow_site_pin(
+                conn,
+                reader,
+                &site,
+                super::ticket_places::Follow::SitePinned,
+            )?;
+        }
         Ok(Some(site))
     })
 }

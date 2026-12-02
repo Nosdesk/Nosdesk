@@ -260,6 +260,8 @@ async fn call(
             .service(
                 web::scope("/api")
                     .configure(backend::handlers::places::config)
+                    .configure(backend::handlers::ticket_places::config)
+                    .configure(backend::handlers::tickets::config)
                     .configure(backend::handlers::sync::config),
             ),
     )
@@ -697,7 +699,11 @@ async fn with_token(
                 req.extensions_mut().insert(workspace.clone());
                 srv.call(req)
             })
-            .service(web::scope("/api").configure(backend::handlers::places::config)),
+            .service(
+                web::scope("/api")
+                    .configure(backend::handlers::places::config)
+                    .configure(backend::handlers::ticket_places::config),
+            ),
     )
     .await;
     let mut req = http_test::TestRequest::default()
@@ -1131,10 +1137,370 @@ async fn asset_rows_carry_no_place_the_reader_cant_see() {
     );
 }
 
-/// Exit: ticket places and the ticket's client.
-#[test]
-#[ignore = "P7 (ticket places) and P14 (clients)"]
-fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {}
+/// A typed home address on the requester's own ticket: what no sync row,
+/// history line, search document, export or requester may carry.
+const JOB_HOME: [&str; 4] = ["7 Lantern Way", "Lantern", "-33.9001", "151.1001"];
+
+/// The requester's two tickets, one at Acme's head office and one at a
+/// typed home address with a pin, and a third with no place.
+struct Jobs {
+    at_acme: i32,
+    at_home: i32,
+    bare: i32,
+}
+
+fn jobs(f: &Fixture) -> Jobs {
+    use backend::models::{AddressParts, NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, GivenPin, PlaceInput, PlaceSource};
+    let ws = f.ws.workspace_id;
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, ws, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let mut ids = Vec::new();
+        for title in ["At Acme", "At home", "Nowhere"] {
+            let t: Ticket = diesel::insert_into(backend::schema::tickets::table)
+                .values(&NewTicket {
+                    title: title.to_string(),
+                    workflow_state_id: state.id,
+                    requester_uuid: Some(f.requester),
+                    ..Default::default()
+                })
+                .get_result(c)?;
+            ids.push(t.id);
+        }
+        let staff = PlaceReader::Staff;
+        out = Some((|| -> Result<Jobs, PlaceError> {
+            ticket_places::set_place(
+                c,
+                &staff,
+                ids[0],
+                &PlaceInput {
+                    source: PlaceSource::Site {
+                        site_id: Some(f.site_ids[0]),
+                        location_id: Some(f.location_ids[0]),
+                    },
+                    residential: None,
+                },
+                None,
+                Some(f.agent),
+            )?;
+            ticket_places::set_place(
+                c,
+                &staff,
+                ids[1],
+                &PlaceInput {
+                    source: PlaceSource::Typed {
+                        address: AddressParts {
+                            street: Some(JOB_HOME[0].into()),
+                            city: Some("Richmond".into()),
+                            ..Default::default()
+                        },
+                        pin: Some(GivenPin::Manual {
+                            latitude: -33.9001,
+                            longitude: 151.1001,
+                        }),
+                    },
+                    residential: None,
+                },
+                None,
+                Some(f.agent),
+            )?;
+            Ok(Jobs {
+                at_acme: ids[0],
+                at_home: ids[1],
+                bare: ids[2],
+            })
+        })());
+        Ok(())
+    })
+    .expect("seed the jobs");
+    out.expect("ran").expect("the places")
+}
+
+/// What of the job's home `text` names.
+fn home_leaks(text: &str) -> Vec<&'static str> {
+    JOB_HOME
+        .iter()
+        .copied()
+        .filter(|s| text.contains(s))
+        .collect()
+}
+
+/// Exit: a ticket's place over REST, sync (bootstrap, delta and the live
+/// stream), the ticket list's place filters, exports, webhooks, search,
+/// errors and counts. Staff get the place over REST and its ids over sync;
+/// the requester, on their own tickets, gets nothing of it: every route
+/// reads as a ticket with no place, and every write is that answer and
+/// changes nothing. No sync row, history line, search document or export
+/// carries the copied home address or its pin. P14 adds the ticket's client
+/// to this row.
+#[actix_web::test]
+async fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {
+    use backend::repository::places::ticket_places;
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+
+    // REST: staff read the copy; the requester reads every place as absent.
+    let (status, staff_home) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{}/place", jobs.at_home),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(staff_home.contains(JOB_HOME[0]), "{staff_home}");
+    let (_, staff_acme) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{}/place", jobs.at_acme),
+        None,
+    )
+    .await;
+    assert!(
+        staff_acme.contains("Acme Head office › Acme comms room"),
+        "{staff_acme}"
+    );
+
+    let (status, none) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        &format!("/api/tickets/{}/place", jobs.bare),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let before = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        ticket_places::snapshot_rows(c, &PlaceReader::System)
+    })
+    .expect("before");
+    for (method, uri, body) in [
+        (
+            Method::GET,
+            format!("/api/tickets/{}/place", jobs.at_acme),
+            None,
+        ),
+        (
+            Method::GET,
+            format!("/api/tickets/{}/place", jobs.at_home),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/tickets/{}/place", jobs.at_home),
+            Some(json!({ "site_id": f.site_ids[1] })),
+        ),
+        (
+            Method::PUT,
+            format!("/api/tickets/{}/place", jobs.bare),
+            Some(json!({ "pin": { "latitude": 1.0, "longitude": 1.0 } })),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/tickets/{}/place", jobs.at_acme),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/tickets/{}/place/refresh", jobs.at_acme),
+            None,
+        ),
+    ] {
+        let (status, body) = call(&f, f.requester, method.clone(), &uri, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");
+        assert_eq!(body, none, "{method} {uri} reads as a ticket with no place");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+    }
+    let after = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        ticket_places::snapshot_rows(c, &PlaceReader::System)
+    })
+    .expect("after");
+    assert_eq!(before, after, "a requester's writes changed nothing");
+
+    // The bootstrap: staff get each job's ids and flags, never its address
+    // or pin; the requester none, and no flag saying there are any.
+    let staff = bootstrap(&f, f.agent).await;
+    let staff_rows: Vec<&Value> = staff
+        .iter()
+        .filter(|r| r["__model__"] == "ticket_place")
+        .collect();
+    assert_eq!(staff_rows.len(), 2);
+    assert_eq!(staff[0]["__meta__"]["has_ticket_places"], true);
+    let text = serde_json::to_string(&staff_rows).expect("json");
+    assert_eq!(home_leaks(&text), Vec::<&str>::new(), "{text}");
+    assert!(!text.contains("Acme comms room"), "no name path: {text}");
+    let requester = bootstrap(&f, f.requester).await;
+    assert!(requester.iter().all(|r| r["__model__"] != "ticket_place"));
+    assert_eq!(requester[0]["__meta__"]["has_ticket_places"], false);
+    let text = serde_json::to_string(&requester).expect("json");
+    assert_eq!(leaks(&f, &text), Vec::<&str>::new());
+    assert_eq!(home_leaks(&text), Vec::<&str>::new());
+
+    // The delta.
+    let newest = newest_action(&f);
+    let staff = delta(&f, f.agent, newest).await;
+    let staff_actions: Vec<&Value> = staff["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .filter(|a| a["aggregate"] == "ticket_place")
+        .collect();
+    assert_eq!(staff_actions.len(), 2);
+    assert_eq!(staff["capabilities"]["has_ticket_places"], true);
+    let text = serde_json::to_string(&staff_actions).expect("json");
+    assert_eq!(home_leaks(&text), Vec::<&str>::new(), "{text}");
+    let requester = delta(&f, f.requester, newest).await;
+    let actions = requester["actions"].as_array().expect("actions");
+    assert!(actions.iter().all(|a| a["aggregate"] != "ticket_place"));
+    assert_eq!(requester["capabilities"]["has_ticket_places"], false);
+    assert_eq!(home_leaks(&requester.to_string()), Vec::<&str>::new());
+
+    // The live stream.
+    let rows: Vec<Value> = {
+        use backend::schema::sync_actions;
+        run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+            sync_actions::table
+                .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "aggregate::text = 'ticket_place'",
+                ))
+                .order(sync_actions::sync_id.asc())
+                .select((
+                    sync_actions::sync_id,
+                    sync_actions::aggregate,
+                    sync_actions::aggregate_id,
+                    sync_actions::op,
+                    sync_actions::event_type,
+                    sync_actions::schema_version,
+                    sync_actions::data,
+                    sync_actions::groups,
+                    sync_actions::actor_uuid,
+                    sync_actions::actor_kind,
+                    sync_actions::actor_ref,
+                    sync_actions::correlation_id,
+                    sync_actions::causation_id,
+                    sync_actions::occurred_at,
+                    sync_actions::xid8,
+                ))
+                .load::<ActionRow>(c)
+        })
+        .expect("load actions")
+        .iter()
+        .map(|r| serde_json::to_value(r).expect("row json"))
+        .collect()
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(stream(&f, f.agent, rows.clone()).await.len(), 2);
+    assert_eq!(stream(&f, f.requester, rows).await, Vec::<Value>::new());
+
+    // The ticket list's place filters: staff find the job at Acme; the
+    // requester, whose ticket it is, finds no job at any place.
+    let by_site = format!("/api/tickets/paginated?siteId={}", f.site_ids[0]);
+    let (_, got) = call(&f, f.agent, Method::GET, &by_site, None).await;
+    let got: Value = serde_json::from_str(&got).expect("json");
+    assert_eq!(got["total"], 1);
+    for uri in [
+        by_site.clone(),
+        format!("/api/tickets/paginated?locationId={}", f.location_ids[0]),
+        "/api/tickets/paginated?siteId=999999".to_string(),
+    ] {
+        let (status, got) = call(&f, f.requester, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {got}");
+        let got: Value = serde_json::from_str(&got).expect("json");
+        assert_eq!(got["total"], 0, "{uri}");
+    }
+
+    // Exports: the sites export carries no ticket's place, for staff or
+    // anyone; only the workspace archive (its owner's) carries the table.
+    for viewer in [f.agent, f.requester] {
+        let (_, export) = call(&f, viewer, Method::GET, "/api/places/sites/export", None).await;
+        assert_eq!(home_leaks(&export), Vec::<&str>::new());
+    }
+    assert!(
+        backend::services::workspace_archive::policy::WORKSPACE_TABLES
+            .iter()
+            .any(|t| t.name == "ticket_places")
+    );
+
+    // Webhooks: none yet (P19 brings `ticket.place_changed`, ids only).
+    for event in [
+        ticket_places::ADDED,
+        ticket_places::CHANGED,
+        ticket_places::REMOVED,
+        ticket_places::PIN_FOLLOWED,
+        ticket_places::SITE_MOVED,
+        ticket_places::LOCATION_DELETED,
+        ticket_places::ERASED,
+    ] {
+        assert!(
+            backend::services::webhooks::WebhookEventType::from_sync_action(event).is_none(),
+            "{event}"
+        );
+    }
+
+    // Search: a ticket's document is its title and description, never its
+    // place.
+    let ticket: backend::models::Ticket = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::schema::tickets::table.find(jobs.at_home).first(c)
+    })
+    .expect("the ticket");
+    let doc = backend::services::search::indexer::index_document_from_ticket(&ticket, None);
+    assert_eq!(home_leaks(&format!("{doc:?}")), Vec::<&str>::new());
+
+    // History: the line says a place was chosen, never which.
+    let (status, history) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{}/activity", jobs.at_home),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(history.contains(ticket_places::ADDED), "{history}");
+    assert_eq!(home_leaks(&history), Vec::<&str>::new());
+    // The requester's own ticket's history has no place line at all.
+    let (status, history) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        &format!("/api/tickets/{}/activity", jobs.at_home),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert!(!history.contains("ticket_place"), "{history}");
+    assert_eq!(home_leaks(&history), Vec::<&str>::new());
+}
+
+/// Exit: a ticket's place through an API token. It can be someone's home,
+/// so it is a Places route: a `places:read` token reads it and writes none,
+/// and a token scoped to tickets gets nothing.
+#[actix_web::test]
+async fn a_token_reaches_a_tickets_place_only_with_the_places_scope() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+    let pool = db.runtime_pool(4);
+    let uri = format!("/api/tickets/{}/place", jobs.at_home);
+
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(JOB_HOME[0]));
+    let (status, _) = with_token(&pool, &f.ws, &reader, Method::DELETE, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a read token writes nothing");
+
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read", "tickets:write"]).await;
+    for method in [Method::GET, Method::DELETE] {
+        let (status, body) = with_token(&pool, &f.ws, &tickets, method.clone(), &uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {body}");
+        assert_eq!(home_leaks(&body), Vec::<&str>::new());
+    }
+}
 
 /// Exit: site timelines and briefs (sites, locations, a ticket's place).
 #[test]
@@ -1151,7 +1517,9 @@ fn map_pins_and_nearby_give_a_requester_nothing() {}
 #[ignore = "P20 (search)"]
 fn search_finds_no_place_the_reader_cant_see() {}
 
-/// Exit: webhooks carry ids and names, never a copied or residential address.
+/// Exit: webhooks carry ids and names, never a copied or residential
+/// address. No place event raises one yet (checked for ticket places in
+/// `ticket_places_reach_only_who_sees_the_ticket_and_the_place`).
 #[test]
 #[ignore = "P19 (place webhooks)"]
 fn webhooks_carry_no_address() {}

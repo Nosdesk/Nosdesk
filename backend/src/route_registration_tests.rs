@@ -107,6 +107,20 @@ async fn places_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn ticket_places_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::ticket_places::config,
+        &[
+            ("GET", "/tickets/1/place"),
+            ("PUT", "/tickets/1/place"),
+            ("DELETE", "/tickets/1/place"),
+            ("POST", "/tickets/1/place/refresh"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn workspace_import_config_routes_registered() {
     let job = "019a0000-0000-7000-8000-000000000000";
     assert_config_registers(

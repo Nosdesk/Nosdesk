@@ -6112,6 +6112,10 @@ ticket-activity-phrase-merged = merged { $count ->
   } into this one
 ticket-activity-phrase-merged-into = merged this ticket into #{ $target_id }
 ticket-activity-phrase-merge-notice-sent = sent a merge notice
+# A ticket's place: what a person chose, never the address.
+ticket-activity-phrase-place-set = set the place
+ticket-activity-phrase-place-changed = changed the place
+ticket-activity-phrase-place-removed = removed the place
 ticket-activity-phrase-generic = made a change
 
 # Ticket: tag picker sidebar surface (TicketTagsField).
@@ -11618,6 +11622,7 @@ location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
 location-map-cluster = { $count } places close together. Zoom in to see each one.
 location-map-unavailable = The map background can't load right now.
 location-map-open-in-maps = Open in Maps
+location-map-credits = Map credits
 
 ## Location search: address packs on this server
 location-search-text-required = Enter an address to search for.

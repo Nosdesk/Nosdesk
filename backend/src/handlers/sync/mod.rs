@@ -50,6 +50,9 @@ pub struct CapabilityFlags {
     /// The viewer sees a live location inside a live site: "Where at ..."
     /// in pickers and the Inside tree appear.
     pub has_site_locations: bool,
+    /// The viewer sees a ticket's place: the Jobs segment and place counts
+    /// appear.
+    pub has_ticket_places: bool,
 }
 
 pub fn capability_flags(
@@ -97,6 +100,8 @@ pub fn capability_flags(
     let has_sites = crate::repository::places::sites::has_sites(conn, &places).unwrap_or(false);
     let has_site_locations = has_sites
         && crate::repository::places::sites::has_site_locations(conn, &places).unwrap_or(false);
+    let has_ticket_places =
+        crate::repository::places::ticket_places::has_ticket_places(conn, &places).unwrap_or(false);
     CapabilityFlags {
         sla_enabled: features.is_running(crate::models::Feature::Sla) && n > 0,
         approvals_enabled,
@@ -105,6 +110,7 @@ pub fn capability_flags(
         features,
         has_sites,
         has_site_locations,
+        has_ticket_places,
     }
 }
 

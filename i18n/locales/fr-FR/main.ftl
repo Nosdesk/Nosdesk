@@ -6915,6 +6915,12 @@ ticket-activity-phrase-loan-issued-plain = a prêté un appareil
 ticket-activity-phrase-loan-returned = a retourné un appareil prêté
 ticket-activity-phrase-referenced = a mentionné ce ticket dans
 ticket-activity-phrase-referenced-internal = a mentionné ce ticket dans une note interne sur
+# MT: pending native review
+ticket-activity-phrase-place-set = a défini le lieu
+# MT: pending native review
+ticket-activity-phrase-place-changed = a modifié le lieu
+# MT: pending native review
+ticket-activity-phrase-place-removed = a retiré le lieu
 ticket-activity-phrase-generic = a effectué une modification
 
 # Ticket : sélecteur d'étiquettes (TicketTagsField).
@@ -13488,6 +13494,7 @@ location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches
 location-map-cluster = { $count } lieux proches les uns des autres. Zoomez pour les voir un par un.
 location-map-unavailable = Le fond de carte ne peut pas se charger pour le moment.
 location-map-open-in-maps = Ouvrir dans Maps
+location-map-credits = Crédits de la carte
 
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review

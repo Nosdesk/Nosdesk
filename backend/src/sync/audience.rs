@@ -112,5 +112,8 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::Site => Audience::Place,
         SyncAggregate::SiteLocation => Audience::Place,
         SyncAggregate::SiteContact => Audience::Staff,
+        // A ticket's place reaches whoever the places rule opens it to:
+        // staff, and in 1.2.0 no one else. The payload names ids only.
+        SyncAggregate::TicketPlace => Audience::Place,
     }
 }

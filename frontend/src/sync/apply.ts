@@ -37,6 +37,8 @@ const COMPOSITE_KEY: Partial<
     d.cycle_id != null && d.ticket_id != null ? `${d.cycle_id}:${d.ticket_id}` : null,
   // One assignment per ticket — keyed by ticket_id, not a surrogate id.
   assignment: (d) => (d.ticket_id != null ? String(d.ticket_id) : null),
+  // One place per ticket, keyed by ticket_id.
+  ticket_place: (d) => (d.ticket_id != null ? String(d.ticket_id) : null),
 }
 
 /**
@@ -93,6 +95,7 @@ const DELETE_CASCADES: Partial<
     { child: 'linked_ticket', field: 'linked_ticket_id' },
     { child: 'project_ticket', field: 'ticket_id' },
     { child: 'cycle_ticket', field: 'ticket_id' },
+    { child: 'ticket_place', field: 'ticket_id' },
   ],
   comment: [{ child: 'attachment', field: 'comment_id' }],
   site: [

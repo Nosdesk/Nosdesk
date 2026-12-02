@@ -112,7 +112,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 
 /// The one answer for a place that doesn't exist or that the caller can't
 /// see.
-fn not_found() -> HttpResponse {
+pub(crate) fn not_found() -> HttpResponse {
     errors::not_found_msg("Place not found")
 }
 
@@ -124,8 +124,9 @@ fn conflict(code: &str, message: impl Into<String>) -> HttpResponse {
     errors::with_fields(StatusCode::CONFLICT, code, message, json!({}))
 }
 
-/// The status and body for each of the repository's refusals.
-fn place_error(e: PlaceError) -> HttpResponse {
+/// The status and body for each of the repository's refusals, here and on
+/// a ticket's place (`handlers::ticket_places`).
+pub(crate) fn place_error(e: PlaceError) -> HttpResponse {
     match e {
         PlaceError::NotFound => not_found(),
         PlaceError::NameTaken => conflict("NAME_TAKEN", "Another place here already has that name"),
@@ -165,6 +166,19 @@ fn place_error(e: PlaceError) -> HttpResponse {
             "That person isn't one of this workspace's people",
             json!({}),
         ),
+        PlaceError::TicketClosed => conflict(
+            "TICKET_CLOSED",
+            "A closed ticket keeps the place it had; reopen it to change the place",
+        ),
+        PlaceError::Empty => unprocessable(
+            "EMPTY",
+            "A place needs a site, an address or a pin",
+            json!({}),
+        ),
+        PlaceError::NotLinked => conflict(
+            "NOT_LINKED",
+            "This place isn't a site, so there is nothing to update it from",
+        ),
         PlaceError::Db(e) => {
             error!(error = ?e, "place request failed");
             errors::internal("Failed to process the place")
@@ -177,7 +191,32 @@ fn reader(auth: &AuthContext) -> PlaceReader {
 }
 
 /// The geocoder, when the server has location on.
-type Location = Option<web::Data<Arc<LocationService>>>;
+pub(crate) type Location = Option<web::Data<Arc<LocationService>>>;
+
+/// The workspace's default locale while location is on for the server and
+/// the workspace's map is on: the last country hint for `geocode_now`.
+/// `None` when either is off, or the read fails.
+pub(crate) fn geocoding_locale<'a>(
+    tc: &mut TenantConn,
+    location: &'a Location,
+) -> Option<(&'a LocationService, Option<String>)> {
+    let location = location.as_ref().filter(|l| l.is_enabled())?;
+    let workspace_id = tc.workspace_id()?;
+    let read = tc.run(|conn| {
+        if !workspace_features::maps_on(conn, workspace_id)? {
+            return Ok(None);
+        }
+        Ok(Some(site_settings::workspace_default_locale(conn)?))
+    });
+    match read {
+        Ok(Some(locale)) => Some((location.get_ref().as_ref(), locale)),
+        Ok(None) => None,
+        Err(e) => {
+            error!(error = %e, "placing an address could not read the workspace's map");
+            None
+        }
+    }
+}
 
 /// Place `site` from its address, after the write that saved it committed:
 /// only with location on for the server and the workspace's map on, for an
@@ -189,9 +228,6 @@ async fn place_saved(
     reader: &PlaceReader,
     site: Site,
 ) -> Site {
-    let Some(location) = location.as_ref().filter(|l| l.is_enabled()) else {
-        return site;
-    };
     let Some(hash) = site.address_hash.clone() else {
         return site;
     };
@@ -200,22 +236,8 @@ async fn place_saved(
     {
         return site;
     }
-    let Some(workspace_id) = tc.workspace_id() else {
+    let Some((location, locale)) = geocoding_locale(tc, location) else {
         return site;
-    };
-    let read = tc.run(|conn| {
-        if !workspace_features::maps_on(conn, workspace_id)? {
-            return Ok(None);
-        }
-        Ok(Some(site_settings::workspace_default_locale(conn)?))
-    });
-    let locale = match read {
-        Ok(Some(locale)) => locale,
-        Ok(None) => return site,
-        Err(e) => {
-            error!(error = %e, "placing a site could not read the workspace's map");
-            return site;
-        }
     };
     let answer = match location
         .geocode_now(sites::address_fields(&site), locale)

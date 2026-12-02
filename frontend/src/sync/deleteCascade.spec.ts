@@ -2,7 +2,7 @@
  * A delete takes the rows the server's foreign keys cascade to, which arrive
  * with no event of their own: a project's links and cycles, a cycle's ticket
  * links, a ticket's comments (and their attachments), asset links, ticket
- * links in both directions, and project and cycle links. Deleting the row
+ * links in both directions, project and cycle links, and its place. Deleting the row
  * behind a group also takes that group off every row it owns and drops its
  * snapshot watermark. The cache loses every row the pool does.
  */
@@ -85,6 +85,8 @@ function seedTickets(): void {
   pool.upsert('project_ticket', '1:6', { project_id: 1, ticket_id: 6 }, owned)
   pool.upsert('cycle_ticket', '10:5', { cycle_id: 10, ticket_id: 5 }, owned)
   pool.upsert('cycle_ticket', '10:6', { cycle_id: 10, ticket_id: 6 }, owned)
+  pool.upsert('ticket_place', '5', { ticket_id: 5, site_id: 1 }, owned)
+  pool.upsert('ticket_place', '6', { ticket_id: 6, site_id: 1 }, owned)
 }
 
 /** Project 1 with cycle 10, project 2 with cycle 20, and their links. */
@@ -133,6 +135,12 @@ describe('applyActions on a delete', () => {
       expect(pool.has('cycle_ticket', '10:6')).toBe(true)
     })
 
+    it('removes its place', () => {
+      deleteTicket(5)
+      expect(pool.has('ticket_place', '5')).toBe(false)
+      expect(pool.has('ticket_place', '6')).toBe(true)
+    })
+
     it('removes its ticket links in both directions', () => {
       deleteTicket(5)
       expect(pool.has('linked_ticket', '5:7')).toBe(false)
@@ -155,6 +163,7 @@ describe('applyActions on a delete', () => {
           'linked_ticket:7:5',
           'project_ticket:1:5',
           'cycle_ticket:10:5',
+          'ticket_place:5',
         ].sort(),
       )
     })

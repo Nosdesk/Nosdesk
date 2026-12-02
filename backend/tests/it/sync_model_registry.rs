@@ -94,6 +94,7 @@ fn all_aggregates() -> Vec<SyncAggregate> {
         Site,
         SiteLocation,
         SiteContact,
+        TicketPlace,
     ]
 }
 
@@ -539,4 +540,92 @@ fn place_payload_fields_match_the_manifests() {
         fields("site_contact"),
         "the contact bootstrap row"
     );
+}
+
+/// A ticket's place record, live and in the bootstrap, has exactly the
+/// manifest's fields (ids and flags, no address); a removal names only the
+/// ticket.
+#[test]
+fn ticket_place_payload_fields_match_the_manifest() {
+    use backend::models::{AddressParts, NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, GivenPin, PlaceInput, PlaceSource};
+    use backend::repository::places::PlaceReader;
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(2);
+    let seeded = common::seed_two_workspaces(&mut pool.get().expect("conn"));
+    let reference = "test:sync_model_registry";
+    let ws = seeded.a.workspace_id;
+    let staff = PlaceReader::Staff;
+
+    let snapshot = run_in_workspace(&pool, reference, ws, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let ticket: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "Manifest check".to_string(),
+                workflow_state_id: state.id,
+                ..Default::default()
+            })
+            .get_result(c)?;
+        let made = (|| {
+            let input = PlaceInput {
+                source: PlaceSource::Typed {
+                    address: AddressParts {
+                        street: Some("1 Main St".into()),
+                        ..Default::default()
+                    },
+                    pin: Some(GivenPin::Manual {
+                        latitude: 1.0,
+                        longitude: 2.0,
+                    }),
+                },
+                residential: None,
+            };
+            ticket_places::set_place(c, &staff, ticket.id, &input, None, None)?;
+            ticket_places::set_place(c, &staff, ticket.id, &input, None, None)?;
+            let rows = ticket_places::snapshot_rows(c, &staff)?;
+            ticket_places::clear_place(c, &staff, ticket.id)?;
+            Ok::<_, backend::repository::places::PlaceError>(rows)
+        })();
+        made.map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("a ticket place");
+
+    let mut conn = pool.get().expect("conn");
+    let emitted: Vec<(String, serde_json::Value)> =
+        with_actor_bypass_context(&mut conn, &ActorContext::system(reference), |c| {
+            sync_actions::table
+                .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "aggregate::text = 'ticket_place'",
+                ))
+                .order(sync_actions::sync_id.asc())
+                .select((sync_actions::event_type, sync_actions::data))
+                .load(c)
+        })
+        .expect("the ticket place rows");
+    let fields: BTreeSet<String> = load_manifest("ticket_place")
+        .fields
+        .keys()
+        .cloned()
+        .collect();
+    let seen: Vec<&str> = emitted.iter().map(|(e, _)| e.as_str()).collect();
+    assert_eq!(
+        seen,
+        [
+            ticket_places::ADDED,
+            ticket_places::CHANGED,
+            ticket_places::REMOVED
+        ]
+    );
+    for (event, data) in &emitted {
+        if event == ticket_places::REMOVED {
+            assert_eq!(
+                keys(data),
+                BTreeSet::from(["ticket_id".to_string()]),
+                "{event}"
+            );
+        } else {
+            assert_eq!(keys(data), fields, "{event}");
+        }
+    }
+    assert_eq!(keys(&snapshot[0]), fields, "the bootstrap row");
 }

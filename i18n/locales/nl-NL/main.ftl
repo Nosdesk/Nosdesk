@@ -6905,6 +6905,12 @@ ticket-activity-phrase-loan-issued-plain = heeft een apparaat uitgeleend
 ticket-activity-phrase-loan-returned = heeft een geleend apparaat teruggenomen
 ticket-activity-phrase-referenced = heeft dit ticket vermeld in
 ticket-activity-phrase-referenced-internal = heeft dit ticket vermeld in een interne notitie op
+# MT: pending native review
+ticket-activity-phrase-place-set = heeft de plaats ingesteld
+# MT: pending native review
+ticket-activity-phrase-place-changed = heeft de plaats gewijzigd
+# MT: pending native review
+ticket-activity-phrase-place-removed = heeft de plaats verwijderd
 ticket-activity-phrase-generic = heeft een wijziging aangebracht
 
 # Ticket: labelkiezer (TicketTagsField).
@@ -13479,6 +13485,7 @@ location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om h
 location-map-cluster = { $count } plaatsen dicht bij elkaar. Zoom in om ze afzonderlijk te zien.
 location-map-unavailable = De kaartachtergrond kan nu niet worden geladen.
 location-map-open-in-maps = Openen in Maps
+location-map-credits = Kaartbronnen
 
 ## Location search: address packs on this server
 # MACHINE TRANSLATION, pending native review
