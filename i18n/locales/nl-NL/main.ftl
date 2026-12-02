@@ -2135,7 +2135,7 @@ admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit M
 # MT: pending native review (nl-NL)
 admin-data-import-csv-title = Spreadsheet
 # MT: pending native review (nl-NL)
-admin-data-import-csv-description = Activa, gebruikers en tickets uit een .csv- of .xlsx-bestand.
+admin-data-import-csv-description = Activa, gebruikers, tickets en locaties uit een .csv- of .xlsx-bestand.
 admin-data-import-ad-title = LDAP / Active Directory
 # MT: pending native review (nl-NL)
 admin-data-import-ad-description = Gebruikers en groepen uit Active Directory of een andere LDAP-directory.
@@ -4024,7 +4024,7 @@ csv-import-type-tickets = Tickets
 # MT: pending native review (nl-NL)
 import-title = Gegevens importeren
 # MT: pending native review (nl-NL)
-import-subtitle = Haal activa, gebruikers of tickets binnen vanuit een spreadsheet.
+import-subtitle = Haal activa, gebruikers, tickets of locaties binnen vanuit een spreadsheet.
 # MT: pending native review (nl-NL)
 import-stepper-label = Importstappen
 # MT: pending native review (nl-NL)
@@ -4398,6 +4398,7 @@ import-options-heading = Importinstellingen
 import-options-match-label = { $type ->
     [users] Bestaande gebruikers zoeken op
     [tickets] Bestaande tickets
+    [sites] De locatie van elke rij zoeken op
     [asset_records] De asset van elke rij zoeken op
    *[other] Bestaande activa zoeken op
    }
@@ -4659,6 +4660,7 @@ import-values-footer-link = Opgeslagen koppelingen
 import-matches-noun = { $type ->
     [users] gebruikers
     [tickets] ticket
+    [sites] locatie
     [asset_records] onderhoudshistorie
    *[assets] asset
 }
@@ -4667,6 +4669,7 @@ import-matches-nouns = { $type ->
     [users] gebruikers
     [tickets] tickets
     [documentation] documentatie
+    [sites] locaties
     [asset_records] onderhoudshistorie
    *[assets] assets
 }
@@ -4684,6 +4687,7 @@ import-matches-type-label = Importtype
 import-matches-type-option = { $type ->
     [users] Gebruikers
     [tickets] Tickets
+    [sites] Locaties
     [asset_records] Onderhoudshistorie
    *[assets] Assets
 } · { $count }
@@ -5008,6 +5012,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 plaats
+       *[other] { $count } plaatsen
+       }
     [asset_records] { $count ->
         [one] 1 registratie
        *[other] { $count } registraties
@@ -5034,6 +5042,7 @@ import-review-empty-skipped = Geen overgeslagen rijen. Elke rij is in orde.
 import-review-empty-new = { $type ->
     [users] Geen nieuwe gebruikers. Elke rij kwam overeen met een bestaande gebruiker.
     [tickets] Geen nieuwe tickets.
+    [sites] Geen nieuwe locaties of plekken.
     [asset_records] Geen nieuwe registraties.
    *[other] Geen nieuwe assets. Elke rij kwam overeen met een bestaande asset.
    }
@@ -5059,6 +5068,10 @@ import-review-confirm-both = { $type ->
         [one] 1 persoon wordt toegevoegd en { $updated } bijgewerkt.
        *[other] { $created } personen worden toegevoegd en { $updated } bijgewerkt.
        }
+    [sites] { $created ->
+        [one] 1 plaats wordt aangemaakt en { $updated } bijgewerkt.
+       *[other] { $created } plaatsen worden aangemaakt en { $updated } bijgewerkt.
+       }
     [asset_records] { $created ->
         [one] 1 registratie wordt aangemaakt en { $updated } bijgewerkt.
        *[other] { $created } registraties worden aangemaakt en { $updated } bijgewerkt.
@@ -5078,6 +5091,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket wordt aangemaakt.
        *[other] { $count } tickets worden aangemaakt.
        }
+    [sites] { $count ->
+        [one] 1 plaats wordt aangemaakt.
+       *[other] { $count } plaatsen worden aangemaakt.
+       }
     [asset_records] { $count ->
         [one] 1 registratie wordt aangemaakt.
        *[other] { $count } registraties worden aangemaakt.
@@ -5093,6 +5110,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 persoon wordt bijgewerkt.
        *[other] { $count } personen worden bijgewerkt.
        }
+    [sites] { $count ->
+        [one] 1 plaats wordt bijgewerkt.
+       *[other] { $count } plaatsen worden bijgewerkt.
+       }
     [asset_records] { $count ->
         [one] 1 registratie wordt bijgewerkt.
        *[other] { $count } registraties worden bijgewerkt.
@@ -5107,6 +5128,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 rij komt overeen met een bestaande gebruiker en blijft ongewijzigd.
        *[other] { $count } rijen komen overeen met bestaande gebruikers en blijven ongewijzigd.
+       }
+    [sites] { $count ->
+        [one] 1 rij komt overeen met een bestaande plaats en blijft ongewijzigd.
+       *[other] { $count } rijen komen overeen met bestaande plaatsen en blijven ongewijzigd.
        }
     [asset_records] { $count ->
         [one] 1 rij komt overeen met een bestaande registratie en blijft ongewijzigd.
@@ -5166,6 +5191,10 @@ import-done-created = { $type ->
         [one] 1 ticket aangemaakt
        *[other] { $count } tickets aangemaakt
        }
+    [sites] { $count ->
+        [one] 1 plaats aangemaakt
+       *[other] { $count } plaatsen aangemaakt
+       }
     [asset_records] { $count ->
         [one] 1 registratie aangemaakt
        *[other] { $count } registraties aangemaakt
@@ -5189,6 +5218,7 @@ import-done-created-title = Aangemaakt in uw werkruimte
 import-done-view = { $type ->
     [users] Deze gebruikers bekijken
     [tickets] Deze tickets bekijken
+    [sites] Plaatsen bekijken
     [asset_records] Assets bekijken
    *[other] Deze assets bekijken
    }
@@ -13498,3 +13528,69 @@ location-search-country-not-covered = Deze server kan geen adressen in dat land 
 location-search-country-needed = Kies in welk land u wilt zoeken.
 location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
 location-search-off = Zoeken op adres staat hier niet aan.
+
+# Locaties importeren: locaties en de plekken erin, uit een spreadsheet
+# (location 1.2).
+# MT: pending native review (nl-NL)
+csv-import-type-sites = Locaties en plekken
+# MT: pending native review (nl-NL)
+import-field-sites-name = Naam
+# MT: pending native review (nl-NL)
+import-field-sites-code = Code
+# MT: pending native review (nl-NL)
+import-field-sites-external-ref = Externe referentie
+# MT: pending native review (nl-NL)
+import-field-sites-kind = Soort
+# MT: pending native review (nl-NL)
+import-field-sites-status = Status
+# MT: pending native review (nl-NL)
+import-field-sites-street = Straat
+# MT: pending native review (nl-NL)
+import-field-sites-city = Plaats
+# MT: pending native review (nl-NL)
+import-field-sites-region = Provincie of regio
+# MT: pending native review (nl-NL)
+import-field-sites-postal-code = Postcode
+# MT: pending native review (nl-NL)
+import-field-sites-country = Land
+# MT: pending native review (nl-NL)
+import-field-sites-latitude = Breedtegraad
+# MT: pending native review (nl-NL)
+import-field-sites-longitude = Lengtegraad
+# MT: pending native review (nl-NL)
+import-field-sites-time-zone = Tijdzone
+# MT: pending native review (nl-NL)
+import-field-sites-residential = Woning
+# MT: pending native review (nl-NL)
+import-field-sites-notes = Notities
+# MT: pending native review (nl-NL)
+import-field-sites-parent = Bovenliggende plek
+# MT: pending native review (nl-NL)
+import-field-sites-location = Plek
+# MT: pending native review (nl-NL)
+import-field-sites-location-kind = Soort plek
+# MT: pending native review (nl-NL)
+import-sites-status-planned = Gepland
+# MT: pending native review (nl-NL)
+import-sites-status-active = Actief
+# MT: pending native review (nl-NL)
+import-sites-status-closed = Gesloten
+# MT: pending native review (nl-NL)
+import-options-match-sites = Elke rij zoekt zijn locatie op externe referentie, dan op code, dan op naam. Een rij die er geen vindt, maakt een nieuwe locatie.
+# MT: pending native review (nl-NL)
+import-map-summary-match-sites = Locaties zoeken op externe referentie, code of naam
+# MT: pending native review (nl-NL)
+import-map-create-heading-sites = Nieuwe locaties hebben { $fields } nodig
+# MT: pending native review (nl-NL)
+import-map-create-sites = Niets levert { $count ->
+    [one] dit
+   *[other] deze
+   }, dus rijen die een locatie vinden werken die bij, en rijen voor nieuwe locaties worden gemeld bij Controleren.
+# MT: pending native review (nl-NL)
+import-map-detect-sites = Dit bestand heeft de kolommen { $headers }. Importeert u locaties?
+# MT: pending native review (nl-NL)
+import-map-switch-sites = Overschakelen naar locaties
+# MT: pending native review (nl-NL)
+import-map-switch-sites-help = Kolommen worden opnieuw gekoppeld voor locaties.
+# MT: pending native review (nl-NL)
+import-template-sites-help = Zet elke plek op een locatie op een eigen rij met de naam van de locatie, als pad vanaf het hoogste niveau, zoals Verdieping 2 > Serverruimte. Rijen mogen de gegevens van de locatie herhalen of leeg laten.

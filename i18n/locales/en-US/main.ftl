@@ -2012,7 +2012,7 @@ admin-data-import-docs-description = Markdown files, or an export from BookStack
 admin-data-import-microsoft-title = Microsoft Entra ID
 admin-data-import-microsoft-description = Users, groups and devices from Microsoft Entra ID and Intune.
 admin-data-import-csv-title = Spreadsheet
-admin-data-import-csv-description = Assets, users and tickets from a .csv or .xlsx file.
+admin-data-import-csv-description = Assets, users, tickets and sites from a .csv or .xlsx file.
 admin-data-import-ad-title = LDAP / Active Directory
 admin-data-import-ad-description = Users and groups from Active Directory or another LDAP directory.
 
@@ -3865,7 +3865,7 @@ csv-import-type-tickets = Tickets
 # (import-field-<type>-<id>) name the targets a column maps to; the
 # backend sends the key with each field.
 import-title = Import data
-import-subtitle = Bring assets, users or tickets in from a spreadsheet.
+import-subtitle = Bring assets, users, tickets or sites in from a spreadsheet.
 import-stepper-label = Import steps
 import-step-start = Start
 import-step-map = Map columns
@@ -4077,6 +4077,7 @@ import-options-heading = How to import
 import-options-match-label = { $type ->
     [users] Match existing users by
     [tickets] Existing tickets
+    [sites] Find each row's site by
     [asset_records] Find each row's asset by
    *[other] Match existing assets by
    }
@@ -4225,6 +4226,7 @@ import-values-footer-link = Saved matches
 import-matches-noun = { $type ->
     [users] user
     [tickets] ticket
+    [sites] site
     [asset_records] service history
    *[assets] asset
 }
@@ -4232,6 +4234,7 @@ import-matches-nouns = { $type ->
     [users] users
     [tickets] tickets
     [documentation] documentation
+    [sites] sites
     [asset_records] service history
    *[assets] assets
 }
@@ -4243,6 +4246,7 @@ import-matches-type-label = Import type
 import-matches-type-option = { $type ->
     [users] Users
     [tickets] Tickets
+    [sites] Sites
     [asset_records] Service history
    *[assets] Assets
 } · { $count }
@@ -4444,6 +4448,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 place
+       *[other] { $count } places
+       }
     [asset_records] { $count ->
         [one] 1 record
        *[other] { $count } records
@@ -4464,6 +4472,7 @@ import-review-empty-skipped = No skipped rows. Every row checks out.
 import-review-empty-new = { $type ->
     [users] No new users. Every row matched an existing user.
     [tickets] No new tickets.
+    [sites] No new sites or locations.
     [asset_records] No new records.
    *[other] No new assets. Every row matched an existing asset.
    }
@@ -4479,6 +4488,10 @@ import-review-confirm-both = { $type ->
     [users] { $created ->
         [one] 1 person will be added and { $updated } updated.
        *[other] { $created } people will be added and { $updated } updated.
+       }
+    [sites] { $created ->
+        [one] 1 place will be created and { $updated } updated.
+       *[other] { $created } places will be created and { $updated } updated.
        }
     [asset_records] { $created ->
         [one] 1 record will be created and { $updated } updated.
@@ -4498,6 +4511,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket will be created.
        *[other] { $count } tickets will be created.
        }
+    [sites] { $count ->
+        [one] 1 place will be created.
+       *[other] { $count } places will be created.
+       }
     [asset_records] { $count ->
         [one] 1 record will be created.
        *[other] { $count } records will be created.
@@ -4512,6 +4529,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 person will be updated.
        *[other] { $count } people will be updated.
        }
+    [sites] { $count ->
+        [one] 1 place will be updated.
+       *[other] { $count } places will be updated.
+       }
     [asset_records] { $count ->
         [one] 1 record will be updated.
        *[other] { $count } records will be updated.
@@ -4525,6 +4546,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 row matches an existing user and is unchanged.
        *[other] { $count } rows match existing users and are unchanged.
+       }
+    [sites] { $count ->
+        [one] 1 row matches a place already there and is unchanged.
+       *[other] { $count } rows match places already there and are unchanged.
        }
     [asset_records] { $count ->
         [one] 1 row matches a record already there and is unchanged.
@@ -4574,6 +4599,10 @@ import-done-created = { $type ->
         [one] 1 ticket created
        *[other] { $count } tickets created
        }
+    [sites] { $count ->
+        [one] 1 place created
+       *[other] { $count } places created
+       }
     [asset_records] { $count ->
         [one] 1 record created
        *[other] { $count } records created
@@ -4591,6 +4620,7 @@ import-done-created-title = Created in your workspace
 import-done-view = { $type ->
     [users] View these users
     [tickets] View these tickets
+    [sites] View Places
     [asset_records] View assets
    *[other] View these assets
    }
@@ -11634,3 +11664,39 @@ location-search-country-not-covered = This server can't search addresses in that
 location-search-country-needed = Choose which country to search.
 location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
 location-search-off = Address search isn't turned on here.
+
+# Importing sites: sites and the locations inside them from a spreadsheet
+# (location 1.2).
+csv-import-type-sites = Sites and locations
+import-field-sites-name = Name
+import-field-sites-code = Code
+import-field-sites-external-ref = External reference
+import-field-sites-kind = Kind
+import-field-sites-status = Status
+import-field-sites-street = Street
+import-field-sites-city = City
+import-field-sites-region = State or region
+import-field-sites-postal-code = Postal code
+import-field-sites-country = Country
+import-field-sites-latitude = Latitude
+import-field-sites-longitude = Longitude
+import-field-sites-time-zone = Time zone
+import-field-sites-residential = Residential
+import-field-sites-notes = Notes
+import-field-sites-parent = Parent location
+import-field-sites-location = Location
+import-field-sites-location-kind = Location kind
+import-sites-status-planned = Planned
+import-sites-status-active = Active
+import-sites-status-closed = Closed
+import-options-match-sites = Each row finds its site by external reference, then code, then name. A row that finds none makes a new site.
+import-map-summary-match-sites = Matching sites by external reference, code or name
+import-map-create-heading-sites = New sites need { $fields }
+import-map-create-sites = Nothing gives { $count ->
+    [one] it
+   *[other] them
+   }, so rows that find a site update it, and rows for new sites will be reported on Review.
+import-map-detect-sites = This file has { $headers } columns. Importing sites?
+import-map-switch-sites = Switch to sites
+import-map-switch-sites-help = Columns are matched again for sites.
+import-template-sites-help = Put each location inside a site on its own row with the site's name, as a path from the top of the site, such as Level 2 > Comms room. Rows can repeat a site's details or leave them blank.

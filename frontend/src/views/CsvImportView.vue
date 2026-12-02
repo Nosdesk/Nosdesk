@@ -93,7 +93,7 @@ const STEP_KEYS: Record<Step, string> = {
 // The type Start opens on: the last one this browser imported or
 // switched to.
 const LAST_TYPE_KEY = 'nosdesk.import.lastType'
-const JOB_TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records']
+const JOB_TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records', 'sites']
 
 function readLastType(): ImportJobType {
   const asked = JOB_TYPES.find((t) => t === route.query.type)
@@ -211,6 +211,7 @@ const typeOptions = computed(() => [
   { value: 'users' as ImportJobType, label: t('csv-import-type-users') },
   { value: 'tickets' as ImportJobType, label: t('csv-import-type-tickets') },
   { value: 'asset_records' as ImportJobType, label: t('csv-import-type-asset-records') },
+  { value: 'sites' as ImportJobType, label: t('csv-import-type-sites') },
 ])
 
 const stepIndex = computed(() => STEPS.value.indexOf(step.value))
@@ -764,10 +765,19 @@ const doneOutcomes = computed(() => (job.value?.summary ? outcomes(job.value.sum
 const headlineOnDone = computed(() => (job.value ? doneHeadline(t, job.value) : ''))
 const reportOnDone = computed(() => !!job.value && reportOffered(job.value))
 
-/** The records the import touched: the asset list filtered to them; users
- *  and tickets open their lists. */
+/** Places, where imported sites are listed, once this build has the page. */
+const placesRouted = computed(() => router.resolve('/places').matched.length > 0)
+
+/** Whether Done offers to open what the import touched. */
+const viewOffered = computed(() => job.value?.job_type !== 'sites' || placesRouted.value)
+
+/** The records the import touched: the asset list filtered to them; users,
+ *  tickets and sites open their lists. */
 function viewImported() {
   switch (job.value?.job_type) {
+    case 'sites':
+      router.push('/places')
+      return
     case 'users':
       router.push('/admin/users')
       return
@@ -949,6 +959,9 @@ async function includeDuplicates(include: boolean) {
             <p v-if="selectedType === 'asset_records'" class="text-xs text-tertiary">
               {{ $t('import-template-record-type-help') }}
             </p>
+            <p v-if="selectedType === 'sites'" class="text-xs text-tertiary">
+              {{ $t('import-template-sites-help') }}
+            </p>
             <p class="text-xs text-tertiary">{{ $t('import-template-format-help') }}</p>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div v-if="selectedType === 'assets'" class="w-full sm:w-64" data-test="import-template-kind">
@@ -1117,7 +1130,7 @@ async function includeDuplicates(include: boolean) {
         />
 
         <div class="flex flex-wrap items-center gap-2" data-test="import-done-actions">
-          <Button data-test="import-done-view" @click="viewImported">
+          <Button v-if="viewOffered" data-test="import-done-view" @click="viewImported">
             {{ $t('import-done-view', { type: job.job_type }) }}
           </Button>
           <Button

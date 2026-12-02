@@ -4839,3 +4839,8 @@ editor-image-upload-anchor-lost-detail = { $name } uploaded, but the spot you pa
 editor-revision-view-aria = Viewing revision { $revision }, read only
 editor-revision-viewing-label = Viewing revision { $revision }
 editor-revision-back-to-current = Back to current version
+
+# Importing sites: address parts as they're written here.
+import-field-sites-city = Suburb or town
+import-field-sites-region = State
+import-field-sites-postal-code = Postcode

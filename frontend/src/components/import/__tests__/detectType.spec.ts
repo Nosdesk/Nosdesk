@@ -45,6 +45,17 @@ describe('detectOtherType', () => {
   it('needs both halves of a hint', () => {
     expect(detectOtherType('assets', ['Email', 'Phone'])).toBeNull()
     expect(detectOtherType('users', ['Asset #', 'Location'])).toBeNull()
+    expect(detectOtherType('assets', ['Site', 'Notes'])).toBeNull()
+  })
+
+  it('reads a site name with an address as sites', () => {
+    expect(detectOtherType('assets', ['Site Name', 'Street', 'Suburb', 'Postcode', 'Notes'])).toEqual({
+      type: 'sites',
+      headers: ['Site Name', 'Street', 'Suburb', 'Postcode'],
+    })
+    // An asset file that says where each asset is stays assets.
+    expect(detectOtherType('assets', ['Asset Tag', 'Site', 'Address'])).toBeNull()
+    expect(detectOtherType('sites', ['Site', 'Address'])).toBeNull()
   })
 })
 

@@ -56,6 +56,7 @@ const KEY_FIELDS: Record<ImportJobType, string[]> = {
   users: ['email'],
   tickets: [],
   asset_records: ['asset_tag', 'serial_number', 'source_ref'],
+  sites: ['external_ref', 'code', 'name'],
 }
 
 /** What a suggestion pre-fills: its field, or Don't import. */

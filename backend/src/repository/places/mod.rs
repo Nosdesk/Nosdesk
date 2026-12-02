@@ -106,6 +106,9 @@ pub const SITE_NAME_MAX: usize = 200;
 pub const LOCATION_NAME_MAX: usize = 120;
 pub const CODE_MAX: usize = 32;
 pub const KIND_MAX: usize = 32;
+/// How deep locations nest inside a site, the top level being 1. The tree
+/// guard (`site_locations_tree_guard`) refuses anything deeper.
+pub const LOCATION_DEPTH_MAX: usize = 8;
 /// The longest note, in characters.
 pub const NOTES_MAX: usize = 10_000;
 
