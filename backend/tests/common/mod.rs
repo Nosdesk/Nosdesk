@@ -1023,6 +1023,23 @@ pub fn seed_two_workspaces(conn: &mut TestPooledConn) -> TwoWorkspaces {
     }
 }
 
+/// Give the pinned workspace a client that no one belongs to, so its sites
+/// with no client are staff's alone (location 1.2, decision A8: they reach
+/// requesters only while a workspace has no clients). For a test of what a
+/// requester outside every client is given, which is no place.
+pub fn serve_a_client(conn: &mut backend::db::DbConnection) {
+    use backend::repository::places::{clients, PlaceReader};
+    clients::create(
+        conn,
+        &PlaceReader::Staff,
+        clients::ClientInput {
+            name: "Unrelated client".into(),
+            ..Default::default()
+        },
+    )
+    .expect("a client");
+}
+
 /// Put `workspace_id`'s SLA back on its default, on, as a workspace upgraded
 /// from before the shape has it. A newly seeded workspace starts with SLA
 /// off; a test of the SLA engine itself starts here. Removes the choice

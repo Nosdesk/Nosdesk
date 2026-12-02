@@ -109,6 +109,22 @@ pub(crate) fn emit_asset_event(
     Ok(())
 }
 
+/// Set whose equipment `asset_id` is: a client, or none. Only
+/// `places::clients::set_asset_client` calls it, once it has locked the
+/// asset and checked the client under its reader.
+pub fn set_client(
+    conn: &mut DbConnection,
+    asset_id: i32,
+    client_id: Option<i32>,
+) -> QueryResult<Asset> {
+    let asset: Asset = diesel::update(assets::table.find(asset_id))
+        .set(assets::client_id.eq(client_id))
+        .get_result(conn)?;
+    // emit::record fires inside emit_asset_event.
+    emit_asset_event(conn, &asset, SyncOp::Update, "asset.updated")?;
+    Ok(asset)
+}
+
 /// What requester-role members may see of the pinned workspace's assets. A
 /// workspace with no settings row yet has the default, every asset. With no
 /// workspace pinned there is no setting to read, so the answer is none: a

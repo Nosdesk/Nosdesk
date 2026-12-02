@@ -489,6 +489,7 @@ pub struct DomainChange {
     pub preview: bool,
 }
 
+// sync-audit-only: a client's domains are in no sync record (staff read them over REST); the people a change moves are sent by write_person_client
 /// Replace client `id`'s domains with `wanted`, or, with `preview`, say what
 /// that would do and write nothing (the Clients page's "12 people at
 /// acme.com will join Acme"). Each domain is lowercased and checked; a
@@ -950,12 +951,9 @@ pub fn set_asset_client(
         if let Some(id) = client_id {
             require_live(conn, reader, id)?;
         }
-        let asset: crate::models::Asset = diesel::update(assets::table.find(asset_id))
-            .set(assets::client_id.eq(client_id))
-            .get_result(conn)?;
-        // emit::record fires inside emit_asset_event.
-        crate::repository::assets::emit_asset_event(conn, &asset, SyncOp::Update, "asset.updated")?;
-        Ok(asset)
+        Ok(crate::repository::assets::set_client(
+            conn, asset_id, client_id,
+        )?)
     })
 }
 
@@ -1012,6 +1010,7 @@ pub struct ImportedClient {
     pub joined: usize,
 }
 
+// sync-audit-only: the client is sent by create and the people a domain brings in by write_person_client; its domains are in no sync record
 /// Bring an organization across as a client: the one kept under its
 /// reference, else the live client of its name, else a new one. Its domains
 /// are stored and bring in only people whose address the workspace already

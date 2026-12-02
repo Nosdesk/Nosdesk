@@ -96,6 +96,7 @@ fn all_aggregates() -> Vec<SyncAggregate> {
         SiteLocation,
         SiteContact,
         TicketPlace,
+        Client,
     ]
 }
 
