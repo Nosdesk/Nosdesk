@@ -7,6 +7,11 @@
 //! - Attachments (name, transcription if available)
 //! - Devices (name, hostname, serial number, manufacturer, model)
 //! - Users (name, email, department, title)
+//! - Sites (name, and a business site's code, kind and address) and the
+//!   locations inside them (name path). Opt-in: the search route returns
+//!   them only when `types` names `site` or `site_location`, and every place
+//!   hit is post-filtered through `repository::places::search::visible` with
+//!   the caller's `PlaceReader`.
 
 pub mod extractors;
 pub mod indexer;
@@ -38,7 +43,8 @@ const INDEX_WRITER_MEMORY_BYTES: usize = 50_000_000;
 /// index written by an older version is recreated, then filled from the
 /// database). 2: attachments on internal notes carry `is_internal`. 3: an
 /// asset's document carries its records' summaries, vendors and references.
-const INDEX_CONTENT_VERSION: u32 = 3;
+/// 4: sites, and the locations inside them by name path.
+const INDEX_CONTENT_VERSION: u32 = 4;
 const INDEX_CONTENT_VERSION_FILE: &str = "nosdesk_content_version";
 
 fn index_content_version(index_path: &Path) -> Option<u32> {
@@ -213,15 +219,29 @@ impl SearchService {
         include_internal: bool,
         workspace_id: i64,
     ) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
+        self.search_excluding(query, include_internal, workspace_id, &[])
+    }
+
+    /// [`Self::search`], leaving out the documents of the `exclude` kinds:
+    /// kinds the caller could never be given (places, for a caller who sees
+    /// none), so they take none of the result slots.
+    pub fn search_excluding(
+        &self,
+        query: &SearchQuery,
+        include_internal: bool,
+        workspace_id: i64,
+        exclude: &[EntityType],
+    ) -> Result<SearchResponse, Box<dyn std::error::Error + Send + Sync>> {
         let entity_types = query.entity_types();
         let entity_types_ref = entity_types.as_deref();
 
-        searcher::execute_search(
+        searcher::execute_search_excluding(
             &self.reader,
             &self.schema,
             &query.q,
             query.limit,
             entity_types_ref,
+            exclude,
             include_internal,
             workspace_id,
             query.sort_order(),
@@ -496,6 +516,57 @@ impl SearchService {
         }
     }
 
+    /// Re-index a site and every location inside it by the site's id, from
+    /// current database state: the site's document and one per live
+    /// location, each titled by its name path, which changes when the site
+    /// or a location above it is renamed. An archived site's documents and an
+    /// archived location's are taken out; a missing site loses its own.
+    pub fn reindex_site(
+        &self,
+        site_id: i32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use crate::repository::places::{search, PlaceReader};
+        // cross-tenant: reindex by entity id from the cross-tenant sync stream (workspace not threaded through).
+        let entry = crate::sync::session::background_run(
+            &self.pool,
+            "background:search_reindex_site",
+            |conn| search::entry(conn, &PlaceReader::System, site_id),
+        )?;
+        let writer = self.writer_lock()?;
+        match entry {
+            Some(entry) => indexer::replace_site_documents(&writer, &self.schema, &entry)?,
+            None => indexer::delete_document_from_index(
+                &writer,
+                &self.schema,
+                EntityType::Site,
+                &site_id.to_string(),
+            )?,
+        }
+        Ok(())
+    }
+
+    /// Re-index the site a location is in (its name path is the site's
+    /// names), or take a location that is gone out of the index.
+    pub fn reindex_site_location(
+        &self,
+        location_id: i32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use crate::repository::places::{locations, PlaceReader};
+        // cross-tenant: reindex by entity id from the cross-tenant sync stream (workspace not threaded through).
+        let site_id = crate::sync::session::background_run(
+            &self.pool,
+            "background:search_reindex_site_location",
+            |conn| {
+                locations::get(conn, &PlaceReader::System, location_id)
+                    .map(|l| l.map(|l| l.site_id))
+            },
+        )?;
+        match site_id {
+            Some(site_id) => self.reindex_site(site_id),
+            None => self.delete_site_location(location_id),
+        }
+    }
+
     /// Apply one `sync_actions` row to the local index: delete-by-id for
     /// `Delete`, otherwise reload current state from Postgres and
     /// upsert-by-id. This is the projection the search replicator drives so
@@ -559,6 +630,22 @@ impl SearchService {
                     self.reindex_user(uuid::Uuid::parse_str(aggregate_id)?)
                 }
             }
+            A::Site => {
+                let id: i32 = aggregate_id.parse()?;
+                if delete {
+                    self.delete_by_key(EntityType::Site, &id.to_string())
+                } else {
+                    self.reindex_site(id)
+                }
+            }
+            A::SiteLocation => {
+                let id: i32 = aggregate_id.parse()?;
+                if delete {
+                    self.delete_site_location(id)
+                } else {
+                    self.reindex_site_location(id)
+                }
+            }
             // Not directly searchable; their searchable parents re-index
             // via their own aggregates.
             _ => Ok(()),
@@ -611,6 +698,14 @@ impl SearchService {
         project_id: i32,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.delete_by_key(EntityType::Project, &project_id.to_string())
+    }
+
+    /// Delete a location inside a site from the index
+    pub fn delete_site_location(
+        &self,
+        location_id: i32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.delete_by_key(EntityType::SiteLocation, &location_id.to_string())
     }
 
     /// Rebuild the entire index from the database. `conn` must see every
@@ -873,6 +968,12 @@ mod apply_sync_action_tests {
             .is_err());
         assert!(svc
             .apply_sync_action(SyncAggregate::User, SyncOp::Update, "not-a-uuid")
+            .is_err());
+        assert!(svc
+            .apply_sync_action(SyncAggregate::SiteLocation, SyncOp::Delete, "999999")
+            .is_ok());
+        assert!(svc
+            .apply_sync_action(SyncAggregate::Site, SyncOp::Update, "not-an-int")
             .is_err());
     }
 }

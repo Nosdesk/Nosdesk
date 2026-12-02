@@ -211,6 +211,7 @@ mod person_addresses_migration;
 mod places_api;
 mod places_exits;
 mod places_reader_lint;
+mod places_search;
 mod places_tree;
 mod plugin_api_quick_wins;
 mod plugin_audience;

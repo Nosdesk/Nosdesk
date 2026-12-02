@@ -389,22 +389,14 @@ fn name_path(
     site: &Site,
     location: Option<&SiteLocation>,
 ) -> Result<String, PlaceError> {
-    let mut names = vec![site.name.clone()];
-    if let Some(location) = location {
-        let rows = super::locations::tree(conn, reader, site.id, true)?;
-        let by_id: HashMap<i32, &SiteLocation> = rows.iter().map(|l| (l.id, l)).collect();
-        let mut chain = Vec::new();
-        let mut at = Some(location.id);
-        // Eight levels at most; the bound only guards a broken tree.
-        while let Some(id) = at.filter(|_| chain.len() < 8) {
-            let Some(row) = by_id.get(&id) else { break };
-            chain.push(row.name.clone());
-            at = row.parent_id;
+    let path = match location {
+        Some(location) => {
+            let rows = super::locations::tree(conn, reader, site.id, true)?;
+            super::locations::name_paths(&site.name, &rows).remove(&location.id)
         }
-        chain.reverse();
-        names.extend(chain);
-    }
-    Ok(clip(names.join(PATH_SEPARATOR), LABEL_MAX))
+        None => None,
+    };
+    Ok(clip(path.unwrap_or_else(|| site.name.clone()), LABEL_MAX))
 }
 
 /// The copy of a site, or of a location inside one: the link, the site's

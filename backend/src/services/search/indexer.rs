@@ -6,6 +6,8 @@ use tracing::{info, warn};
 
 use crate::db::DbConnection;
 use crate::models;
+use crate::repository::places::search::SearchEntry;
+use crate::repository::places::PlaceReader;
 
 use super::extractors::{create_preview, extract_text_from_yjs, strip_html_and_mentions};
 use super::schema::SearchSchema;
@@ -359,6 +361,109 @@ pub fn index_document_from_project(project: &models::Project) -> IndexDocument {
     .workspace_id(project.workspace_id as i64)
 }
 
+/// A site's page (`/places/:id`).
+pub fn site_url(site_id: i32) -> String {
+    format!("/places/{site_id}")
+}
+
+/// What a site's documents may say of its address: the address line of a
+/// business site, and nothing of a residential one, which is someone's home
+/// (decision A16: personal location never enters search).
+fn site_address(site: &models::Site) -> Option<String> {
+    (!site.residential).then(|| site.address_line()).flatten()
+}
+
+/// The search document of a site. A business site is found by its name,
+/// its code, its kind and its address; a residential site by its name
+/// alone, with no address in its text or its preview. Notes are never
+/// indexed: requesters search this index too. When clients arrive (P14), a
+/// site's client name joins what finds it, and a client gets a document of
+/// its own beside this one.
+pub fn index_document_from_site(site: &models::Site) -> IndexDocument {
+    let metadata = if site.residential {
+        String::new()
+    } else {
+        [
+            &site.code,
+            &site.kind,
+            &site.street,
+            &site.city,
+            &site.region,
+            &site.postal_code,
+            &site.country,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ")
+    };
+    IndexDocument::new(EntityType::Site, site.id as i64, &site.name, "")
+        .metadata(metadata)
+        .url(site_url(site.id))
+        .preview(site_address(site).unwrap_or_default())
+        .updated_at(site.updated_at.timestamp())
+        .workspace_id(site.workspace_id as i64)
+}
+
+/// The search document of a location inside `site`, titled by its name path
+/// ("Head office › Level 2 › Comms room"), so the location's own name or any
+/// name above it finds it. Its notes are never indexed, and its preview
+/// carries the site's address only when the site isn't residential.
+pub fn index_document_from_site_location(
+    site: &models::Site,
+    location: &models::SiteLocation,
+    path: &str,
+) -> IndexDocument {
+    IndexDocument::new(EntityType::SiteLocation, location.id as i64, path, "")
+        .metadata(location.kind.clone().unwrap_or_default())
+        .url(format!("{}/{}", site_url(site.id), location.id))
+        .preview(site_address(site).unwrap_or_default())
+        .updated_at(location.updated_at.timestamp())
+        .workspace_id(location.workspace_id as i64)
+}
+
+/// The documents of a site and the locations inside it: the site's own and
+/// one per live location. An archived site has none, nor has an archived
+/// location.
+pub fn index_documents_from_site(entry: &SearchEntry) -> Vec<IndexDocument> {
+    let site = &entry.site;
+    if site.archived_at.is_some() {
+        return Vec::new();
+    }
+    std::iter::once(index_document_from_site(site))
+        .chain(
+            entry
+                .locations
+                .iter()
+                .filter(|(location, _)| location.archived_at.is_none())
+                .map(|(location, path)| index_document_from_site_location(site, location, path)),
+        )
+        .collect()
+}
+
+/// Replace the documents of a site and every location in `entry` with what
+/// they now are: written while live, taken out once archived.
+pub fn replace_site_documents(
+    writer: &IndexWriter,
+    schema: &SearchSchema,
+    entry: &SearchEntry,
+) -> tantivy::Result<()> {
+    delete_document_from_index(writer, schema, EntityType::Site, &entry.site.id.to_string())?;
+    for (location, _) in &entry.locations {
+        delete_document_from_index(
+            writer,
+            schema,
+            EntityType::SiteLocation,
+            &location.id.to_string(),
+        )?;
+    }
+    for doc in index_documents_from_site(entry) {
+        add_document_to_index(writer, schema, &doc)?;
+    }
+    Ok(())
+}
+
 /// Add a document to the index
 pub fn add_document_to_index(
     writer: &IndexWriter,
@@ -425,15 +530,7 @@ pub fn rebuild_index(
 
     info!("Starting full index rebuild");
 
-    let mut stats = IndexStats {
-        tickets: 0,
-        comments: 0,
-        documentation: 0,
-        attachments: 0,
-        devices: 0,
-        users: 0,
-        projects: 0,
-    };
+    let mut stats = IndexStats::default();
 
     // Index all tickets with their article contents. Their states'
     // categories are read first, for `index_document_from_ticket`.
@@ -580,6 +677,21 @@ pub fn rebuild_index(
         }
     }
 
+    // Index every live site, and the live locations inside each by their
+    // name paths. Read through the place rule, as the system.
+    let all_sites =
+        crate::repository::places::search::all_live_entries(conn, &PlaceReader::System)?;
+    info!(count = all_sites.len(), "Indexing sites");
+    for entry in &all_sites {
+        for doc in index_documents_from_site(entry) {
+            if let Err(e) = add_document_to_index(writer, schema, &doc) {
+                warn!(id = %doc.id, error = ?e, "Failed to index a place");
+            } else {
+                stats.add_place(doc.entity_type);
+            }
+        }
+    }
+
     // Note: Caller is responsible for committing the writer
 
     info!(
@@ -590,6 +702,8 @@ pub fn rebuild_index(
         devices = stats.devices,
         users = stats.users,
         projects = stats.projects,
+        indexed_sites = stats.sites,
+        indexed_site_locations = stats.site_locations,
         "Index rebuild complete"
     );
 
@@ -606,6 +720,8 @@ pub struct IndexStats {
     pub devices: usize,
     pub users: usize,
     pub projects: usize,
+    pub sites: usize,
+    pub site_locations: usize,
 }
 
 impl IndexStats {
@@ -617,6 +733,17 @@ impl IndexStats {
             + self.devices
             + self.users
             + self.projects
+            + self.sites
+            + self.site_locations
+    }
+
+    /// Count a place document written: a site's, or a location's.
+    pub fn add_place(&mut self, entity_type: EntityType) {
+        match entity_type {
+            EntityType::Site => self.sites += 1,
+            EntityType::SiteLocation => self.site_locations += 1,
+            _ => {}
+        }
     }
 }
 
@@ -651,5 +778,155 @@ mod tests {
             assert_eq!(user_of_document_id(&doc.id), Some(user.uuid));
         }
         assert!(index_documents_from_user(&user, &[]).is_empty());
+    }
+
+    fn site(id: i32, name: &str, residential: bool) -> models::Site {
+        let now = chrono::Utc::now();
+        models::Site {
+            id,
+            workspace_id: 4,
+            name: name.into(),
+            code: Some("NTH-DEPOT".into()),
+            kind: Some("warehouse".into()),
+            status: "active".into(),
+            street: Some("9 Wattle Lane".into()),
+            city: Some("Fernvale".into()),
+            region: Some("VIC".into()),
+            postal_code: Some("3999".into()),
+            country: Some("AU".into()),
+            latitude: Some(-37.8),
+            longitude: Some(145.0),
+            geocode_precision: None,
+            geocode_source: Some("manual".into()),
+            geocode_place_confirmed: None,
+            geocoded_at: None,
+            geocoded_hash: None,
+            address_hash: None,
+            time_zone: None,
+            notes: Some("Gate code 7731".into()),
+            residential,
+            origin_person_uuid: None,
+            external_ref: None,
+            source: "manual".into(),
+            import_job_id: None,
+            created_at: now,
+            created_by: None,
+            updated_at: now,
+            archived_at: None,
+            address_changed_at: None,
+        }
+    }
+
+    fn location(id: i32, parent_id: Option<i32>, name: &str) -> models::SiteLocation {
+        let now = chrono::Utc::now();
+        models::SiteLocation {
+            id,
+            workspace_id: 4,
+            site_id: 1,
+            parent_id,
+            name: name.into(),
+            kind: Some("room".into()),
+            depth: 1,
+            sort_order: 0,
+            latitude: None,
+            longitude: None,
+            notes: Some("Key under the mat".into()),
+            archived_at: None,
+            created_at: now,
+            created_by: None,
+            updated_at: now,
+        }
+    }
+
+    fn entry(site: models::Site, rows: Vec<models::SiteLocation>) -> SearchEntry {
+        let mut paths = crate::repository::places::locations::name_paths(&site.name, &rows);
+        let locations = rows
+            .into_iter()
+            .map(|l| {
+                let path = paths.remove(&l.id).expect("path");
+                (l, path)
+            })
+            .collect();
+        SearchEntry { site, locations }
+    }
+
+    #[test]
+    fn a_business_site_is_found_by_its_name_code_and_address_and_never_its_notes() {
+        let doc = index_document_from_site(&site(1, "North depot", false));
+        assert_eq!(doc.id, "site-1");
+        assert_eq!(doc.title, "North depot");
+        for part in [
+            "NTH-DEPOT",
+            "warehouse",
+            "9 Wattle Lane",
+            "Fernvale",
+            "3999",
+        ] {
+            assert!(doc.metadata.contains(part), "{part}: {doc:?}");
+        }
+        assert_eq!(doc.preview, "9 Wattle Lane, Fernvale VIC 3999, AU");
+        assert_eq!(doc.url, "/places/1");
+        assert_eq!(doc.workspace_ids, vec![4]);
+        assert!(!format!("{doc:?}").contains("Gate code"));
+    }
+
+    #[test]
+    fn a_residential_site_is_found_by_its_name_alone() {
+        let home = site(2, "Fern's place", true);
+        let rows = vec![location(5, None, "Study")];
+        let docs = index_documents_from_site(&entry(home, rows));
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs[0].title, "Fern's place");
+        assert_eq!(docs[0].metadata, "");
+        assert_eq!(docs[1].title, "Fern's place › Study");
+        for doc in &docs {
+            let text = format!("{doc:?}");
+            for part in [
+                "Wattle",
+                "Fernvale",
+                "3999",
+                "VIC",
+                "NTH-DEPOT",
+                "Gate code",
+                "Key under",
+            ] {
+                assert!(!text.contains(part), "{part}: {text}");
+            }
+            assert_eq!(doc.preview, "");
+        }
+    }
+
+    #[test]
+    fn a_location_is_titled_by_its_name_path_and_an_archived_place_has_no_document() {
+        let rows = vec![
+            location(5, None, "Level 2"),
+            location(6, Some(5), "Comms room"),
+            models::SiteLocation {
+                archived_at: Some(chrono::Utc::now()),
+                ..location(7, Some(5), "Old store")
+            },
+        ];
+        let docs = index_documents_from_site(&entry(site(1, "North depot", false), rows.clone()));
+        let titles: Vec<(&str, &str)> = docs
+            .iter()
+            .map(|d| (d.id.as_str(), d.title.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                ("site-1", "North depot"),
+                ("site_location-5", "North depot › Level 2"),
+                ("site_location-6", "North depot › Level 2 › Comms room"),
+            ]
+        );
+        assert_eq!(docs[2].url, "/places/1/6");
+        assert_eq!(docs[2].preview, "9 Wattle Lane, Fernvale VIC 3999, AU");
+        assert!(!format!("{docs:?}").contains("Key under"));
+
+        let archived = models::Site {
+            archived_at: Some(chrono::Utc::now()),
+            ..site(1, "North depot", false)
+        };
+        assert!(index_documents_from_site(&entry(archived, rows)).is_empty());
     }
 }

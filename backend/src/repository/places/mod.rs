@@ -3,9 +3,10 @@
 //!
 //! Every function here takes a [`PlaceReader`], reads and writes, so the one
 //! rule in [`access`] answers every exit: the REST routes, the sync snapshot,
-//! the delta and live stream, the capability flags and the export. The place
-//! tables are named nowhere else (`tests/it/places_reader_lint.rs`), and a
-//! function here that takes a connection takes a reader too.
+//! the delta and live stream, the capability flags, the export and search
+//! ([`search`]). The place tables are named nowhere else
+//! (`tests/it/places_reader_lint.rs`), and a function here that takes a
+//! connection takes a reader too.
 //!
 //! **Geocoding.** Nothing here geocodes. A site stores its address text, the
 //! normaliser's `address_hash` and a pin set by hand or recorded from the
@@ -22,6 +23,7 @@ pub mod contacts;
 pub mod erasure;
 pub mod locations;
 pub mod placing;
+pub mod search;
 pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;

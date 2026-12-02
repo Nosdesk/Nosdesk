@@ -11,8 +11,10 @@ vi.mock('@nosdesk/core/services/searchService', () => ({
         { id: 'ticket-1', entity_type: 'ticket', entity_id: 1, title: `Ticket ${q}`, preview: '', url: '/tickets/1', score: 1 },
         { id: 'ticket-2', entity_type: 'ticket', entity_id: 2, title: `Other ${q}`, preview: '', url: '/tickets/2', score: 0.9 },
         { id: 'user-3', entity_type: 'user', entity_id: 3, title: 'Noah', preview: '', url: '/users/3', score: 0.5 },
+        // A kind the palette has no row for yet.
+        { id: 'site-4', entity_type: 'site', entity_id: 4, title: 'Wren Studio', preview: '', url: '/places/4', score: 0.4 },
       ],
-      total: 3,
+      total: 4,
       query: q,
       took_ms: 1,
     }),
@@ -109,6 +111,31 @@ describe('GlobalSearchModal', () => {
     expect(router.currentRoute.value.path).toBe('/tickets/2')
     await settle()
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('leaves out a kind it has no row for, in either order, and from the count', async () => {
+    await open()
+    input().value = 'hello'
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    await settle(200)
+    await flushPromises()
+    const search = useGlobalSearch()
+    expect(search.flatResults.value.map((r) => r.id)).toEqual(['ticket-1', 'ticket-2', 'user-3'])
+    expect(search.totalResults.value).toBe(3)
+    search.setSort('updated')
+    await flushPromises()
+    await settle()
+    await flushPromises()
+    try {
+      expect(search.flatResults.value.map((r) => r.id)).toEqual(['ticket-1', 'ticket-2', 'user-3'])
+      expect(document.body.textContent).not.toContain('Wren Studio')
+    } finally {
+      search.setSort('relevance')
+      search.closeSearch()
+      await flushPromises()
+      await settle()
+    }
   })
 
   it('closes on Escape and hands focus back to the opener', async () => {
