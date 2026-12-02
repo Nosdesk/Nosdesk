@@ -410,9 +410,9 @@ pub fn scheduled_jobs(
         move || jobs::reconcile_elapsed_rules(p.clone()),
     ));
 
-    // Every 60s: place people's addresses on the map, those a save or a
-    // directory sync left waiting, and every address of a workspace whose map
-    // just came on. Does nothing while location is off for the server.
+    // Every 60s: place people's addresses and sites on the map, those a save
+    // or a directory sync left waiting, and every one in a workspace whose
+    // map just came on. Does nothing while location is off for the server.
     let p = pool.clone();
     let l = location_service.clone();
     registry.push(ScheduledJob::new(
