@@ -5504,6 +5504,14 @@ import-field-assets-purchase-cost = Aankoopprijs
 # MT: pending native review (nl-NL)
 import-field-assets-purchase-currency = Valuta van aankoop
 # MT: pending native review (nl-NL)
+import-field-assets-site = Locatie
+# MT: pending native review (nl-NL)
+import-field-assets-site-location = Plek op de locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site = Vaste locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site-location = Vaste plek op de locatie
+# MT: pending native review (nl-NL)
 import-field-assets-primary-user = Primaire gebruiker
 # MT: pending native review (nl-NL)
 import-field-assets-manufacturer = Fabrikant
@@ -12875,6 +12883,14 @@ asset-timeline-marker-added = Toegevoegd aan Nosdesk
 asset-timeline-marker-purchased = Aangeschaft
 # MT: pending native review (nl-NL)
 asset-timeline-more = Meer
+# MT: pending native review (nl-NL)
+asset-timeline-move-from-fact = vanaf { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-nowhere = Plaats gewist
+# MT: pending native review (nl-NL)
+asset-timeline-move-to = Verplaatst naar { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-usual-fact = nu de vaste plaats
 # MT: pending native review (nl-NL)
 asset-timeline-moved-to = naar { $status }
 # MT: pending native review (nl-NL)

@@ -51,6 +51,8 @@ mod asset_list_loan_lifecycle;
 mod asset_media_documents;
 mod asset_model_kind;
 mod asset_named_statuses;
+mod asset_place_write_lint;
+mod asset_places;
 mod asset_purchase_cost;
 mod asset_record_types_admin;
 mod asset_record_types_catalogue;

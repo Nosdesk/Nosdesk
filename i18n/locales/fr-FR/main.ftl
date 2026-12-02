@@ -5514,6 +5514,14 @@ import-field-assets-purchase-cost = Coût d'achat
 # MT: pending native review (fr-FR)
 import-field-assets-purchase-currency = Devise d'achat
 # MT: pending native review (fr-FR)
+import-field-assets-site = Site
+# MT: pending native review (fr-FR)
+import-field-assets-site-location = Emplacement dans le site
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site = Site habituel
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site-location = Emplacement habituel dans le site
+# MT: pending native review (fr-FR)
 import-field-assets-primary-user = Utilisateur principal
 # MT: pending native review (fr-FR)
 import-field-assets-manufacturer = Fabricant
@@ -12884,6 +12892,14 @@ asset-timeline-marker-added = Ajouté à Nosdesk
 asset-timeline-marker-purchased = Acheté
 # MT: pending native review (fr-FR)
 asset-timeline-more = Plus
+# MT: pending native review (fr-FR)
+asset-timeline-move-from-fact = depuis { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-nowhere = Emplacement retiré
+# MT: pending native review (fr-FR)
+asset-timeline-move-to = Déplacé vers { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-usual-fact = désormais son emplacement habituel
 # MT: pending native review (fr-FR)
 asset-timeline-moved-to = passé à { $status }
 # MT: pending native review (fr-FR)

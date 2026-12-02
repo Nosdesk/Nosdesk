@@ -875,6 +875,7 @@ async fn lifecycle_reasons_actors_and_metadata_stay_with_staff() {
                 disposal: None,
                 record: None,
                 complete_record: None,
+                places: None,
             },
         )
         .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
@@ -984,6 +985,7 @@ async fn disposal_notes_vendor_and_actor_stay_with_staff() {
                 }),
                 record: None,
                 complete_record: None,
+                places: None,
             },
         )
         .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
@@ -1456,7 +1458,7 @@ async fn the_purchase_cost_reaches_staff_only() {
         assert!(
             csv.lines()
                 .next()
-                .is_some_and(|h| h.ends_with("status_label,purchase_cost,purchase_currency")),
+                .is_some_and(|h| h.contains("status_label,purchase_cost,purchase_currency,")),
             "{who}: the columns stay, blank for a requester: {csv}"
         );
 

@@ -90,6 +90,7 @@ fn all_aggregates() -> Vec<SyncAggregate> {
         AssetAudit,
         AssetLoan,
         AssetRecord,
+        AssetMove,
         Site,
         SiteLocation,
         SiteContact,

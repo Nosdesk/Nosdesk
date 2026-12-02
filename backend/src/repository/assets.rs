@@ -50,6 +50,12 @@ pub fn asset_sync_payload(device: &Asset) -> serde_json::Value {
         "low_stock_threshold": device.low_stock_threshold,
         // Staff only: `services::assets::projection` drops it for anyone else.
         "purchase_cost": crate::services::assets::purchase_cost::json_of(device),
+        // Where it is and usually lives: ids only. The projection drops them,
+        // with the free-text location, for a reader who can't see the site.
+        "site_id": device.site_id,
+        "location_id": device.location_id,
+        "home_site_id": device.home_site_id,
+        "home_location_id": device.home_location_id,
     })
 }
 
@@ -353,6 +359,27 @@ fn filter_status_ids<'a>(
     )
 }
 
+/// A filter on the location text reads it only on the assets whose site the
+/// viewer sees (`sites`, `None` for staff), or that have none: on the others
+/// it is text the projection holds back, which a filter would name.
+fn location_text_seen<'a>(
+    query: AssetBoxedQuery<'a>,
+    location_filter: Option<&str>,
+    sites: Option<Vec<i32>>,
+) -> AssetBoxedQuery<'a> {
+    let filtering = location_filter.is_some_and(|l| {
+        l.split(',')
+            .map(str::trim)
+            .any(|v| !v.is_empty() && v != "all")
+    });
+    match sites {
+        Some(ids) if filtering => {
+            query.filter(assets::site_id.is_null().or(assets::site_id.eq_any(ids)))
+        }
+        _ => query,
+    }
+}
+
 /// Filter inputs shared by the paginated list and CSV export.
 pub struct AssetListFilters<'a> {
     pub search: Option<&'a str>,
@@ -393,6 +420,11 @@ pub fn list_for_export(
     if let Some(ids) = filters.ids {
         query = query.filter(assets::id.eq_any(ids));
     }
+    query = location_text_seen(
+        query,
+        filters.location,
+        filters.visible.and_then(|v| v.location_text_sites()),
+    );
     let status_ids = status_id_filter(conn, filters.status_id)?;
     query = filter_status_ids(query, status_ids.as_ref());
     query.order(assets::name.asc()).load(conn)
@@ -433,6 +465,7 @@ pub fn get_paginated_devices(
         warranty_kinds.clone(),
     );
     let mut total = filter_kinds(total, kind.as_deref());
+    total = location_text_seen(total, location.as_deref(), visible.location_text_sites());
     total = filter_status_ids(total, status_ids.as_ref());
     if let Some(ids) = ids {
         total = total.filter(assets::id.eq_any(ids));
@@ -451,6 +484,7 @@ pub fn get_paginated_devices(
         warranty_kinds,
     );
     query = filter_kinds(query, kind.as_deref());
+    query = location_text_seen(query, location.as_deref(), visible.location_text_sites());
     query = filter_status_ids(query, status_ids.as_ref());
     if let Some(ids) = ids {
         query = query.filter(assets::id.eq_any(ids));
@@ -726,14 +760,25 @@ pub struct AssetLocationSummary {
 }
 
 // sync-audit-only: read-only SELECT aggregate (distinct locations), no row write to emit
-pub fn list_asset_locations(conn: &mut DbConnection) -> QueryResult<Vec<AssetLocationSummary>> {
+///
+/// `sites` (`None` for staff) keeps to the assets with no site or one of
+/// those sites: another asset's text is a note the viewer doesn't get.
+pub fn list_asset_locations(
+    conn: &mut DbConnection,
+    sites: Option<&[i32]>,
+) -> QueryResult<Vec<AssetLocationSummary>> {
     diesel::sql_query(
         "SELECT BTRIM(location) AS location, COUNT(*)::bigint AS asset_count \
          FROM assets \
          WHERE NULLIF(BTRIM(location), '') IS NOT NULL \
+           AND ($1 OR site_id IS NULL OR site_id = ANY($2)) \
          GROUP BY BTRIM(location) \
          ORDER BY LOWER(BTRIM(location)) ASC \
          LIMIT 200",
+    )
+    .bind::<diesel::sql_types::Bool, _>(sites.is_none())
+    .bind::<diesel::sql_types::Array<diesel::sql_types::Integer>, _>(
+        sites.unwrap_or_default().to_vec(),
     )
     .load(conn)
 }

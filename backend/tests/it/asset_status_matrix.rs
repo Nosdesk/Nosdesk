@@ -133,6 +133,7 @@ fn to(id: i32, status: &str) -> TransitionInput {
         disposal: None,
         record: None,
         complete_record: None,
+        places: None,
     }
 }
 

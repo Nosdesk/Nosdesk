@@ -291,6 +291,7 @@ fn apply_transaction(
         | SyncAggregate::AssetAudit
         | SyncAggregate::AssetLoan
         | SyncAggregate::AssetRecord
+        | SyncAggregate::AssetMove
         | SyncAggregate::Site
         | SyncAggregate::SiteLocation
         | SyncAggregate::SiteContact

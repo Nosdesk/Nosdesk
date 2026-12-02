@@ -72,6 +72,7 @@ fn disposed_asset(pool: &TestPool, workspace_id: i32, actor: Option<Uuid>) -> (i
                 }),
                 record: None,
                 complete_record: None,
+                places: None,
             },
         )
         .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))?;

@@ -22,6 +22,8 @@
     "replacement_asset_id": { "rust": "Option<i32>", "ts": "number | null" },
     "holder_uuid": { "rust": "Option<Uuid>", "ts": "string | null" },
     "location": { "rust": "Option<String>", "ts": "string | null" },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null" },
     "snapshot_source": { "rust": "String", "ts": "string" },
     "attributes": { "rust": "serde_json::Value", "ts": "Record<string, unknown>" },
     "plugin_fields": { "rust": "serde_json::Value", "ts": "Record<string, unknown>" },

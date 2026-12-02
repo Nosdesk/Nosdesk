@@ -21,11 +21,12 @@ pub mod access;
 pub mod contacts;
 pub mod erasure;
 pub mod locations;
+pub mod placing;
 pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;
 
-pub use access::{ClientSet, PlaceReader};
+pub use access::{ClientSet, PlaceReader, SiteSight};
 
 use diesel::result::{DatabaseErrorKind, Error};
 

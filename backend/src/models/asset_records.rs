@@ -190,6 +190,9 @@ pub enum SnapshotSource {
     Loan,
     /// The asset as it is now, for work done today or yesterday.
     Current,
+    /// The move ledger: where the asset was that day, with no one known to
+    /// have held it.
+    History,
     /// Nothing to go on.
     None,
 }
@@ -200,6 +203,7 @@ impl SnapshotSource {
             Self::Entered => "entered",
             Self::Loan => "loan",
             Self::Current => "current",
+            Self::History => "history",
             Self::None => "none",
         }
     }
@@ -245,6 +249,9 @@ pub struct AssetRecord {
     pub updated_at: DateTime<Utc>,
     pub updated_by: Option<Uuid>,
     pub version: i32,
+    /// Where the asset was on the day of the work, by its move ledger.
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Insertable)]
@@ -277,6 +284,8 @@ pub struct NewAssetRecord {
     pub rule_id: Option<i32>,
     pub recorded_by: Option<Uuid>,
     pub updated_by: Option<Uuid>,
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
 }
 
 /// Every column an edit writes, as the record stands after it. These are
@@ -306,4 +315,6 @@ pub struct AssetRecordEdit {
     pub updated_at: DateTime<Utc>,
     pub updated_by: Option<Uuid>,
     pub version: i32,
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
 }

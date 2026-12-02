@@ -436,6 +436,13 @@ pub const REFERENCES: &[Reference] = &[
         Shape::Text(Ref(E::ImportJob)),
         Missing::Clear,
     ),
+    // An asset move's CSV import, which never moves.
+    r(
+        "asset_moves",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
     // A site's CSV import, which never moves.
     r(
         "sites",
@@ -673,6 +680,11 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
         "asset_records",
         "schedule_id",
         "nothing writes it before service schedules, which bring its foreign key",
+    ),
+    (
+        "asset_moves",
+        "standin_id",
+        "nothing writes it before stand-ins, which bring its foreign key",
     ),
     ("outbound_emails", "message_id", "an RFC Message-ID"),
     (

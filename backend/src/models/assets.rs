@@ -81,6 +81,16 @@ pub struct Asset {
     pub purchase_cost_minor: Option<i64>,
     /// The ISO 4217 code of `purchase_cost_minor`.
     pub purchase_cost_currency: Option<String>,
+    /// Where the asset is: a site, and a location inside it. The cache of
+    /// its latest move (`asset_moves`), written only by
+    /// `repository::asset_places`. `services::assets::projection` keeps all
+    /// four place columns from a reader who can't see the site.
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    /// Where the asset usually lives: the place of its latest move that set
+    /// it.
+    pub home_site_id: Option<i32>,
+    pub home_location_id: Option<i32>,
 }
 
 /// An [`Asset`] as it is written to JSON wherever a row is embedded (a
@@ -114,6 +124,10 @@ pub struct AssetWire {
     pub managed_by_user_uuid: Option<Uuid>,
     pub status_id: Option<i32>,
     pub purchase_cost: serde_json::Value,
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    pub home_site_id: Option<i32>,
+    pub home_location_id: Option<i32>,
 }
 
 impl From<Asset> for AssetWire {
@@ -145,6 +159,10 @@ impl From<Asset> for AssetWire {
             managed_by_user_uuid: a.managed_by_user_uuid,
             status_id: a.status_id,
             purchase_cost,
+            site_id: a.site_id,
+            location_id: a.location_id,
+            home_site_id: a.home_site_id,
+            home_location_id: a.home_location_id,
         }
     }
 }

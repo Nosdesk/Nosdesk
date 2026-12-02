@@ -166,6 +166,11 @@ pub enum SyncAggregate {
     /// event.
     #[serde(rename = "asset_record")]
     AssetRecord,
+    /// An asset moving between places (`asset_moves`), ids only. Op Insert.
+    /// Not pool-materialised: views read moves over REST and refetch on the
+    /// event; the asset's own row carries where it is now.
+    #[serde(rename = "asset_move")]
+    AssetMove,
     /// A named place (`sites`): an address and a pin, or neither. Op Insert
     /// and Update (archiving is an update). Pool-materialised. The payload
     /// carries no notes, and no address or coordinates for a residential
@@ -221,6 +226,7 @@ impl SyncAggregate {
             Self::AssetAudit => "asset_audit",
             Self::AssetLoan => "asset_loan",
             Self::AssetRecord => "asset_record",
+            Self::AssetMove => "asset_move",
             Self::Site => "site",
             Self::SiteLocation => "site_location",
             Self::SiteContact => "site_contact",
@@ -268,6 +274,7 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"asset_audit" => Ok(Self::AssetAudit),
             b"asset_loan" => Ok(Self::AssetLoan),
             b"asset_record" => Ok(Self::AssetRecord),
+            b"asset_move" => Ok(Self::AssetMove),
             b"site" => Ok(Self::Site),
             b"site_location" => Ok(Self::SiteLocation),
             b"site_contact" => Ok(Self::SiteContact),

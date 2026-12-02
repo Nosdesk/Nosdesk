@@ -14,7 +14,9 @@
 //! - `ticket`: tickets linked to the asset that the viewer can see;
 //! - `marker`: the purchase date and when the asset was added;
 //! - `field`: changes to the asset's own fields, read from `audit_log`
-//!   (workspace admins only, as far back as the audit log keeps rows).
+//!   (workspace admins only, as far back as the audit log keeps rows);
+//! - `move`: moves between places (`asset_moves`), each only to a viewer
+//!   who sees every site it names ([`Viewer::places`]).
 //!
 //! The order is total: the day (a timestamp's day in the workspace's
 //! timezone), timed entries before date-only ones of the same day, the time,
@@ -34,13 +36,16 @@ use diesel::QueryResult;
 
 use crate::db::DbConnection;
 use crate::models::{
-    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetRecord, AuditLogRow, WorkflowStateCategory,
+    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetMove, AssetRecord, AuditLogRow,
+    WorkflowStateCategory,
 };
+use crate::repository::asset_places;
 use crate::repository::asset_records::workspace_timezone;
+use crate::repository::places::SiteSight;
 use crate::repository::ticket_visibility::{visible_tickets_query, VisibilityContext};
 use crate::schema::{
-    asset_disposals, asset_lifecycle_events, asset_loans, asset_records, assets, audit_log,
-    ticket_assets, tickets, workflow_states,
+    asset_disposals, asset_lifecycle_events, asset_loans, asset_moves, asset_records, assets,
+    audit_log, ticket_assets, tickets, workflow_states,
 };
 use crate::services::assets::field_history::{self, AssetName, FieldEntry, KindSchemas};
 use crate::utils::locale::day_start;
@@ -75,10 +80,12 @@ pub enum Source {
     Marker,
     /// Changes to the asset's own fields, from the audit log.
     Field,
+    /// Moves between places, from the move ledger.
+    Move,
 }
 
 impl Source {
-    pub const ALL: [Source; 7] = [
+    pub const ALL: [Source; 8] = [
         Source::Status,
         Source::Record,
         Source::Replacement,
@@ -86,6 +93,7 @@ impl Source {
         Source::Ticket,
         Source::Marker,
         Source::Field,
+        Source::Move,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -97,6 +105,7 @@ impl Source {
             Source::Ticket => "ticket",
             Source::Marker => "marker",
             Source::Field => "field",
+            Source::Move => "move",
         }
     }
 
@@ -134,6 +143,8 @@ pub enum Rank {
     /// A change to the asset's fields. Appended, so cursors written before
     /// it read the same.
     Field = 8,
+    /// A move between places. Appended, as `Field`.
+    Move = 9,
 }
 
 impl Rank {
@@ -148,6 +159,7 @@ impl Rank {
             6 => Rank::Record,
             7 => Rank::Status,
             8 => Rank::Field,
+            9 => Rank::Move,
             _ => return None,
         })
     }
@@ -291,6 +303,8 @@ pub enum EntryData {
     Marker(Marker),
     /// One write to the asset's fields: what it changed, field by field.
     Field(FieldEntry),
+    /// A move between places.
+    Move(AssetMove),
 }
 
 impl EntryData {
@@ -303,6 +317,7 @@ impl EntryData {
             EntryData::Ticket(_) => Source::Ticket,
             EntryData::Marker(_) => Source::Marker,
             EntryData::Field(_) => Source::Field,
+            EntryData::Move(_) => Source::Move,
         }
     }
 }
@@ -314,7 +329,7 @@ pub struct Entry {
 }
 
 /// Who reads the timeline.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Viewer {
     /// Staff see records and replacements, and every field of the rest.
     pub staff: bool,
@@ -323,6 +338,9 @@ pub struct Viewer {
     pub fields: bool,
     /// Which tickets they can see.
     pub tickets: VisibilityContext,
+    /// Which sites they see: a move reaches them only when they see every
+    /// site it names (`repository::places::access::site_sight`).
+    pub places: SiteSight,
 }
 
 /// Which entries a timeline lists.
@@ -439,6 +457,11 @@ pub fn page(
     }
     if wants(Source::Field) {
         add(read.fields(conn)?);
+    }
+    // A move always names a site on one side or the other, so a viewer who
+    // sees none is spared the read.
+    if wants(Source::Move) && viewer.places != SiteSight::none() {
+        add(read.moves(conn, &viewer.places)?);
     }
 
     // A source's query admits the cursor's own ties; drop them here.
@@ -875,6 +898,47 @@ impl Read<'_> {
                     asset_id: loan.asset_id,
                 },
                 data: EntryData::LoanOut(loan),
+            })
+            .collect();
+        Ok((entries, more))
+    }
+
+    /// Moves of the assets, each only when `sight` sees every site it names.
+    /// Whether the source has more is read before any move is held back.
+    fn moves(&self, conn: &mut DbConnection, sight: &SiteSight) -> QueryResult<(Vec<Entry>, bool)> {
+        const AT: &str = "asset_moves.occurred_at";
+        const REC: &str = "asset_moves.recorded_at";
+        const ID: &str = "asset_moves.id";
+        let mut query = asset_moves::table
+            .filter(asset_moves::asset_id.eq_any(self.asset_ids))
+            .filter(self.window(AT))
+            .into_boxed();
+        if let Some(c) = self.after {
+            query = query.filter(timed_after(AT, REC, ID, Rank::Move, c, self.tz, false));
+        }
+        query = query.order((
+            asset_moves::occurred_at.desc(),
+            asset_moves::recorded_at.desc(),
+            asset_moves::id.desc(),
+        ));
+        if let Some(fetch) = self.fetch {
+            query = query.limit(fetch);
+        }
+        let rows: Vec<AssetMove> = query.select(AssetMove::as_select()).load(conn)?;
+        let more = self.more(rows.len());
+        let entries = rows
+            .into_iter()
+            .filter(|mv| asset_places::sees_move(sight, mv))
+            .map(|mv| Entry {
+                key: EntryKey {
+                    day: self.day_of(mv.occurred_at),
+                    at: Some(mv.occurred_at),
+                    recorded_at: mv.recorded_at,
+                    rank: Rank::Move,
+                    id: i64::from(mv.id),
+                    asset_id: mv.asset_id,
+                },
+                data: EntryData::Move(mv),
             })
             .collect();
         Ok((entries, more))
@@ -1355,11 +1419,12 @@ mod tests {
                 1,
             ),
             key("1900-01-01", None, Rank::Marker, 0),
+            key("2026-12-02", Some("2026-12-02T01:00:00Z"), Rank::Move, 4),
         ] {
             assert_eq!(EntryKey::decode(&k.encode()), Some(k));
         }
         assert_eq!(EntryKey::decode("nonsense"), None);
-        assert_eq!(EntryKey::decode("2023-05-03~~1~9~1~1"), None);
+        assert_eq!(EntryKey::decode("2023-05-03~~1~10~1~1"), None);
         assert_eq!(EntryKey::decode("2023-05-03~~1~5~1~1~1"), None);
         // Days and moments the database can't hold.
         assert_eq!(

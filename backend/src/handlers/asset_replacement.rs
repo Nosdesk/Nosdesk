@@ -117,7 +117,10 @@ pub async fn carry_over(
     let viewer = VisibilityContext::from_auth(&auth);
     let actor = Some(auth.user_uuid);
 
-    match tc.run_result(|conn| repo::carry_over(conn, asset_id, record_id, input, &viewer, actor)) {
+    let places = crate::repository::places::PlaceReader::from_auth(&auth);
+    match tc.run_result(|conn| {
+        repo::carry_over(conn, asset_id, record_id, input, &viewer, &places, actor)
+    }) {
         Ok(result) => {
             // The new asset's search entry carries its holder and location.
             let changed = result
@@ -151,6 +154,7 @@ pub async fn carry_over(
             json!({}),
         ),
         Err(ReplacementError::Transition(e)) => map_transition_err(asset_id, e),
+        Err(ReplacementError::Move(e)) => crate::handlers::asset_places::move_error(e),
         Err(ReplacementError::Db(e)) => {
             error!(asset_id, error = ?e, "failed to carry over to the replacement asset");
             errors::internal("Failed to carry over to the replacement asset")

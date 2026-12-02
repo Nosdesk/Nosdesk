@@ -30,16 +30,18 @@ use serde_json::json;
 use crate::db::DbConnection;
 use crate::models::{
     Asset, AssetDisposal, AssetLifecycleEvent, AssetRecord, AssetRecordType, AssetStatus,
-    NewAssetDisposal, NewAssetLifecycleEvent, RecordSource, SyncAggregate, SyncOp,
-    SANITIZATION_METHODS,
+    MoveReason, MoveSource, NewAssetDisposal, NewAssetLifecycleEvent, RecordSource, SyncAggregate,
+    SyncOp, SANITIZATION_METHODS,
 };
 use crate::repository::asset_loans as asset_loans_repo;
+use crate::repository::asset_places::{self, MoveError as PlaceMoveError, MoveInput, Place};
 use crate::repository::asset_record_types::{self as record_types_repo, RecordTypeError};
 use crate::repository::asset_records::{
     self as records_repo, Cost, NewRecord, RecordChanges, RecordError, WorkDate,
 };
 use crate::repository::asset_statuses as named_repo;
 use crate::repository::assets as assets_repo;
+use crate::repository::places::PlaceReader;
 use crate::schema::{asset_disposals, asset_lifecycle_events, assets};
 use crate::services::assets::record_catalogue;
 use crate::services::assets::status_rules::{
@@ -362,6 +364,31 @@ pub struct TransitionInput {
     /// Complete the asset's open record of the type the status it leaves
     /// opens with. `None` leaves it open.
     pub complete_record: Option<CompleteRecordInput>,
+    /// Where the move takes the asset, beside its status. `None` moves it
+    /// nowhere.
+    pub places: Option<TransitionPlaces>,
+}
+
+/// The place side of a transition (location 1.2): who asks, for the places
+/// rule, and where the asset goes. Each part is optional, so a caller sets
+/// only what it moves.
+#[derive(Debug, Clone)]
+pub struct TransitionPlaces {
+    pub reader: PlaceReader,
+    /// Move the asset here too ("Where is it going?"), at the moment of the
+    /// transition, linked to its ticket and the record it opens. A move into
+    /// `in_repair` is a repair trip and leaves the usual place as it is.
+    pub move_to: Option<Place>,
+}
+
+impl TransitionPlaces {
+    /// Nothing moves yet; the caller sets the parts it wants.
+    pub fn new(reader: PlaceReader) -> Self {
+        Self {
+            reader,
+            move_to: None,
+        }
+    }
 }
 
 /// The record a transition opens. The type is the one the target status
@@ -433,6 +460,8 @@ pub enum TransitionError {
     RecordNotOpen(i32),
     /// The record didn't pass the record rules.
     Record(RecordError),
+    /// The move to a place the transition asked for was refused.
+    Move(PlaceMoveError),
     Db(Error),
 }
 
@@ -448,6 +477,15 @@ impl From<Error> for TransitionError {
 impl From<MoveRefused> for TransitionError {
     fn from(e: MoveRefused) -> Self {
         TransitionError::Refused(e)
+    }
+}
+
+impl From<PlaceMoveError> for TransitionError {
+    fn from(e: PlaceMoveError) -> Self {
+        match e {
+            PlaceMoveError::Db(e) => TransitionError::Db(e),
+            e => TransitionError::Move(e),
+        }
     }
 }
 
@@ -492,6 +530,10 @@ fn check_sanitization(disposal: Option<&DisposalInput>) -> Result<(), Transition
 /// opened, starting at the transition, and the event's `metadata` names it
 /// (`record_id`) beside the repair keys older readers know (`vendor`,
 /// `rma_number`, `offsite`, `expected_return`).
+///
+/// With `places.move_to`, the asset also moves there through
+/// [`asset_places::move_asset`] at the moment of the transition, under the
+/// same lock, linked to the transition's ticket and the record it opened.
 pub fn transition(
     conn: &mut DbConnection,
     input: TransitionInput,
@@ -572,6 +614,7 @@ pub fn transition(
             records_repo::update(conn, record.id, record.version, changes, input.actor_uuid)?;
         }
 
+        let mut opened_record = None;
         if let (Some(rtype), Some(r)) = (opening, input.record) {
             let written = records_repo::create(
                 conn,
@@ -599,6 +642,7 @@ pub fn transition(
                     recorded_by: input.actor_uuid,
                 },
             )?;
+            opened_record = Some(written.record.id);
             let mut metadata = event.metadata.clone();
             if let Some(map) = metadata.as_object_mut() {
                 map.insert("record_id".to_string(), json!(written.record.id));
@@ -620,6 +664,29 @@ pub fn transition(
                 causation_id: None,
             },
         )?;
+
+        let updated = match input.places {
+            Some(TransitionPlaces {
+                reader,
+                move_to: Some(to_place),
+            }) => {
+                let reason = if to == AssetStatus::InRepair {
+                    MoveReason::Repair
+                } else {
+                    MoveReason::Move
+                };
+                let mv = MoveInput {
+                    occurred_at: Some(event.occurred_at),
+                    ticket_id: event.ticket_id,
+                    record_id: opened_record,
+                    source: MoveSource::Transition,
+                    recorded_by: input.actor_uuid,
+                    ..MoveInput::new(input.asset_id, to_place, reason)
+                };
+                asset_places::move_asset(conn, &reader, mv)?.asset
+            }
+            _ => updated,
+        };
 
         // Capture the disposal record in the same transaction, linked to the
         // event just written. Detail lives only here (not duplicated into the
@@ -832,6 +899,7 @@ mod tests {
             disposal: None,
             record: None,
             complete_record: None,
+            places: None,
         }
     }
 
