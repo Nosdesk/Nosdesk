@@ -1,0 +1,729 @@
+//! People's address pins with location on for the server (location 1.2, P4).
+//!
+//! Drives the address routes through actix with a geocoder over tiny packs
+//! built here, and the background job's functions directly:
+//! - a save places the address inline, text that hashes the same keeps its
+//!   pin, and new text is placed again;
+//! - a pin set by hand lasts until the text changes, and clearing it places
+//!   the address from its text again;
+//! - a directory sync keeps its row in place, leaves new text to the job,
+//!   and keeps a hand-set pin while the text hashes the same;
+//! - turning the map on walks every address in batches, catching text
+//!   edited while it was off, and searches again what found nothing before;
+//! - with the workspace's map off nothing is pinned;
+//! - no coordinate reaches a sync action or an audit value.
+//!
+//! Its own binary: `LOCATION_ENABLED` is read once per process, and every
+//! test here needs it on. Location off is `tests/it/address_pins_gate_off.rs`.
+
+#![allow(clippy::expect_used)]
+
+mod common;
+
+use std::path::Path;
+use std::sync::{Arc, Once};
+
+use actix_web::dev::Service;
+use actix_web::http::StatusCode;
+use actix_web::test as http_test;
+use actix_web::{web, App, HttpMessage};
+use diesel::prelude::*;
+use serde_json::{json, Value};
+use uuid::Uuid;
+use woopwoop::{Country, PackBuilder, Record};
+
+use backend::db::DbConnection;
+use backend::extractors::WorkspaceContext;
+use backend::middleware::RequestContext;
+use backend::models::{
+    Claims, DirectoryAddress, DirectoryContact, Feature, FeatureState, UserAddress,
+};
+use backend::repository::address_pins::MapWorkspace;
+use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
+use backend::repository::{user_contact, workspace_features};
+use backend::schema::user_addresses;
+use backend::services::location::backfill::{self, Tally};
+use backend::services::location::{Geocoder, LocationService};
+use backend::sync::actor::ActorContext;
+use backend::sync::session::{elevate_session_role, reset_session_role, run_in_workspace};
+
+use common::{TestDb, TestPool, WorkspaceSeed};
+
+const REF: &str = "test:address_pins";
+
+const AT_100: (f64, f64) = (-31.95448, 115.85782);
+const AT_102: (f64, f64) = (-31.95452, 115.85760);
+
+static LOCATION_ON: Once = Once::new();
+
+/// Location on for this process, before anything reads the switch.
+fn location_on() {
+    LOCATION_ON.call_once(|| std::env::set_var("LOCATION_ENABLED", "true"));
+    assert!(backend::utils::location_gate::enabled());
+}
+
+fn record(n: &str, at: (f64, f64)) -> Record {
+    Record {
+        street: "St Georges Terrace".into(),
+        number: n.into(),
+        locality: "Perth".into(),
+        postcode: "6000".into(),
+        region: "WA".into(),
+        lat: at.0,
+        lon: at.1,
+    }
+}
+
+/// `au.pack`: two houses on St Georges Terrace, Perth WA.
+fn build_packs(dir: &Path) {
+    let mut au = PackBuilder::for_country("Test G-NAF", Country::Australia);
+    au.add(&record("100", AT_100));
+    au.add(&record("102", AT_102));
+    au.finish(dir.join("au.pack")).expect("au.pack");
+}
+
+struct Fixture {
+    _db: TestDb,
+    pool: TestPool,
+    ws: WorkspaceSeed,
+    other: WorkspaceSeed,
+    agent: Uuid,
+    location: Arc<LocationService>,
+    _packs: tempfile::TempDir,
+}
+
+fn seed() -> Fixture {
+    location_on();
+    let db = TestDb::new();
+    let pool = db.pool_with_size(6);
+    let both = common::seed_two_workspaces(&mut pool.get().expect("conn"));
+    let ws = both.a;
+    let agent = common::insert_plain_user(&mut pool.get().expect("conn"), "Agent");
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        add_membership(
+            c,
+            ws.workspace_id,
+            agent,
+            "agent",
+            SeatWriteAuthority::ControlPlane,
+        )
+    })
+    .expect("seat the agent");
+    let packs = tempfile::tempdir().expect("tempdir");
+    build_packs(packs.path());
+    let location = Arc::new(LocationService::new(Geocoder::open_dir(packs.path())));
+    Fixture {
+        _db: db,
+        pool,
+        ws,
+        other: both.b,
+        agent,
+        location,
+        _packs: packs,
+    }
+}
+
+impl Fixture {
+    fn map(&self, workspace_id: i32, state: FeatureState) {
+        run_in_workspace(&self.pool, REF, workspace_id, |c| {
+            workspace_features::set_state(c, workspace_id, Feature::Maps, state, None).map_err(
+                |e| match e {
+                    workspace_features::SetStateError::Db(e) => e,
+                    other => panic!("set the map: {other}"),
+                },
+            )
+        })
+        .expect("set the map");
+    }
+
+    fn on_since(&self) -> MapWorkspace {
+        let on_since = run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            workspace_features::rows(c, self.ws.workspace_id)
+        })
+        .expect("features")
+        .into_iter()
+        .find(|r| r.feature == "maps")
+        .and_then(|r| r.on_since);
+        MapWorkspace {
+            workspace_id: self.ws.workspace_id,
+            on_since,
+        }
+    }
+
+    fn row(&self, id: i32) -> UserAddress {
+        run_in_workspace(&self.pool, REF, self.ws.workspace_id, |c| {
+            user_addresses::table.find(id).first(c)
+        })
+        .expect("address row")
+    }
+
+    fn rows_in(&self, workspace_id: i32) -> Vec<UserAddress> {
+        run_in_workspace(&self.pool, REF, workspace_id, |c| {
+            user_addresses::table
+                .filter(user_addresses::workspace_id.eq(workspace_id))
+                .order(user_addresses::id.asc())
+                .load(c)
+        })
+        .expect("address rows")
+    }
+
+    /// Call the API as `viewer`.
+    async fn call(
+        &self,
+        viewer: Uuid,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let claims = Claims {
+            sub: viewer.to_string(),
+            name: "Viewer".to_string(),
+            email: format!("{viewer}@example.com"),
+            platform_role: "user".to_string(),
+            scope: "full".to_string(),
+            sid: None,
+            workspace_uuid: None,
+            exp: (chrono::Utc::now().timestamp() + 3600) as usize,
+            iat: chrono::Utc::now().timestamp() as usize,
+            file_path: None,
+        };
+        let workspace = WorkspaceContext {
+            workspace_id: self.ws.workspace_id,
+            workspace_uuid: self.ws.workspace_uuid,
+            slug: self.ws.slug.clone(),
+            name: self.ws.slug.clone(),
+            organisation_id: None,
+            custom_domain: None,
+        };
+        let corr = Uuid::now_v7();
+        let actor = ActorContext::user(viewer, Some(corr)).with_workspace(self.ws.workspace_id);
+        let app = http_test::init_service(
+            App::new()
+                .app_data(web::Data::new(self.pool.clone()))
+                .app_data(web::Data::new(self.location.clone()))
+                .wrap_fn(move |req, srv| {
+                    req.extensions_mut().insert(workspace.clone());
+                    req.extensions_mut().insert(claims.clone());
+                    req.extensions_mut()
+                        .insert(RequestContext::new(corr, actor.clone()));
+                    srv.call(req)
+                })
+                .service(
+                    web::scope("/api")
+                        .configure(backend::handlers::users::config)
+                        .configure(backend::handlers::location::config),
+                ),
+        )
+        .await;
+        let req = match method {
+            "GET" => http_test::TestRequest::get(),
+            "POST" => http_test::TestRequest::post(),
+            "PUT" => http_test::TestRequest::put(),
+            "DELETE" => http_test::TestRequest::delete(),
+            other => panic!("method {other}"),
+        }
+        .uri(uri);
+        let req = match body {
+            Some(body) => req.set_json(body),
+            None => req,
+        }
+        .to_request();
+        let resp = http_test::call_service(&app, req).await;
+        let status = resp.status();
+        let body = http_test::read_body(resp).await;
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    async fn add(&self, person: Uuid, address: Value) -> Value {
+        let (status, body) = self
+            .call(
+                self.agent,
+                "POST",
+                &format!("/api/users/{person}/addresses"),
+                Some(address),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    async fn edit(&self, person: Uuid, id: i64, address: Value) -> Value {
+        let (status, body) = self
+            .call(
+                self.agent,
+                "PUT",
+                &format!("/api/users/{person}/addresses/{id}"),
+                Some(address),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    async fn pin(&self, person: Uuid, id: i64, at: (f64, f64)) -> (StatusCode, Value) {
+        self.call(
+            self.agent,
+            "PUT",
+            &format!("/api/users/{person}/addresses/{id}/pin"),
+            Some(json!({ "latitude": at.0, "longitude": at.1 })),
+        )
+        .await
+    }
+
+    /// Run `f` the way directory sync does: elevated, pinned to the
+    /// workspace.
+    fn as_sync<T>(&self, f: impl FnOnce(&mut DbConnection) -> T) -> T {
+        let mut conn = self.pool.get().expect("conn");
+        let actor = ActorContext::system(REF).with_workspace(self.ws.workspace_id);
+        elevate_session_role(&mut conn, &actor).expect("elevate");
+        let out = f(&mut conn);
+        reset_session_role(&mut conn);
+        out
+    }
+
+    fn sync_address(&self, person: Uuid, street: &str) {
+        let contact = DirectoryContact {
+            address: Some(DirectoryAddress {
+                street: Some(street.to_string()),
+                city: Some("Perth".to_string()),
+                region: Some("WA".to_string()),
+                postal_code: Some("6000".to_string()),
+                country: Some("Australia".to_string()),
+            }),
+            ..DirectoryContact::default()
+        };
+        self.as_sync(|c| {
+            user_contact::apply_directory_contact(c, person, "microsoft", &contact, None)
+                .expect("apply the directory's contact")
+        });
+    }
+}
+
+fn perth(street: &str) -> Value {
+    json!({
+        "address_type": "home",
+        "street": street,
+        "city": "Perth",
+        "region": "WA",
+        "postal_code": "6000",
+        "country": "Australia",
+    })
+}
+
+fn id_of(body: &Value) -> i64 {
+    body["id"].as_i64().expect("an id")
+}
+
+fn assert_at(pin: &Value, at: (f64, f64)) {
+    assert_eq!(pin["status"], "placed", "{pin}");
+    assert_eq!(pin["latitude"].as_f64(), Some(at.0), "{pin}");
+    assert_eq!(pin["longitude"].as_f64(), Some(at.1), "{pin}");
+}
+
+#[actix_web::test]
+async fn saving_places_an_address_and_only_new_text_moves_it() {
+    let f = seed();
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let person = f.ws.member_uuid;
+
+    let body = f.add(person, perth("100 St Georges Terrace")).await;
+    let id = id_of(&body);
+    assert_at(&body["pin"], AT_100);
+    assert_eq!(body["pin"]["precision"], "house");
+    assert_eq!(body["pin"]["approximate"], false);
+    assert_eq!(body["pin"]["manual"], false);
+    for hidden in [
+        "address_hash",
+        "geocoded_hash",
+        "latitude",
+        "geocode_source",
+    ] {
+        assert!(body.get(hidden).is_none(), "{hidden} leaked: {body}");
+    }
+    let placed = f.row(id as i32);
+    assert_eq!(placed.geocode_source.as_deref(), Some("Test G-NAF"));
+    assert!(placed
+        .address_hash
+        .as_deref()
+        .is_some_and(|h| h.starts_with("v1:")));
+    assert_eq!(placed.geocoded_hash, placed.address_hash);
+
+    // Written another way, it hashes the same: not searched again.
+    let body = f.edit(person, id, perth("100 St Georges Tce")).await;
+    assert_at(&body["pin"], AT_100);
+    assert_eq!(f.row(id as i32).geocoded_at, placed.geocoded_at);
+
+    // New text is placed again.
+    let body = f.edit(person, id, perth("102 St Georges Terrace")).await;
+    assert_at(&body["pin"], AT_102);
+    assert_ne!(f.row(id as i32).address_hash, placed.address_hash);
+
+    // The list carries the pin too.
+    let (status, list) = f
+        .call(
+            f.agent,
+            "GET",
+            &format!("/api/users/{person}/addresses"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_at(&list[0]["pin"], AT_102);
+}
+
+#[actix_web::test]
+async fn a_hand_set_pin_lasts_until_the_text_changes() {
+    let f = seed();
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let person = f.ws.member_uuid;
+    let id = id_of(&f.add(person, perth("100 St Georges Terrace")).await);
+
+    let hand = (-31.9501, 115.8601);
+    let (status, body) = f.pin(person, id, hand).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_at(&body["pin"], hand);
+    assert_eq!(body["pin"]["manual"], true);
+    assert_eq!(body["pin"]["approximate"], false);
+
+    // The same text written another way keeps it, and so does a walk.
+    let body = f.edit(person, id, perth("100 St Georges Tce")).await;
+    assert_at(&body["pin"], hand);
+    backfill::walk(&f.pool, &f.location, f.on_since(), backfill::BATCH)
+        .await
+        .expect("walk");
+    assert_eq!(f.row(id as i32).latitude, Some(hand.0));
+
+    // New text drops it and is placed from the text.
+    let body = f.edit(person, id, perth("102 St Georges Terrace")).await;
+    assert_at(&body["pin"], AT_102);
+    assert_eq!(body["pin"]["manual"], false);
+
+    // Clearing a hand-set pin places the address from its text again.
+    let (status, _) = f.pin(person, id, hand).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = f
+        .call(
+            f.agent,
+            "DELETE",
+            &format!("/api/users/{person}/addresses/{id}/pin"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_at(&body["pin"], AT_102);
+    assert_eq!(body["pin"]["manual"], false);
+
+    // Off the map, or nothing to pin.
+    let (status, body) = f.pin(person, id, (91.0, 0.0)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "pin_off_the_map");
+    let country_only = id_of(&f.add(person, json!({ "country": "Australia" })).await);
+    let (status, body) = f.pin(person, country_only, hand).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "address_needed");
+    assert_eq!(
+        f.add(person, json!({ "country": "Australia" })).await["pin"]["status"],
+        "none"
+    );
+
+    // An agent can't pin a colleague's address.
+    let (status, _) = f.pin(f.ws.admin_uuid, id, hand).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[actix_web::test]
+async fn directory_text_is_placed_by_the_job_and_keeps_a_hand_set_pin() {
+    let f = seed();
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let person = f.ws.member_uuid;
+
+    // A sync searches nothing: the row waits for the job.
+    f.sync_address(person, "100 St Georges Terrace");
+    let synced = f.rows_in(f.ws.workspace_id).pop().expect("the synced row");
+    assert_eq!(synced.source.as_deref(), Some("microsoft"));
+    assert!(synced.address_hash.is_some());
+    assert_eq!(synced.latitude, None);
+    let tally = backfill::place_waiting(&f.pool, &f.location, f.ws.workspace_id, 50)
+        .await
+        .expect("place");
+    assert_eq!(tally.placed, 1, "{tally:?}");
+    assert_eq!(f.row(synced.id).latitude, Some(AT_100.0));
+
+    // The directory owns the text; a pin is anyone's to set.
+    let (status, _) = f
+        .edit_status(person, synced.id, perth("1 Elsewhere St"))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let hand = (-31.9502, 115.8602);
+    let (status, body) = f.pin(person, i64::from(synced.id), hand).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The same text again: the row stays, with its pin, and nothing is
+    // written.
+    let audit_before = audit_rows(&f, synced.id);
+    f.sync_address(person, "100 St Georges Terrace");
+    let rows = f.rows_in(f.ws.workspace_id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, synced.id);
+    assert_eq!(rows[0].latitude, Some(hand.0));
+    assert_eq!(audit_rows(&f, synced.id), audit_before);
+
+    // New text from the directory drops the pin; the job places it.
+    f.sync_address(person, "102 St Georges Terrace");
+    let moved = f.row(synced.id);
+    assert_eq!(moved.latitude, None);
+    assert!(moved.address_hash.is_some());
+    assert_ne!(moved.address_hash, moved.geocoded_hash);
+    let tally = backfill::place_waiting(&f.pool, &f.location, f.ws.workspace_id, 50)
+        .await
+        .expect("place");
+    assert_eq!(tally.placed, 1, "{tally:?}");
+    let placed = f.row(synced.id);
+    assert_eq!(placed.latitude, Some(AT_102.0));
+    assert_eq!(placed.geocode_source.as_deref(), Some("Test G-NAF"));
+
+    // The directory dropping the address removes the row.
+    f.as_sync(|c| {
+        user_contact::apply_directory_contact(
+            c,
+            person,
+            "microsoft",
+            &DirectoryContact::default(),
+            None,
+        )
+        .expect("apply")
+    });
+    assert!(f.rows_in(f.ws.workspace_id).is_empty());
+
+    no_coordinate_in_sync_or_audit(&f);
+}
+
+#[actix_web::test]
+async fn turning_the_map_on_places_every_address_in_batches() {
+    let f = seed();
+    let person = f.ws.member_uuid;
+
+    // Placed while the map is on, then edited while it is off.
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let edited = id_of(&f.add(person, perth("100 St Georges Terrace")).await);
+    f.map(f.ws.workspace_id, FeatureState::Off);
+    let body = f
+        .edit(person, edited, perth("102 St Georges Terrace"))
+        .await;
+    assert!(
+        body.get("pin").is_none(),
+        "no pin while the map is off: {body}"
+    );
+    let stale = f.row(edited as i32);
+    assert_eq!(stale.latitude, Some(AT_100.0), "kept, hidden");
+
+    // Saved while it is off: nothing pin-related is written.
+    let mut saved = Vec::new();
+    for street in [
+        "100 St Georges Terrace",
+        "102 St Georges Terrace",
+        "PO Box 12",
+    ] {
+        let body = f.add(person, perth(street)).await;
+        assert!(body.get("pin").is_none(), "{body}");
+        saved.push(id_of(&body) as i32);
+    }
+    f.add(person, json!({ "country": "Australia" })).await;
+    for id in &saved {
+        let row = f.row(*id);
+        assert_eq!(
+            (row.latitude, row.address_hash.as_deref(), row.geocoded_at),
+            (None, None, None),
+            "row {id}"
+        );
+    }
+    // Another workspace's map stays off.
+    let elsewhere = run_in_workspace(&f.pool, REF, f.other.workspace_id, |c| {
+        diesel::insert_into(user_addresses::table)
+            .values((
+                user_addresses::user_uuid.eq(f.other.member_uuid),
+                user_addresses::street.eq("100 St Georges Terrace"),
+                user_addresses::city.eq("Perth"),
+                user_addresses::country.eq("Australia"),
+            ))
+            .returning(user_addresses::id)
+            .get_result::<i32>(c)
+    })
+    .expect("another workspace's address");
+
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let (status, before) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    assert_eq!(before["maps_on"], true);
+    assert_eq!(before["walking"], false);
+    assert_eq!(before["addresses"]["addresses"], 4, "{before}");
+    assert_eq!(before["addresses"]["waiting"], 4, "{before}");
+    let (status, _) = f.call(f.agent, "GET", "/api/location/backfill", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "admins only");
+
+    // The scheduler's run walks the workspace, two at a time here.
+    let tally = backfill::walk(&f.pool, &f.location, f.on_since(), 2)
+        .await
+        .expect("walk");
+    assert_eq!(
+        tally,
+        Tally {
+            placed: 3,
+            not_found: 1,
+            cleared: 0,
+            left_waiting: 0
+        }
+    );
+    assert_eq!(f.row(edited as i32).latitude, Some(AT_102.0), "re-placed");
+    assert_eq!(f.row(saved[0]).latitude, Some(AT_100.0));
+    assert_eq!(f.row(saved[1]).latitude, Some(AT_102.0));
+    let po_box = f.row(saved[2]);
+    assert_eq!(po_box.latitude, None);
+    assert_eq!(po_box.geocoded_hash, po_box.address_hash);
+
+    let (_, after) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(after["addresses"]["placed"], 3, "{after}");
+    assert_eq!(after["addresses"]["not_found"], 1, "{after}");
+    assert_eq!(after["addresses"]["waiting"], 0, "{after}");
+    assert!(after["walked_at"].is_string(), "{after}");
+
+    // Walked, and nothing waits: a run searches nothing more.
+    let again = backfill::run(&f.pool, &f.location).await.expect("run");
+    assert_eq!(again, Tally::default());
+    let untouched = run_in_workspace(&f.pool, REF, f.other.workspace_id, |c| {
+        user_addresses::table
+            .find(elsewhere)
+            .first::<UserAddress>(c)
+    })
+    .expect("row");
+    assert_eq!((untouched.latitude, untouched.address_hash), (None, None));
+
+    // Turned off and on again, what found nothing is searched again.
+    f.map(f.ws.workspace_id, FeatureState::Off);
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let tally = backfill::run(&f.pool, &f.location).await.expect("run");
+    assert_eq!(tally.not_found, 1, "{tally:?}");
+    assert!(f.row(saved[2]).geocoded_at > po_box.geocoded_at);
+
+    no_coordinate_in_sync_or_audit(&f);
+}
+
+#[actix_web::test]
+async fn with_the_map_off_nothing_is_pinned() {
+    let f = seed();
+    let person = f.ws.member_uuid;
+    let body = f.add(person, perth("100 St Georges Terrace")).await;
+    assert!(body.get("pin").is_none(), "{body}");
+    let id = id_of(&body);
+    f.edit(person, id, perth("102 St Georges Terrace")).await;
+
+    let (status, body) = f.pin(person, id, (-31.95, 115.86)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "maps_off");
+    let (status, body) = f
+        .call(
+            f.agent,
+            "DELETE",
+            &format!("/api/users/{person}/addresses/{id}/pin"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    f.sync_address(person, "100 St Georges Terrace");
+    assert_eq!(
+        backfill::run(&f.pool, &f.location).await.expect("run"),
+        Tally::default()
+    );
+    for row in f.rows_in(f.ws.workspace_id) {
+        assert_eq!(
+            (
+                row.latitude,
+                row.geocode_source,
+                row.geocoded_at,
+                row.geocoded_hash,
+                row.address_hash
+            ),
+            (None, None, None, None, None),
+            "row {}",
+            row.id
+        );
+    }
+    let (_, status) = f
+        .call(f.ws.admin_uuid, "GET", "/api/location/backfill", None)
+        .await;
+    assert_eq!(status["maps_on"], false);
+}
+
+impl Fixture {
+    async fn edit_status(&self, person: Uuid, id: i32, address: Value) -> (StatusCode, Value) {
+        self.call(
+            self.agent,
+            "PUT",
+            &format!("/api/users/{person}/addresses/{id}"),
+            Some(address),
+        )
+        .await
+    }
+}
+
+#[derive(QueryableByName, Debug, PartialEq)]
+struct Text {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    text: String,
+}
+
+fn audit_rows(f: &Fixture, id: i32) -> Vec<String> {
+    let mut conn = f.pool.get().expect("conn");
+    diesel::sql_query(
+        "SELECT concat_ws('|', op, before_jsonb::text, after_jsonb::text) AS text \
+         FROM audit_log WHERE table_name = 'user_addresses' AND pk_text = $1 \
+         ORDER BY occurred_at, id",
+    )
+    .bind::<diesel::sql_types::Text, _>(id.to_string())
+    .load::<Text>(&mut conn)
+    .expect("audit rows")
+    .into_iter()
+    .map(|r| r.text)
+    .collect()
+}
+
+/// Neither the sync stream nor the audit log holds a coordinate or an
+/// address of the workspace's people.
+fn no_coordinate_in_sync_or_audit(f: &Fixture) {
+    let mut conn = f.pool.get().expect("conn");
+    let sync: Vec<Text> = diesel::sql_query("SELECT data::text AS text FROM sync_actions")
+        .load(&mut conn)
+        .expect("sync actions");
+    let audit: Vec<Text> = diesel::sql_query(
+        "SELECT concat_ws('|', before_jsonb::text, after_jsonb::text) AS text \
+         FROM audit_log WHERE table_name = 'user_addresses'",
+    )
+    .load(&mut conn)
+    .expect("audit rows");
+    assert!(!audit.is_empty(), "the address writes are audited");
+    let needles = [
+        "-31.95",
+        "115.8",
+        "St Georges",
+        "\"latitude\":",
+        "\"longitude\":",
+        "\"street\":",
+        "v1:",
+    ];
+    for row in sync.iter().chain(audit.iter()) {
+        for needle in needles {
+            assert!(!row.text.contains(needle), "{needle} in {}", row.text);
+        }
+    }
+    assert!(
+        audit
+            .iter()
+            .any(|r| r.text.contains("\"latitude_changed\": true")),
+        "the audit says a pin changed, without its value"
+    );
+}

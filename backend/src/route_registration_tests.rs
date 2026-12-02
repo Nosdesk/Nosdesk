@@ -39,7 +39,7 @@ async fn email_stop_config_routes_registered() {
 async fn location_config_routes_registered() {
     assert_config_registers(
         crate::handlers::location::config,
-        &[("POST", "/location/search")],
+        &[("POST", "/location/search"), ("GET", "/location/backfill")],
     )
     .await;
 }
@@ -499,6 +499,8 @@ async fn users_config_routes_registered() {
             ("POST", "/users/1/addresses"),
             ("PUT", "/users/1/addresses/1"),
             ("DELETE", "/users/1/addresses/1"),
+            ("PUT", "/users/1/addresses/1/pin"),
+            ("DELETE", "/users/1/addresses/1/pin"),
             ("GET", "/admin/user-fields"),
             ("PUT", "/admin/user-fields"),
             ("GET", "/ldap/settings"),

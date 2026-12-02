@@ -7,7 +7,12 @@
 //!   there are none. Five at most is also what keeps the route from serving
 //!   as a bulk geocoder. Agents and up; API tokens need `places:read`.
 //!
-//! The route exists only while the operator has turned location on
+//! - `GET /api/location/backfill` (workspace admins) says how far the
+//!   workspace's addresses are placed on the map: counts read from the
+//!   rows, and whether the background job is walking them now. It names no
+//!   address and no coordinate.
+//!
+//! The routes exist only while the operator has turned location on
 //! (`LOCATION_ENABLED`); off, it isn't mounted. A workspace whose map is off
 //! (the `maps` engine) gets `off` and nothing is searched.
 //!
@@ -27,7 +32,7 @@ use tracing::error;
 
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
-use crate::repository::{site_settings, workspace_features};
+use crate::repository::{address_pins, site_settings, workspace_features};
 use crate::services::location::{
     country_code, CountryHints, Geocode, LocationService, Outcome, Reason,
 };
@@ -38,7 +43,8 @@ use crate::utils::locale::request_locale;
 pub const MAX_TEXT_CHARS: usize = 256;
 
 pub fn config(cfg: &mut web::ServiceConfig) {
-    cfg.route("/location/search", web::post().to(search));
+    cfg.route("/location/search", web::post().to(search))
+        .route("/location/backfill", web::get().to(backfill));
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,5 +167,42 @@ pub async fn search(
         "country": result.country,
         "country_from": result.country_from,
         "countries": location.geocoder().countries(),
+    }))
+}
+
+/// GET /api/location/backfill
+pub async fn backfill(
+    auth: AuthContext,
+    mut tc: TenantConn,
+    location: web::Data<Arc<LocationService>>,
+) -> HttpResponse {
+    // Off for this server: answer as the unmounted route would.
+    if !location.is_enabled() {
+        return errors::not_found_msg("No such API route");
+    }
+    if !auth.is_workspace_admin() {
+        return errors::forbidden("Forbidden: workspace administrators only");
+    }
+    let Some(workspace_id) = tc.workspace_id() else {
+        return errors::not_found_msg("No such API route");
+    };
+    let read = tc.run(|conn| {
+        let maps_on = workspace_features::maps_on(conn, workspace_id)?;
+        Ok((maps_on, address_pins::counts(conn)?))
+    });
+    let (maps_on, addresses) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            error!(error = %e, "reading the map's backfill failed");
+            return errors::internal("Failed to read how far the map has got");
+        }
+    };
+    let walk = location.pin_work().progress(workspace_id);
+    HttpResponse::Ok().json(json!({
+        "maps_on": maps_on,
+        "geocoding": location.geocoder().is_on(),
+        "addresses": addresses,
+        "walking": walk.walking,
+        "walked_at": walk.walked_at,
     }))
 }

@@ -2245,6 +2245,18 @@ diesel::table! {
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
         created_by -> Nullable<Uuid>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
     }
 }
 

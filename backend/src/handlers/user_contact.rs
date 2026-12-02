@@ -7,7 +7,10 @@
 //! effective workspace schema; standard columns owned by the directory sync
 //! are preserved (not overwritten by a manual edit).
 
+use std::sync::Arc;
+
 use actix_web::{web, HttpResponse, Responder};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tracing::error;
 use uuid::Uuid;
@@ -15,10 +18,14 @@ use uuid::Uuid;
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
 use crate::models::{
-    UserAddress, UserAddressInput, UserPhoneInput, UserPhoneNumber, UserProfileInput,
+    AddressPinInput, UserAddress, UserAddressInput, UserPhoneInput, UserPhoneNumber,
+    UserProfileInput,
 };
+use crate::repository::address_pins;
 use crate::repository::user_contact as repo;
 use crate::services::custom_fields::schema as field_schema;
+use crate::services::location::pin::{self, PinView, StoredPin};
+use crate::services::location::LocationService;
 use actix_web::http::StatusCode;
 
 /// Contact-access gate shared by every handler in this module, read and write:
@@ -95,18 +102,25 @@ impl ContactRow for UserAddress {
     }
 }
 
-/// Guard a loaded row before a mutation: it must exist, belong to the path
-/// user, and be manually-owned (not directory-synced). Returns the sentinel the
-/// finish_* mappers turn into a 404/403.
-fn guard_editable<T: ContactRow>(row: Option<T>, user_uuid: Uuid) -> Result<(), &'static str> {
+/// Guard a loaded row: it must exist and belong to the path user. Returns the
+/// row, or the sentinel the finish_* mappers turn into a 404.
+fn guard_owned<T: ContactRow>(row: Option<T>, user_uuid: Uuid) -> Result<T, &'static str> {
     let row = row.ok_or("not_found")?;
     if row.owner() != user_uuid {
         return Err("not_found");
     }
+    Ok(row)
+}
+
+/// Guard a loaded row before a mutation: [`guard_owned`], and manually-owned
+/// (not directory-synced). Returns the sentinel the finish_* mappers turn
+/// into a 404/403.
+fn guard_editable<T: ContactRow>(row: Option<T>, user_uuid: Uuid) -> Result<T, &'static str> {
+    let row = guard_owned(row, user_uuid)?;
     if row.source().is_some() {
         return Err("sync_owned");
     }
-    Ok(())
+    Ok(row)
 }
 
 /// Custom-field keys a schema marks `synced` (directory-owned, read-only).
@@ -522,6 +536,84 @@ pub async fn delete_user_phone(
 }
 
 // ---- Addresses -------------------------------------------------------------
+//
+// While location is on for the server and the workspace's map is on, an
+// address carries its pin (`pin`), saving one places it on the map within the
+// geocoder's budget, and staff can set or move a pin by hand. With either off
+// the responses and the writes are as they were before pins existed. A
+// person's address is personal location: its pin is read here and nowhere
+// else, never through sync, webhooks or search.
+
+/// The geocoder, absent from apps built without one.
+type Location = Option<web::Data<Arc<LocationService>>>;
+
+/// An address as a response shows it: the row, and its pin while the
+/// workspace's map is on.
+#[derive(Serialize)]
+struct AddressBody<'a> {
+    #[serde(flatten)]
+    address: &'a UserAddress,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pin: Option<PinView>,
+}
+
+fn address_body(row: &UserAddress, map_on: bool) -> AddressBody<'_> {
+    AddressBody {
+        address: row,
+        pin: map_on.then(|| address_pins::view(row)),
+    }
+}
+
+/// Whether location is on for this server, so the pin routes exist.
+fn location_on(location: &Location) -> bool {
+    crate::utils::location_gate::enabled()
+        && location
+            .as_ref()
+            .is_some_and(|service| service.is_enabled())
+}
+
+/// What a save needs to place an address: whether the workspace keeps pins,
+/// and its default locale, the geocoder's last hint for the country.
+fn map_context(conn: &mut crate::db::DbConnection) -> diesel::QueryResult<(bool, Option<String>)> {
+    if !address_pins::map_on(conn)? {
+        return Ok((false, None));
+    }
+    let locale = crate::repository::site_settings::workspace_default_locale(conn)?;
+    Ok((true, locale))
+}
+
+/// Place `row` on the map now if it waits for the geocoder and the geocoder
+/// answers within its budget; otherwise the background job places it. Returns
+/// the row as stored.
+async fn place_now(
+    tc: &mut TenantConn,
+    location: &Location,
+    row: UserAddress,
+    map_on: bool,
+    locale: Option<String>,
+) -> UserAddress {
+    if !map_on || !address_pins::waiting(&row) {
+        return row;
+    }
+    let (Some(location), Some(hash)) = (location.as_ref(), row.address_hash.clone()) else {
+        return row;
+    };
+    let Some(settled) = pin::geocode_now(location, address_pins::fields(&row), locale).await else {
+        return row;
+    };
+    let stored = tc.run(|conn| {
+        address_pins::record(conn, &row, &hash, &settled)?;
+        repo::get_address(conn, row.id)
+    });
+    match stored {
+        Ok(Some(fresh)) => fresh,
+        Ok(None) => row,
+        Err(e) => {
+            error!(error = %e, "storing an address pin failed");
+            row
+        }
+    }
+}
 
 pub async fn list_user_addresses(
     mut tc: TenantConn,
@@ -532,8 +624,17 @@ pub async fn list_user_addresses(
     if let Some(denied) = guard_contact_access(&auth, &mut tc, user_uuid) {
         return denied;
     }
-    match tc.run(|conn| repo::list_addresses(conn, user_uuid)) {
-        Ok(rows) => HttpResponse::Ok().json(rows),
+    match tc.run(|conn| {
+        Ok((
+            repo::list_addresses(conn, user_uuid)?,
+            address_pins::map_on(conn)?,
+        ))
+    }) {
+        Ok((rows, map_on)) => HttpResponse::Ok().json(
+            rows.iter()
+                .map(|row| address_body(row, map_on))
+                .collect::<Vec<_>>(),
+        ),
         Err(e) => {
             error!(error = %e, "list user addresses failed");
             errors::internal("Failed to load addresses")
@@ -546,14 +647,24 @@ pub async fn add_user_address(
     params: web::Path<Uuid>,
     body: web::Json<UserAddressInput>,
     auth: AuthContext,
+    location: Location,
 ) -> impl Responder {
     let user_uuid = params.into_inner();
     if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
         return resp;
     }
     let input = body.into_inner();
-    match tc.run(|conn| repo::create_address(conn, user_uuid, &input, None, Some(auth.user_uuid))) {
-        Ok(row) => HttpResponse::Ok().json(row),
+    let written = tc.run(|conn| {
+        let (map_on, locale) = map_context(conn)?;
+        let row =
+            repo::create_address(conn, user_uuid, &input, None, Some(auth.user_uuid), map_on)?;
+        Ok((row, map_on, locale))
+    });
+    match written {
+        Ok((row, map_on, locale)) => {
+            let row = place_now(&mut tc, &location, row, map_on, locale).await;
+            HttpResponse::Ok().json(address_body(&row, map_on))
+        }
         Err(e) => {
             error!(error = %e, "add user address failed");
             errors::internal("Failed to add address")
@@ -566,6 +677,7 @@ pub async fn update_user_address(
     params: web::Path<(Uuid, i32)>,
     body: web::Json<UserAddressInput>,
     auth: AuthContext,
+    location: Location,
 ) -> impl Responder {
     let (user_uuid, id) = params.into_inner();
     if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
@@ -576,11 +688,20 @@ pub async fn update_user_address(
         if let Err(e) = guard_editable(repo::get_address(conn, id)?, user_uuid) {
             return Ok(Err(e));
         }
-        Ok(Ok(repo::update_address(conn, id, user_uuid, &input)?))
+        let (map_on, locale) = map_context(conn)?;
+        let row = repo::update_address(conn, id, user_uuid, &input, map_on)?;
+        Ok(Ok((row, map_on, locale)))
     });
+    let result = match result {
+        Ok(Ok((row, map_on, locale))) => Ok(Ok((
+            place_now(&mut tc, &location, row, map_on, locale).await,
+            map_on,
+        ))),
+        other => other.map(|r| r.map(|(row, map_on, _)| (row, map_on))),
+    };
     finish(
         result,
-        |row| HttpResponse::Ok().json(row),
+        |(row, map_on)| HttpResponse::Ok().json(address_body(&row, map_on)),
         "update user address failed",
         "Failed to update address",
     )
@@ -610,6 +731,100 @@ pub async fn delete_user_address(
     )
 }
 
+/// PUT /users/{uuid}/addresses/{id}/pin: set or move an address's pin by
+/// hand. It lasts until the address's text changes. Allowed on a
+/// directory-synced address too: the directory owns the text, not the pin.
+/// Only while location is on for the server (else the route answers as
+/// absent) and the workspace's map is on (else `maps_off`, nothing written).
+pub async fn set_user_address_pin(
+    mut tc: TenantConn,
+    params: web::Path<(Uuid, i32)>,
+    body: web::Json<AddressPinInput>,
+    auth: AuthContext,
+    location: Location,
+) -> impl Responder {
+    if !location_on(&location) {
+        return errors::not_found_msg("No such API route");
+    }
+    let (user_uuid, id) = params.into_inner();
+    if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
+        return resp;
+    }
+    let Ok(manual) = StoredPin::manual(body.latitude, body.longitude) else {
+        return errors::bad_request_with_code(
+            "A pin needs a latitude from -90 to 90 and a longitude from -180 to 180",
+            "pin_off_the_map",
+        );
+    };
+    let result = tc.run(|conn| {
+        let row = match guard_owned(repo::get_address(conn, id)?, user_uuid) {
+            Ok(row) => row,
+            Err(e) => return Ok(Err(e)),
+        };
+        if !address_pins::map_on(conn)? {
+            return Ok(Err("maps_off"));
+        }
+        let Some(hash) = address_pins::hash_of(&row) else {
+            return Ok(Err("address_needed"));
+        };
+        Ok(address_pins::set_manual(conn, &row, &hash, &manual)?.ok_or("address_changed"))
+    });
+    finish(
+        result,
+        |row| HttpResponse::Ok().json(address_body(&row, true)),
+        "set address pin failed",
+        "Failed to set the pin",
+    )
+}
+
+/// DELETE /users/{uuid}/addresses/{id}/pin: drop a pin set by hand and
+/// place the address from its text again. An address with no hand-set pin
+/// is left as it is. The same gates as setting one.
+pub async fn clear_user_address_pin(
+    mut tc: TenantConn,
+    params: web::Path<(Uuid, i32)>,
+    auth: AuthContext,
+    location: Location,
+) -> impl Responder {
+    if !location_on(&location) {
+        return errors::not_found_msg("No such API route");
+    }
+    let (user_uuid, id) = params.into_inner();
+    if let Some(resp) = guard_contact_access(&auth, &mut tc, user_uuid) {
+        return resp;
+    }
+    let result = tc.run(|conn| {
+        let row = match guard_owned(repo::get_address(conn, id)?, user_uuid) {
+            Ok(row) => row,
+            Err(e) => return Ok(Err(e)),
+        };
+        let (map_on, locale) = map_context(conn)?;
+        if !map_on {
+            return Ok(Err("maps_off"));
+        }
+        if !address_pins::stored_pin(&row).is_some_and(|p| p.is_manual()) {
+            return Ok(Ok((row, locale)));
+        }
+        let Some(hash) = address_pins::hash_of(&row) else {
+            return Ok(Err("address_needed"));
+        };
+        Ok(address_pins::unpin(conn, &row, &hash)?
+            .map(|row| (row, locale))
+            .ok_or("address_changed"))
+    });
+    let result = match result {
+        Ok(Ok((row, locale))) => Ok(Ok(place_now(&mut tc, &location, row, true, locale).await)),
+        Ok(Err(e)) => Ok(Err(e)),
+        Err(e) => Err(e),
+    };
+    finish(
+        result,
+        |row| HttpResponse::Ok().json(address_body(&row, true)),
+        "clear address pin failed",
+        "Failed to clear the pin",
+    )
+}
+
 // ---- Shared result mapping for the load-guard-mutate pattern ----------------
 
 /// Map a load-guard-mutate outcome to a response: the guard sentinels become
@@ -626,6 +841,17 @@ fn finish<T>(
         Ok(Err("sync_owned")) => {
             errors::forbidden("Directory-synced contact details are read-only")
         }
+        Ok(Err("maps_off")) => {
+            errors::conflict_with_code("The map is off in this workspace", "maps_off")
+        }
+        Ok(Err("address_needed")) => errors::bad_request_with_code(
+            "Add a street, town or postcode before pinning this address",
+            "address_needed",
+        ),
+        Ok(Err("address_changed")) => errors::conflict_with_code(
+            "This address changed while the pin was being set. Try again.",
+            "address_changed",
+        ),
         Ok(Err(_)) => errors::internal(err_msg),
         Err(e) => {
             error!(error = %e, "{log_msg}");

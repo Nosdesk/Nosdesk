@@ -45,6 +45,7 @@ const IMPORT_HISTORY_PRUNE_LOCK: i64 = 0x004e_6f73_494d_5048;
 const WORKSPACE_IMPORT_PRUNE_LOCK: i64 = 0x004e_6f73_5749_4d50;
 const RULES_ELAPSED_FIRE_LOCK: i64 = 0x004e_6f73_5245_4c46;
 const RULES_ELAPSED_RECONCILE_LOCK: i64 = 0x004e_6f73_5245_4c52;
+const ADDRESS_PINS_LOCK: i64 = 0x004e_6f73_4150_494e;
 // Partition drops take a session try-lock that skips the tick when a peer
 // machine is already pruning. Per-parent keys so audit_log and sync_actions
 // prune independently.
@@ -123,6 +124,34 @@ pub async fn fire_elapsed_rules(pool: Pool, search: Arc<SearchService>) -> Resul
     crate::services::rules::elapsed::fire_due(&pool, Some(&search))
         .map_err(|e| anyhow::anyhow!(e))
         .context("fire due time-elapsed rules")?;
+    Ok(())
+}
+
+/// Place people's addresses on the map: those a save or a directory sync
+/// left waiting, and every address in a workspace whose map just came on
+/// (`services::location::backfill`). Nothing while location is off for the
+/// server or no packs are loaded. Single-machine via lock; its writes check
+/// the row is unchanged, so an overlap costs searches, not wrong pins.
+pub async fn place_address_pins(
+    pool: Pool,
+    location: Arc<crate::services::location::LocationService>,
+) -> Result<()> {
+    if !location.is_enabled() || !location.geocoder().is_on() {
+        return Ok(());
+    }
+    let _lock = match try_job_lock(&pool, ADDRESS_PINS_LOCK, "location.address_pins")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let tally = crate::services::location::backfill::run(&pool, &location)
+        .await
+        .context("place addresses on the map")?;
+    if tally.placed + tally.not_found + tally.cleared > 0 {
+        info!(
+            count = tally.placed,
+            "scheduler: addresses placed on the map"
+        );
+    }
     Ok(())
 }
 
