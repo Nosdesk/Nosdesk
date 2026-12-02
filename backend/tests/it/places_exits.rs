@@ -1,0 +1,825 @@
+//! Every way place data leaves the server, walked for one workspace holding
+//! two clients' places (architecture section 6.4, the exit table).
+//!
+//! The workspace has Acme's head office and Bolt's depot, each with an
+//! address, a code, notes, a location inside with its own notes, and a
+//! contact, plus a residential site made from a requester's home. Clients
+//! arrive with P14; until then the two sites stand for them by name. In 1.2.0
+//! a requester sees no place at all, so every exit gives the requester
+//! nothing of either site, the 404 bodies included, while staff get them, so
+//! each exit is known to work. Notes reach no one through sync.
+//!
+//! API tokens are a row of their own: the places routes are the Places
+//! scope's, so a token scoped to tickets reads no place.
+//!
+//! One test per row of the table. A row whose exit doesn't exist yet is an
+//! ignored test naming the PR that brings the exit; that PR fills it in.
+//! When P14 and P16 open a client's own sites to its requesters, the
+//! requester here belongs to Acme, and each test asserts Acme's place
+//! reaches them and nothing of Bolt's does.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use actix_web::dev::Service;
+use actix_web::http::{Method, StatusCode};
+use actix_web::test as http_test;
+use actix_web::{web, App, HttpMessage};
+use diesel::prelude::*;
+use futures::StreamExt;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use backend::extractors::WorkspaceContext;
+use backend::handlers::sse::{Envelope, SseEvent, SseState, SseStream};
+use backend::handlers::sync::delta::ActionRow;
+use backend::middleware::RequestContext;
+use backend::models::Claims;
+use backend::repository::places::contacts::{self, ContactInput};
+use backend::repository::places::locations::{self, LocationInput};
+use backend::repository::places::sites::{self, SiteInput};
+use backend::repository::places::{PlaceError, PlaceReader};
+use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
+use backend::sync::actor::ActorContext;
+use backend::sync::session::run_in_workspace;
+use backend::sync::visibility::SyncViewer;
+
+use crate::common::{self, TestPool, WorkspaceSeed};
+
+const REF: &str = "test:places_exits";
+
+struct Fixture {
+    pool: TestPool,
+    ws: WorkspaceSeed,
+    agent: Uuid,
+    requester: Uuid,
+    /// Acme's head office, Bolt's depot and the requester's home.
+    site_ids: Vec<i32>,
+    location_ids: Vec<i32>,
+    /// Everything about the places a requester must never be given.
+    secrets: Vec<&'static str>,
+    /// What no one is given through sync: notes, and a residential site's
+    /// pins.
+    notes: Vec<&'static str>,
+}
+
+/// The fixture's site ids and the ids of the location inside each.
+type SeededPlaces = (Vec<i32>, Vec<i32>);
+
+fn seed(db: &common::TestDb) -> Fixture {
+    common::ensure_test_keyring();
+    let pool = db.pool_with_size(6);
+    let ws = common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
+    let agent = common::insert_plain_user(&mut pool.get().expect("conn"), "Exit Agent");
+    let requester = ws.member_uuid;
+    let mut out: Option<Result<SeededPlaces, PlaceError>> = None;
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        add_membership(
+            c,
+            ws.workspace_id,
+            agent,
+            "agent",
+            SeatWriteAuthority::ControlPlane,
+        )?;
+        out = Some((|| {
+            let staff = PlaceReader::Staff;
+            let mut site_ids = Vec::new();
+            let mut location_ids = Vec::new();
+            for (name, code, street, notes, room, room_notes, residential) in [
+                (
+                    "Acme Head office",
+                    "ACME-HQ",
+                    "14 Church St",
+                    "Ask Sam at the Acme desk",
+                    "Acme comms room",
+                    "Acme rack key in the safe",
+                    false,
+                ),
+                (
+                    "Bolt Depot",
+                    "BOLT-DEPOT",
+                    "77 Quarry Rd",
+                    "Bolt gate code 4412",
+                    "Bolt loading bay",
+                    "Bolt forklift charging",
+                    false,
+                ),
+                (
+                    "Requester home",
+                    "HOME-1",
+                    "12 High St",
+                    "Dog in the yard",
+                    "Home study",
+                    "Router under the desk",
+                    true,
+                ),
+            ] {
+                let site = sites::create(
+                    c,
+                    &staff,
+                    SiteInput {
+                        name: name.into(),
+                        code: Some(code.into()),
+                        street: Some(street.into()),
+                        city: Some("Richmond".into()),
+                        notes: Some(notes.into()),
+                        residential,
+                        origin_person_uuid: residential.then_some(requester),
+                        ..Default::default()
+                    },
+                )?;
+                sites::set_pin(c, &staff, site.id, -37.81, 144.96)?;
+                let room = locations::create(
+                    c,
+                    &staff,
+                    site.id,
+                    LocationInput {
+                        name: room.into(),
+                        notes: Some(room_notes.into()),
+                        ..Default::default()
+                    },
+                )?;
+                contacts::replace(
+                    c,
+                    &staff,
+                    site.id,
+                    vec![ContactInput {
+                        user_uuid: agent,
+                        role: Some("keys".into()),
+                        priority: None,
+                    }],
+                    None,
+                )?;
+                if residential {
+                    // A room of the home with its own pin, which no sync
+                    // row may carry.
+                    locations::set_pin(c, &staff, room.id, Some((-33.8712, 151.2077)))?;
+                }
+                site_ids.push(site.id);
+                location_ids.push(room.id);
+            }
+            Ok((site_ids, location_ids))
+        })());
+        Ok(())
+    })
+    .expect("seed the places");
+    let (site_ids, location_ids) = out.expect("ran").expect("places");
+    Fixture {
+        pool,
+        ws,
+        agent,
+        requester,
+        site_ids,
+        location_ids,
+        secrets: vec![
+            "Acme Head office",
+            "ACME-HQ",
+            "14 Church St",
+            "Acme comms room",
+            "Bolt Depot",
+            "BOLT-DEPOT",
+            "77 Quarry Rd",
+            "Bolt loading bay",
+            "Requester home",
+            "12 High St",
+            "Home study",
+            "Ask Sam",
+            "gate code",
+            "rack key",
+            "forklift",
+            "Dog in the yard",
+            "Router under",
+            "-33.8712",
+            "151.2077",
+        ],
+        notes: vec![
+            "Ask Sam",
+            "gate code",
+            "rack key",
+            "forklift",
+            "Dog in the yard",
+            "Router under",
+            "-33.8712",
+            "151.2077",
+        ],
+    }
+}
+
+/// The secrets `text` names.
+fn leaks<'a>(f: &'a Fixture, text: &str) -> Vec<&'a str> {
+    f.secrets
+        .iter()
+        .copied()
+        .filter(|s| text.contains(s))
+        .collect()
+}
+
+/// `method uri` as `viewer`, through the places and sync routes: status and
+/// raw body.
+async fn call(
+    f: &Fixture,
+    viewer: Uuid,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let claims = Claims {
+        sub: viewer.to_string(),
+        name: "Viewer".to_string(),
+        email: format!("{viewer}@example.com"),
+        platform_role: "user".to_string(),
+        scope: "full".to_string(),
+        sid: None,
+        workspace_uuid: None,
+        exp: (chrono::Utc::now().timestamp() + 3600) as usize,
+        iat: chrono::Utc::now().timestamp() as usize,
+        file_path: None,
+    };
+    let workspace = WorkspaceContext {
+        workspace_id: f.ws.workspace_id,
+        workspace_uuid: f.ws.workspace_uuid,
+        slug: f.ws.slug.clone(),
+        name: f.ws.slug.clone(),
+        organisation_id: None,
+        custom_domain: None,
+    };
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(viewer, Some(corr)).with_workspace(f.ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(f.pool.clone()))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(claims.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(
+                web::scope("/api")
+                    .configure(backend::handlers::places::config)
+                    .configure(backend::handlers::sync::config),
+            ),
+    )
+    .await;
+    let mut req = http_test::TestRequest::default().method(method).uri(uri);
+    if let Some(body) = body {
+        req = req.set_json(body);
+    }
+    let resp = http_test::call_service(&app, req.to_request()).await;
+    let status = resp.status();
+    let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+    (status, raw)
+}
+
+/// Every read route, for the fixture's places.
+fn read_routes(f: &Fixture) -> Vec<String> {
+    let site = f.site_ids[0];
+    vec![
+        "/api/places/sites".into(),
+        "/api/places/sites?include_archived=true&q=a".into(),
+        format!("/api/places/sites/{site}"),
+        format!("/api/places/sites/{site}/locations?include_archived=true"),
+        format!("/api/places/sites/{site}/contacts"),
+        "/api/places/location-suggestions".into(),
+        "/api/places/sites/export".into(),
+    ]
+}
+
+/// Every write route, with a body that would succeed for staff.
+fn write_routes(f: &Fixture) -> Vec<(Method, String, Option<Value>)> {
+    let (site, room) = (f.site_ids[1], f.location_ids[1]);
+    vec![
+        (
+            Method::POST,
+            "/api/places/sites".into(),
+            Some(json!({ "name": "Requester's own" })),
+        ),
+        (
+            Method::PATCH,
+            format!("/api/places/sites/{site}"),
+            Some(json!({ "notes": "changed" })),
+        ),
+        (
+            Method::POST,
+            format!("/api/places/sites/{site}/archive"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/places/sites/{site}/restore"),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/places/sites/{site}/pin"),
+            Some(json!({ "latitude": 1.0, "longitude": 1.0 })),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/places/sites/{site}/pin"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/places/sites/{site}/locations"),
+            Some(json!({ "name": "New room" })),
+        ),
+        (
+            Method::POST,
+            format!("/api/places/sites/{site}/locations/from-text"),
+            Some(json!({ "texts": ["New room"] })),
+        ),
+        (
+            Method::PUT,
+            format!("/api/places/sites/{site}/contacts"),
+            Some(json!({ "contacts": [] })),
+        ),
+        (
+            Method::PATCH,
+            format!("/api/places/locations/{room}"),
+            Some(json!({ "name": "Renamed" })),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/places/locations/{room}"),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/places/locations/{room}/pin"),
+            Some(json!({ "latitude": null, "longitude": null })),
+        ),
+    ]
+}
+
+/// Exit: `/api/places/*` lists, details, trees, contacts, suggestions and the
+/// export. A requester gets empty lists and 404s whose bodies read exactly
+/// as a place that doesn't exist; every write is the same 404 and changes
+/// nothing.
+#[actix_web::test]
+async fn rest_routes_give_a_requester_nothing() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+
+    let (status, staff_list) = call(&f, f.agent, Method::GET, "/api/places/sites", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(staff_list.contains("Bolt Depot") && staff_list.contains("Acme Head office"));
+    let (_, missing) = call(
+        &f,
+        f.requester,
+        Method::GET,
+        "/api/places/sites/999999",
+        None,
+    )
+    .await;
+
+    for uri in read_routes(&f) {
+        let (status, body) = call(&f, f.requester, Method::GET, &uri, None).await;
+        assert!(
+            status == StatusCode::OK || status == StatusCode::NOT_FOUND,
+            "GET {uri}: {status}"
+        );
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new(), "GET {uri}: {body}");
+        if status == StatusCode::NOT_FOUND && uri.starts_with("/api/places/sites/") {
+            assert_eq!(body, missing, "GET {uri} reads as a missing place");
+        }
+    }
+    let (_, list) = call(&f, f.requester, Method::GET, "/api/places/sites", None).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&list).expect("json"),
+        json!({ "sites": [], "next_cursor": null })
+    );
+
+    let before = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sites::snapshot_rows(c, &PlaceReader::System)
+    })
+    .expect("before");
+    for (method, uri, body) in write_routes(&f) {
+        let (status, answer) = call(&f, f.requester, method.clone(), &uri, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+        assert_eq!(answer, missing, "{method} {uri} reads as a missing place");
+    }
+    let after = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sites::snapshot_rows(c, &PlaceReader::System)
+    })
+    .expect("after");
+    assert_eq!(before, after, "a requester's writes changed nothing");
+}
+
+/// The bootstrap snapshot's lines, as `viewer` asks for them.
+async fn bootstrap(f: &Fixture, viewer: Uuid) -> Vec<Value> {
+    let uri = format!(
+        "/api/sync/bootstrap?groups=workspace:{},user:{viewer}&schema=test",
+        f.ws.workspace_id
+    );
+    let (status, body) = call(f, viewer, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).expect("bootstrap line"))
+        .collect()
+}
+
+fn place_kinds(rows: &[Value]) -> HashSet<String> {
+    rows.iter()
+        .filter_map(|r| r.get("__model__").or_else(|| r.get("aggregate")))
+        .filter_map(Value::as_str)
+        .filter(|k| k.starts_with("site"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Exit: the sync bootstrap, and the capability flags in its meta line.
+#[actix_web::test]
+async fn the_bootstrap_gives_a_requester_no_place_and_staff_no_notes() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+
+    let staff = bootstrap(&f, f.agent).await;
+    assert_eq!(
+        place_kinds(&staff),
+        HashSet::from(["site".into(), "site_location".into(), "site_contact".into()])
+    );
+    assert_eq!(staff[0]["__meta__"]["has_sites"], true);
+    assert_eq!(staff[0]["__meta__"]["has_site_locations"], true);
+    let staff_text = serde_json::to_string(&staff).expect("json");
+    for note in &f.notes {
+        assert!(
+            !staff_text.contains(note),
+            "the bootstrap carries a note: {note}"
+        );
+    }
+    assert!(!staff_text.contains("12 High St"), "a residential address");
+
+    let requester = bootstrap(&f, f.requester).await;
+    assert_eq!(place_kinds(&requester), HashSet::new());
+    assert_eq!(requester[0]["__meta__"]["has_sites"], false);
+    assert_eq!(requester[0]["__meta__"]["has_site_locations"], false);
+    let text = serde_json::to_string(&requester).expect("json");
+    assert_eq!(leaks(&f, &text), Vec::<&str>::new());
+}
+
+fn newest_action(f: &Fixture) -> i64 {
+    use backend::schema::sync_actions;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sync_actions::table
+            .select(diesel::dsl::max(sync_actions::sync_id))
+            .first::<Option<i64>>(c)
+    })
+    .expect("newest")
+    .unwrap_or(0)
+}
+
+/// The delta from the start of the feed, once it covers `newest`.
+async fn delta(f: &Fixture, viewer: Uuid, newest: i64) -> Value {
+    let uri = format!(
+        "/api/sync/delta?from=0&limit=5000&groups=workspace:{},user:{viewer}",
+        f.ws.workspace_id
+    );
+    let wait = common::FeedWait::new(newest);
+    loop {
+        let (status, body) = call(f, viewer, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body: Value = serde_json::from_str(&body).expect("delta json");
+        if body["last_sync_id"].as_i64().is_some_and(|id| id >= newest) {
+            return body;
+        }
+        wait.pause().await;
+    }
+}
+
+/// Exit: the sync delta, and the capability flags it carries.
+#[actix_web::test]
+async fn the_delta_gives_a_requester_no_place_and_staff_no_notes() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let newest = newest_action(&f);
+
+    let staff = delta(&f, f.agent, newest).await;
+    let staff_actions = staff["actions"].as_array().expect("actions");
+    assert_eq!(
+        place_kinds(staff_actions),
+        HashSet::from(["site".into(), "site_location".into(), "site_contact".into()])
+    );
+    assert_eq!(staff["capabilities"]["has_sites"], true);
+    let staff_text = staff.to_string();
+    for note in &f.notes {
+        assert!(
+            !staff_text.contains(note),
+            "the delta carries a note: {note}"
+        );
+    }
+
+    let requester = delta(&f, f.requester, newest).await;
+    let actions = requester["actions"].as_array().expect("actions");
+    assert_eq!(place_kinds(actions), HashSet::new());
+    assert_eq!(requester["capabilities"]["has_sites"], false);
+    assert_eq!(leaks(&f, &requester.to_string()), Vec::<&str>::new());
+}
+
+/// Every place action recorded, shaped as the live stream carries them.
+fn place_actions(f: &Fixture) -> Vec<Value> {
+    use backend::schema::sync_actions;
+    let rows: Vec<ActionRow> = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sync_actions::table
+            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                "aggregate::text IN ('site', 'site_location', 'site_contact')",
+            ))
+            .order(sync_actions::sync_id.asc())
+            .select((
+                sync_actions::sync_id,
+                sync_actions::aggregate,
+                sync_actions::aggregate_id,
+                sync_actions::op,
+                sync_actions::event_type,
+                sync_actions::schema_version,
+                sync_actions::data,
+                sync_actions::groups,
+                sync_actions::actor_uuid,
+                sync_actions::actor_kind,
+                sync_actions::actor_ref,
+                sync_actions::correlation_id,
+                sync_actions::causation_id,
+                sync_actions::occurred_at,
+                sync_actions::xid8,
+            ))
+            .load::<ActionRow>(c)
+    })
+    .expect("load actions");
+    rows.iter()
+        .map(|r| serde_json::to_value(r).expect("row json"))
+        .collect()
+}
+
+/// The rows of `actions` that `viewer`'s live stream sends.
+async fn stream(f: &Fixture, viewer: Uuid, actions: Vec<Value>) -> Vec<Value> {
+    let (sync_viewer, allowed) = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let user = backend::repository::users::get_user_by_uuid(&viewer, c)?;
+        Ok::<_, diesel::result::Error>((
+            SyncViewer::resolve(c, &user),
+            backend::sync::groups::allowed_for_user(c, &user)?,
+        ))
+    })
+    .expect("viewer");
+    let registry =
+        Arc::new(backend::services::connection_registry::ConnectionRegistry::with_limits(4, 16));
+    let guard = registry
+        .try_acquire((viewer, f.ws.workspace_id))
+        .expect("connection slot");
+    let envelope = Envelope {
+        id: 1,
+        event: SseEvent::SyncActions {
+            actions: Value::Array(actions),
+            last_xid8: 0,
+            last_sync_id: 0,
+            timestamp: chrono::Utc::now(),
+        },
+        source_client_id: None,
+    };
+    let mut events = SseStream::new(
+        Vec::new(),
+        vec![envelope],
+        format!("places-{viewer}"),
+        web::Data::new(SseState::new()),
+        web::Data::new(f.pool.clone()),
+        sync_viewer,
+        Some(f.ws.workspace_id),
+        Arc::new(allowed.into_iter().collect::<HashSet<String>>()),
+        guard,
+        Uuid::nil(),
+        None,
+    );
+    let frame = events.next().await.expect("a frame").expect("frame bytes");
+    let frame = String::from_utf8(frame.to_vec()).expect("utf8 frame");
+    let data = frame
+        .lines()
+        .find_map(|l| l.strip_prefix("data: "))
+        .expect("data line");
+    let event: Value = serde_json::from_str(data).expect("frame json");
+    event
+        .get("actions")
+        .or_else(|| event.get("data").and_then(|d| d.get("actions")))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Exit: the live stream.
+#[actix_web::test]
+async fn the_live_stream_gives_a_requester_no_place() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let actions = place_actions(&f);
+    assert!(!actions.is_empty());
+
+    let staff = stream(&f, f.agent, actions.clone()).await;
+    assert_eq!(staff.len(), actions.len(), "staff get every place action");
+    let requester = stream(&f, f.requester, actions).await;
+    assert_eq!(requester, Vec::<Value>::new());
+}
+
+fn workspace_context(ws: &WorkspaceSeed) -> WorkspaceContext {
+    WorkspaceContext {
+        workspace_id: ws.workspace_id,
+        workspace_uuid: ws.workspace_uuid,
+        slug: ws.slug.clone(),
+        name: ws.slug.clone(),
+        organisation_id: None,
+        custom_domain: None,
+    }
+}
+
+/// An API token for `user` with `scopes`, minted by the workspace's admin.
+async fn mint(pool: &TestPool, ws: &WorkspaceSeed, user: Uuid, scopes: &[&str]) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let claims = Claims {
+        sub: ws.admin_uuid.to_string(),
+        name: "Admin".to_string(),
+        email: "admin@example.com".to_string(),
+        platform_role: "user".to_string(),
+        scope: "full".to_string(),
+        sid: None,
+        workspace_uuid: None,
+        exp: (now + 3600) as usize,
+        iat: now as usize,
+        file_path: None,
+    };
+    let workspace = workspace_context(ws);
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(ws.admin_uuid, Some(corr)).with_workspace(ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(claims.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::api_tokens::config)),
+    )
+    .await;
+    let resp = http_test::call_service(
+        &app,
+        http_test::TestRequest::post()
+            .uri("/api/admin/api-tokens")
+            .set_json(json!({ "name": "places", "user_uuid": user, "scopes": scopes }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = http_test::read_body_json(resp).await;
+    body["token"].as_str().expect("token").to_string()
+}
+
+/// `method uri` with `token`, through the real auth middleware, which holds
+/// a narrowed token to its scopes: status and raw body.
+async fn with_token(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    token: &str,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let workspace = workspace_context(ws);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .wrap(actix_web::middleware::from_fn(
+                backend::middleware::dual_auth_middleware,
+            ))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                srv.call(req)
+            })
+            .service(web::scope("/api").configure(backend::handlers::places::config)),
+    )
+    .await;
+    let mut req = http_test::TestRequest::default()
+        .method(method)
+        .uri(uri)
+        .insert_header(("Authorization", format!("Bearer {token}")));
+    if let Some(body) = body {
+        req = req.set_json(body);
+    }
+    match http_test::try_call_service(&app, req.to_request()).await {
+        Ok(resp) => {
+            let status = resp.status();
+            let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+            (status, raw)
+        }
+        Err(e) => (e.as_response_error().status_code(), String::new()),
+    }
+}
+
+/// Exit: API tokens. The places routes are the Places scope's: a
+/// `places:read` token reads sites and writes none, `places:write` writes,
+/// and a token scoped to tickets gets nothing.
+#[actix_web::test]
+async fn a_token_reaches_places_only_with_the_places_scope() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let pool = db.runtime_pool(4);
+    let site = f.site_ids[0];
+
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    for uri in [
+        "/api/places/sites".to_string(),
+        format!("/api/places/sites/{site}"),
+        format!("/api/places/sites/{site}/locations"),
+    ] {
+        let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+        assert!(body.contains("Acme"), "GET {uri}: {body}");
+    }
+    let new_site = json!({ "name": "Made by a token" });
+    let (status, _) = with_token(
+        &pool,
+        &f.ws,
+        &reader,
+        Method::POST,
+        "/api/places/sites",
+        Some(new_site.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a read token writes nothing");
+
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read"]).await;
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &tickets,
+        Method::GET,
+        "/api/places/sites",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+
+    let writer = mint(&pool, &f.ws, f.agent, &["places:write"]).await;
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        "/api/places/sites",
+        Some(new_site),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body.contains("\"source\":\"api\""), "{body}");
+}
+
+// The exits that arrive with later PRs. Each fills its test in with the
+// same two viewers and the same secrets.
+
+/// Exit: asset rows over REST, sync, export and embedded in a ticket drop
+/// place keys the reader can't see.
+#[test]
+#[ignore = "P6 (asset places) adds site and location keys to the asset projection"]
+fn asset_rows_carry_no_place_the_reader_cant_see() {}
+
+/// Exit: ticket places and the ticket's client.
+#[test]
+#[ignore = "P7 (ticket places) and P14 (clients)"]
+fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {}
+
+/// Exit: site timelines and briefs (sites, locations, a ticket's place).
+#[test]
+#[ignore = "P8 (briefs and the site timeline)"]
+fn timelines_and_briefs_name_only_what_the_reader_sees() {}
+
+/// Exit: map pins and nearby.
+#[test]
+#[ignore = "P12 (map surfaces)"]
+fn map_pins_and_nearby_give_a_requester_nothing() {}
+
+/// Exit: search documents for sites and clients, post-filtered.
+#[test]
+#[ignore = "P20 (search)"]
+fn search_finds_no_place_the_reader_cant_see() {}
+
+/// Exit: webhooks carry ids and names, never a copied or residential address.
+#[test]
+#[ignore = "P19 (place webhooks)"]
+fn webhooks_carry_no_address() {}
+
+/// Exit: the portal's Where field and the ticket's place row.
+#[test]
+#[ignore = "P16 (portal)"]
+fn the_portal_shows_a_requester_only_their_clients_places() {}
+
+/// Exit: rules read places as System and send no place text to a
+/// requester.
+#[test]
+#[ignore = "P14 (rule fields ticket.client and ticket.requester.client)"]
+fn rules_send_no_place_text_to_a_requester() {}
+
+/// Exit: MCP tools call the REST routes with the caller's token.
+#[test]
+#[ignore = "P17 (MCP place tools)"]
+fn mcp_tools_answer_as_the_rest_routes_do() {}

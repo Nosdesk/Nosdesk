@@ -76,6 +76,36 @@ async fn workspace_features_config_routes_registered() {
     .await;
 }
 
+/// The literal segments (`export`, `from-text`, `location-suggestions`) sit
+/// beside `{id}` routes, so each is probed: `{id:\d+}` keeps them apart.
+#[actix_web::test]
+async fn places_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::places::config,
+        &[
+            ("GET", "/places/sites"),
+            ("POST", "/places/sites"),
+            ("GET", "/places/sites/export"),
+            ("GET", "/places/sites/1"),
+            ("PATCH", "/places/sites/1"),
+            ("POST", "/places/sites/1/archive"),
+            ("POST", "/places/sites/1/restore"),
+            ("PUT", "/places/sites/1/pin"),
+            ("DELETE", "/places/sites/1/pin"),
+            ("GET", "/places/sites/1/locations"),
+            ("POST", "/places/sites/1/locations"),
+            ("POST", "/places/sites/1/locations/from-text"),
+            ("GET", "/places/sites/1/contacts"),
+            ("PUT", "/places/sites/1/contacts"),
+            ("PATCH", "/places/locations/1"),
+            ("DELETE", "/places/locations/1"),
+            ("PUT", "/places/locations/1/pin"),
+            ("GET", "/places/location-suggestions"),
+        ],
+    )
+    .await;
+}
+
 #[actix_web::test]
 async fn workspace_import_config_routes_registered() {
     let job = "019a0000-0000-7000-8000-000000000000";

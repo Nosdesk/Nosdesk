@@ -1,0 +1,33 @@
+{
+  "name": "site",
+  "schema_version": 1,
+  "audience": "place",
+  "note": "No notes ever. A residential site carries no address, latitude or longitude (all null): staff read them over REST, and purge can't reach sync_actions.",
+  "fields": {
+    "id": { "rust": "i32", "ts": "number", "primary": true },
+    "name": { "rust": "String", "ts": "string" },
+    "code": { "rust": "Option<String>", "ts": "string | null" },
+    "kind": { "rust": "Option<String>", "ts": "string | null" },
+    "status": { "rust": "String", "ts": "'planned' | 'active' | 'closed'" },
+    "residential": { "rust": "bool", "ts": "boolean" },
+    "time_zone": { "rust": "Option<String>", "ts": "string | null" },
+    "has_pin": { "rust": "bool", "ts": "boolean" },
+    "precision": { "rust": "Option<String>", "ts": "'manual' | 'house' | 'street' | 'locality' | null" },
+    "place_confirmed": { "rust": "Option<bool>", "ts": "boolean | null" },
+    "address": { "rust": "Option<String>", "ts": "string | null" },
+    "latitude": { "rust": "Option<f64>", "ts": "number | null" },
+    "longitude": { "rust": "Option<f64>", "ts": "number | null" },
+    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null" },
+    "updated_at": { "rust": "DateTime<Utc>", "ts": "string" }
+  },
+  "events": [
+    { "type": "site.created", "op": "I" },
+    { "type": "site.updated", "op": "U" },
+    { "type": "site.archived", "op": "U" },
+    { "type": "site.restored", "op": "U" }
+  ],
+  "groups": [
+    "workspace:1"
+  ],
+  "references": []
+}

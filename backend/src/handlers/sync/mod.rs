@@ -43,6 +43,13 @@ pub struct CapabilityFlags {
     /// The workspace's shape: every switchable feature and its state
     /// (`repository::workspace_features::resolve`).
     pub features: crate::models::FeatureMap,
+    /// The viewer sees a live site: the Sites tree, site pages and sites in
+    /// pickers appear. Asked of the viewer's `PlaceReader`, so it never
+    /// counts a place the viewer doesn't receive.
+    pub has_sites: bool,
+    /// The viewer sees a live location inside a live site: "Where at ..."
+    /// in pickers and the Inside tree appear.
+    pub has_site_locations: bool,
 }
 
 pub fn capability_flags(
@@ -84,12 +91,20 @@ pub fn capability_flags(
     let assets_visible = viewer.sees_all()
         || crate::repository::assets::requester_asset_visibility(conn)
             .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
+    // Levels of the places tree appear from data the viewer receives. A
+    // failed read shows none.
+    let places = viewer.places();
+    let has_sites = crate::repository::places::sites::has_sites(conn, &places).unwrap_or(false);
+    let has_site_locations = has_sites
+        && crate::repository::places::sites::has_site_locations(conn, &places).unwrap_or(false);
     CapabilityFlags {
         sla_enabled: features.is_running(crate::models::Feature::Sla) && n > 0,
         approvals_enabled,
         approvals_held,
         assets_visible,
         features,
+        has_sites,
+        has_site_locations,
     }
 }
 

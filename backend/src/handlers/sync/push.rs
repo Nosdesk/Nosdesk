@@ -290,7 +290,10 @@ fn apply_transaction(
         | SyncAggregate::AssetUsage
         | SyncAggregate::AssetAudit
         | SyncAggregate::AssetLoan
-        | SyncAggregate::AssetRecord => Err(TxReject(
+        | SyncAggregate::AssetRecord
+        | SyncAggregate::Site
+        | SyncAggregate::SiteLocation
+        | SyncAggregate::SiteContact => Err(TxReject(
             "unsupported_aggregate",
             format!(
                 "push for aggregate `{}` is not yet wired",

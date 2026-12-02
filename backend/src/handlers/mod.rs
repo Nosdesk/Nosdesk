@@ -74,6 +74,7 @@ pub mod notices;
 pub mod notifications;
 pub mod passkeys;
 pub mod password_reset;
+pub mod places;
 pub mod plugin_collections;
 pub mod plugin_events;
 pub mod plugin_sandbox;
