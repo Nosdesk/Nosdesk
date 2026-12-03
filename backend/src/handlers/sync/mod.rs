@@ -37,9 +37,20 @@ pub struct CapabilityFlags {
     /// Requests waiting for approval are held out of the working queues.
     pub approvals_held: bool,
     /// The viewer sees the workspace's assets: staff always, a requester
-    /// unless the workspace shows requesters none. A client that sees this
-    /// change re-reads its snapshot, which drops or brings back the assets.
+    /// unless the workspace shows requesters none (or their client's, and
+    /// they are in none). A client that sees this change re-reads its
+    /// snapshot, which drops or brings back the assets.
     pub assets_visible: bool,
+    /// Which assets the viewer gets, as one word: `all`, `none`, or
+    /// `client:` and the ids of the clients whose assets they get
+    /// (`AssetSight::scope`). A client that sees it change re-reads its
+    /// snapshot, so a switch between `all` and `client`, or a requester
+    /// moved to another client, drops the assets they no longer get.
+    pub assets_scope: String,
+    /// The rule `assets_visible` and `assets_scope` come from, for the
+    /// bootstrap's asset rows.
+    #[serde(skip)]
+    pub asset_sight: crate::repository::assets::AssetSight,
     /// The workspace's shape: every switchable feature and its state
     /// (`repository::workspace_features::resolve`).
     pub features: crate::models::FeatureMap,
@@ -96,10 +107,11 @@ pub fn capability_flags(
     // rules, the SLA counts and the triage page hold back.
     let approvals_held =
         crate::repository::ticket_approvals::holds_waiting_requests(conn).unwrap_or(false);
-    // A failed read shows a requester no assets.
-    let assets_visible = viewer.sees_all()
-        || crate::repository::assets::requester_asset_visibility(conn)
-            .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
+    // Which assets the viewer gets (`repository::assets::asset_sight`). A
+    // failed read shows a requester none.
+    let asset_sight = crate::repository::assets::asset_sight(conn, &viewer.places())
+        .unwrap_or_else(|_| crate::repository::assets::AssetSight::none());
+    let assets_visible = !asset_sight.sees_none();
     // Levels of the places tree appear from data the viewer receives. A
     // failed read shows none.
     let places = viewer.places();
@@ -117,6 +129,8 @@ pub fn capability_flags(
         approvals_enabled,
         approvals_held,
         assets_visible,
+        assets_scope: asset_sight.scope(),
+        asset_sight,
         features,
         has_sites,
         has_site_locations,

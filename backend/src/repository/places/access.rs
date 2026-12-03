@@ -10,7 +10,7 @@
 //! | Reader    | Sites and locations | Clients | Contacts, notes | Ticket places |
 //! |-----------|---------------------|---------|-----------------|---------------|
 //! | Staff     | every one           | every one | every one     | every one     |
-//! | Requester | their client's      | their own | none          | none          |
+//! | Requester | their client's      | their own | none          | in the portal, their own tickets' at their client's sites, as text |
 //! | System    | every one           | every one | every one     | every one     |
 //!
 //! A requester's sites, in full:
@@ -33,10 +33,14 @@
 //!
 //! What a requester sees of a site is its name, code, kind, status and
 //! address (`sites::requester_json`); notes, contacts, timelines and briefs
-//! stay staff only whatever the reader, and a requester writes no place.
-//! A ticket's place reaches no requester until the portal shows it (P16).
-//! Staff see a ticket's place as they see the ticket, which for an agent is
-//! every ticket. No staff scoping by client in 1.2 (decision A14).
+//! stay staff only whatever the reader. A ticket's place reaches a
+//! requester through the portal alone, and only as text: on a ticket they
+//! requested, when it is linked to a site of theirs that isn't a home
+//! ([`requester_ticket_places_query`]). The one place a requester writes is
+//! the portal's Where field on their own new request, from that same set of
+//! sites ([`portal_sites_query`], P16). Staff see a ticket's place as they
+//! see the ticket, which for an agent is every ticket. No staff scoping by
+//! client in 1.2 (decision A14).
 //!
 //! A place the reader can't see is "not found", never "belongs to someone
 //! else": every refusal here is [`super::PlaceError::NotFound`] or an empty
@@ -54,7 +58,9 @@ use super::PlaceError;
 use crate::db::DbConnection;
 use crate::extractors::AuthContext;
 use crate::models::SyncAggregate;
-use crate::schema::{clients, site_contacts, site_locations, sites, ticket_places, user_profiles};
+use crate::schema::{
+    clients, site_contacts, site_locations, sites, ticket_places, tickets, user_profiles,
+};
 
 /// Who is reading places. A required argument of every function in
 /// `repository::places`: there is no unfiltered read.
@@ -107,8 +113,31 @@ fn own_clients<'a>(
         .into_boxed()
 }
 
+/// The clients `reader` belongs to: `None` for staff and the system, who
+/// stand for every client; a requester's own, archived ones included (an
+/// archived client's people keep what it gave them). What requester asset
+/// visibility's `client` setting shows a requester the assets of
+/// (`repository::assets::asset_sight`).
+pub fn own_client_ids(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+) -> QueryResult<Option<BTreeSet<i32>>> {
+    let PlaceReader::Requester { user } = reader else {
+        return Ok(None);
+    };
+    Ok(Some(
+        own_clients(*user)
+            .load::<Option<i32>>(conn)?
+            .into_iter()
+            .flatten()
+            .collect(),
+    ))
+}
+
 /// Refuse a write `reader` may not make, as "not found": a requester writes
-/// no place, their client's included, until the portal's Where field (P16).
+/// no place here, their client's included. Their one write, the portal's
+/// Where field on a new request of their own, has its own gate
+/// (`ticket_places::place_new_request`, P16).
 pub(super) fn require_writer(reader: &PlaceReader) -> Result<(), PlaceError> {
     if reader.sees_everything() {
         Ok(())
@@ -220,6 +249,47 @@ pub(super) fn ticket_places_query<'a>(
         PlaceReader::Staff | PlaceReader::System => Some(ticket_places::table.into_boxed()),
         PlaceReader::Requester { .. } => None,
     }
+}
+
+/// The sites a requester names in the portal (P16): those they see that
+/// aren't homes, archived ones included (the caller offers only live ones,
+/// and a ticket keeps showing a site archived since). Their home, the one
+/// residential site they see, stays off the portal: a home on a ticket is
+/// staff's to place (decision A9). `None` for staff and the system, who
+/// don't read places through the portal.
+pub(super) fn portal_sites_query<'a>(reader: &PlaceReader) -> Option<sites::BoxedQuery<'a, Pg>> {
+    match reader {
+        PlaceReader::Requester { .. } => {
+            Some(sites_query(reader)?.filter(sites::residential.eq(false)))
+        }
+        PlaceReader::Staff | PlaceReader::System => None,
+    }
+}
+
+/// The places of a requester's own tickets that the portal shows them, as
+/// text (P16, decision A9): on a ticket they requested, linked to a site of
+/// [`portal_sites_query`], with a copy not marked a home. An unnamed
+/// address, a dropped pin, a home and a site they can't see stay staff
+/// only, whoever placed them, as do the places of tickets they only take
+/// part in or see through their domain. `None` for staff and the system,
+/// who read every ticket's place through [`ticket_places_query`].
+pub(super) fn requester_ticket_places_query<'a>(
+    reader: &PlaceReader,
+) -> Option<ticket_places::BoxedQuery<'a, Pg>> {
+    let PlaceReader::Requester { user } = reader else {
+        return None;
+    };
+    let seen = portal_sites_query(reader)?.select(sites::id.nullable());
+    let theirs = tickets::table
+        .filter(tickets::requester_uuid.eq(*user))
+        .select(tickets::id);
+    Some(
+        ticket_places::table
+            .filter(ticket_places::site_id.eq_any(seen))
+            .filter(ticket_places::residential.eq(false))
+            .filter(ticket_places::ticket_id.eq_any(theirs))
+            .into_boxed(),
+    )
 }
 
 /// Which sites a reader sees, for rows elsewhere that name one: an asset's
@@ -395,6 +465,9 @@ mod tests {
             assert!(contacts_query(&reader).is_some());
             assert!(ticket_places_query(&reader).is_some());
             assert!(require_writer(&reader).is_ok());
+            // The portal's queries are a requester's alone.
+            assert!(portal_sites_query(&reader).is_none());
+            assert!(requester_ticket_places_query(&reader).is_none());
         }
     }
 
@@ -408,6 +481,10 @@ mod tests {
         assert!(contacts_query(&r).is_none());
         assert!(ticket_places_query(&r).is_none());
         assert!(matches!(require_writer(&r), Err(PlaceError::NotFound)));
+        // In the portal: their client's sites, and their own tickets' places
+        // at them.
+        assert!(portal_sites_query(&r).is_some());
+        assert!(requester_ticket_places_query(&r).is_some());
     }
 
     #[test]
