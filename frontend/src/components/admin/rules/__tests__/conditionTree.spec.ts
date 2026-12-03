@@ -3,6 +3,7 @@ import type { RuleCondition } from '@nosdesk/core/types/rule'
 import {
   CONDITION_FIELDS,
   addChild,
+  changeableFields,
   emptyGroup,
   fieldsFor,
   fromLocalInput,
@@ -138,6 +139,8 @@ describe('fields and operators', () => {
     'ticket.resolved_at': ['gt', 'lt', 'gte', 'lte', 'is_null', 'is_not_null'],
     'reply.kind': ['eq', 'neq', 'in', 'not_in'],
     'clock.minutes_since': ['gt', 'lt', 'gte', 'lte'],
+    'ticket.client': ['eq', 'neq', 'in', 'not_in', 'is_null', 'is_not_null'],
+    'ticket.requester.client': ['eq', 'neq', 'in', 'not_in', 'is_null', 'is_not_null'],
   }
 
   it.each(Object.entries(expected))('%s takes the operators the server accepts', (field, ops) => {
@@ -159,6 +162,23 @@ describe('fields and operators', () => {
     expect(names()).toContain('clock.minutes_since')
     expect(names('until_due_at')).not.toContain('clock.minutes_since')
     expect(names('until_due_at')).toContain('ticket.priority')
+  })
+
+  it('offers the client fields, and the client as a changed field, once the workspace has a client', () => {
+    const names = (hasClients: boolean) => fieldsFor('ticket_updated', undefined, hasClients).map((f) => f.name)
+    expect(names(true)).toEqual(expect.arrayContaining(['ticket.client', 'ticket.requester.client']))
+    expect(names(false)).not.toContain('ticket.client')
+    expect(names(false)).not.toContain('ticket.requester.client')
+    expect(changeableFields(true)).toContain('ticket.client_id')
+    expect(changeableFields(false)).not.toContain('ticket.client_id')
+  })
+
+  it('takes a client by its id', () => {
+    expect(leafProblem({ kind: 'leaf', field: 'ticket.client', op: 'eq', value: 3 }, 'ticket_created')).toBeNull()
+    expect(leafProblem({ kind: 'leaf', field: 'ticket.requester.client', op: 'in', value: [3, 4] }, 'ticket_created')).toBeNull()
+    expect(leafProblem({ kind: 'leaf', field: 'ticket.client', op: 'eq', value: 'Acme' }, 'ticket_created')).toBe(
+      'admin-rule-conditions-problem-value',
+    )
   })
 
   it('leaves out the fields the server cannot read yet', () => {

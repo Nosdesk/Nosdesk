@@ -531,6 +531,34 @@ const router = createRouter({
         parent: '/places'
       }
     },
+    // Clients: the organisations the workspace serves, and a client's
+    // page (location 1.2, P15). Staff only, as Places: a requester's own
+    // client is never a page of theirs, and the API answers them with
+    // name and code alone.
+    {
+      path: '/clients',
+      name: 'clients',
+      component: () => import('../views/ClientsView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-clients',
+        createButtonTextKey: 'clients-add',
+        createButtonIcon: 'plus',
+      }
+    },
+    {
+      path: '/clients/:id(\\d+)',
+      name: 'client-view',
+      component: () => import('../views/ClientView.vue'),
+      props: true,
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-client-view',
+        parent: '/clients'
+      }
+    },
     // Legacy redirects. Anyone landing on the old /devices paths
     // (bookmarks, external integrations, in-app links we haven't
     // migrated yet) bounces to the new /assets equivalent so the

@@ -29,6 +29,9 @@ import AssetStateHeader from '@/components/assets/AssetStateHeader.vue';
 import AssetUsageHistory from '@/components/assets/AssetUsageHistory.vue';
 import AssetModelField from '@/components/assets/AssetModelField.vue';
 import AssetPlaceRow from '@/components/assets/AssetPlaceRow.vue';
+import ClientPicker from '@/components/clients/ClientPicker.vue';
+import { useClients } from '@/composables/useClients';
+import { clientsService } from '@nosdesk/core/services/clientsService';
 import { kindIconName } from '@/components/assets/assetKindIcon';
 import {
   SYNC_OWNED_ATTRIBUTE_KEYS,
@@ -627,6 +630,27 @@ function onPlaceChanged() {
   void invalidateAsset();
   if (device.value) void invalidateTimeline(device.value.id);
 }
+
+// Client: whose equipment it is, set by hand and never from where it
+// stands (decision A13). Staff, once the workspace has a client; an asset
+// that names one keeps the row.
+const clients = useClients();
+const showsClient = computed(() => clients.fieldShown(device.value?.client_id != null));
+const clientError = ref<string | null>(null);
+async function setClient(id: number | null): Promise<void> {
+  const current = device.value;
+  if (!current || (current.client_id ?? null) === id) return;
+  clientError.value = null;
+  setAsset({ ...current, client_id: id });
+  try {
+    await clientsService.setAssetClient(current.id, id);
+  } catch (err) {
+    setAsset(current);
+    clientError.value = extractErrorMessage(err, t('asset-client-save-failed'));
+  } finally {
+    void invalidateAsset();
+  }
+}
 const canChangeLifecycle = computed(() => auth.isTechnician);
 // The currency a money attribute is first entered in: the one the server
 // would fill. Staff only, as the endpoint is.
@@ -892,13 +916,14 @@ useSyncActions(
                   <!-- Place. For staff, where the asset is and usually
                        lives; the text someone typed stays under it as a
                        note. Anyone else keeps the plain Location row. -->
+                  <template v-else-if="key === 'location' && showsPlace">
                   <AssetPlaceRow
-                    v-else-if="key === 'location' && showsPlace"
                     class="sm:col-span-2"
                     :asset-id="device.id"
                     :asset-name="device.name"
                     :status="device.status"
                     :location-text="device.location"
+                    :client-id="device.client_id ?? null"
                     can-move
                     @changed="onPlaceChanged"
                   >
@@ -912,6 +937,26 @@ useSyncActions(
                       />
                     </template>
                   </AssetPlaceRow>
+
+                  <!-- Client, beside where it is: whose it is, which the
+                       place never decides. -->
+                  <div
+                    v-if="showsClient"
+                    class="flex flex-col gap-1 sm:col-span-2"
+                    data-testid="asset-client"
+                  >
+                    <h3 class="text-xs font-medium text-tertiary">{{ $t('asset-client-heading') }}</h3>
+                    <ClientPicker
+                      :model-value="device.client_id ?? null"
+                      :none-label="$t('asset-client-none')"
+                      size="sm"
+                      class="sm:max-w-xs"
+                      @update:model-value="setClient"
+                    />
+                    <p class="text-xs text-secondary max-md:text-sm">{{ $t('asset-client-hint') }}</p>
+                    <AlertMessage v-if="clientError" type="error" :message="clientError" />
+                  </div>
+                  </template>
 
                   <!-- Location -->
                   <div v-else-if="key === 'location'" class="flex flex-col gap-1 sm:col-span-2">
@@ -998,6 +1043,19 @@ useSyncActions(
                     </div>
                   </div>
                 </template>
+
+                <!-- Client, with Places off: no Place row to sit beside. -->
+                <div v-if="showsClient && !showsPlace" class="flex flex-col gap-1 sm:col-span-2" data-testid="asset-client">
+                  <h3 class="text-xs font-medium text-tertiary">{{ $t('asset-client-heading') }}</h3>
+                  <ClientPicker
+                    :model-value="device.client_id ?? null"
+                    :none-label="$t('asset-client-none')"
+                    size="sm"
+                    class="sm:max-w-xs"
+                    @update:model-value="setClient"
+                  />
+                  <AlertMessage v-if="clientError" type="error" :message="clientError" />
+                </div>
 
                 <!-- User-owned kind attributes (e.g. warranty), each its
                      own extend-on-demand field. Editable even on synced

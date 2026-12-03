@@ -48,6 +48,9 @@ export interface SyncTicket {
   requester_uuid: string | null
   assignee_uuid: string | null
   category_id: number | null
+  /** Who the job is for (`ClientRow.id`); staff only. Absent from a row
+   *  cached before clients. */
+  client_id?: number | null
   /** NULL means "not in the triage flow." The Triage saved view
    * filters on `triage_state = 'untriaged'`; channel-inbound
    * tickets default to that, member-created tickets to NULL. */
@@ -120,6 +123,7 @@ export function apiTicketToSync(ticket: Ticket): SyncTicket {
     requester_uuid: ticket.requester_user?.uuid ?? ticket.requester ?? null,
     assignee_uuid: ticket.assignee_user?.uuid ?? ticket.assignee ?? null,
     category_id: ticket.category_id ?? null,
+    client_id: ticket.client_id ?? null,
     triage_state: null,
     due_date: ticket.due_date ?? null,
     start_date: ticket.start_date ?? null,

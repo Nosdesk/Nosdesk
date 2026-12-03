@@ -4,7 +4,9 @@ assets list. A small dialog on desktop, a sheet on a phone; "To" opens the
 place picker.
 
 The tick decides what kind of move it is: a new usual place, or a trip away
-from the one it has. It starts ticked unless the asset is out for repair or
+from the one it has. An asset's first place offers the site's client as
+whose it is (decision A13: ownership is set by hand, so it is a line that
+can be changed, never a silent copy); later moves leave the client alone. It starts ticked unless the asset is out for repair or
 on loan, when it is away by definition. "When" is today unless changed, and
 a past day fills history without moving the asset today if a later move
 exists.
@@ -21,6 +23,11 @@ import DatePicker from '@/components/common/DatePicker.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import PlaceField from '@/components/places/picker/PlaceField.vue'
 import { moveTarget, type SiteChoice } from '@/components/places/picker/pickerModel'
+import ClientPicker from '@/components/clients/ClientPicker.vue'
+import { useClients } from '@/composables/useClients'
+import * as pool from '@nosdesk/core/sync/pool'
+import type { SiteRow } from '@nosdesk/core/types/places'
+import { clientsService } from '@nosdesk/core/services/clientsService'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { extractErrorMessage } from '@/utils/errors'
 import { momentOf, todayDay } from './assetTimeline'
@@ -42,8 +49,22 @@ const props = withDefaults(
     nearSiteId?: number | null
     /** The ticket the move is for. */
     ticketId?: number | null
+    /** Whose the asset is now; null for the workspace's own. */
+    clientId?: number | null
+    /** The asset has no place yet: this move is its first. */
+    firstMove?: boolean
   }>(),
-  { assetId: null, assetName: '', assetIds: () => [], status: null, onLoan: false, nearSiteId: null, ticketId: null },
+  {
+    assetId: null,
+    assetName: '',
+    assetIds: () => [],
+    status: null,
+    onLoan: false,
+    nearSiteId: null,
+    ticketId: null,
+    clientId: null,
+    firstMove: false,
+  },
 )
 
 const emit = defineEmits<{ close: []; moved: [result: { moved: number[]; alreadyThere: number[] }] }>()
@@ -64,6 +85,23 @@ const usual = ref(true)
 const submitting = ref(false)
 const errorMessage = ref('')
 
+// ---- Whose it is, on its first place ----------------------------------------
+
+const clients = useClients()
+/** One asset with no client and no place yet, once clients exist. */
+const offersClient = computed(() => !bulk.value && props.firstMove && props.clientId == null && clients.shown.value)
+const owner = ref<number | null>(null)
+const ownerTouched = ref(false)
+/** The chosen site's client, offered until someone picks another. */
+watch(to, (choice) => {
+  if (!offersClient.value || ownerTouched.value) return
+  owner.value = choice ? (pool.get<SiteRow>('site', choice.siteId)?.client_id ?? null) : null
+})
+function pickOwner(id: number | null): void {
+  ownerTouched.value = true
+  owner.value = id
+}
+
 /** Away by definition: a move for one of these is a trip, not a new home. */
 function startsAsUsual(): boolean {
   return !bulk.value && props.status !== 'in_repair' && props.status !== 'on_loan' && !props.onLoan
@@ -78,6 +116,8 @@ watch(
     when.value = today.value
     note.value = ''
     usual.value = startsAsUsual()
+    owner.value = null
+    ownerTouched.value = false
     errorMessage.value = ''
   },
   { immediate: true },
@@ -118,6 +158,7 @@ async function submit(): Promise<void> {
       )
     } else {
       const result = await assetPlaceService.move(props.assetId!, b)
+      if (offersClient.value && owner.value != null) await clientsService.setAssetClient(props.assetId!, owner.value)
       moved = result.move ? [props.assetId!] : []
       alreadyThere = result.move ? [] : [props.assetId!]
       if (!result.move) toast.info(t('asset-move-already-there', { name: props.assetName, place: to.value!.label }))
@@ -144,6 +185,16 @@ async function submit(): Promise<void> {
         :placeholder="$t('asset-move-to-placeholder')"
         :near-site-id="nearSiteId"
         :back-label="bulk ? $t('asset-move-back-many') : assetName"
+      />
+      <ClientPicker
+        v-if="offersClient && to"
+        :model-value="owner"
+        :label="$t('asset-client-heading')"
+        :description="$t('asset-move-client-hint')"
+        :none-label="$t('asset-client-none')"
+        size="sm"
+        data-testid="asset-move-client"
+        @update:model-value="pickOwner"
       />
       <DatePicker v-model="when" :label="$t('asset-move-when')" :max="today" />
       <FormInput v-model="note" :label="$t('asset-move-note')" :placeholder="$t('asset-move-note-placeholder')" maxlength="500" />

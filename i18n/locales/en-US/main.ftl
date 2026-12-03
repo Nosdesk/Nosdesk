@@ -12126,6 +12126,152 @@ places-timeline-standin-left-for-repair = { $original } left for repair. { $stan
 places-timeline-standin-became-replacement = { $standin } became the replacement for { $original }
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+
+# Clients: the organisations a workspace serves, their page and their domains, and the client on a person, a site, an asset and a ticket (location 1.2, P15).
+nav-clients = Clients
+route-title-clients = Clients
+route-title-client-view = Client
+search-entity-type-clients = Clients
+clients-title = Clients
+clients-add = Add client
+clients-find = Find a client
+clients-find-none = No client called “{ $query }”.
+clients-empty-title = No clients yet
+clients-empty-body = A client is an organisation you do the work for. Its name goes on its sites, its people, its assets and its tickets, so you can see everything of theirs in one place and tell two clients’ “Head office” apart.
+clients-first-note = Once you add a client, requesters see only their own client’s sites. Sites that belong to no client are then seen by staff only.
+clients-col-name = Name
+clients-col-sites = Sites
+clients-col-people = People
+clients-col-assets = Assets
+clients-col-open-tickets = Open tickets
+clients-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+clients-count-people = { $count ->
+        [one] 1 person
+       *[other] { $count } people
+    }
+clients-holds-nothing = Nothing yet
+clients-holds-nothing-long = Nothing carries this client’s name yet. Give it a site, people, assets or tickets.
+clients-show-archived = { $count ->
+        [one] Show 1 archived client
+       *[other] Show { $count } archived clients
+    }
+clients-hide-archived = Hide archived clients
+clients-show-all = Show all { $count }
+clients-save-failed = That change couldn’t be saved. Try again.
+clients-form-add-title = Add a client
+clients-form-edit-title = Edit client
+clients-form-name = Name
+clients-form-name-placeholder = Acme Freight
+clients-form-name-required = Give the client a name.
+clients-form-name-taken = Another client already has that name.
+clients-form-code = Code
+clients-form-code-hint = A short name for lists, such as ACME. Optional.
+clients-form-code-taken = Another client already has that code.
+clients-form-notes = Notes
+clients-form-notes-hint = For staff only: contracts, who to call, anything worth knowing.
+clients-notes-add = Add notes about this client
+clients-archived-note = Archived. Its sites, people, assets and tickets keep its name, but it’s left out of pickers and its domains bring no one new in.
+clients-menu = Client actions
+clients-menu-edit = Edit details
+clients-menu-domains = Edit domains
+clients-menu-archive = Archive
+clients-menu-restore = Restore
+clients-archive-title = Archive { $name }?
+clients-archive-body = It leaves pickers and search. Everything that carries its name keeps it, and its domains bring no one new in. You can restore it later.
+clients-missing-title = This client isn’t here
+clients-missing-body = It may have been removed, or you may not have access to it.
+clients-sites = Sites
+clients-sites-empty = No sites yet.
+clients-add-site = Add a site
+clients-people = People
+clients-people-source-domain = { $count ->
+        [one] 1 joined by their email domain
+       *[other] { $count } joined by their email domain
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 added by staff
+       *[other] { $count } added by staff
+    }
+clients-people-source-import = { $count ->
+        [one] 1 from an import
+       *[other] { $count } from an import
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 from the directory
+       *[other] { $count } from the directory
+    }
+clients-fact-code = Code
+clients-fact-external-ref = External reference
+clients-fact-source = Came from
+clients-fact-source-import = An import
+clients-fact-added = Added
+clients-picker-none = No client
+clients-picker-archived = { $name } (archived)
+clients-picker-find = Find a client
+clients-picker-no-match = No client matches.
+clients-domains-heading = Domains
+clients-domains-add-short = Add
+clients-domains-rule = People with a verified address at these domains join automatically.
+clients-domains-empty = Add the client’s email domains, and people with a verified address at them join the client automatically.
+clients-domains-title = Domains for { $client }
+clients-domains-explain = People whose email address is at one of these domains join { $client }, once that address is verified here: they signed in with it, answered an email sent to it, or your sign-in provider or directory vouches for it. Until then they wait, and join as soon as it is. Nobody already in another client is moved.
+clients-domains-archived = { $client } is archived, so its domains bring no one in until it’s restored.
+clients-domains-add-label = Add a domain
+clients-domains-add-placeholder = example.com
+clients-domains-add = Add
+clients-domains-remove = Remove { $domain }
+clients-domains-none = No domains. People join this client only when staff add them.
+clients-domains-not-a-domain = “{ $domain }” isn’t a domain.
+clients-domains-check-failed = Couldn’t check that change. Try again.
+clients-domains-joining = { $count ->
+        [one] 1 person joins { $client } now
+       *[other] { $count } people join { $client } now
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 joins once their address is verified
+       *[other] { $count } join once their address is verified
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 stays in another client
+       *[other] { $count } stay in another client
+    }
+clients-domains-nobody-yet = Nobody here has an address at it yet.
+clients-domains-leaving = { $count ->
+        [one] 1 person who joined by { $domains } leaves { $client }.
+       *[other] { $count } people who joined by { $domains } leave { $client }.
+    }
+clients-domains-removed-nobody = Nobody joined by { $domains }, so nobody leaves.
+clients-domains-joined = { $count ->
+        [one] 1 person joined { $client }.
+       *[other] { $count } people joined { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 person left { $client }.
+       *[other] { $count } people left { $client }.
+    }
+places-our-places = Our places
+places-client-label = Client
+places-client-no-sites = No sites yet
+places-add-client = Add a client
+places-site-client = Client
+places-site-client-hint = Whose site it is. A requester sees the sites of their own client.
+user-client-title = Client
+user-client-hint = Which client this person belongs to here. They can also join by their verified email domain.
+user-client-set-by-hand = Set by hand: they stay in { $client } whatever their email domain.
+asset-client-heading = Client
+asset-client-none = Our own
+asset-client-hint = Whose equipment it is, wherever it stands.
+asset-client-save-failed = The client couldn’t be saved. Try again.
+asset-move-client-hint = Filled in from the site the first time it gets a place. Later moves leave it alone.
+ticket-detail-prop-client = Client
+admin-rule-conditions-field-ticket-client = Client
+admin-rule-conditions-field-ticket-requester-client = Requester’s client
+admin-rule-conditions-field-ticket-client-id = Client
+# End of location 1.2, P15.
+
 # Location 1.2, P12: the map surfaces. The map under a person's address, and My day beside its map.
 user-addresses-show-map = Show map
 user-addresses-hide-map = Hide map

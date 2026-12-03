@@ -26,6 +26,10 @@ export interface ConditionBuilderContext {
   statusOptions: ComputedRef<ConditionOption<number>[]>
   categoryOptions: ComputedRef<ConditionOption<number>[]>
   tagOptions: ComputedRef<ConditionOption<number>[]>
+  /** The workspace's live clients, and any archived one a condition names. */
+  clientOptions: ComputedRef<ConditionOption<number>[]>
+  /** The workspace has a client: the client fields are offered. */
+  hasClients: () => boolean
   changedFieldOptions: ComputedRef<ConditionOption<string>[]>
   /** A person's name, once it's known. */
   userName: (uuid: string) => string | null

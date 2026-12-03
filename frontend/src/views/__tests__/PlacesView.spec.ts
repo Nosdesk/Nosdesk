@@ -356,3 +356,46 @@ describe('Places with nothing to show', () => {
     expect(places.listSites).not.toHaveBeenCalled()
   })
 })
+
+describe('Places with clients', () => {
+  // Acme Freight has Head office; Van 3 stays the workspace's own.
+  function seedClients(): void {
+    seedPlaces()
+    pool.upsert('client', 7, { id: 7, name: 'Acme Freight', code: 'ACME', archived_at: null, updated_at: '2026-12-01T00:00:00Z' })
+    pool.patch('site', 1, { client_id: 7 })
+  }
+
+  it('draws no client level, and offers the way in to the first client, until there is one', async () => {
+    seedPlaces()
+    const w = await mountAt()
+    expect(rowNames(w)).toEqual(['Head office', 'Van 3'])
+    expect(w.find('[data-testid="places-add-client"]').attributes('href')).toContain('/clients')
+  })
+
+  it('puts each client above its sites, with the workspace’s own under Our places', async () => {
+    seedClients()
+    const w = await mountAt()
+    expect(rowNames(w)).toEqual(['Acme Freight', 'places-our-places'])
+    expect(w.find('[data-testid="places-add-client"]').exists()).toBe(false)
+  })
+
+  it('choosing a client shows its sites and fits the map to them alone', async () => {
+    seedClients()
+    pool.upsert('site', 4, { ...pool.get<Record<string, unknown>>('site', 1), id: 4, name: 'Workshop', client_id: null })
+    const w = await mountAt('/places?client=7')
+    const summary = w.get('[data-testid="client-summary"]')
+    expect(summary.text()).toContain('Acme Freight')
+    expect(summary.text()).toContain('Head office')
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
+  })
+
+  it('keeps the map on a client’s sites while one of them is chosen, and widens it from the workspace’s own', async () => {
+    seedClients()
+    pool.upsert('site', 4, { ...pool.get<Record<string, unknown>>('site', 1), id: 4, name: 'Workshop', client_id: null })
+    await mountAt('/places?site=1')
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
+    await router.push('/places?site=4')
+    await flushPromises()
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id).sort()).toEqual(['site:1', 'site:4'])
+  })
+})

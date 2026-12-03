@@ -45,8 +45,10 @@ const props = withDefaults(
     locationText?: string | null
     /** Staff may move it and end a stand-in. */
     canMove?: boolean
+    /** Whose it is, so its first move can offer the site's client. */
+    clientId?: number | null
   }>(),
-  { status: null, onLoan: false, locationText: null, canMove: false },
+  { status: null, onLoan: false, locationText: null, canMove: false, clientId: null },
 )
 
 const emit = defineEmits<{ changed: [] }>()
@@ -265,6 +267,8 @@ async function endStandin(): Promise<void> {
       :status="status"
       :on-loan="onLoan"
       :near-site-id="current?.site_id ?? null"
+      :client-id="clientId"
+      :first-move="where != null && !current"
       @close="moveOpen = false"
       @moved="onMoved"
     />

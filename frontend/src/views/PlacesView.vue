@@ -18,9 +18,15 @@ Four layouts, one set of parts:
 The map pane is drawn only while the effective map is on (the server
 offers it and the workspace's `maps` engine is on). Off, no `<LocationMap>`
 mounts and no tile is asked for.
+
+Once the workspace has a client, each client is a level of the tree above
+its sites, with the workspace's own under "Our places"; choosing a client
+shows its summary and fits the map to its sites. Before then nothing here
+mentions clients but one quiet link at the foot, the way in to make the
+first.
 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
@@ -29,6 +35,7 @@ import type { Site } from '@nosdesk/core/types/places'
 import { zoomForPrecision, type LatLon } from '@nosdesk/core/utils/mapTiles'
 import Icon from '@/components/common/Icon.vue'
 import IconButton from '@/components/common/IconButton.vue'
+import ClientSummary from '@/components/places/ClientSummary.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
 import type { MapBounds, MapView } from '@/components/location/mapEngine'
 import MovePinModal from '@/components/places/MovePinModal.vue'
@@ -38,17 +45,24 @@ import PlacesOff from '@/components/places/PlacesOff.vue'
 import PlacesSheet, { type SheetDetent } from '@/components/places/PlacesSheet.vue'
 import SiteFormModal from '@/components/places/SiteFormModal.vue'
 import {
+  clientKey,
+  countsText,
+  groupCountsText,
   groupJobs,
   insideRows,
   jobKey,
   jobRow,
   locationKey,
+  OWN_KEY,
   parseKey,
   siteKey,
   sitePins,
+  siteTown,
   siteTreeRows,
+  type PlaceTreeRow,
   type Translate,
 } from '@/components/places/placesModel'
+import { useClients } from '@/composables/useClients'
 import { useMobileDetection } from '@/composables/useMobileDetection'
 import { usePageCreateAction } from '@/composables/usePageCreateAction'
 import { usePlaces } from '@/composables/usePlaces'
@@ -70,6 +84,9 @@ const off = computed(() => isOff('places'))
 const { mapOn, tileSource } = usePlacesMap()
 const { isMobile: phone } = useMobileDetection('md')
 const { sites, locations, counts, jobs, jobPins, jobPinIds, archivedCount } = usePlaces(() => !off.value)
+const clients = useClients()
+/** The clients the tree draws as a level: none until the workspace has one. */
+const treeClients = computed(() => (clients.shown.value ? clients.all.value : []))
 
 const canEdit = computed(() => auth.isTechnician)
 
@@ -80,14 +97,16 @@ function idOf(value: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 
-/** The chosen row: a job, a location, or a site. */
+/** The chosen row: a job, a location, a site, or a client. */
 const selected = computed<string | null>(() => {
   const job = idOf(route.query.job)
   if (job) return jobKey(job)
   const loc = idOf(route.query.loc)
   if (loc) return locationKey(loc)
   const site = idOf(route.query.site)
-  return site ? siteKey(site) : null
+  if (site) return siteKey(site)
+  const client = idOf(route.query.client)
+  return client && treeClients.value.length ? clientKey(client) : null
 })
 
 const selectedLocation = computed(() => {
@@ -104,6 +123,10 @@ const selectedJob = computed(() => {
   const p = parseKey(selected.value)
   return p?.kind === 'job' ? (jobs.value.find((j) => j.ticketId === p.id) ?? null) : null
 })
+const selectedClient = computed(() => {
+  const p = parseKey(selected.value)
+  return p?.kind === 'client' ? (clients.byId.value.get(p.id) ?? null) : null
+})
 
 const segment = computed<PlacesSegment>({
   get: () => (route.query.show === 'jobs' ? 'jobs' : 'sites'),
@@ -117,6 +140,8 @@ const segment = computed<PlacesSegment>({
 let pushedFromList = false
 
 function select(key: string | null): void {
+  // "Our places" is a group, not a place: choosing it opens or closes it.
+  if (key === OWN_KEY) return toggle(key)
   const p = parseKey(key)
   const base: Record<string, string> = segment.value === 'jobs' ? { show: 'jobs' } : {}
   if (!p) {
@@ -132,7 +157,13 @@ function select(key: string | null): void {
       ? { show: 'jobs', job: String(p.id) }
       : p.kind === 'loc'
         ? { ...base, loc: String(p.id) }
-        : { ...base, site: String(p.id) }
+        : p.kind === 'client'
+          ? { ...base, client: String(p.id) }
+          : { ...base, site: String(p.id) }
+  // A chosen client opens in the tree, so its sites are there on the way back.
+  if (p.kind === 'client' && !expanded.value.has(clientKey(p.id))) {
+    expanded.value = new Set([...expanded.value, clientKey(p.id)])
+  }
   if (selected.value) void router.replace({ query })
   else {
     pushedFromList = true
@@ -167,6 +198,7 @@ const siteRows = computed(() =>
     expanded: expanded.value,
     query: query.value,
     showArchived: showArchived.value,
+    clients: treeClients.value,
   }),
 )
 
@@ -212,10 +244,23 @@ const countLine = computed(() => {
 
 // ---- The map ----------------------------------------------------------------
 
+/** The client the map is scoped to: the chosen client, or the client of
+ *  the chosen site, so stepping from a client to one of its sites keeps the
+ *  map on its sites. */
+const scopeClientId = computed<number | null>(() => {
+  if (selectedClient.value) return selectedClient.value.id
+  if (!treeClients.value.length || selectedJob.value) return null
+  return selectedSite.value?.client_id ?? null
+})
+/** A client in scope narrows the map to its sites. */
+const clientSites = computed(() => {
+  const id = scopeClientId.value
+  return id != null ? sites.value.filter((s) => s.client_id === id) : null
+})
 const pins = computed(() =>
   shownSegment.value === 'jobs'
     ? jobPins.value
-    : sitePins(sites.value, locations.value, selectedSiteId.value, showArchived.value),
+    : sitePins(clientSites.value ?? sites.value, locations.value, selectedSiteId.value, showArchived.value),
 )
 /** The pin that stands for the chosen row: a location with no pin of its
  *  own is shown by its site's. */
@@ -313,7 +358,7 @@ function onMapSelect(id: string | null): void {
 
 const summary = computed(() => {
   const key = selected.value
-  if (!key) return null
+  if (!key || selectedClient.value) return null
   const job = selectedJob.value
   if (job) return { subject: key, name: job.where ?? job.title, address: null, placeConfirmed: null, inside: [] }
   const site = selectedSite.value
@@ -332,11 +377,53 @@ const summary = computed(() => {
       : [],
   }
 })
-/** Back from a location's summary goes to its site's; from anything else, to the list. */
-const backTarget = computed(() =>
-  selectedLocation.value && selectedSite.value
-    ? { key: siteKey(selectedSite.value.id), label: selectedSite.value.name }
-    : { key: null, label: t('places-title') },
+/** A chosen client in small: its sites, and what is at them. */
+const clientSummary = computed(() => {
+  const client = selectedClient.value
+  if (!client) return null
+  const mine = sites.value
+    .filter((s) => s.client_id === client.id)
+    .filter((s) => !s.archived_at)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
+  const rows: PlaceTreeRow[] = mine.map((s) => ({
+    id: siteKey(s.id),
+    level: 0,
+    name: s.name,
+    sub: [siteTown(s, t), countsText(counts.value.sites.get(s.id), t)].filter(Boolean).join(' · '),
+  }))
+  return {
+    clientId: client.id,
+    name: client.name,
+    code: client.code,
+    archived: !!client.archived_at,
+    counts: groupCountsText(mine.map((s) => s.id), counts.value, t),
+    sites: rows,
+  }
+})
+
+/** Back from a location's summary goes to its site's, from a client's
+ *  site to the client's, and from anything else to the list. */
+const backTarget = computed(() => {
+  if (selectedLocation.value && selectedSite.value) {
+    return { key: siteKey(selectedSite.value.id), label: selectedSite.value.name }
+  }
+  const owner = selectedSite.value?.client_id
+  const client = owner != null && treeClients.value.length ? clients.byId.value.get(owner) : null
+  if (client && !selectedJob.value) return { key: clientKey(client.id), label: client.name }
+  return { key: null, label: t('places-title') }
+})
+
+/** Something is chosen: the pane shows it in place of the list. */
+const chosen = computed(() => summary.value != null || clientSummary.value != null)
+
+// A client coming into scope fits the map to its sites, and leaving it fits
+// every site again. Moving between one client's sites keeps the view.
+watch(
+  scopeClientId,
+  (now, before) => {
+    if (now === before) return
+    void nextTick(() => map.value?.fit?.())
+  },
 )
 
 // ---- The phone sheet --------------------------------------------------------
@@ -439,11 +526,12 @@ async function removePin(): Promise<void> {
       </div>
 
       <PlacesSheet v-model:detent="detent" :label="$t('places-title')" @height="sheetHeight = $event">
-        <template v-if="summary" #trailing>
+        <template v-if="chosen" #trailing>
           <IconButton :label="$t('places-back-to-list')" icon="close" size="sm" :tooltip="false" @click="select(backTarget.key)" />
         </template>
-        <div v-if="summary" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
-          <PlaceSummary v-bind="summary" phone :can-edit="canEdit" map-on @select="select" @move-pin="pinOpen = true" />
+        <div v-if="chosen" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+          <ClientSummary v-if="clientSummary" v-bind="clientSummary" phone @select="select" />
+          <PlaceSummary v-else-if="summary" v-bind="summary" phone :can-edit="canEdit" map-on @select="select" @move-pin="pinOpen = true" />
         </div>
         <PlacesList
           v-else
@@ -460,6 +548,7 @@ async function removePin(): Promise<void> {
           :can-edit="canEdit"
           :peek="detent === 'peek'"
           :summary="countLine"
+          :clients-link="canEdit && !clients.shown.value"
           map-on
           touch
           @select="select"
@@ -477,7 +566,7 @@ async function removePin(): Promise<void> {
         :class="phone ? 'w-full' : 'w-[360px] border-r border-default'"
         :aria-label="$t('places-title')"
       >
-        <template v-if="summary && (phone || mapOn)">
+        <template v-if="chosen && (phone || mapOn)">
           <button
             type="button"
             class="flex h-11 shrink-0 items-center gap-1 border-b border-default px-3 text-sm text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
@@ -487,7 +576,8 @@ async function removePin(): Promise<void> {
             <Icon name="chevronLeft" size="xs" /> {{ backTarget.label }}
           </button>
           <div class="min-h-0 flex-1 overflow-y-auto p-4">
-            <PlaceSummary v-bind="summary" :phone="phone" :can-edit="canEdit" :map-on="mapOn" @select="select" @move-pin="pinOpen = true" />
+            <ClientSummary v-if="clientSummary" v-bind="clientSummary" :phone="phone" @select="select" />
+            <PlaceSummary v-else-if="summary" v-bind="summary" :phone="phone" :can-edit="canEdit" :map-on="mapOn" @select="select" @move-pin="pinOpen = true" />
           </div>
         </template>
         <PlacesList
@@ -507,6 +597,7 @@ async function removePin(): Promise<void> {
           :can-edit="canEdit"
           :map-on="mapOn"
           :touch="phone"
+          :clients-link="canEdit && !clients.shown.value"
           @select="select"
           @toggle="toggle"
           @hover="highlighted = $event"
@@ -531,8 +622,9 @@ async function removePin(): Promise<void> {
         />
       </div>
       <div v-else-if="!phone" class="min-w-0 flex-1 overflow-y-auto bg-surface" data-testid="places-detail">
-        <div v-if="summary" class="mx-auto flex w-full max-w-2xl flex-col p-8">
-          <PlaceSummary v-bind="summary" :can-edit="canEdit" @select="select" />
+        <div v-if="chosen" class="mx-auto flex w-full max-w-2xl flex-col p-8">
+          <ClientSummary v-if="clientSummary" v-bind="clientSummary" @select="select" />
+          <PlaceSummary v-else-if="summary" v-bind="summary" :can-edit="canEdit" @select="select" />
         </div>
         <p v-else-if="hasSites || hasJobs" class="px-8 py-5 text-sm text-secondary">{{ $t('places-choose') }}</p>
       </div>
