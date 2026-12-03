@@ -1204,6 +1204,41 @@ pub fn count_skips(
     }
 }
 
+/// Take the ticket's lock for the transaction, waiting at most `timeout` for
+/// it when one is given. The bound covers this wait and nothing after it.
+/// Left set for the transaction, `lock_timeout` would also bound the commit,
+/// where the NOTIFYs queued by the run's writes wait for a lock that every
+/// database on the server shares; on a busy server that failed runs whose
+/// steps had all succeeded.
+fn lock_ticket(
+    conn: &mut DbConnection,
+    key: i64,
+    timeout: Option<std::time::Duration>,
+) -> QueryResult<()> {
+    let take = |conn: &mut DbConnection| {
+        diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
+            .bind::<BigInt, _>(key)
+            .execute(conn)
+            .map(drop)
+    };
+    let Some(timeout) = timeout else {
+        return take(conn);
+    };
+    let set = |conn: &mut DbConnection, value: &str| {
+        diesel::sql_query("SELECT set_config('lock_timeout', $1, true)")
+            .bind::<diesel::sql_types::Text, _>(value)
+            .execute(conn)
+            .map(drop)
+    };
+    let prior: String = diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+        "current_setting('lock_timeout')",
+    ))
+    .get_result(conn)?;
+    set(conn, &format!("{}ms", timeout.as_millis().max(1)))?;
+    take(conn)?;
+    set(conn, &prior)
+}
+
 /// The body of [`run_rule_on_ticket`], inside its transaction.
 fn run_locked(
     conn: &mut DbConnection,
@@ -1215,14 +1250,11 @@ fn run_locked(
     use crate::schema::tickets::dsl as t;
 
     let shadow = ctx.shadow;
-    if let Some(timeout) = ctx.lock_timeout {
-        diesel::sql_query("SELECT set_config('lock_timeout', $1, true)")
-            .bind::<diesel::sql_types::Text, _>(format!("{}ms", timeout.as_millis().max(1)))
-            .execute(conn)?;
-    }
-    diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
-        .bind::<BigInt, _>(advisory_key(workspace_id, ctx.ticket_id))
-        .execute(conn)?;
+    lock_ticket(
+        conn,
+        advisory_key(workspace_id, ctx.ticket_id),
+        ctx.lock_timeout,
+    )?;
 
     // Re-read rule + ticket under the lock so racing edits
     // (archive, state change, merge) are caught.
@@ -3751,5 +3783,36 @@ mod tests {
             { "kind": "stop_processing" }
         ]);
         assert!(derive_writes_set(&actions).is_empty());
+    }
+
+    fn lock_timeout(conn: &mut DbConnection) -> String {
+        diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "current_setting('lock_timeout')",
+        ))
+        .get_result(conn)
+        .expect("read lock_timeout")
+    }
+
+    /// A rule run's lock timeout bounds its wait for the ticket's lock and
+    /// is lifted once the lock is held, so it can't fail the run's commit.
+    #[test]
+    fn the_lock_timeout_bounds_only_the_wait_for_the_tickets_lock() {
+        let key = 0x5eed_0000_0000_0000 | i64::from(rand::random::<u32>());
+        let mut holder = crate::test_helpers::setup_test_connection();
+        let mut runner = crate::test_helpers::setup_test_connection();
+        let before = lock_timeout(&mut holder);
+
+        lock_ticket(&mut holder, key, None).expect("take the lock");
+        let err = lock_ticket(&mut runner, key, Some(std::time::Duration::from_millis(50)))
+            .expect_err("the lock is held elsewhere");
+        assert!(crate::db::is_transient_error(&err), "{err}");
+
+        lock_ticket(
+            &mut holder,
+            key ^ 1,
+            Some(std::time::Duration::from_millis(50)),
+        )
+        .expect("a free lock");
+        assert_eq!(lock_timeout(&mut holder), before);
     }
 }
