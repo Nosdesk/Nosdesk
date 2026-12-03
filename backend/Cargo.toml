@@ -48,7 +48,7 @@ actix-multipart = "0.6.1"
 csv = "1.3"        # RFC 4180 CSV parser for the admin bulk-import flow
 # .xlsx reader for the bulk-import flow (MIT). Uploads are repacked through a
 # bounded copy before calamine sees them (services/imports/xlsx.rs).
-calamine = { version = "0.38", default-features = false, features = ["dates"] }
+calamine = { version = "0.39", default-features = false, features = ["dates"] }
 # .xlsx writer for the import template (MIT OR Apache-2.0); its only
 # dependency is the zip already in the tree.
 rust_xlsxwriter = "0.101"
