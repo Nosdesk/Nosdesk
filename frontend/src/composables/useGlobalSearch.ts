@@ -88,6 +88,13 @@ function searchesPlaces(): boolean {
  * their own. Tokens that prefix nothing stay plain query text.
  */
 function resolveScopeToken(token: string): SearchEntityType | null {
+  const kind = aliasKind(token);
+  // Clients are staff's, as the places are: `in:client` is no scope for
+  // anyone else.
+  return kind === 'client' && !searchesPlaces() ? null : kind;
+}
+
+function aliasKind(token: string): SearchEntityType | null {
   const lower = token.toLowerCase();
   if (SCOPE_ALIASES[lower]) return SCOPE_ALIASES[lower];
   const candidates = new Set(

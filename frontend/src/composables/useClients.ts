@@ -44,6 +44,10 @@ export interface UseClients {
   shown: ComputedRef<boolean>
   /** A client's name, or null for none or one the pool doesn't hold. */
   nameOf: (id: number | null | undefined) => string | null
+  /** Whether a record's Client field shows: staff only, once the workspace
+   *  has a client, or while the record names one. A requester's own ticket
+   *  carries their client, and never shows it. */
+  fieldShown: (holds: boolean) => boolean
 }
 
 export function useClients(): UseClients {
@@ -62,5 +66,6 @@ export function useClients(): UseClients {
     byId,
     shown,
     nameOf: (id) => (id == null ? null : (byId.value.get(id)?.name ?? null)),
+    fieldShown: (holds) => auth.isTechnician && (shown.value || holds),
   }
 }

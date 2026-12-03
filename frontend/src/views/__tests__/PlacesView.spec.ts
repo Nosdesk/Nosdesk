@@ -318,4 +318,14 @@ describe('Places with clients', () => {
     expect(summary.text()).toContain('Head office')
     expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
   })
+
+  it('keeps the map on a client’s sites while one of them is chosen, and widens it from the workspace’s own', async () => {
+    seedClients()
+    pool.upsert('site', 4, { ...pool.get<Record<string, unknown>>('site', 1), id: 4, name: 'Workshop', client_id: null })
+    await mountAt('/places?site=1')
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['site:1'])
+    await router.push('/places?site=4')
+    await flushPromises()
+    expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id).sort()).toEqual(['site:1', 'site:4'])
+  })
 })

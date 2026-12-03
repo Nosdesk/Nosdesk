@@ -1285,7 +1285,7 @@ watchEffect(async () => {
 
           <!-- Client: who the job is for. Once the workspace has a
                client, for staff; a ticket that names one keeps the row. -->
-          <div v-if="clients.shown.value || ticket.client_id != null" class="flex flex-col gap-1" data-testid="ticket-client">
+          <div v-if="clients.fieldShown(ticket.client_id != null)" class="flex flex-col gap-1" data-testid="ticket-client">
             <h3 class="text-xs font-medium text-tertiary min-h-6 flex items-center">{{ t('ticket-detail-prop-client') }}</h3>
             <CustomDropdown
               :value="ticket.client_id != null ? String(ticket.client_id) : ''"

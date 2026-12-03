@@ -244,10 +244,18 @@ const countLine = computed(() => {
 
 // ---- The map ----------------------------------------------------------------
 
-/** A chosen client scopes the map to its sites. */
+/** The client the map is scoped to: the chosen client, or the client of
+ *  the chosen site, so stepping from a client to one of its sites keeps the
+ *  map on its sites. */
+const scopeClientId = computed<number | null>(() => {
+  if (selectedClient.value) return selectedClient.value.id
+  if (!treeClients.value.length || selectedJob.value) return null
+  return selectedSite.value?.client_id ?? null
+})
+/** A client in scope narrows the map to its sites. */
 const clientSites = computed(() => {
-  const client = selectedClient.value
-  return client ? sites.value.filter((s) => s.client_id === client.id) : null
+  const id = scopeClientId.value
+  return id != null ? sites.value.filter((s) => s.client_id === id) : null
 })
 const pins = computed(() =>
   shownSegment.value === 'jobs'
@@ -316,7 +324,8 @@ const summary = computed(() => {
 const clientSummary = computed(() => {
   const client = selectedClient.value
   if (!client) return null
-  const mine = (clientSites.value ?? [])
+  const mine = sites.value
+    .filter((s) => s.client_id === client.id)
     .filter((s) => !s.archived_at)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
   const rows: PlaceTreeRow[] = mine.map((s) => ({
@@ -350,13 +359,14 @@ const backTarget = computed(() => {
 /** Something is chosen: the pane shows it in place of the list. */
 const chosen = computed(() => summary.value != null || clientSummary.value != null)
 
-// A chosen client fits the map to its sites (and back to every site after).
+// A client coming into scope fits the map to its sites, and leaving it fits
+// every site again. Moving between one client's sites keeps the view.
 const mapRef = ref<InstanceType<typeof LocationMap> | null>(null)
 watch(
-  () => selectedClient.value?.id ?? null,
+  scopeClientId,
   (now, before) => {
     if (now === before) return
-    void nextTick(() => mapRef.value?.fit())
+    void nextTick(() => mapRef.value?.fit?.())
   },
 )
 

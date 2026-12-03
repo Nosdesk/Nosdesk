@@ -635,9 +635,7 @@ function onPlaceChanged() {
 // stands (decision A13). Staff, once the workspace has a client; an asset
 // that names one keeps the row.
 const clients = useClients();
-const showsClient = computed(
-  () => auth.isTechnician && (clients.shown.value || device.value?.client_id != null),
-);
+const showsClient = computed(() => clients.fieldShown(device.value?.client_id != null));
 const clientError = ref<string | null>(null);
 async function setClient(id: number | null): Promise<void> {
   const current = device.value;
