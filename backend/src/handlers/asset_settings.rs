@@ -18,7 +18,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct AssetSettings {
-    /// What requesters see of the workspace's assets: `all` or `none`.
+    /// What requesters see of the workspace's assets: `all`, `client` (the
+    /// assets their client owns) or `none`.
     pub requester_visibility: String,
     /// The workspace currency, an ISO 4217 code money fields offer by
     /// default; `None` until an admin sets one.
@@ -93,8 +94,8 @@ pub async fn get_settings(mut tc: TenantConn, req: HttpRequest) -> Result<HttpRe
 }
 
 /// Requesters' clients pick a visibility change up from the
-/// `assets_visible` flag on their next sync poll, and re-read their snapshot
-/// to drop or bring back the assets.
+/// `assets_visible` and `assets_scope` flags on their next sync poll, and
+/// re-read their snapshot to drop or bring back the assets.
 pub async fn save_settings(
     mut tc: TenantConn,
     req: HttpRequest,
@@ -127,6 +128,7 @@ mod tests {
     fn only_known_visibilities_are_accepted() {
         let v = |v: &str| validate(update(serde_json::json!({ "requester_visibility": v })));
         assert!(v("all").is_ok());
+        assert!(v("client").is_ok());
         assert!(v("none").is_ok());
         assert!(v("groups").is_err());
         assert!(v("").is_err());

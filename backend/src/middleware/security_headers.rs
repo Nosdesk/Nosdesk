@@ -496,6 +496,31 @@ impl SecurityHeaders {
         }
     }
 
+    /// The Permissions-Policy for this server. The device's position is the
+    /// app's own to ask for only while the server draws maps (location on,
+    /// with a tile source): "Use where I am" centres a map once when
+    /// someone drops or moves a pin, and the position is never stored or
+    /// sent except as the pin they confirm. With no map there is nothing to
+    /// centre, so the feature stays closed to every document.
+    fn permissions_policy(&self) -> String {
+        let maps = self
+            .map_tiles
+            .as_ref()
+            .and_then(|t| t.img_origin())
+            .is_some();
+        Self::permissions_policy_value(maps)
+    }
+
+    fn permissions_policy_value(geolocation: bool) -> String {
+        format!(
+            "geolocation=({}), microphone=(self), camera=(), \
+             payment=(), usb=(), serial=(), hid=(), bluetooth=(), \
+             midi=(), magnetometer=(), gyroscope=(), accelerometer=(), \
+             interest-cohort=()",
+            if geolocation { "self" } else { "" }
+        )
+    }
+
     fn should_enable_hsts() -> bool {
         // Fail-closed: enable HSTS unless ENVIRONMENT is an explicit dev label,
         // so a prod deploy that forgets the var still sends HSTS.
@@ -560,6 +585,7 @@ where
         ready(Ok(SecurityHeadersMiddleware {
             service,
             csp_value,
+            permissions_policy: self.permissions_policy(),
             report_only,
             enable_hsts: Self::should_enable_hsts(),
         }))
@@ -569,6 +595,7 @@ where
 pub struct SecurityHeadersMiddleware<S> {
     service: S,
     csp_value: String,
+    permissions_policy: String,
     report_only: bool,
     enable_hsts: bool,
 }
@@ -587,6 +614,7 @@ where
 
     fn call(&self, req: ServiceRequest) -> Self::Future {
         let csp_value = self.csp_value.clone();
+        let permissions_policy = self.permissions_policy.clone();
         let report_only = self.report_only;
         let enable_hsts = self.enable_hsts;
         let path = req.path().to_string();
@@ -706,17 +734,18 @@ where
 
             // Permissions-Policy. Lock down powerful features the
             // app doesn't use. Microphone is permitted on self for
-            // voice-note attachments. Everything else is closed.
+            // voice-note attachments, and the device's position while the
+            // server draws maps (`permissions_policy`). Everything else is
+            // closed. An embedded page never asks where the device is.
             if !headers.contains_key("Permissions-Policy") {
-                headers.insert(
-                    "Permissions-Policy".parse().unwrap(),
-                    "geolocation=(), microphone=(self), camera=(), \
-                     payment=(), usb=(), serial=(), hid=(), bluetooth=(), \
-                     midi=(), magnetometer=(), gyroscope=(), accelerometer=(), \
-                     interest-cohort=()"
-                        .parse()
-                        .unwrap(),
-                );
+                let policy = if is_embed_path(&path) {
+                    SecurityHeaders::permissions_policy_value(false)
+                } else {
+                    permissions_policy
+                };
+                if let Ok(value) = policy.parse::<header::HeaderValue>() {
+                    headers.insert("Permissions-Policy".parse().unwrap(), value);
+                }
             }
 
             // Cross-Origin-Opener-Policy: isolates the document
@@ -1087,6 +1116,28 @@ mod tests {
                 assert_eq!(on_dirs.get(name), Some(sources), "{name} unchanged");
             }
         }
+    }
+
+    /// The device's position is closed to every page unless the server
+    /// draws maps, and to embedded pages always.
+    #[test]
+    fn the_devices_position_is_the_apps_only_while_the_server_draws_maps() {
+        use crate::utils::map_tiles::{MapTiles, TileBase};
+        let closed = "geolocation=(), microphone=(self), camera=()";
+        assert!(SecurityHeaders::default()
+            .permissions_policy()
+            .starts_with(closed));
+        assert!(SecurityHeaders::with_map_tiles(MapTiles::off())
+            .permissions_policy()
+            .starts_with(closed));
+        assert!(SecurityHeaders::with_map_tiles(MapTiles::on(None))
+            .permissions_policy()
+            .starts_with(closed));
+        let on = SecurityHeaders::with_map_tiles(MapTiles::on(TileBase::from_setting(None)));
+        assert!(on
+            .permissions_policy()
+            .starts_with("geolocation=(self), microphone=(self), camera=()"));
+        assert!(SecurityHeaders::permissions_policy_value(false).starts_with(closed));
     }
 
     /// An operator's own tile server is named by its origin only.

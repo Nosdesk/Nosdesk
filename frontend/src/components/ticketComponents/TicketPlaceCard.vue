@@ -37,7 +37,6 @@ import {
   type PlaceChoice,
   type TypedChoice,
 } from '@/components/places/picker/pickerModel'
-import { keepSiteMove, siteMoveKept } from '@/components/places/picker/recentPlaces'
 import { approximateWordsOf, isApproximate, mapsHrefOf } from '@/components/places/placeBrief'
 import { countsText, pinOf, type Translate } from '@/components/places/placesModel'
 import { TEXT_ACTION } from '@/components/places/styles'
@@ -222,12 +221,12 @@ const here = computed(() => {
 })
 
 /** The site moved since the copy: ask, and change nothing until someone
- *  answers (E4, A7). */
-const keptAt = ref<string | null>(null)
+ *  answers (E4, A7). Keep is the ticket's answer, held by the server, so
+ *  once anyone gives it the place stops carrying `site_moved` for every
+ *  agent until the site moves again. */
 const moved = computed(() => {
   const m = place.value?.site_moved
   if (!m || props.readonly) return null
-  if (keptAt.value === m.at || siteMoveKept(props.ticketId, m.at)) return null
   const site = place.value?.label?.split(' › ')[0] ?? t('ticket-place-the-site')
   return { at: m.at, text: t('ticket-place-site-moved', { site, date: formatDate(m.at, 'monthDay') }) }
 })
@@ -265,10 +264,7 @@ function update(): void {
 }
 
 function keep(): void {
-  const at = place.value?.site_moved?.at
-  if (!at) return
-  keepSiteMove(props.ticketId, at)
-  keptAt.value = at
+  void write(() => placesService.keepTicketPlace(props.ticketId), 'ticket-place-save-failed')
 }
 
 // ---- The picker -------------------------------------------------------------

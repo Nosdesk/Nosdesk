@@ -1170,8 +1170,10 @@ asset-access-title = Requester access
 asset-access-description = What people with the requester role see of this workspace's assets. Staff always see every asset.
 asset-access-all = All assets
 asset-access-none = None
+asset-access-client = Their client's
 asset-access-all-hint = Requesters see every asset, including ones they don't hold, in their app and on the asset pages.
 asset-access-none-hint = Requesters see no assets at all: not the asset list, not assets linked to their tickets, and not the devices or loans on their own profile.
+asset-access-client-hint = Requesters see only the assets their client owns: in the asset list, on their tickets and on their own profile. Someone in no client sees none.
 asset-access-saved = Requester access saved
 asset-access-save-failed = Couldn't save requester access
 asset-currency-title = Currency
@@ -9051,6 +9053,14 @@ portal-new-description-label = Description
 portal-new-description-placeholder = Tell us what's going on and how we can help.
 portal-new-submit = Send request
 portal-new-failed = Your request didn't send. Try again.
+portal-new-place-gone = That place can't be chosen any more. Pick another, or choose None of these.
+# Where on a new request (location 1.2). A name path reads "Head office › Boardroom".
+portal-where-label = Where
+portal-where-at = At { $place }
+portal-where-change = Change
+portal-where-none = None of these
+portal-where-find = Find a place
+portal-where-no-match = No place matches that
 portal-attachments = Attachments
 portal-attach-files = Attach files
 portal-attach-hint = Images, PDF or text, up to 10 MB each, 5 files at most.
@@ -9394,6 +9404,7 @@ portal-details-number = Request
 portal-details-opened = Opened
 portal-details-updated = Updated
 portal-details-requester = Requested by
+portal-details-where = Where
 portal-resolve-open-title = Sorted already?
 portal-people-cancel = Cancel
 portal-new-intro = Tell the team what you need. You'll hear back here and by email.
@@ -12260,3 +12271,20 @@ admin-rule-conditions-field-ticket-client = Client
 admin-rule-conditions-field-ticket-requester-client = Requester’s client
 admin-rule-conditions-field-ticket-client-id = Client
 # End of location 1.2, P15.
+
+# Location 1.2, P12: the map surfaces. The map under a person's address, and My day beside its map.
+user-addresses-show-map = Show map
+user-addresses-hide-map = Hide map
+user-addresses-not-placed = Couldn’t place this address on the map.
+user-addresses-drop-pin = Drop a pin
+user-addresses-pin-failed = That pin couldn’t be saved. Try again.
+plan-day-show-map = Show the day on a map
+plan-day-show-list = Show the day as a list only
+plan-day-map-label = The day’s jobs, numbered in the day’s order
+plan-row-pin = Pin { $order } on the map
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 job has no pin on the map.
+       *[other] { $count } jobs have no pin on the map.
+    }
+# End of location 1.2, P12.

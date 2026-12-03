@@ -3770,11 +3770,14 @@ pub async fn get_user_profile_bundle(
         Some(auth.user_uuid),
     ) {
         Ok(Some(mut bundle)) => {
-            // A requester shown no assets gets no devices or loans, as if
-            // they had none.
-            if crate::handlers::assets::assets_hidden_from(&mut conn, &auth) {
-                bundle.devices = bundle.devices.map(|_| Vec::new());
-                bundle.loans = bundle.loans.map(|_| Vec::new());
+            // A requester gets only the devices and loans of assets they
+            // are shown, as if they had no others.
+            let sight = crate::handlers::assets::asset_sight_for(&mut conn, &auth);
+            if let Some(devices) = bundle.devices.as_mut() {
+                sight.retain(devices, |a| a.client_id);
+            }
+            if let Some(loans) = bundle.loans.as_mut() {
+                sight.retain(loans, |l| l.asset.client_id);
             }
             // Asset and loan notes, and staff-only attributes, are staff only,
             // here as on the asset routes.

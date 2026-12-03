@@ -18,6 +18,7 @@ const places = vi.hoisted(() => ({
   setTicketPlace: vi.fn(),
   clearTicketPlace: vi.fn(),
   refreshTicketPlace: vi.fn(),
+  keepTicketPlace: vi.fn(),
 }))
 const contact = vi.hoisted(() => ({ listUserAddresses: vi.fn(), listUserPhones: vi.fn() }))
 vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
@@ -178,13 +179,22 @@ describe('a site that has moved', () => {
     expect(wrapper.find('[data-testid="ticket-place-moved"]').exists()).toBe(false)
   })
 
-  it('Keep changes nothing and stops asking, until the site moves again', async () => {
+  it('Keep is the ticket’s answer: the server holds it, so nobody is asked again', async () => {
     places.getTicketPlace.mockResolvedValue(moved())
+    // The place as the server answers once Keep is stored: the same copy,
+    // no question.
+    places.keepTicketPlace.mockResolvedValue(place(AT_SITE))
     await mountCard()
     await wrapper.find('[data-testid="ticket-place-keep"]').trigger('click')
-    expect(wrapper.find('[data-testid="ticket-place-moved"]').exists()).toBe(false)
+    await flushPromises()
+    expect(places.keepTicketPlace).toHaveBeenCalledWith(412)
     expect(places.refreshTicketPlace).not.toHaveBeenCalled()
-    wrapper.unmount()
+    expect(wrapper.find('[data-testid="ticket-place-moved"]').exists()).toBe(false)
+    // Nothing is left on the device to remember the answer by.
+    expect(Object.keys(localStorage).filter((k) => k.includes('kept'))).toEqual([])
+  })
+
+  it('asks again when the server says the site has moved once more', async () => {
     places.getTicketPlace.mockResolvedValue(place({ ...AT_SITE, site_moved: { at: '2026-12-01T00:00:00Z' } }))
     await mountCard()
     expect(wrapper.find('[data-testid="ticket-place-moved"]').exists()).toBe(true)

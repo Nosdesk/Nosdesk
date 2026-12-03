@@ -1146,9 +1146,13 @@ asset-access-all = Alle activa
 # MT: pending native review (nl-NL)
 asset-access-none = Geen
 # MT: pending native review (nl-NL)
+asset-access-client = Die van hun klant
+# MT: pending native review (nl-NL)
 asset-access-all-hint = Aanvragers zien alle activa, ook die ze niet in bezit hebben, in hun app en op de activapagina's.
 # MT: pending native review (nl-NL)
 asset-access-none-hint = Aanvragers zien helemaal geen activa: niet de lijst met activa, niet de activa die aan hun tickets gekoppeld zijn, en niet de apparaten of uitleningen op hun eigen profiel.
+# MT: pending native review (nl-NL)
+asset-access-client-hint = Aanvragers zien alleen de activa van hun klant: in de lijst met activa, bij hun tickets en op hun eigen profiel. Iemand zonder klant ziet er geen.
 # MT: pending native review (nl-NL)
 asset-access-saved = Toegang voor aanvragers opgeslagen
 # MT: pending native review (nl-NL)
@@ -10017,6 +10021,20 @@ portal-new-description-label = Beschrijving
 portal-new-description-placeholder = Vertel ons wat er aan de hand is en hoe we kunnen helpen.
 portal-new-submit = Verzoek sturen
 portal-new-failed = Je verzoek is niet verstuurd. Probeer het opnieuw.
+# MT: pending native review (nl-NL)
+portal-new-place-gone = Die plek kan niet meer gekozen worden. Kies een andere, of Geen van deze.
+# MT: pending native review (nl-NL)
+portal-where-label = Waar
+# MT: pending native review (nl-NL)
+portal-where-at = In { $place }
+# MT: pending native review (nl-NL)
+portal-where-change = Wijzigen
+# MT: pending native review (nl-NL)
+portal-where-none = Geen van deze
+# MT: pending native review (nl-NL)
+portal-where-find = Plek zoeken
+# MT: pending native review (nl-NL)
+portal-where-no-match = Geen plek gevonden
 portal-attachments = Bijlagen
 portal-attach-files = Bestanden bijvoegen
 portal-attach-hint = Afbeeldingen, pdf of tekst, max. 10 MB per bestand, hooguit 5 bestanden.
@@ -10374,6 +10392,8 @@ portal-details-number = Verzoek
 portal-details-opened = Geopend
 portal-details-updated = Bijgewerkt
 portal-details-requester = Aangevraagd door
+# MT: pending native review (nl-NL)
+portal-details-where = Waar
 portal-resolve-open-title = Al opgelost?
 portal-people-cancel = Annuleren
 portal-new-intro = Vertel het team wat u nodig hebt. U krijgt antwoord hier en per e-mail.
@@ -14163,3 +14183,20 @@ admin-rule-conditions-field-ticket-client = Klant
 admin-rule-conditions-field-ticket-requester-client = Klant van de aanvrager
 admin-rule-conditions-field-ticket-client-id = Klant
 # End of location 1.2, P15.
+
+# Plaatsen: de kaarten. De kaart onder iemands adres, en Mijn dag naast de kaart (location 1.2, P12) (machine, na te lezen door een moedertaalspreker).
+user-addresses-show-map = Kaart tonen
+user-addresses-hide-map = Kaart verbergen
+user-addresses-not-placed = Dit adres kon niet op de kaart worden gezet.
+user-addresses-drop-pin = Een speld zetten
+user-addresses-pin-failed = Die speld kon niet worden opgeslagen. Probeer het opnieuw.
+plan-day-show-map = De dag op een kaart tonen
+plan-day-show-list = De dag alleen als lijst tonen
+plan-day-map-label = De taken van de dag, genummerd in de volgorde van de dag
+plan-row-pin = Speld { $order } op de kaart
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 taak heeft geen speld op de kaart.
+       *[other] { $count } taken hebben geen speld op de kaart.
+    }
+# End of location 1.2, P12.

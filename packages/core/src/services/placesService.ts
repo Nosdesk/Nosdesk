@@ -6,6 +6,9 @@
 import apiClient from '../apiClient';
 import type {
   LocationSuggestion,
+  MapPinLayer,
+  MapPins,
+  NearbyPlaces,
   PlaceBrief,
   PlaceTimelinePage,
   PlaceTimelineSource,
@@ -28,6 +31,9 @@ export const placesKeys = {
   siteBrief: (siteId: number) => ['places', 'site', siteId, 'brief'] as const,
   locationBrief: (locationId: number) => ['places', 'location', locationId, 'brief'] as const,
   ticketPlaceBrief: (ticketId: number) => ['places', 'ticket', ticketId, 'brief'] as const,
+  /** What the workspace's maps draw (pinned sites, locations and where
+   *  every open job is): one read for Places, My day and the lists. */
+  mapPins: ['places', 'pins'] as const,
   siteTimeline: (siteId: number, filter?: PlaceTimelineParams) =>
     ['places', 'site', siteId, 'timeline', filter ?? {}] as const,
   locationTimeline: (locationId: number, filter?: PlaceTimelineParams) =>
@@ -53,6 +59,15 @@ function timelineQuery(params: PlaceTimelineParams) {
     ...params,
     sources: params.sources?.join(','),
   };
+}
+
+/** What a map asks for. */
+export interface MapPinsParams {
+  /** Only what has a pin inside this box. */
+  bbox?: { west: number; south: number; east: number; north: number };
+  layers?: MapPinLayer[];
+  /** A client's places and tickets; `null` for the workspace's own. */
+  client?: number | null;
 }
 
 /** An address split into parts. */
@@ -322,6 +337,38 @@ export const placesService = {
   /** Copy the linked site again: the Update answer to `site_moved`. */
   async refreshTicketPlace(ticketId: number): Promise<TicketPlace> {
     const { data } = await apiClient.post<TicketPlace>(`/tickets/${ticketId}/place/refresh`);
+    return data;
+  },
+
+  /** Leave the copy as it is: the Keep answer to `site_moved`, which then
+   *  stops asking every agent until the site moves again. */
+  async keepTicketPlace(ticketId: number): Promise<TicketPlace> {
+    const { data } = await apiClient.post<TicketPlace>(`/tickets/${ticketId}/place/keep`);
+    return data;
+  },
+
+  /**
+   * What a map of the workspace draws: pinned sites, locations with a pin
+   * of their own, and open jobs grouped by place. Sites and jobs unless
+   * `layers` says otherwise. With no `bbox` the jobs layer answers every
+   * open job's place, pinned or not, so lists read their towns from it.
+   * Staff only: anyone else is answered with every layer empty.
+   */
+  async pins(params: MapPinsParams = {}): Promise<MapPins> {
+    const { data } = await apiClient.get<MapPins>('/places/pins', {
+      params: {
+        bbox: params.bbox ? [params.bbox.west, params.bbox.south, params.bbox.east, params.bbox.north].join(',') : undefined,
+        layers: params.layers?.join(','),
+        client: params.client === null ? 'none' : params.client,
+      },
+    });
+    return data;
+  },
+
+  /** The pinned sites and the unnamed places with open jobs nearest a
+   *  point, nearest first. Staff only. */
+  async nearby(lat: number, lon: number, limit?: number): Promise<NearbyPlaces> {
+    const { data } = await apiClient.get<NearbyPlaces>('/places/nearby', { params: { lat, lon, limit } });
     return data;
   },
 

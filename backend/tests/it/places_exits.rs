@@ -1928,10 +1928,11 @@ fn home_leaks(text: &str) -> Vec<&'static str> {
 /// Exit: a ticket's place over REST, sync (bootstrap, delta and the live
 /// stream), the ticket list's place filters, exports, webhooks, search,
 /// errors and counts. Staff get the place over REST and its ids over sync;
-/// the requester, on their own tickets, gets nothing of it, even a job at
-/// their own client's site (the portal shows a ticket's place, P16): every
-/// route reads as a ticket with no place, and every write is that answer
-/// and changes nothing. No sync row, history line, search document or
+/// the requester, on their own tickets, gets nothing of it here, even a job
+/// at their own client's site (the portal shows that one as text, P16:
+/// `the_portal_shows_a_requester_only_their_clients_places`): every route
+/// reads as a ticket with no place, and every write is that answer and
+/// changes nothing. No sync row, history line, search document or
 /// export carries the copied home address or its pin. A ticket's client
 /// (P14) is set as it opens, from its requester's, and reaches the
 /// requester on their own ticket as an id.
@@ -2452,10 +2453,272 @@ async fn timelines_and_briefs_name_only_what_the_reader_sees() {
     }
 }
 
-/// Exit: map pins and nearby.
-#[test]
-#[ignore = "P12 (map surfaces)"]
-fn map_pins_and_nearby_give_a_requester_nothing() {}
+/// A second open job at the typed home address of [`jobs`], with no pin of
+/// its own: the two share one place on the map.
+fn second_job_at_home(f: &Fixture) -> i32 {
+    use backend::models::{AddressParts, NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, PlaceInput, PlaceSource};
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let t: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "At home again".to_string(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(f.requester),
+                ..Default::default()
+            })
+            .get_result(c)?;
+        out = Some(ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            t.id,
+            &PlaceInput {
+                source: PlaceSource::Typed {
+                    address: AddressParts {
+                        street: Some(JOB_HOME[0].to_uppercase()),
+                        city: Some("Richmond".into()),
+                        ..Default::default()
+                    },
+                    pin: None,
+                },
+                residential: None,
+            },
+            None,
+            Some(f.agent),
+        ));
+        Ok(())
+    })
+    .expect("a second job");
+    out.expect("ran").expect("placed").ticket_id
+}
+
+/// Exit: map pins and nearby. Both are staff's alone: Acme's requester and
+/// the outsider are answered with every layer empty, Acme's own office
+/// included, since no requester's browser draws a map. Staff get every
+/// pinned site (a home's pin too, which no sync row carries), the open jobs
+/// grouped by place (a site's jobs under the site, two jobs at one typed
+/// address as one place by its hash) and never a ticket awaiting
+/// confirmation. A token reads them only with the Places scope.
+#[actix_web::test]
+async fn map_pins_and_nearby_give_a_requester_nothing() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+    let again = second_job_at_home(&f);
+    let pending = pending_at_acme(&f);
+    let (acme, home) = (f.site_ids[0], f.site_ids[2]);
+    let all = "/api/places/pins?layers=sites,locations,jobs";
+    let near_home = "/api/places/nearby?lat=-33.9&lon=151.1";
+
+    // Requesters: nothing, from every layer and every box.
+    for viewer in [f.requester, f.outsider] {
+        for uri in [
+            "/api/places/pins",
+            all,
+            "/api/places/pins?bbox=144,-38.5,146,-37&layers=sites,jobs",
+        ] {
+            let (status, body) = call(&f, viewer, Method::GET, uri, None).await;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).expect("json"),
+                json!({ "sites": [], "locations": [], "jobs": [], "truncated": false }),
+                "GET {uri}"
+            );
+        }
+        for uri in [
+            near_home,
+            "/api/places/nearby?lat=-37.81&lon=144.96&limit=50",
+        ] {
+            let (status, body) = call(&f, viewer, Method::GET, uri, None).await;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).expect("json"),
+                json!({ "sites": [], "jobs": [] }),
+                "GET {uri}"
+            );
+        }
+    }
+    // The repository answers the same, whatever route reaches it.
+    let requester = PlaceReader::for_person(f.requester, false);
+    let mut direct = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        use backend::repository::places::pins::{self, PinFilter, Point};
+        use backend::repository::ticket_visibility::VisibilityContext;
+        let viewer = VisibilityContext::requester_only(f.requester);
+        let filter = PinFilter {
+            locations: true,
+            ..Default::default()
+        };
+        let point = Point {
+            latitude: -37.81,
+            longitude: 144.96,
+        };
+        direct = Some((
+            pins::pins(c, &requester, &viewer, &filter)?,
+            pins::nearby(c, &requester, &viewer, point, None)?,
+        ));
+        Ok(())
+    })
+    .expect("read as the requester");
+    let (pins, near) = direct.expect("ran");
+    assert!(pins.sites.is_empty() && pins.locations.is_empty() && pins.jobs.is_empty());
+    assert!(near.sites.is_empty() && near.jobs.is_empty());
+
+    // Staff: every pinned site, a home's among them.
+    let (status, body) = call(&f, f.agent, Method::GET, all, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got: Value = serde_json::from_str(&body).expect("json");
+    let site_ids: HashSet<i64> = got["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .filter_map(|s| s["id"].as_i64())
+        .collect();
+    assert_eq!(
+        site_ids,
+        f.site_ids
+            .iter()
+            .map(|id| i64::from(*id))
+            .collect::<HashSet<_>>(),
+        "{got}"
+    );
+    let home_pin = got["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .find(|s| s["id"] == json!(home))
+        .expect("the home");
+    assert_eq!(home_pin["latitude"], -37.81, "{home_pin}");
+    assert_eq!(home_pin["residential"], true);
+    assert_eq!(home_pin["precision"], "manual");
+    assert!(body.contains("12 High St"), "{body}");
+    // Where a place is, never what staff wrote about getting in.
+    for note in ["Ask Sam", "gate code", "Dog in the yard", "alarm 9090"] {
+        assert!(!body.contains(note), "the map carries a note: {note}");
+    }
+
+    // Jobs: one place per site and per address, never the pending ticket.
+    let groups = got["jobs"].as_array().expect("jobs");
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let at_site = groups
+        .iter()
+        .find(|g| g["key"] == json!(format!("site:{acme}")))
+        .expect("Acme's jobs");
+    assert_eq!(
+        at_site["jobs"],
+        json!([{ "ticket_id": jobs.at_acme, "location_id": f.location_ids[0] }]),
+        "the pending ticket {pending} is nobody's job yet"
+    );
+    assert_eq!(at_site["latitude"], -37.81);
+    let at_address = groups
+        .iter()
+        .find(|g| g["site_id"].is_null())
+        .expect("the typed address");
+    assert!(
+        at_address["key"]
+            .as_str()
+            .expect("key")
+            .starts_with("address:v1:"),
+        "{at_address}"
+    );
+    assert_eq!(
+        at_address["jobs"],
+        json!([
+            { "ticket_id": jobs.at_home, "location_id": null },
+            { "ticket_id": again, "location_id": null },
+        ]),
+        "two jobs at one address are one place"
+    );
+    assert_eq!(at_address["latitude"], -33.9001);
+    assert_eq!(at_address["street"], JOB_HOME[0]);
+    assert_eq!(at_address["city"], "Richmond");
+    assert_eq!(at_address["precision"], "manual");
+    assert!(
+        !groups.iter().any(|g| g["jobs"]
+            .as_array()
+            .is_some_and(|j| j.iter().any(|t| t["ticket_id"] == json!(jobs.bare)))),
+        "a ticket with no place is on no map"
+    );
+
+    // A box narrows every layer to the pins inside it.
+    let (_, sydney) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/places/pins?bbox=150,-35,152,-33",
+        None,
+    )
+    .await;
+    let sydney: Value = serde_json::from_str(&sydney).expect("json");
+    assert_eq!(sydney["sites"], json!([]), "{sydney}");
+    assert_eq!(sydney["jobs"].as_array().map(Vec::len), Some(1), "{sydney}");
+    assert_eq!(sydney["jobs"][0]["key"], at_address["key"]);
+    // A client narrows sites to its own; a layer not asked for is empty.
+    let (_, acmes) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/places/pins?client={}&layers=sites", f.acme),
+        None,
+    )
+    .await;
+    let acmes: Value = serde_json::from_str(&acmes).expect("json");
+    assert_eq!(acmes["sites"].as_array().map(Vec::len), Some(1), "{acmes}");
+    assert_eq!(acmes["sites"][0]["id"], acme);
+    assert_eq!(acmes["jobs"], json!([]));
+    for bad in [
+        "/api/places/pins?bbox=1,2,3",
+        "/api/places/pins?layers=sites,people",
+        "/api/places/pins?client=acme",
+        "/api/places/nearby?lat=91&lon=0",
+    ] {
+        let (status, body) = call(&f, f.agent, Method::GET, bad, None).await;
+        assert!(status.is_client_error(), "GET {bad}: {status} {body}");
+    }
+
+    // Nearby: nearest first, with how far.
+    let (status, near) = call(&f, f.agent, Method::GET, near_home, None).await;
+    assert_eq!(status, StatusCode::OK, "{near}");
+    let near: Value = serde_json::from_str(&near).expect("json");
+    assert_eq!(near["jobs"][0]["key"], at_address["key"], "{near}");
+    assert!(near["jobs"][0]["distance_m"].as_i64().expect("metres") < 500);
+    let far = near["sites"][0]["distance_m"].as_i64().expect("metres");
+    assert!(
+        (690_000..740_000).contains(&far),
+        "Sydney to Melbourne: {far}"
+    );
+    assert_eq!(near["sites"].as_array().map(Vec::len), Some(4));
+    let (_, one) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/places/nearby?lat=-37.81&lon=144.96&limit=1",
+        None,
+    )
+    .await;
+    let one: Value = serde_json::from_str(&one).expect("json");
+    assert_eq!(one["sites"].as_array().map(Vec::len), Some(1), "{one}");
+    assert_eq!(one["sites"][0]["distance_m"], 0);
+
+    // Tokens: the Places scope reads them, and names no ticket but by id.
+    let pool = db.runtime_pool(4);
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    for uri in [all, near_home] {
+        let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+        for named in ["At Acme", "At home", PENDING_TITLE] {
+            assert!(!body.contains(named), "GET {uri} names {named}: {body}");
+        }
+    }
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read", "assets:read"]).await;
+    for uri in [all, near_home] {
+        let (status, body) = with_token(&pool, &f.ws, &tickets, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+        assert_eq!(home_leaks(&body), Vec::<&str>::new());
+    }
+}
 
 /// A search index built over the fixture once it is seeded: its first build
 /// is the backfill an index empty of places gets.
@@ -3157,10 +3420,492 @@ async fn moving_a_site_or_a_person_between_clients_moves_what_they_hold() {
 #[ignore = "P19 (place webhooks)"]
 fn webhooks_carry_no_address() {}
 
-/// Exit: the portal's Where field and the ticket's place row.
-#[test]
-#[ignore = "P16 (portal)"]
-fn the_portal_shows_a_requester_only_their_clients_places() {}
+/// The portal's routes as `viewer` signed in (`full`) or through a ticket's
+/// link (`ticket`), as its middlewares would set them up.
+async fn portal(
+    f: &Fixture,
+    viewer: Uuid,
+    scope: backend::handlers::portal::PortalScope,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, String) {
+    let workspace = WorkspaceContext {
+        workspace_id: f.ws.workspace_id,
+        workspace_uuid: f.ws.workspace_uuid,
+        slug: f.ws.slug.clone(),
+        name: f.ws.slug.clone(),
+        organisation_id: None,
+        custom_domain: None,
+    };
+    let session = backend::handlers::portal::PortalContext {
+        user_uuid: viewer,
+        workspace_id: f.ws.workspace_id,
+        workspace_uuid: f.ws.workspace_uuid,
+        scope,
+    };
+    let storage_dir = tempfile::tempdir().expect("storage dir");
+    let storage =
+        backend::utils::storage::create_storage(backend::utils::storage::StorageConfig::Local {
+            base_path: storage_dir.path().to_string_lossy().into_owned(),
+        });
+    let (_search_dir, search) = search_index(&f.pool);
+    let corr = Uuid::now_v7();
+    let actor = ActorContext::user(viewer, Some(corr)).with_workspace(f.ws.workspace_id);
+    let app = http_test::init_service(
+        App::new()
+            .app_data(web::Data::new(f.pool.clone()))
+            .app_data(web::Data::new(storage))
+            .app_data(web::Data::new(search))
+            .wrap_fn(move |req, srv| {
+                req.extensions_mut().insert(workspace.clone());
+                req.extensions_mut().insert(session.clone());
+                req.extensions_mut()
+                    .insert(RequestContext::new(corr, actor.clone()));
+                srv.call(req)
+            })
+            .service(web::scope("/api/portal").configure(backend::handlers::portal::config)),
+    )
+    .await;
+    let mut req = http_test::TestRequest::default().method(method).uri(uri);
+    if let Some(body) = body {
+        req = req.set_json(body);
+    }
+    let resp = http_test::call_service(&app, req.to_request()).await;
+    let status = resp.status();
+    let raw = String::from_utf8(http_test::read_body(resp).await.to_vec()).expect("utf8");
+    (status, raw)
+}
+
+/// What no portal body may carry: a pin, its precision or an address hash,
+/// for any place. The portal draws no map (decision A9).
+fn portal_pin_leaks(text: &str) -> Vec<&'static str> {
+    [
+        "-37.81",
+        "144.96",
+        "-33.8712",
+        "151.2077",
+        "latitude",
+        "longitude",
+        "has_point",
+        "precision",
+        "address_hash",
+        "geocode",
+    ]
+    .into_iter()
+    .filter(|s| text.contains(s))
+    .collect()
+}
+
+/// A ticket `requester` asked for, which staff placed at `site` (and
+/// `location`, when given).
+fn placed_by_staff(
+    f: &Fixture,
+    title: &str,
+    requester: Uuid,
+    site: i32,
+    location: Option<i32>,
+) -> i32 {
+    use backend::models::{NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, PlaceInput, PlaceSource};
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let t: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: title.to_string(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(requester),
+                ..Default::default()
+            })
+            .get_result(c)?;
+        out = Some(ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            t.id,
+            &PlaceInput {
+                source: PlaceSource::Site {
+                    site_id: Some(site),
+                    location_id: location,
+                },
+                residential: None,
+            },
+            None,
+            Some(f.agent),
+        ));
+        Ok(())
+    })
+    .expect("a placed ticket");
+    out.expect("ran").expect("placed").ticket_id
+}
+
+/// The labels of the Where field's choices.
+fn choice_labels(body: &str) -> Vec<String> {
+    serde_json::from_str::<Value>(body).expect("json")["places"]
+        .as_array()
+        .expect("places")
+        .iter()
+        .map(|c| c["label"].as_str().expect("label").to_string())
+        .collect()
+}
+
+/// How many tickets the workspace holds.
+fn ticket_count(f: &Fixture) -> i64 {
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::schema::tickets::table.count().get_result::<i64>(c)
+    })
+    .expect("count")
+}
+
+/// Exit: the portal (P16, decisions A9 and E6). Acme's requester is offered
+/// Acme's head office and the room inside it in the Where field, and never
+/// Bolt's depot, the workshop or their own home. Their ticket shows its place
+/// as text (the name path and the address copied with it) only when staff
+/// placed it at an Acme site; at Bolt's depot, the workshop, their home or an
+/// unnamed address it shows none. A new request placed at the room takes
+/// Acme's client and the room; any other choice, an id that doesn't exist
+/// included, is refused alike and writes nothing. No portal body carries a
+/// pin, a precision or an address hash. The outsider, in no client, and a
+/// session opened from a ticket's link (a guest's) see no place. Once
+/// Acme's head office moves to Bolt, the requester loses it everywhere.
+#[actix_web::test]
+async fn the_portal_shows_a_requester_only_their_clients_places() {
+    use backend::handlers::portal::PortalScope;
+    use backend::repository::places::ticket_places;
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+    let (acme, bolt_depot, home, shop) =
+        (f.site_ids[0], f.site_ids[1], f.site_ids[2], f.site_ids[3]);
+    let (room, bolt_bay) = (f.location_ids[0], f.location_ids[1]);
+    let at_bolt = placed_by_staff(&f, "At Bolt", f.requester, bolt_depot, None);
+    let at_shop = placed_by_staff(&f, "At the workshop", f.requester, shop, None);
+    let at_their_home = placed_by_staff(&f, "At their home", f.requester, home, None);
+    let full = PortalScope::Full;
+
+    // The Where field: Acme's head office and the room, by name path, the
+    // room first: their Acme job is there.
+    let (status, list) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        choice_labels(&list),
+        vec!["Acme Head office › Acme comms room", "Acme Head office"]
+    );
+    assert_eq!(leaks(&f, &list), Vec::<&str>::new(), "{list}");
+    assert_eq!(portal_pin_leaks(&list), Vec::<&str>::new(), "{list}");
+    assert!(
+        !list.contains("Requester home") && !list.contains("Home study"),
+        "{list}"
+    );
+    assert!(!list.contains("14 Church St"), "a choice is a name: {list}");
+
+    // Their tickets: the Acme job reads as text, every other place as none.
+    let detail = |body: &str| serde_json::from_str::<Value>(body).expect("json");
+    let (status, body) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        &format!("/api/portal/tickets/{}", jobs.at_acme),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        detail(&body)["place"],
+        json!({
+            "label": "Acme Head office › Acme comms room",
+            "address": "14 Church St, Richmond",
+        })
+    );
+    assert_eq!(portal_pin_leaks(&body), Vec::<&str>::new(), "{body}");
+    for ticket in [jobs.at_home, jobs.bare, at_bolt, at_shop, at_their_home] {
+        let uri = format!("/api/portal/tickets/{ticket}");
+        let (status, body) = portal(&f, f.requester, full, Method::GET, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert_eq!(detail(&body)["place"], Value::Null, "{uri}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new(), "{uri}: {body}");
+        assert_eq!(home_leaks(&body), Vec::<&str>::new(), "{uri}: {body}");
+        assert_eq!(portal_pin_leaks(&body), Vec::<&str>::new(), "{uri}: {body}");
+        assert!(
+            !body.contains("Requester home") && !body.contains("12 High St"),
+            "{body}"
+        );
+    }
+    // A session opened from the job's link, as a guest's is: no place.
+    let link = PortalScope::Ticket(jobs.at_acme);
+    let (status, body) = portal(
+        &f,
+        f.requester,
+        link,
+        Method::GET,
+        &format!("/api/portal/tickets/{}", jobs.at_acme),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(detail(&body)["place"], Value::Null, "{body}");
+    let (_, list) = portal(
+        &f,
+        f.requester,
+        link,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(choice_labels(&list), Vec::<String>::new());
+    // The outsider, in no client: no choice.
+    let (_, list) = portal(
+        &f,
+        f.outsider,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(choice_labels(&list), Vec::<String>::new());
+    assert_eq!(outsider_leaks(&f, &list), Vec::<&str>::new());
+
+    // A new request at the room: Acme's client, the room as its place.
+    let (status, made) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::POST,
+        "/api/portal/tickets",
+        Some(json!({ "title": "Projector in the comms room", "place": { "site_id": acme, "location_id": room } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(portal_pin_leaks(&made), Vec::<&str>::new(), "{made}");
+    let made_id = i32::try_from(detail(&made)["id"].as_i64().expect("id")).expect("i32");
+    let (ticket, place) = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let t: backend::models::Ticket = backend::schema::tickets::table.find(made_id).first(c)?;
+        Ok::<_, diesel::result::Error>((t, ticket_places::get(c, &PlaceReader::Staff, made_id)?))
+    })
+    .expect("the new request");
+    assert_eq!(ticket.client_id, Some(f.acme));
+    let place = place.expect("placed").place;
+    assert_eq!((place.site_id, place.location_id), (Some(acme), Some(room)));
+    assert_eq!(place.origin, "site");
+    assert_eq!(place.created_by, Some(f.requester));
+    assert!(!place.residential);
+    let (_, body) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        &format!("/api/portal/tickets/{made_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        detail(&body)["place"]["label"],
+        "Acme Head office › Acme comms room"
+    );
+    // A request at the head office itself: the head office, chosen last,
+    // comes first.
+    let (status, made) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::POST,
+        "/api/portal/tickets",
+        Some(json!({ "title": "Front door badge reader", "place": { "site_id": acme } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (_, list) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(
+        choice_labels(&list),
+        vec!["Acme Head office", "Acme Head office › Acme comms room"]
+    );
+
+    // Anything else is refused alike and writes nothing: Bolt's depot, its
+    // bay, the workshop, their home, a room of Bolt's named with Acme's site,
+    // an id that doesn't exist, and Acme's site for the outsider.
+    let before = ticket_count(&f);
+    let mut refusals = Vec::new();
+    for (who, place) in [
+        (f.requester, json!({ "site_id": bolt_depot })),
+        (f.requester, json!({ "location_id": bolt_bay })),
+        (f.requester, json!({ "site_id": shop })),
+        (f.requester, json!({ "site_id": home })),
+        (f.requester, json!({ "location_id": f.location_ids[2] })),
+        (
+            f.requester,
+            json!({ "site_id": acme, "location_id": bolt_bay }),
+        ),
+        (f.requester, json!({ "site_id": 999_999 })),
+        (f.requester, json!({ "location_id": 999_999 })),
+        (f.outsider, json!({ "site_id": acme })),
+    ] {
+        let (status, body) = portal(
+            &f,
+            who,
+            full,
+            Method::POST,
+            "/api/portal/tickets",
+            Some(json!({ "title": "Somewhere", "place": place })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{place}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new(), "{body}");
+        refusals.push(body);
+    }
+    refusals.dedup();
+    assert_eq!(refusals.len(), 1, "every refusal reads alike: {refusals:?}");
+    assert_eq!(ticket_count(&f), before, "a refused request writes nothing");
+    // A request with no place opens with none, and the requester's client.
+    let (status, made) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::POST,
+        "/api/portal/tickets",
+        Some(json!({ "title": "Password reset" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let plain = i32::try_from(detail(&made)["id"].as_i64().expect("id")).expect("i32");
+    let (client, placed) = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let t: backend::models::Ticket = backend::schema::tickets::table.find(plain).first(c)?;
+        Ok::<_, diesel::result::Error>((
+            t.client_id,
+            ticket_places::get(c, &PlaceReader::Staff, plain)?.is_some(),
+        ))
+    })
+    .expect("the plain request");
+    assert_eq!(client, Some(f.acme));
+    assert!(!placed);
+
+    // Acme's head office moves to Bolt: the requester loses it from the
+    // Where field and from their tickets.
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        sites::update(
+            c,
+            &PlaceReader::Staff,
+            acme,
+            sites::SiteEdit {
+                client_id: Some(Some(f.bolt)),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| match e {
+            PlaceError::Db(e) => e,
+            other => panic!("move the site: {other:?}"),
+        })
+    })
+    .expect("move the site");
+    let (_, list) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(choice_labels(&list), Vec::<String>::new());
+    for ticket in [jobs.at_acme, made_id] {
+        let (_, body) = portal(
+            &f,
+            f.requester,
+            full,
+            Method::GET,
+            &format!("/api/portal/tickets/{ticket}"),
+            None,
+        )
+        .await;
+        assert_eq!(detail(&body)["place"], Value::Null, "{body}");
+        assert!(!body.contains("Acme Head office"), "{body}");
+    }
+}
+
+/// Decision A8 in the portal: while the workspace has no clients, its
+/// requesters are offered its business sites with no client, never a home.
+#[actix_web::test]
+async fn the_portal_offers_unclient_sites_until_the_first_client() {
+    use backend::handlers::portal::PortalScope;
+    let db = common::TestDb::new();
+    let f = seed_without_clients(&db);
+    let full = PortalScope::Full;
+    let (_, list) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(
+        choice_labels(&list),
+        vec!["Our workshop", "Our workshop › Our workshop room"]
+    );
+    assert_eq!(leaks(&f, &list), Vec::<&str>::new(), "{list}");
+    let (status, made) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::POST,
+        "/api/portal/tickets",
+        Some(json!({ "title": "Bench lamp", "place": { "site_id": f.site_ids[0] } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (status, _) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::POST,
+        "/api/portal/tickets",
+        Some(json!({ "title": "At the admin's", "place": { "site_id": f.site_ids[1] } })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "someone else's home"
+    );
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        "/api/clients",
+        Some(json!({ "name": "Kestrel Studios" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, list) = portal(
+        &f,
+        f.requester,
+        full,
+        Method::GET,
+        "/api/portal/places",
+        None,
+    )
+    .await;
+    assert_eq!(choice_labels(&list), Vec::<String>::new());
+}
 
 /// Exit: the rules engine. Conditions read a ticket's client and its
 /// requester's as the system (`ticket.client`, `ticket.requester.client`),

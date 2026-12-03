@@ -23,6 +23,9 @@
 //! - `DELETE /api/tickets/{id}/place`: take it off.
 //! - `POST /api/tickets/{id}/place/refresh`: copy the linked site again (the
 //!   Update answer to `site_moved`).
+//! - `POST /api/tickets/{id}/place/keep`: leave the copy as it is (the Keep
+//!   answer): the place stops carrying `site_moved`, for every agent, until
+//!   the site moves again.
 //! - `GET /api/tickets/{id}/place/brief`: the place's brief, asked through
 //!   the job (`handlers::place_brief`).
 //!
@@ -58,6 +61,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/tickets/{id}/place", web::put().to(set_place))
         .route("/tickets/{id}/place", web::delete().to(clear_place))
         .route("/tickets/{id}/place/refresh", web::post().to(refresh_place))
+        .route("/tickets/{id}/place/keep", web::post().to(keep_site_move))
         .configure(crate::handlers::place_brief::config_ticket);
 }
 
@@ -387,6 +391,18 @@ pub async fn refresh_place(
             place,
             site_moved_at: None,
         })),
+        Err(e) => place_error(e),
+    }
+}
+
+/// `POST /api/tickets/{id}/place/keep`
+pub async fn keep_site_move(mut tc: TenantConn, access: TicketAccess) -> HttpResponse {
+    let Some(reader) = staff_reader(&access) else {
+        return not_found();
+    };
+    let ticket_id = access.ticket_id;
+    match tc.run_result(|conn| ticket_places::keep_site_move(conn, &reader, ticket_id)) {
+        Ok(view) => HttpResponse::Ok().json(ticket_places::rest_json(&view)),
         Err(e) => place_error(e),
     }
 }

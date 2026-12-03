@@ -208,7 +208,7 @@ pub async fn list_for_asset(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::list_for_asset(conn, asset_id)
     }) {
@@ -532,7 +532,7 @@ impl NamedView {
 pub async fn list_statuses(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let staff = auth.can_handle_tickets();
     let named = match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_any_asset_visible(conn, &auth)?;
         let named = named_repo::list(conn, true)?;
         if staff {
             return Ok(named);
@@ -576,7 +576,7 @@ pub async fn get_disposal(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::disposal_for_asset(conn, asset_id)
     }) {

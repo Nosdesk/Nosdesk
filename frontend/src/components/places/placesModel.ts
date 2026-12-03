@@ -544,7 +544,7 @@ interface Pinned {
 /** A place's pin for the map, or null with nowhere to draw it. A pin set by
  *  hand is exact; anything else keeps what the geocoder matched. */
 export function pinOf(
-  id: PlaceKey,
+  id: string,
   label: string,
   place: Pinned,
   address?: string | null,

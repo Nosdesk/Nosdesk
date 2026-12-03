@@ -1150,9 +1150,13 @@ asset-access-all = Tous les actifs
 # MT: pending native review (fr-FR)
 asset-access-none = Aucun
 # MT: pending native review (fr-FR)
+asset-access-client = Ceux de leur client
+# MT: pending native review (fr-FR)
 asset-access-all-hint = Les demandeurs voient tous les actifs, y compris ceux qu'ils n'ont pas, dans leur application et sur les pages des actifs.
 # MT: pending native review (fr-FR)
 asset-access-none-hint = Les demandeurs ne voient aucun actif : ni la liste des actifs, ni les actifs liés à leurs tickets, ni les appareils ou prêts de leur propre profil.
+# MT: pending native review (fr-FR)
+asset-access-client-hint = Les demandeurs ne voient que les actifs appartenant à leur client : dans la liste des actifs, sur leurs tickets et sur leur propre profil. Une personne sans client n'en voit aucun.
 # MT: pending native review (fr-FR)
 asset-access-saved = Accès des demandeurs enregistré
 # MT: pending native review (fr-FR)
@@ -10026,6 +10030,20 @@ portal-new-description-label = Description
 portal-new-description-placeholder = Dites-nous ce qui se passe et comment nous pouvons vous aider.
 portal-new-submit = Envoyer la demande
 portal-new-failed = Votre demande n'a pas été envoyée. Réessayez.
+# MT: pending native review (fr-FR)
+portal-new-place-gone = Ce lieu ne peut plus être choisi. Choisissez-en un autre, ou Aucun de ceux-ci.
+# MT: pending native review (fr-FR)
+portal-where-label = Où
+# MT: pending native review (fr-FR)
+portal-where-at = À { $place }
+# MT: pending native review (fr-FR)
+portal-where-change = Modifier
+# MT: pending native review (fr-FR)
+portal-where-none = Aucun de ceux-ci
+# MT: pending native review (fr-FR)
+portal-where-find = Trouver un lieu
+# MT: pending native review (fr-FR)
+portal-where-no-match = Aucun lieu ne correspond
 portal-attachments = Pièces jointes
 portal-attach-files = Joindre des fichiers
 portal-attach-hint = Images, PDF ou texte, jusqu'à 10 Mo chacun, 5 fichiers maximum.
@@ -10383,6 +10401,8 @@ portal-details-number = Demande
 portal-details-opened = Ouverte
 portal-details-updated = Mise à jour
 portal-details-requester = Demandée par
+# MT: pending native review (fr-FR)
+portal-details-where = Où
 portal-resolve-open-title = Déjà réglé ?
 portal-people-cancel = Annuler
 portal-new-intro = Dites à l'équipe ce dont vous avez besoin. Vous recevrez la réponse ici et par e-mail.
@@ -14172,3 +14192,20 @@ admin-rule-conditions-field-ticket-client = Client
 admin-rule-conditions-field-ticket-requester-client = Client du demandeur
 admin-rule-conditions-field-ticket-client-id = Client
 # End of location 1.2, P15.
+
+# Lieux : les cartes. La carte sous l'adresse d'une personne, et Ma journée à côté de sa carte (location 1.2, P12) (machine, à relire par un locuteur natif).
+user-addresses-show-map = Afficher la carte
+user-addresses-hide-map = Masquer la carte
+user-addresses-not-placed = Impossible de situer cette adresse sur la carte.
+user-addresses-drop-pin = Placer un repère
+user-addresses-pin-failed = Ce repère n’a pas pu être enregistré. Réessayez.
+plan-day-show-map = Afficher la journée sur une carte
+plan-day-show-list = Afficher la journée en liste seule
+plan-day-map-label = Les tâches du jour, numérotées dans l’ordre de la journée
+plan-row-pin = Repère { $order } sur la carte
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 tâche n’a pas de repère sur la carte.
+       *[other] { $count } tâches n’ont pas de repère sur la carte.
+    }
+# End of location 1.2, P12.

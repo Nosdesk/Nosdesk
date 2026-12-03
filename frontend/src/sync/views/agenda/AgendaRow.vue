@@ -14,6 +14,10 @@
  * site's name. The next job of today alone has a line more, its street
  * and the way to the maps app, so the extra line is itself what says
  * "next".
+ *
+ * Beside the day's map, a row leads with the numeral its pin carries: the
+ * job's place in the day's order among the jobs that have a pin. A job
+ * with none keeps the column empty, so the titles stay on one line.
  */
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
@@ -51,6 +55,11 @@ const props = defineProps<{
   /** The next job of today: its street and the maps link, on a line of
    *  their own. */
   next?: { street: string; maps: string } | null
+  /** Beside the day's map: the numeral on this job's pin, or `null` for a
+   *  job with no pin. Absent with no map, and the column isn't drawn. */
+  order?: number | null
+  /** Its pin is the one chosen or under the pointer on the map. */
+  pointed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -61,6 +70,8 @@ const emit = defineEmits<{
   (e: 'size', minutes: number | null): void
   (e: 'menu', event: MouseEvent): void
   (e: 'move', by: -1 | 1): void
+  /** The pointer came over the row, or left it: its pin lifts on the map. */
+  (e: 'point', over: boolean): void
 }>()
 
 const fluent = useFluent()
@@ -134,9 +145,11 @@ function onKeydown(event: KeyboardEvent): void {
     :data-row="card.id"
     class="plan-row plan-row-hold group relative flex items-start gap-3 border-b border-subtle/40 px-4 py-2.5 cursor-pointer transition-colors has-[[data-row-open]:focus-visible]:bg-surface-hover"
     :class="[
-      selected ? 'bg-accent/5 hover:bg-accent/10' : 'hover:bg-surface-hover',
+      selected ? 'bg-accent/5 hover:bg-accent/10' : pointed ? 'bg-surface-hover' : 'hover:bg-surface-hover',
       lifted && 'opacity-40',
     ]"
+    @pointerenter="order != null && emit('point', true)"
+    @pointerleave="order != null && emit('point', false)"
     @pointerdown="!fixed && emit('row-down', $event)"
     @click="fixed && emit('open')"
     @contextmenu.prevent="emit('menu', $event)"
@@ -148,6 +161,18 @@ function onKeydown(event: KeyboardEvent): void {
          line priority and size already hold, and the title takes the
          row's width. A job with no time closes its gutter to the grip at
          the same point, so no row gets a line for a grip alone. -->
+    <!-- The numeral on this job's pin, beside the day's map. An order, not
+         a route. -->
+    <span
+      v-if="order !== undefined"
+      class="flex min-h-(--leading-5) w-4 shrink-0 items-center justify-center text-sm font-semibold tabular-nums text-primary"
+      data-row-order
+    >
+      <template v-if="order != null">
+        <span aria-hidden="true">{{ order }}</span>
+        <span class="sr-only">{{ $t('plan-row-pin', { order }) }}</span>
+      </template>
+    </span>
     <div class="plan-lead flex min-w-0 flex-1 items-start" :class="time && 'flex-wrap'">
       <!-- Gutter: the time of a booked job, the grip of any other. -->
       <div

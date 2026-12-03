@@ -32,12 +32,12 @@ import { useFluent } from 'fluent-vue'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { placesService } from '@nosdesk/core/services/placesService'
 import type { Site } from '@nosdesk/core/types/places'
-import type { LatLon } from '@nosdesk/core/utils/mapTiles'
+import { zoomForPrecision, type LatLon } from '@nosdesk/core/utils/mapTiles'
 import Icon from '@/components/common/Icon.vue'
 import IconButton from '@/components/common/IconButton.vue'
 import ClientSummary from '@/components/places/ClientSummary.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
-import type { MapBounds } from '@/components/location/mapEngine'
+import type { MapBounds, MapView } from '@/components/location/mapEngine'
 import MovePinModal from '@/components/places/MovePinModal.vue'
 import PlaceSummary from '@/components/places/PlaceSummary.vue'
 import PlacesList, { type PlacesSegment } from '@/components/places/PlacesList.vue'
@@ -273,6 +273,63 @@ const selectedPin = computed<string | null>(() => {
 })
 const mapLabel = computed(() => (shownSegment.value === 'jobs' ? t('places-map-jobs') : t('places-map-sites')))
 
+// Choosing a place goes to it: the map centres on its pin, close enough to
+// read the streets around it, and going back to the list returns to the
+// view the person left. Scope drives the map, never the other way.
+const map = ref<InstanceType<typeof LocationMap> | null>(null)
+/** The view before the first place was chosen. */
+let viewBefore: MapView | null = null
+/** No closer than the tile host's data for an exact pin; an approximate one
+ *  opens wide enough to show the street or town it stands for. */
+const PLACE_ZOOM = 15
+
+function goToSelected(): void {
+  const m = map.value
+  const pin = selectedPin.value ? pins.value.find((p) => p.id === selectedPin.value) : null
+  if (!m || !pin) return
+  const zoom = Math.min(PLACE_ZOOM, zoomForPrecision({ precision: pin.precision, placeConfirmed: pin.placeConfirmed, source: pin.source }))
+  m.setView({ lat: pin.lat, lon: pin.lon }, Math.max(zoom, Math.round(m.view()?.zoom ?? 0)))
+}
+
+watch(
+  selectedPin,
+  (id, before) => {
+    const m = map.value
+    if (!m) return
+    if (!opened) return openOnSelected()
+    if (id) {
+      if (!before) viewBefore = m.view()
+      goToSelected()
+    } else if (viewBefore) {
+      m.setView(viewBefore.center, viewBefore.zoom)
+      viewBefore = null
+    }
+  },
+  { flush: 'post' },
+)
+
+/** A page opened on a chosen place (a link, a reload) goes to it once the
+ *  map has a view and the place's pin has arrived; the list's view to
+ *  return to is the one the map opened on. */
+let opened = false
+function openOnSelected(): void {
+  if (opened) return
+  const view = map.value?.view()
+  if (!view) return
+  if (!selected.value) {
+    opened = true
+    return
+  }
+  if (!selectedPin.value) return
+  opened = true
+  viewBefore = view
+  goToSelected()
+}
+function onMapView(view: MapView & { bounds: MapBounds }): void {
+  bounds.value = view.bounds
+  openOnSelected()
+}
+
 /** The row the pointer is over lifts its pin; a pin under the pointer tints
  *  its row, or the first of the jobs it stands for. */
 const highlightedPin = computed<string | null>({
@@ -462,9 +519,11 @@ async function removePin(): Promise<void> {
           :cooperative="false"
           :tile-source="tileSource"
           :inset-bottom="16"
+          ref="map"
           :label="mapLabel"
           @update:selected="onMapSelect"
-          @view="bounds = $event.bounds"
+          @view="onMapView"
+          @status="openOnSelected"
         />
       </div>
 
@@ -558,9 +617,11 @@ async function removePin(): Promise<void> {
           selectable
           :cooperative="false"
           :tile-source="tileSource"
+          ref="map"
           :label="mapLabel"
           @update:selected="onMapSelect"
-          @view="bounds = $event.bounds"
+          @view="onMapView"
+          @status="openOnSelected"
         />
       </div>
       <div v-else-if="!phone" class="min-w-0 flex-1 overflow-y-auto bg-surface" data-testid="places-detail">

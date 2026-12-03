@@ -2258,6 +2258,7 @@ diesel::table! {
         created_by -> Nullable<Uuid>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+        site_move_kept_at -> Nullable<Timestamptz>,
     }
 }
 

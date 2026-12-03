@@ -17,7 +17,7 @@ const places = vi.hoisted(() => ({
   siteBrief: vi.fn(),
   locationBrief: vi.fn(),
   ticketPlaceBrief: vi.fn(),
-  getTicketPlace: vi.fn(),
+  pins: vi.fn(),
 }))
 vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/placesService')>()),
@@ -45,13 +45,16 @@ vi.mock('@/composables/useMobileDetection', async () => {
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isTechnician: env.staff }) }))
 // The map as its contract: the pins it is given, and a pin someone chooses.
 const mapProps = ref<Record<string, unknown> | null>(null)
+const mapCalls = vi.hoisted(() => ({ setView: vi.fn() }))
 vi.mock('@/components/location/LocationMap.vue', () => ({
   default: defineComponent({
     name: 'LocationMap',
     inheritAttrs: false,
     props: { pins: Array, selected: String, highlighted: String, cooperative: { type: Boolean, default: true }, selectable: Boolean, tileSource: Object, centerPin: Boolean },
     emits: ['update:selected', 'update:highlighted', 'view', 'center'],
-    setup(props) {
+    setup(props, { expose }) {
+      // What a host may ask of the map once it is up.
+      expose({ setView: mapCalls.setView, view: () => ({ center: { lat: -37.8, lon: 144.9 }, zoom: 10 }) })
       return () => {
         if (!props.centerPin) mapProps.value = { ...props }
         return h('div', { 'data-testid': 'map-stub' })
@@ -87,11 +90,12 @@ beforeEach(() => {
   env.phone.value = false
   env.staff = true
   mapProps.value = null
+  mapCalls.setView.mockReset()
   places.listSites.mockResolvedValue({ sites: [], next_cursor: null })
   places.siteBrief.mockResolvedValue(brief())
   places.locationBrief.mockResolvedValue(brief())
   places.ticketPlaceBrief.mockResolvedValue(brief({ subject: { kind: 'ticket', id: 400 } }))
-  places.getTicketPlace.mockResolvedValue(null)
+  places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], truncated: false })
   applyWorkspaceFeatures({ places: 'shown', maps: 'shown' })
 })
 
@@ -141,6 +145,52 @@ describe('Places with the map on', () => {
     await flushPromises()
     expect(router.currentRoute.value.query).toEqual({})
     expect(w.find('[data-testid="places-list"]').exists()).toBe(true)
+  })
+
+  it('choosing a site goes to it on the map, and going back returns to the view left', async () => {
+    seedPlaces()
+    const w = await mountAt()
+    await w.find('[data-row="site:1"]').trigger('click')
+    await flushPromises()
+    expect(mapCalls.setView).toHaveBeenCalledTimes(1)
+    const [center, zoom] = mapCalls.setView.mock.calls[0]
+    const pin = (mapProps.value!.pins as { id: string; lat: number; lon: number }[]).find((p) => p.id === 'site:1')!
+    expect(center).toEqual({ lat: pin.lat, lon: pin.lon })
+    expect(zoom).toBeGreaterThanOrEqual(13)
+    await w.find('[data-testid="places-back"]').trigger('click')
+    await flushPromises()
+    expect(mapCalls.setView).toHaveBeenLastCalledWith({ lat: -37.8, lon: 144.9 }, 10)
+  })
+
+  it('opened on a chosen site, goes to it once the map has its first view', async () => {
+    seedPlaces()
+    const w = await mountAt('/places?site=1')
+    expect(mapCalls.setView).not.toHaveBeenCalled()
+    w.findComponent({ name: 'LocationMap' }).vm.$emit('view', {
+      center: { lat: -37.8, lon: 144.9 },
+      zoom: 10,
+      bounds: { north: -37, south: -38.5, west: 144, east: 146 },
+    })
+    await flushPromises()
+    expect(mapCalls.setView).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws a home’s pin from the pins read, since no sync row carries it', async () => {
+    pool.upsert('site', 9, {
+      id: 9, name: 'Raman house', code: null, kind: null, status: 'active', residential: true, time_zone: null,
+      has_pin: true, precision: 'house', place_confirmed: true, address: null, latitude: null, longitude: null,
+      archived_at: null, updated_at: '2026-12-01T00:00:00Z',
+    })
+    places.pins.mockResolvedValue({
+      sites: [{ id: 9, name: 'Raman house', client_id: null, latitude: -37.8561, longitude: 144.9921, precision: 'house', place_confirmed: true, address: '27 Earl St, Windsor VIC 3181', city: 'Windsor', residential: true }],
+      locations: [],
+      jobs: [],
+      truncated: false,
+    })
+    const w = await mountAt()
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
+    expect((mapProps.value!.pins as { id: string; lat: number }[]).find((p) => p.id === 'site:9')?.lat).toBe(-37.8561)
+    expect(w.find('[data-row="site:9"]').text()).toContain('Windsor')
   })
 
   it('a location with no pin of its own is shown by its site’s', async () => {
@@ -217,7 +267,27 @@ describe('the Jobs segment', () => {
 
   it('is the whole list for a workspace with jobs and no sites, with no segment control', async () => {
     seedJob(400, 412, 'Leaking tap', null)
-    places.getTicketPlace.mockResolvedValue({ ticket_id: 400, city: 'Windsor', address: '12 High St, Windsor', latitude: -37.85, longitude: 144.99, precision: 'house' })
+    places.pins.mockResolvedValue({
+      sites: [],
+      locations: [],
+      truncated: false,
+      jobs: [
+        {
+          key: 'address:v1:abc',
+          site_id: null,
+          address_hash: 'v1:abc',
+          street: '12 High St',
+          city: 'Windsor',
+          address: '12 High St, Windsor',
+          latitude: -37.85,
+          longitude: 144.99,
+          precision: 'house',
+          place_confirmed: true,
+          residential: true,
+          jobs: [{ ticket_id: 400, location_id: null }],
+        },
+      ],
+    })
     const w = await mountAt()
     expect(w.findAll('[role="radio"]')).toHaveLength(0)
     expect(w.find('[data-row="job:400"]').text()).toContain('Windsor')

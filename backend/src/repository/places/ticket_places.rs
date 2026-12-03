@@ -17,7 +17,9 @@
 //! - An address change asks: nothing on a ticket is written. Each open
 //!   ticket at the site hears `ticket_place.site_moved` ([`site_moved`]),
 //!   its REST read carries `site_moved` with the date, and [`refresh_place`]
-//!   copies the site again when someone says Update.
+//!   copies the site again when someone says Update. Keep is the ticket's
+//!   answer too ([`keep_site_move`]): the date of the move is stored, so no
+//!   agent is asked again until the site moves once more.
 //! - A closed ticket never changes: every writer here refuses one or passes
 //!   it by, except erasure (`super::erasure`).
 //!
@@ -29,8 +31,10 @@
 //! address, coordinate, label and hash columns changed, never their values.
 //!
 //! **Who.** Every read and write takes a [`PlaceReader`]: staff see every
-//! ticket's place, a requester none until the portal shows a ticket's place
-//! (P16, `access::ticket_places_query`).
+//! ticket's place, and a requester none of what is here. The portal shows a
+//! requester their own ticket's place as text when it is a site of theirs,
+//! and lets them place a new request at one ([`place_new_request`]), both
+//! through `super::portal` (P16).
 
 use std::collections::HashMap;
 
@@ -79,12 +83,22 @@ pub const ERASED: &str = "ticket_place.erased";
 /// The background job placed the copied address on the map, or found it
 /// can't be placed ([`record_geocode`]).
 pub const PLACED: &str = "ticket_place.placed";
+/// Someone answered Keep to the site's move: the cards showing the place
+/// read it again and stop asking.
+pub const SITE_MOVE_KEPT: &str = "ticket_place.site_move_kept";
 
 /// The events that follow a change made somewhere else (a site, a location,
 /// an erasure, the map's background job). The ticket's history leaves them
 /// out: it records the places people chose ([`ADDED`], [`CHANGED`],
 /// [`REMOVED`]).
-pub const QUIET_EVENTS: &[&str] = &[PIN_FOLLOWED, SITE_MOVED, LOCATION_DELETED, ERASED, PLACED];
+pub const QUIET_EVENTS: &[&str] = &[
+    PIN_FOLLOWED,
+    SITE_MOVED,
+    LOCATION_DELETED,
+    ERASED,
+    PLACED,
+    SITE_MOVE_KEPT,
+];
 
 /// Between the names in a place's path ("Head office › Level 2 › Studio B").
 pub const PATH_SEPARATOR: &str = " › ";
@@ -613,8 +627,19 @@ fn current(
 }
 
 /// When the place's site moved away from the copy, while the ticket is
-/// open; `None` otherwise.
+/// open and nobody has answered Keep to that move; `None` otherwise.
 fn site_moved_at(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    place: &TicketPlace,
+) -> QueryResult<Option<DateTime<Utc>>> {
+    Ok(site_move_date(conn, reader, place)?
+        .filter(|moved| place.site_move_kept_at.is_none_or(|kept| kept < *moved)))
+}
+
+/// When the place's site moved away from the copy, while the ticket is
+/// open, whatever anyone answered; `None` otherwise.
+fn site_move_date(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     place: &TicketPlace,
@@ -920,7 +945,11 @@ pub fn set_place(
             ))
             .on_conflict(ticket_places::ticket_id)
             .do_update()
-            .set(&copy)
+            // A new copy is a new question: Keep answered the old one.
+            .set((
+                &copy,
+                ticket_places::site_move_kept_at.eq(None::<DateTime<Utc>>),
+            ))
             .returning(TicketPlace::as_returning())
             .get_result(conn)?;
         let (op, event) = if existed {
@@ -930,6 +959,78 @@ pub fn set_place(
         };
         // emit::record fires inside emit_place.
         emit_place(conn, &ticket, op, event, &place)?;
+        Ok(place)
+    })
+}
+
+/// The copy a requester's choice in the portal's Where field makes (P16):
+/// a live site the places rule opens to them that isn't a home, or a live
+/// location inside one, linked and copied as staff's picker copies it. The
+/// same set `super::portal` offers and shows back. Anything else (a site
+/// they can't see, an archived one, a home, an id that doesn't exist) is
+/// not found, all alike. Staff and the system choose through
+/// [`set_place`].
+pub fn requester_copy(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site_id: Option<i32>,
+    location_id: Option<i32>,
+) -> Result<TicketPlaceCopy, PlaceError> {
+    if !matches!(reader, PlaceReader::Requester { .. }) {
+        return Err(PlaceError::NotFound);
+    }
+    let copy = match site_copy(conn, reader, site_id, location_id, true) {
+        Ok(copy) => copy,
+        Err(PlaceError::Db(e)) => return Err(PlaceError::Db(e)),
+        Err(_) => return Err(PlaceError::NotFound),
+    };
+    if copy.residential {
+        return Err(PlaceError::NotFound);
+    }
+    Ok(copy)
+}
+
+/// Place a requester's own new request where they said it is, in the same
+/// transaction that opens it (the portal's Where field, P16). Refused as
+/// not found unless `reader` is the ticket's requester, the ticket is open
+/// and has no place yet, and the choice is one [`requester_copy`] takes. No
+/// geocoder: a site's copy carries the site's own pin. `actor` is recorded
+/// as the place's creator.
+pub fn place_new_request(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_id: i32,
+    site_id: Option<i32>,
+    location_id: Option<i32>,
+    actor: Option<Uuid>,
+) -> Result<TicketPlace, PlaceError> {
+    let PlaceReader::Requester { user } = reader else {
+        return Err(PlaceError::NotFound);
+    };
+    conn.transaction(|conn| {
+        let ticket = lock_open_ticket(conn, ticket_id)?;
+        if ticket.requester_uuid != Some(*user) {
+            return Err(PlaceError::NotFound);
+        }
+        let placed = ticket_places::table
+            .find(ticket_id)
+            .select(ticket_places::ticket_id)
+            .first::<i32>(conn)
+            .optional()?;
+        if placed.is_some() {
+            return Err(PlaceError::NotFound);
+        }
+        let copy = requester_copy(conn, reader, site_id, location_id)?;
+        let place: TicketPlace = diesel::insert_into(ticket_places::table)
+            .values((
+                ticket_places::ticket_id.eq(ticket_id),
+                ticket_places::created_by.eq(actor),
+                &copy,
+            ))
+            .returning(TicketPlace::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_place.
+        emit_place(conn, &ticket, SyncOp::Insert, ADDED, &place)?;
         Ok(place)
     })
 }
@@ -1012,12 +1113,54 @@ pub fn refresh_place(
         let mut copy = resolve_with(conn, reader, &input, false)?;
         take_geocoded(&mut copy, geocoded);
         let place: TicketPlace = diesel::update(ticket_places::table.find(ticket_id))
-            .set(&copy)
+            .set((
+                &copy,
+                ticket_places::site_move_kept_at.eq(None::<DateTime<Utc>>),
+            ))
             .returning(TicketPlace::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_place.
         emit_place(conn, &ticket, SyncOp::Update, CHANGED, &place)?;
         Ok(place)
+    })
+}
+
+/// Answer Keep to the site's move: the copy stays as it is, and the date of
+/// the move is stored on the place, so the card stops asking every agent
+/// until the site moves again. The ticket must be open and its place linked
+/// to a site. With no move to answer (the site is where the copy says, or
+/// Keep was answered already), nothing is written. The place is answered
+/// either way, as it now reads.
+pub fn keep_site_move(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_id: i32,
+) -> Result<PlaceView, PlaceError> {
+    access::require_writer(reader)?;
+    conn.transaction(|conn| {
+        let ticket = lock_open_ticket(conn, ticket_id)?;
+        let place = current(conn, reader, ticket_id)?.ok_or(PlaceError::NotFound)?;
+        if place.site_id.is_none() {
+            return Err(PlaceError::NotLinked);
+        }
+        // The move's own date, not now: a move made after this read and
+        // before the write has a later date, and still asks.
+        let Some(moved_at) = site_moved_at(conn, reader, &place)? else {
+            return Ok(PlaceView {
+                place,
+                site_moved_at: None,
+            });
+        };
+        let place: TicketPlace = diesel::update(ticket_places::table.find(ticket_id))
+            .set(ticket_places::site_move_kept_at.eq(Some(moved_at)))
+            .returning(TicketPlace::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_place.
+        emit_place(conn, &ticket, SyncOp::Update, SITE_MOVE_KEPT, &place)?;
+        Ok(PlaceView {
+            place,
+            site_moved_at: None,
+        })
     })
 }
 
@@ -1499,6 +1642,7 @@ mod tests {
             created_by: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            site_move_kept_at: None,
         }
     }
 

@@ -19,14 +19,30 @@
  * job a time and opens the time field on it; a drop out of Booked clears
  * the time.
  *
+ * **The day on a map** (E11). While the workspace draws maps and a job of
+ * the day has a pin, the header's map control puts the day beside a map:
+ * each placed job is a pin with a numeral, its place in the day's order
+ * (Booked, then Any time), and its row leads with the same numeral. The
+ * numbers are an order, not a route: nothing is routed, no line joins the
+ * pins and no distance is stated. The list stays the list, beside the map
+ * on a wide screen and under it on a phone, so planning carries on. With
+ * the map off the control isn't drawn, no map mounts and no tile is asked
+ * for: the rows' towns say where.
+ *
  * The parent owns the day (so its selection follows the jobs on screen)
  * and splits it with `agendaFor`; everything derives from the pool, so the
  * view paints at once and has no loading state.
  */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import IconButton from '@/components/common/IconButton.vue'
+import LocationMap from '@/components/location/LocationMap.vue'
+import type { MapPin } from '@/components/location/types'
+import { jobKey, parseKey, pinOf } from '@/components/places/placesModel'
+import { useJobPins } from '@/composables/useJobPins'
+import { useMobileDetection } from '@/composables/useMobileDetection'
+import { usePlacesMap } from '@/composables/usePlacesMap'
 import TicketDragPreview from '@/components/common/TicketDragPreview.vue'
 import type { MenuItem } from '@/components/common/MenuList.vue'
 import TimePopover from '@/components/planning/TimePopover.vue'
@@ -62,6 +78,9 @@ const props = defineProps<{
 }>()
 
 const day = defineModel<Day>('day', { required: true })
+/** The day beside its map. The parent keeps it, and gives the day the
+ *  room a map needs. */
+const onMap = defineModel<boolean>('map', { default: false })
 
 const emit = defineEmits<{
   (e: 'open', id: number): void
@@ -70,6 +89,9 @@ const emit = defineEmits<{
   (e: 'menu-open', id: number): void
   /** One of `extraMenuItems` was chosen. */
   (e: 'menu-action', action: string): void
+  /** The map came on screen or left it, so the parent gives the day the
+   *  room a map needs, or its reading width back. */
+  (e: 'map-shown', shown: boolean): void
 }>()
 
 const fluent = useFluent()
@@ -138,6 +160,54 @@ const nextOf = (id: number) => {
   const words = places.value.get(id)
   return words?.street && words.maps ? { street: words.street, maps: words.maps } : null
 }
+
+// --- The day on a map ----------------------------------------------------
+
+const { mapOn, tileSource } = usePlacesMap()
+const { isMobile: phone } = useMobileDetection('md')
+const { byTicket: jobPlaces } = useJobPins(() => mapOn.value && count.value > 0)
+
+/** A pin for each job of the day that has one, numbered in the day's
+ *  order: Booked by time, then Any time. A job with no pin takes no number,
+ *  so the numerals on the map run 1, 2, 3 with none missing. */
+const dayPins = computed<MapPin[]>(() => {
+  if (!mapOn.value) return []
+  const pins: MapPin[] = []
+  for (const card of [...props.plan.booked, ...props.plan.anyTime]) {
+    const at = jobPlaces.value.get(card.id)
+    const pin = at ? pinOf(jobKey(card.id), card.title, at, at.address, at.city) : null
+    if (pin) pins.push({ ...pin, order: pins.length + 1 })
+  }
+  return pins
+})
+const orderById = computed(() => new Map(dayPins.value.map((p) => [parseKey(p.id)!.id, p.order!])))
+/** The map is drawn: asked for, and there is a pin to draw. */
+const showMap = computed(() => onMap.value && mapOn.value && dayPins.value.length > 0)
+/** The row's numeral beside the map: `null` for a job with no pin, and
+ *  nothing at all with no map. */
+const orderOf = (id: number) => (showMap.value ? (orderById.value.get(id) ?? null) : undefined)
+/** Jobs of the day with nowhere to draw them, said under the map's list. */
+const unplaced = computed(() => count.value - dayPins.value.length)
+
+const mapSelected = ref<string | null>(null)
+const mapHighlighted = ref<string | null>(null)
+const isPointed = (id: number) =>
+  showMap.value && (mapSelected.value === jobKey(id) || mapHighlighted.value === jobKey(id))
+function point(id: number, over: boolean): void {
+  if (over) mapHighlighted.value = jobKey(id)
+  else if (mapHighlighted.value === jobKey(id)) mapHighlighted.value = null
+}
+// A pin chosen on the map brings its row into view.
+watch(mapSelected, (key) => {
+  const id = parseKey(key)?.id
+  if (id == null) return
+  root.value?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+})
+watch(showMap, (shown) => emit('map-shown', shown), { immediate: true })
+watch(day, () => {
+  mapSelected.value = null
+  mapHighlighted.value = null
+})
 
 /** Overdue and No date rows: outside the day's order. */
 const isFixed = (id: number) =>
@@ -285,9 +355,31 @@ function onMenuSelect(action: string): void {
 </script>
 
 <template>
+  <div class="flex min-h-0 bg-surface" :class="showMap ? 'flex-col md:flex-row' : 'flex-col'" :data-day-map="showMap ? 'on' : 'off'">
+    <!-- The day's map: above the list on a phone, beside it from 768px.
+         Mounted only while it shows, so a day read as a list asks for no
+         tile. -->
+    <div v-if="showMap" class="relative min-h-0 min-w-0 flex-1 md:order-2" data-testid="day-map">
+      <LocationMap
+        v-model:selected="mapSelected"
+        v-model:highlighted="mapHighlighted"
+        :pins="dayPins"
+        selectable
+        :cluster="false"
+        :cooperative="false"
+        :tile-source="tileSource"
+        :inset-bottom="phone ? 16 : 0"
+        :label="$t('plan-day-map-label')"
+      />
+    </div>
   <div
     ref="root"
     class="min-h-0 overflow-y-auto overscroll-contain bg-surface"
+    :class="
+      showMap
+        ? 'relative z-10 max-md:-mt-4 max-md:max-h-[58%] max-md:shrink-0 max-md:rounded-t-2xl max-md:border-t max-md:border-default md:order-1 md:w-[25rem] md:shrink-0 md:border-r md:border-subtle'
+        : 'min-w-0 flex-1'
+    "
     data-agenda
     @pointerdown.capture="lastPointer = $event.pointerType"
   >
@@ -305,6 +397,17 @@ function onMenuSelect(action: string): void {
             class="h-7 rounded-md px-2 text-xs text-secondary transition-colors hover:bg-surface-hover hover:text-primary"
             @click="day = today"
           >{{ $t('plan-day-today') }}</button>
+          <!-- The day as a map, or back to the list alone. Drawn only
+               while there is a map to show. -->
+          <IconButton
+            v-if="mapOn && dayPins.length > 0"
+            size="sm"
+            :icon="showMap ? 'list' : 'mapPin'"
+            :label="showMap ? $t('plan-day-show-list') : $t('plan-day-show-map')"
+            :aria-pressed="showMap"
+            data-testid="day-map-toggle"
+            @click="onMap = !showMap"
+          />
           <IconButton size="sm" icon="chevronLeft" :label="$t('plan-day-previous')" @click="shiftDay(-1)" />
           <IconButton size="sm" icon="chevronRight" :label="$t('plan-day-next')" @click="shiftDay(1)" />
         </div>
@@ -320,6 +423,7 @@ function onMenuSelect(action: string): void {
             :today="today"
             :place="placeOf(card.id)"
             :selected="selectedId === card.id"
+            :order="showMap ? null : undefined"
             :time-open="timeFor === card.id"
             fixed
             @open="emit('open', card.id)"
@@ -345,6 +449,8 @@ function onMenuSelect(action: string): void {
               :today="today"
               :place="placeOf(card.id)"
               :next="nextOf(card.id)"
+              :order="orderOf(card.id)"
+              :pointed="isPointed(card.id)"
               :overlap="overlapping.get(card.id)"
               :selected="selectedId === card.id"
               :lifted="reorder.draggedId.value === card.id"
@@ -354,6 +460,7 @@ function onMenuSelect(action: string): void {
               @open-time="timeFor = timeFor === card.id ? null : card.id"
               @size="(minutes) => emit('patch', card.id, { estimate_minutes: minutes })"
               @menu="(e) => openMenu(card.id, e)"
+              @point="(over) => point(card.id, over)"
             />
           </ul>
         </section>
@@ -373,6 +480,8 @@ function onMenuSelect(action: string): void {
                 :today="today"
                 :place="placeOf(card.id)"
                 :next="nextOf(card.id)"
+                :order="orderOf(card.id)"
+                :pointed="isPointed(card.id)"
                 :selected="selectedId === card.id"
                 :lifted="reorder.draggedId.value === card.id"
                 :timeless="isCarried(card)"
@@ -382,11 +491,17 @@ function onMenuSelect(action: string): void {
                 @size="(minutes) => emit('patch', card.id, { estimate_minutes: minutes })"
                 @menu="(e) => openMenu(card.id, e)"
                 @move="(by) => moveBy(card.id, by)"
+                @point="(over) => point(card.id, over)"
               />
             </template>
           </ul>
         </section>
       </template>
+
+      <!-- Beside the map: how many of the day's jobs it can't draw. -->
+      <p v-if="showMap && unplaced > 0" class="px-4 pt-3 text-xs text-secondary" data-day-unplaced>
+        {{ $t('plan-day-map-unplaced', { count: unplaced }) }}
+      </p>
 
       <section v-if="plan.undated.length > 0" data-section="undated" :aria-label="$t('tickets-due-none')">
         <h3 class="px-4 pt-4 pb-1.5 text-xs font-medium text-tertiary">{{ $t('tickets-due-none') }}</h3>
@@ -398,6 +513,7 @@ function onMenuSelect(action: string): void {
             :today="today"
             :place="placeOf(card.id)"
             :selected="selectedId === card.id"
+            :order="showMap ? null : undefined"
             fixed
             @open="emit('open', card.id)"
             @size="(minutes) => emit('patch', card.id, { estimate_minutes: minutes })"
@@ -450,5 +566,6 @@ function onMenuSelect(action: string): void {
       @select="onMenuSelect"
       @close="menuOpen = false"
     />
+  </div>
   </div>
 </template>

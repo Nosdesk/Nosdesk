@@ -130,6 +130,8 @@ fn av(aggregate: SyncAggregate) -> ActionView {
         addressees: Vec::new(),
         gap_id: None,
         site_id: None,
+        asset_id: None,
+        client_id: None,
     }
 }
 
