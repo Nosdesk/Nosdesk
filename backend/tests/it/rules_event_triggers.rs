@@ -267,6 +267,33 @@ pub struct TicketLock {
     key: i64,
 }
 
+/// A transaction holding `ticket`'s row, open until the guard drops.
+pub struct TicketRow {
+    conn: backend::db::DbConnection,
+}
+
+impl Harness {
+    /// Hold `ticket`'s row `FOR UPDATE` in an open transaction of its own, so
+    /// a write to the ticket waits until the guard drops.
+    pub fn hold_ticket_row(&self, ticket: i32) -> TicketRow {
+        let mut conn = self.db.conn();
+        diesel::sql_query("BEGIN")
+            .execute(&mut conn)
+            .expect("begin");
+        diesel::sql_query("SELECT 1 FROM tickets WHERE id = $1 FOR UPDATE")
+            .bind::<diesel::sql_types::Integer, _>(ticket)
+            .execute(&mut conn)
+            .expect("lock the ticket's row");
+        TicketRow { conn }
+    }
+}
+
+impl Drop for TicketRow {
+    fn drop(&mut self) {
+        let _ = diesel::sql_query("ROLLBACK").execute(&mut self.conn);
+    }
+}
+
 impl Drop for TicketLock {
     fn drop(&mut self) {
         let _ = diesel::sql_query("SELECT pg_advisory_unlock($1)")
@@ -770,6 +797,42 @@ async fn a_transient_error_retries_the_event_without_a_failed_row() {
     assert_eq!(h.statuses(a, first), vec![Status::Succeeded]);
     let left: i64 = h.bypass(|c| rule_event_outbox::table.count().get_result(c));
     assert_eq!(left, 0);
+}
+
+/// The lock bound covers the run's statements, not only the ticket's lock:
+/// a run whose write waits on the ticket's row past it fails with a transient
+/// error and is retried, so a stuck holder can't stall the dispatcher.
+#[actix_rt::test]
+async fn a_run_held_up_on_the_tickets_row_past_its_bound_is_retried() {
+    let h = Harness::new();
+    let a = &h.seeded.a;
+    let rule = h.rule(
+        a,
+        Spec::live(
+            Trigger::TicketCreated,
+            json!([{ "kind": "set_priority", "config": { "priority": "high" } }]),
+        ),
+    );
+    let ticket = h.ticket(a, "Printer offline");
+
+    let row = h.hold_ticket_row(ticket);
+    h.drain().await;
+    assert!(
+        h.applications(a, rule).is_empty(),
+        "no row for a transient error"
+    );
+    let (attempts, last_error): (i16, Option<String>) = h.bypass(|c| {
+        rule_event_outbox::table
+            .select((rule_event_outbox::attempts, rule_event_outbox::last_error))
+            .first(c)
+    });
+    assert_eq!((attempts, last_error.as_deref()), (1, Some("transient")));
+    drop(row);
+
+    h.due_now();
+    h.drain().await;
+    assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
+    assert_eq!(h.priority(a, ticket), TicketPriority::High);
 }
 
 /// A rule that already ran on an earlier attempt at the event is skipped

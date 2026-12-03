@@ -584,8 +584,9 @@ pub struct ApplyContext<'a> {
     /// The engine's recursion budget (decision D4): before any step runs, the
     /// run takes the rule's slot on the ticket for its chain of events.
     pub budget: Option<RunBudget>,
-    /// How long the run waits for the ticket's lock. A run that gives up
-    /// fails with a transient error, which the engine retries.
+    /// How long the run waits for the ticket's lock, or for any lock its
+    /// statements need; not its commit (see [`LockBound`]). A run that gives
+    /// up fails with a transient error, which the engine retries.
     pub lock_timeout: Option<std::time::Duration>,
     /// The caller runs the event again after a transient database error, so
     /// that failure leaves no `failed` row. The engine clears it on an
@@ -836,7 +837,15 @@ pub fn run_rule_on_ticket(
     };
     let mut progress = RunProgress::default();
     let error = match with_actor_context(conn, ctx.actor, |conn| {
-        run_locked(conn, &ctx, workspace_id, &mut progress)
+        let bound = ctx
+            .lock_timeout
+            .map(|timeout| LockBound::set(conn, timeout))
+            .transpose()?;
+        let outcome = run_locked(conn, &ctx, workspace_id, &mut progress)?;
+        if let Some(bound) = bound {
+            bound.lift(conn)?;
+        }
+        Ok::<_, ApplyError>(outcome)
     }) {
         Ok(outcome) => return Ok(outcome),
         Err(error) => error,
@@ -1204,6 +1213,45 @@ pub fn count_skips(
     }
 }
 
+/// A run's bound on lock waits ([`ApplyContext::lock_timeout`]): the wait
+/// for the ticket's lock and for any row or table the run's statements touch.
+/// A run held up longer fails with a transient error, so the dispatcher logs
+/// it and moves on instead of stalling behind the holder.
+///
+/// The bound is lifted for the COMMIT. The NOTIFYs the run's writes queue
+/// wait there, in commit order, for a lock that every database on the server
+/// shares, held through each committer's WAL flush: a queue that always
+/// moves, but on a busy server a bounded wait failed runs whose steps had all
+/// succeeded. Deferred constraint checks run before the bound is lifted.
+struct LockBound {
+    prior: String,
+}
+
+impl LockBound {
+    fn set(conn: &mut DbConnection, timeout: std::time::Duration) -> QueryResult<Self> {
+        let prior: String = diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "current_setting('lock_timeout')",
+        ))
+        .get_result(conn)?;
+        set_lock_timeout(conn, &format!("{}ms", timeout.as_millis().max(1)))?;
+        Ok(Self { prior })
+    }
+
+    /// Run the deferred checks under the bound, then lift it for the commit.
+    fn lift(self, conn: &mut DbConnection) -> QueryResult<()> {
+        diesel::sql_query("SET CONSTRAINTS ALL IMMEDIATE").execute(conn)?;
+        set_lock_timeout(conn, &self.prior)
+    }
+}
+
+/// `lock_timeout` for the rest of the transaction.
+fn set_lock_timeout(conn: &mut DbConnection, value: &str) -> QueryResult<()> {
+    diesel::sql_query("SELECT set_config('lock_timeout', $1, true)")
+        .bind::<diesel::sql_types::Text, _>(value)
+        .execute(conn)
+        .map(drop)
+}
+
 /// The body of [`run_rule_on_ticket`], inside its transaction.
 fn run_locked(
     conn: &mut DbConnection,
@@ -1215,11 +1263,6 @@ fn run_locked(
     use crate::schema::tickets::dsl as t;
 
     let shadow = ctx.shadow;
-    if let Some(timeout) = ctx.lock_timeout {
-        diesel::sql_query("SELECT set_config('lock_timeout', $1, true)")
-            .bind::<diesel::sql_types::Text, _>(format!("{}ms", timeout.as_millis().max(1)))
-            .execute(conn)?;
-    }
     diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
         .bind::<BigInt, _>(advisory_key(workspace_id, ctx.ticket_id))
         .execute(conn)?;
@@ -3751,5 +3794,41 @@ mod tests {
             { "kind": "stop_processing" }
         ]);
         assert!(derive_writes_set(&actions).is_empty());
+    }
+
+    fn lock_timeout(conn: &mut DbConnection) -> String {
+        diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "current_setting('lock_timeout')",
+        ))
+        .get_result(conn)
+        .expect("read lock_timeout")
+    }
+
+    fn take(conn: &mut DbConnection, key: i64) -> QueryResult<usize> {
+        diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
+            .bind::<BigInt, _>(key)
+            .execute(conn)
+    }
+
+    /// A run's lock bound makes a held lock a transient error, and is lifted
+    /// before the commit.
+    #[test]
+    fn the_lock_bound_covers_the_run_and_is_lifted_for_its_commit() {
+        let key = 0x5eed_0000_0000_0000 | i64::from(rand::random::<u32>());
+        let bound = std::time::Duration::from_millis(50);
+
+        let mut holder = crate::test_helpers::setup_test_connection();
+        take(&mut holder, key).expect("take the lock");
+        let mut runner = crate::test_helpers::setup_test_connection();
+        LockBound::set(&mut runner, bound).expect("bound");
+        let err = take(&mut runner, key).expect_err("the lock is held elsewhere");
+        assert!(crate::db::is_transient_error(&err), "{err}");
+
+        let mut committer = crate::test_helpers::setup_test_connection();
+        let before = lock_timeout(&mut committer);
+        let lifted = LockBound::set(&mut committer, bound).expect("bound");
+        assert_eq!(lock_timeout(&mut committer), "50ms");
+        lifted.lift(&mut committer).expect("lift");
+        assert_eq!(lock_timeout(&mut committer), before);
     }
 }
