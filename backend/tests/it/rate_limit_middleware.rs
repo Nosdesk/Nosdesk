@@ -54,10 +54,8 @@ impl Capture {
     /// Captures this thread's events until the guard drops. The actix test
     /// runtime is single-threaded, so the requests run under it.
     fn install(&self) -> tracing::subscriber::DefaultGuard {
-        let guard =
-            tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()));
-        tracing::callsite::rebuild_interest_cache();
-        guard
+        crate::common::tracing_capture_ready();
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
     }
 
     fn events(&self) -> Vec<BTreeMap<String, String>> {
