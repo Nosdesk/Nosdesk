@@ -109,14 +109,15 @@ jobs:
           # Durability off, and the data directory in memory (the --tmpfs
           # option): nothing here outlives the job. tests/it clones a
           # template database for each test and drops it after, which with
-          # fsync on kept the disk busy: tests/it took 554 seconds on four
-          # threads, 388 with these settings, and 285 on the eight threads
-          # it now runs with. max_connections leaves room for those eight.
+          # fsync on kept the disk busy. On one runner, tests/it took 554
+          # seconds on four threads, 388 with these settings, and 285 on
+          # the eight threads a shard runs with. A shard peaks at about 40
+          # connections.
           POSTGRES_INITDB_ARGS: >-
             -c fsync=off
             -c synchronous_commit=off
             -c full_page_writes=off
-            -c max_connections=500
+            -c max_connections=200
         ports:
           - 5432:5432
         options: >-
@@ -182,18 +183,25 @@ jobs:
           toolchain: '1.100.0'
           components: rustfmt
 
+      # rust-cache hashes every installed toolchain into its key, and runner
+      # images ship different stable toolchains beside the pinned one, so
+      # about half the runs missed the cache and rebuilt every dependency.
+      - name: Keep only the pinned toolchain
+        run: |
+          keep=$(rustup default | cut -d' ' -f1)
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$keep" ] || rustup toolchain uninstall "$t"
+          done
+          rustup toolchain list
+
       # One dependency cache for every leg, since they build the same
-      # dependencies. The key leaves out the toolchains installed on the
-      # runner: they differ between runner images, so about half the runs
-      # missed and rebuilt every dependency. rust-toolchain.toml pins the one
-      # we use and is in the key. Saved from main only, by one leg: other
-      # pull requests can't read a pull request's cache, and those copies
-      # pushed the repository past its 10 GB cache limit.
+      # dependencies. Saved from main only, by one leg: other pull requests
+      # can't read a pull request's cache, and those copies pushed the
+      # repository past its 10 GB cache limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
           shared-key: backend-tests
-          add-rust-environment-hash-key: false
           save-if: ${{ matrix.part == 'unit' }} # TEMP measurement
 
       - name: Postgres settings (TEMP measurement)
@@ -400,11 +408,19 @@ jobs:
           toolchain: '1.100.0'
           components: clippy
 
-      # Keyed and saved as the test legs' cache is (see there).
+      # As in the test legs (see there).
+      - name: Keep only the pinned toolchain
+        run: |
+          keep=$(rustup default | cut -d' ' -f1)
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$keep" ] || rustup toolchain uninstall "$t"
+          done
+          rustup toolchain list
+
+      # Saved from main only, as the test legs' cache is.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
-          add-rust-environment-hash-key: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy
