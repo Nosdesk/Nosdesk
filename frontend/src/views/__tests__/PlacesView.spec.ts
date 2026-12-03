@@ -358,6 +358,56 @@ describe('Places with nothing to show', () => {
   })
 })
 
+describe('Places with typed locations to sort', () => {
+  // Assets from 1.1 carry where they are as text. Until a place holds them,
+  // Places says so and offers the way; once none is left, it says nothing.
+  const typedAsset = (id: number, location: string, siteId: number | null = null) =>
+    pool.upsert('asset', id, { id, name: `Asset ${id}`, asset_tag: null, status: 'in_service', site_id: siteId, location_id: null, location })
+  const sortModal = (w: VueWrapper) => w.findComponent({ name: 'TypedLocationsModal' })
+
+  it('an upgraded workspace with nothing placed is offered the sort, which opens on the strings', async () => {
+    typedAsset(200, 'Server room')
+    typedAsset(201, ' server ROOM ')
+    typedAsset(202, 'Head office L2')
+    const w = await mountAt()
+    const empty = w.find('[data-testid="places-empty"]')
+    expect(empty.find('[data-testid="places-empty-typed"]').text()).toContain('places-empty-typed')
+    expect(sortModal(w).props('show')).toBe(false)
+    await empty.find('[data-testid="places-sort-typed"]').trigger('click')
+    await flushPromises()
+    expect(sortModal(w).props('show')).toBe(true)
+    expect((sortModal(w).props('rows') as { text: string }[]).map((r) => r.text)).toEqual(['Head office L2', 'Server room'])
+  })
+
+  it('beside sites and jobs, is one quiet line at the foot of either segment', async () => {
+    seedPlaces()
+    seedJob(400, 412, 'Lens fault', 1)
+    typedAsset(200, 'Server room')
+    const w = await mountAt()
+    expect(w.find('[data-testid="places-foot"] [data-testid="places-sort-typed"]').text()).toContain('places-typed-foot')
+    await router.push({ query: { show: 'jobs' } })
+    await flushPromises()
+    expect(w.find('[data-testid="places-foot"] [data-testid="places-sort-typed"]').exists()).toBe(true)
+  })
+
+  it('says nothing once every asset with typed text is at a site', async () => {
+    seedPlaces()
+    typedAsset(200, 'Server room', 1)
+    const w = await mountAt()
+    expect(w.find('[data-testid="places-sort-typed"]').exists()).toBe(false)
+    expect(sortModal(w).exists()).toBe(true)
+    expect(sortModal(w).props('rows')).toEqual([])
+  })
+
+  it('on a phone, an empty page with strings to sort opens its sheet at half', async () => {
+    env.phone.value = true
+    typedAsset(200, 'Server room')
+    const w = await mountAt()
+    expect(w.find('[data-testid="places-sheet"]').attributes('data-detent')).toBe('half')
+    expect(w.find('[data-testid="places-sort-typed"]').exists()).toBe(true)
+  })
+})
+
 describe('Places with clients', () => {
   // Acme Freight has Head office; Van 3 stays the workspace's own.
   function seedClients(): void {

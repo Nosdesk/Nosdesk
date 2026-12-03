@@ -13812,8 +13812,8 @@ places-inside-moved-assets = { $count ->
     }
 places-inside-catalogue-hint = Choisissez un modèle, cochez ce que ce lieu possède et renommez ce que vous voulez. Seuls les éléments cochés sont ajoutés.
 places-inside-catalogue-name = Nom pour { $name }
-places-inside-assets-hint = Texte d’emplacement déjà présent sur les équipements. Cochez ceux qui se trouvent dans { $name }.
-places-inside-assets-none = Aucun équipement ne porte d’emplacement en texte.
+places-inside-assets-hint = Emplacements saisis sur les équipements qui ne sont pas encore sur un site. Cochez ceux qui se trouvent dans { $name }.
+places-inside-assets-none = Chaque équipement avec un emplacement saisi est déjà sur un site.
 places-inside-assets-move = Déplacer aussi ces équipements ici
 places-inside-assets-move-hint = Seulement les équipements qui ne sont pas encore sur un site. Le texte reste sur chaque équipement comme note.
 places-inside-move-up = Monter { $name }
@@ -14345,3 +14345,55 @@ admin-places-map-off-title = Désactiver la carte ?
 admin-places-map-off-message = Les cartes et la recherche d'adresses s'arrêtent pour cet espace de travail. Les repères déjà placés sont conservés, et masqués.
 admin-places-map-off-confirm = Désactiver
 # End of location 1.2, P21.
+
+# Lieux 1.2 : les emplacements saisis sur les équipements avant les lieux, classés en sites et en emplacements depuis Lieux, et l'export des sites à côté de l'import (machine, à relire par un locuteur natif).
+places-empty-typed = Vos équipements indiquent déjà où ils se trouvent, en texte : { $names ->
+        [one] { $names } emplacement
+       *[other] { $names } emplacements
+    } pour { $assets ->
+        [one] { $assets } équipement
+       *[other] { $assets } équipements
+    }. Classez-les en sites et en emplacements pour les voir ici.
+places-typed-sort = Classer les emplacements saisis
+places-typed-foot = { $count ->
+        [one] { $count } emplacement saisi à classer
+       *[other] { $count } emplacements saisis à classer
+    }
+places-typed-title = Emplacements saisis
+places-typed-hint = Les équipements qui ne sont pas encore sur un site, selon l’emplacement saisi sur chacun. Placez des noms dans un site, ou faites de l’un d’eux un site à part entière. Les équipements y sont déplacés, et le texte saisi reste sur chacun comme note.
+places-typed-none = Tout est classé. Chaque équipement avec un emplacement saisi est sur un site.
+places-typed-put-inside = Placer dans un site
+places-typed-put-inside-count = { $count ->
+        [one] En placer { $count } dans un site
+       *[other] En placer { $count } dans un site
+    }
+places-typed-make-site = En faire un site
+places-typed-leave-hint = Cochez un seul nom pour en faire un site. Ce que vous laissez garde son texte saisi et reste dans cette liste.
+places-typed-site-title = Faire de « { $text } » un site
+places-typed-site-hint = { $count ->
+        [one] { $count } équipement indique « { $text } ». Il est déplacé vers le nouveau site, qui devient son lieu habituel.
+       *[other] { $count } équipements indiquent « { $text } ». Ils sont déplacés vers le nouveau site, qui devient leur lieu habituel.
+    }
+places-typed-address-add = Ajouter une adresse (facultatif)
+places-typed-address-clear = Retirer l’adresse
+places-typed-address-hint = Laissez vide pour un lieu sans adresse fixe. Vous pourrez en ajouter une plus tard.
+places-typed-name-taken = Un autre site porte déjà ce nom. Donnez-en un autre à celui-ci, ou revenez en arrière pour le placer dans ce site.
+places-typed-back = Retour
+places-typed-make-site-save = Créer le site
+places-typed-done-inside = { $count ->
+        [0] Ajouté à { $place }. Aucun équipement à déplacer.
+        [one] Ajouté à { $place }, et 1 équipement y a été déplacé.
+       *[other] Ajouté à { $place }, et { $count } équipements y ont été déplacés.
+    }
+places-typed-done-site = { $count ->
+        [0] { $site } est maintenant un site. Aucun équipement à déplacer.
+        [one] { $site } est maintenant un site, et 1 équipement y a été déplacé.
+       *[other] { $site } est maintenant un site, et { $count } équipements y ont été déplacés.
+    }
+place-picker-find-address = Rechercher une adresse
+place-picker-type-address = Saisir l’adresse
+place-picker-empty-address = Saisissez l’adresse pour la garder telle quelle.
+import-export-sites = Exporter les sites
+import-export-sites-help = Ou partez des sites existants : Exporter les sites les enregistre dans ces colonnes, à modifier puis à réimporter.
+import-export-sites-failed = Les sites n’ont pas pu être exportés. Réessayez.
+# End of location 1.2, typed locations and the sites export.

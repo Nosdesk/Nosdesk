@@ -17,7 +17,10 @@
 //! - `GET /api/places/location-suggestions`: the location strings assets
 //!   carry; `POST /api/places/sites/{id}/locations/from-text` makes
 //!   locations of the chosen ones and, with `move_assets`, moves the assets
-//!   carrying each into it (`repository::asset_places::place_from_text`).
+//!   carrying each into it (`repository::asset_places::place_from_text`);
+//!   `POST /api/places/sites/from-text` makes a site of one, named from it,
+//!   and with `move_assets` moves its assets to the site, in one
+//!   transaction.
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
 //! - `GET /api/places/pins` (`bbox=west,south,east,north`,
 //!   `layers=sites,locations,jobs`, `client`): what a map of the workspace
@@ -80,6 +83,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/places/sites", web::get().to(list_sites))
         .route("/places/sites", web::post().to(create_site))
         .route("/places/sites/export", web::get().to(export_sites))
+        .route("/places/sites/from-text", web::post().to(site_from_text))
         .route("/places/sites/{id:\\d+}", web::get().to(get_site))
         .route("/places/sites/{id:\\d+}", web::patch().to(update_site))
         .route(
@@ -868,7 +872,7 @@ pub async fn locations_from_text(
                     conn,
                     &reader,
                     site_id,
-                    m.placed.location.id,
+                    Some(m.placed.location.id),
                     &m.asset_ids,
                     created_by,
                 )
@@ -893,6 +897,104 @@ pub async fn locations_from_text(
                         "moved_asset_ids": moved,
                     }))
                     .collect::<Vec<_>>(),
+            }))
+        }
+        Err(FromTextRefusal::Place(e)) => place_error(e),
+        Err(FromTextRefusal::Move(e)) => crate::handlers::asset_places::move_error(e),
+    }
+}
+
+/// A site made from a string assets carry: named from the string unless
+/// `name` says otherwise, with an address and a pin as a new site takes
+/// them.
+#[derive(Debug, Deserialize)]
+pub struct SiteFromTextBody {
+    pub text: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub street: Option<String>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub postal_code: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub residential: bool,
+    /// The client whose site it is; none for the workspace's own.
+    #[serde(default)]
+    pub client_id: Option<i32>,
+    /// A pin set by hand, exact as Move pin's.
+    #[serde(default)]
+    pub pin: Option<PinBody>,
+    /// Also move the assets carrying the string to the site, as their usual
+    /// place. Assets already at a site stay where they are.
+    #[serde(default)]
+    pub move_assets: bool,
+}
+
+/// `POST /api/places/sites/from-text`: 201 with the site, the assets that
+/// carry the string and, with `move_assets`, the ones moved there. The site
+/// and the moves commit together: a move refused leaves no site. Moving
+/// needs a credential that may move assets.
+pub async fn site_from_text(
+    req: HttpRequest,
+    mut tc: TenantConn,
+    auth: AuthContext,
+    location: Location,
+    search: Search,
+    body: web::Json<SiteFromTextBody>,
+) -> HttpResponse {
+    let b = body.into_inner();
+    if b.move_assets && !moves_assets(&req) {
+        return errors::forbidden("This credential can't move assets");
+    }
+    let input = SiteInput {
+        name: b.name.unwrap_or_default(),
+        street: b.street,
+        city: b.city,
+        region: b.region,
+        postal_code: b.postal_code,
+        country: b.country,
+        residential: b.residential,
+        client_id: b.client_id,
+        source: Some(source_of(&req)),
+        created_by: Some(auth.user_uuid),
+        ..SiteInput::default()
+    };
+    let pin = b.pin.map(|p| (p.latitude, p.longitude));
+    let reader = reader(&auth);
+    let created_by = Some(auth.user_uuid);
+    let text = b.text;
+    let move_assets = b.move_assets;
+    match tc.run_result(|conn| -> Result<_, FromTextRefusal> {
+        let made = suggestions::site_from_text(conn, &reader, &text, input, pin)?;
+        let moved = if move_assets {
+            crate::repository::asset_places::place_from_text(
+                conn,
+                &reader,
+                made.site.id,
+                None,
+                &made.asset_ids,
+                created_by,
+            )
+            .map_err(FromTextRefusal::Move)?
+        } else {
+            Vec::new()
+        };
+        Ok((made, moved))
+    }) {
+        Ok((made, moved)) => {
+            reindex_site(&search, made.site.id);
+            let site = place_saved(&mut tc, &location, &reader, made.site).await;
+            HttpResponse::Created().json(json!({
+                "text": made.text,
+                "site": sites::rest_json(&site),
+                "asset_ids": made.asset_ids,
+                "moved_asset_ids": moved,
             }))
         }
         Err(FromTextRefusal::Place(e)) => place_error(e),

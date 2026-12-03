@@ -1,10 +1,12 @@
-//! Locations from what assets already say: the free-text location strings
+//! Places from what assets already say: the free-text location strings
 //! assets carry, with how many carry each, and making locations of a site
-//! from the ones someone picks.
+//! ([`from_text`]), or a site of its own ([`site_from_text`]), from the ones
+//! someone picks.
 //!
 //! The text stays on each asset as its note. Moving those assets into the new
-//! locations needs the asset move ledger (P6); [`from_text`] answers the
-//! assets that carry each string so that step can take them.
+//! place is the asset move ledger's (`asset_places::place_from_text`); both
+//! answer the assets that carry each string so that step can take them, in
+//! the same transaction.
 
 use std::collections::HashSet;
 
@@ -13,8 +15,10 @@ use uuid::Uuid;
 
 use super::access::{self, PlaceReader};
 use super::locations::{self, Placed};
+use super::sites::{self, SiteInput};
 use super::PlaceError;
 use crate::db::DbConnection;
+use crate::models::Site;
 
 /// The most strings one call turns into locations.
 pub const FROM_TEXT_MAX: usize = 200;
@@ -110,4 +114,47 @@ pub fn from_text(
             }
         })
         .collect())
+}
+
+/// A site made from a string, with the assets carrying it.
+#[derive(Debug, Clone)]
+pub struct SiteFromText {
+    pub text: String,
+    pub site: Site,
+    pub asset_ids: Vec<i32>,
+}
+
+/// Make a site from `text`, a string assets carry: `input` as given, named
+/// from the text when its name is blank, with `pin` set by hand when given.
+/// Answers the site with the assets whose location text is that string in
+/// any case. A site of that name already live is refused (`NameTaken`), as
+/// any new site of that name is.
+pub fn site_from_text(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    text: &str,
+    mut input: SiteInput,
+    pin: Option<(f64, f64)>,
+) -> Result<SiteFromText, PlaceError> {
+    access::require_writer(reader)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(PlaceError::Required("text"));
+    }
+    if input.name.trim().is_empty() {
+        input.name = text.to_string();
+    }
+    let mut site = sites::create(conn, reader, input)?;
+    if let Some((latitude, longitude)) = pin {
+        site = sites::set_pin(conn, reader, site.id, latitude, longitude)?;
+    }
+    let asset_ids = crate::repository::assets::ids_by_location_text(conn, &[text.to_string()])?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    Ok(SiteFromText {
+        text: text.to_string(),
+        site,
+        asset_ids,
+    })
 }

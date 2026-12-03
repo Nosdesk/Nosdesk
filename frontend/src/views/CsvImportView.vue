@@ -60,6 +60,7 @@ import { outcomes, planDelta } from '@/components/import/reviewModel'
 import { cards as valueCards, needsValues } from '@/components/import/valuesModel'
 import { useAssetKindsQuery } from '@/composables/useAssetKindsQuery'
 import { saveFile } from '@/platform'
+import { placesService } from '@nosdesk/core/services/placesService'
 import {
   forgetImportJob,
   importFieldsQueryKey,
@@ -377,6 +378,24 @@ async function downloadTemplate() {
     errorMessage.value = apiError(e, 'import-template-failed')
   } finally {
     downloadingTemplate.value = false
+  }
+}
+
+const exportingSites = ref(false)
+
+/** The sites as they are, in the import's columns: export, edit, import
+ *  back. Through the API client, as the template is. */
+async function exportSites() {
+  if (exportingSites.value) return
+  exportingSites.value = true
+  errorMessage.value = ''
+  try {
+    const { blob, filename } = await placesService.exportSites()
+    await saveFile(blob, filename)
+  } catch (e) {
+    errorMessage.value = apiError(e, 'import-export-sites-failed')
+  } finally {
+    exportingSites.value = false
   }
 }
 
@@ -962,6 +981,9 @@ async function includeDuplicates(include: boolean) {
             <p v-if="selectedType === 'sites'" class="text-xs text-tertiary">
               {{ $t('import-template-sites-help') }}
             </p>
+            <p v-if="selectedType === 'sites'" class="text-xs text-tertiary">
+              {{ $t('import-export-sites-help') }}
+            </p>
             <p class="text-xs text-tertiary">{{ $t('import-template-format-help') }}</p>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div v-if="selectedType === 'assets'" class="w-full sm:w-64" data-test="import-template-kind">
@@ -1003,6 +1025,17 @@ async function includeDuplicates(include: boolean) {
                   @click="downloadTemplate"
                 >
                   {{ $t('import-template-download') }}
+                </Button>
+              </div>
+              <div v-if="selectedType === 'sites'">
+                <Button
+                  variant="secondary"
+                  icon="download"
+                  data-test="import-export-sites"
+                  :loading="exportingSites"
+                  @click="exportSites"
+                >
+                  {{ $t('import-export-sites') }}
                 </Button>
               </div>
             </div>

@@ -4,6 +4,8 @@
 // pool leaves out (notes, residential addresses, a ticket's copied address)
 // and the writes.
 import apiClient from '../apiClient';
+import { fileNameFromDisposition } from '../utils/contentDisposition';
+import { withJsonError } from './importService';
 import type {
   LocationSuggestion,
   MapPinLayer,
@@ -181,6 +183,37 @@ export interface LocationFromText {
   moved_asset_ids: number[];
 }
 
+/** A site made from a string assets carry, as `POST
+ *  /api/places/sites/from-text` takes it: named from the string unless
+ *  `name` says otherwise, with an address and a pin as a new site takes
+ *  them. */
+export interface SiteFromTextBody {
+  text: string;
+  name?: string | null;
+  street?: string | null;
+  city?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  residential?: boolean;
+  client_id?: number | null;
+  /** A pin set by hand. */
+  pin?: { latitude: number; longitude: number } | null;
+  /** Move the assets carrying the string to the site, as their usual
+   *  place. Those already at a site stay where they are. */
+  move_assets?: boolean;
+}
+
+export interface SiteFromText {
+  text: string;
+  site: Site;
+  /** The assets whose location text is the string. */
+  asset_ids: number[];
+  /** Those moved to the site, with `move_assets`: every one that was at no
+   *  site yet. */
+  moved_asset_ids: number[];
+}
+
 export const placesService = {
   async listSites(params: SiteListParams = {}): Promise<SitePage> {
     const { data } = await apiClient.get<SitePage>('/places/sites', { params });
@@ -312,6 +345,27 @@ export const placesService = {
       { texts, parent_id: parentId, move_assets: moveAssets },
     );
     return data.locations;
+  },
+
+  /** Every site as CSV, archived ones marked, in the sites import's
+   *  columns: what Import reads back as unchanged. Staff only. */
+  async exportSites(): Promise<{ blob: Blob; filename: string }> {
+    const response = await withJsonError(() =>
+      apiClient.get<Blob>('/places/sites/export', { responseType: 'blob' }),
+    );
+    return {
+      blob: response.data,
+      filename:
+        fileNameFromDisposition(response.headers['content-disposition'] as string | undefined) ??
+        'sites.csv',
+    };
+  },
+
+  /** A site made from a string assets carry and, with `move_assets`, its
+   *  assets moved there, in one transaction: a refusal leaves no site. */
+  async siteFromText(body: SiteFromTextBody): Promise<SiteFromText> {
+    const { data } = await apiClient.post<SiteFromText>('/places/sites/from-text', body);
+    return data;
   },
 
   /** A ticket's place; null when it has none. */

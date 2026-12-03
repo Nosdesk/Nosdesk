@@ -5,8 +5,9 @@
 //! puts nothing where it can't see; deleting a place clears the assets and
 //! keeps the ledger's names; a status change can send the asset somewhere;
 //! records take the place of their day; a replacement takes the old asset's
-//! place; locations made from text take the assets carrying it; and the
-//! routes move and read for staff and give a requester no place.
+//! place; locations made from text take the assets carrying it, and so does
+//! a site made from it; and the routes move and read for staff and give a
+//! requester no place.
 
 use actix_web::dev::Service;
 use actix_web::http::{Method, StatusCode};
@@ -736,7 +737,7 @@ fn locations_made_from_text_take_the_assets_that_carry_it() {
             c,
             &PlaceReader::Staff,
             f.hq,
-            room.placed.location.id,
+            Some(room.placed.location.id),
             &room.asset_ids,
             Some(f.agent),
         )
@@ -767,7 +768,7 @@ fn locations_made_from_text_take_the_assets_that_carry_it() {
                 c,
                 &PlaceReader::for_person(f.requester, false),
                 f.hq,
-                room,
+                Some(room),
                 &[placed],
                 None,
             )
@@ -1073,6 +1074,174 @@ async fn the_routes_move_and_read_for_staff_and_give_a_requester_no_place() {
     assert_eq!(status, StatusCode::CREATED, "{made}");
     assert_eq!(made["locations"][0]["moved_asset_ids"], json!([loose]));
     assert_eq!(read(&f, loose).site_id, Some(f.hq));
+}
+
+/// The live site named `name`, in any case, if there is one.
+fn site_named(f: &Fixture, name: &str) -> Option<i32> {
+    let wanted = name.to_lowercase();
+    in_ws(f, |c| {
+        Ok(sites::snapshot_rows(c, &PlaceReader::System)?
+            .into_iter()
+            .find(|s| {
+                s["name"].as_str().map(str::to_lowercase).as_deref() == Some(wanted.as_str())
+                    && s["archived_at"].is_null()
+            })
+            .and_then(|s| s["id"].as_i64())
+            .map(|id| id as i32))
+    })
+}
+
+/// A string assets carry becomes a site of its own in one call, named from
+/// the string: its assets at no site move to the site itself as their usual
+/// place (reason `from_text`), one already placed stays, and the text stays
+/// as each asset's note. The site and the moves commit together, so a
+/// refusal after the site is written leaves no site. A requester makes
+/// nothing.
+#[actix_web::test]
+async fn a_string_assets_carry_becomes_a_site_and_its_assets_move_there() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let rack = asset(&f, "Rack 1", Some("Server room"));
+    let ups = asset(&f, "UPS 1", Some(" server ROOM "));
+    let placed = asset(&f, "Switch 1", Some("Server room"));
+    staff_move(&f, to(placed, Place::site(f.workshop, None)));
+    let printer = asset(&f, "Printer 1", Some("Mail room"));
+    let uri = "/api/places/sites/from-text";
+
+    // A requester makes nothing and moves nothing.
+    let (status, _) = call(
+        &f,
+        f.requester,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "Server room", "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(site_named(&f, "Server room"), None);
+
+    // A pin out of range is refused after the site is written: the site
+    // goes with it, and nothing moved.
+    let (status, refused) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        uri,
+        Some(json!({
+            "text": "Server room",
+            "pin": { "latitude": 200.0, "longitude": 0.0 },
+            "move_assets": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(site_named(&f, "Server room"), None, "no half a sort");
+    assert_eq!(read(&f, rack).site_id, None);
+
+    let before: i64 = in_ws(&f, |c| {
+        sync_actions::table
+            .select(diesel::dsl::max(sync_actions::sync_id))
+            .first::<Option<i64>>(c)
+    })
+    .unwrap_or(0);
+    let (status, made) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        uri,
+        Some(json!({
+            "text": " Server room ",
+            "street": "14 Church St",
+            "city": "Richmond",
+            "move_assets": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let site = made["site"]["id"].as_i64().expect("site id") as i32;
+    assert_eq!(made["text"], "Server room");
+    assert_eq!(made["site"]["name"], "Server room");
+    assert_eq!(made["site"]["street"], "14 Church St");
+    assert_eq!(made["site"]["residential"], false);
+    let mut carriers = vec![rack, ups, placed];
+    carriers.sort_unstable();
+    assert_eq!(made["asset_ids"], json!(carriers));
+    let mut moved = vec![rack, ups];
+    moved.sort_unstable();
+    assert_eq!(made["moved_asset_ids"], json!(moved));
+    for id in [rack, ups] {
+        let a = read(&f, id);
+        assert_eq!(Place::current_of(&a), Place::site(site, None));
+        assert_eq!(Place::home_of(&a), Place::site(site, None));
+        assert!(a.location.is_some(), "the text stays as a note");
+        let moves = moves_of(&f, id);
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].reason, "from_text");
+    }
+    assert_eq!(
+        read(&f, placed).site_id,
+        Some(f.workshop),
+        "a placed asset stays"
+    );
+    assert_eq!(read(&f, printer).site_id, None, "another string's asset");
+
+    // The site, each move and each asset's new place went out to sync.
+    let emitted: Vec<String> = in_ws(&f, |c| {
+        sync_actions::table
+            .filter(sync_actions::sync_id.gt(before))
+            .order(sync_actions::sync_id.asc())
+            .select(sync_actions::event_type)
+            .load(c)
+    });
+    let count = |t: &str| emitted.iter().filter(|e| *e == t).count();
+    assert_eq!(count("site.created"), 1, "{emitted:?}");
+    assert_eq!(count("asset_move.created"), 2, "{emitted:?}");
+    assert_eq!(count("asset.updated"), 2, "{emitted:?}");
+
+    // A name that's taken is refused, and moves nothing.
+    let (status, taken) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "Mail room", "name": "server ROOM", "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["code"], "NAME_TAKEN", "{taken}");
+    assert_eq!(read(&f, printer).site_id, None);
+
+    // A name of its own and a pin set by hand; without `move_assets` the
+    // assets stay where they are.
+    let (status, named) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        uri,
+        Some(json!({
+            "text": "Mail room",
+            "name": "Post room",
+            "pin": { "latitude": -37.8, "longitude": 144.9 },
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{named}");
+    assert_eq!(named["site"]["name"], "Post room");
+    assert_eq!(named["site"]["latitude"], json!(-37.8));
+    assert_eq!(named["asset_ids"], json!([printer]));
+    assert_eq!(named["moved_asset_ids"], json!([]));
+    assert_eq!(read(&f, printer).site_id, None);
+
+    // An empty string names nothing.
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "  ", "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 // --- Import and export ------------------------------------------------------

@@ -428,6 +428,11 @@ fn write_routes(site: i32, room: i32) -> Vec<(Method, String, Option<Value>)> {
             Some(json!({ "texts": ["New room"] })),
         ),
         (
+            Method::POST,
+            "/api/places/sites/from-text".into(),
+            Some(json!({ "text": "New site", "move_assets": true })),
+        ),
+        (
             Method::PUT,
             format!("/api/places/sites/{site}/contacts"),
             Some(json!({ "contacts": [] })),
@@ -1145,6 +1150,44 @@ async fn a_token_reaches_places_only_with_the_places_scope() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // So is a site made from text, and moving its assets there likewise.
+    let uri = "/api/places/sites/from-text";
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "Token site", "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &writer,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "Token site" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body.contains("\"source\":\"api\""), "{body}");
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &reader,
+        Method::POST,
+        uri,
+        Some(json!({ "text": "Read token site" })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a read token makes no site: {body}"
+    );
 }
 
 // The exits that arrive with later PRs. Each fills its test in with the
