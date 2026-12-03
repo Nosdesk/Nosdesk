@@ -31,8 +31,10 @@
 //! address, coordinate, label and hash columns changed, never their values.
 //!
 //! **Who.** Every read and write takes a [`PlaceReader`]: staff see every
-//! ticket's place, a requester none until the portal shows a ticket's place
-//! (P16, `access::ticket_places_query`).
+//! ticket's place, and a requester none of what is here. The portal shows a
+//! requester their own ticket's place as text when it is a site of theirs,
+//! and lets them place a new request at one ([`place_new_request`]), both
+//! through `super::portal` (P16).
 
 use std::collections::HashMap;
 
@@ -957,6 +959,78 @@ pub fn set_place(
         };
         // emit::record fires inside emit_place.
         emit_place(conn, &ticket, op, event, &place)?;
+        Ok(place)
+    })
+}
+
+/// The copy a requester's choice in the portal's Where field makes (P16):
+/// a live site the places rule opens to them that isn't a home, or a live
+/// location inside one, linked and copied as staff's picker copies it. The
+/// same set `super::portal` offers and shows back. Anything else (a site
+/// they can't see, an archived one, a home, an id that doesn't exist) is
+/// not found, all alike. Staff and the system choose through
+/// [`set_place`].
+pub fn requester_copy(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site_id: Option<i32>,
+    location_id: Option<i32>,
+) -> Result<TicketPlaceCopy, PlaceError> {
+    if !matches!(reader, PlaceReader::Requester { .. }) {
+        return Err(PlaceError::NotFound);
+    }
+    let copy = match site_copy(conn, reader, site_id, location_id, true) {
+        Ok(copy) => copy,
+        Err(PlaceError::Db(e)) => return Err(PlaceError::Db(e)),
+        Err(_) => return Err(PlaceError::NotFound),
+    };
+    if copy.residential {
+        return Err(PlaceError::NotFound);
+    }
+    Ok(copy)
+}
+
+/// Place a requester's own new request where they said it is, in the same
+/// transaction that opens it (the portal's Where field, P16). Refused as
+/// not found unless `reader` is the ticket's requester, the ticket is open
+/// and has no place yet, and the choice is one [`requester_copy`] takes. No
+/// geocoder: a site's copy carries the site's own pin. `actor` is recorded
+/// as the place's creator.
+pub fn place_new_request(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_id: i32,
+    site_id: Option<i32>,
+    location_id: Option<i32>,
+    actor: Option<Uuid>,
+) -> Result<TicketPlace, PlaceError> {
+    let PlaceReader::Requester { user } = reader else {
+        return Err(PlaceError::NotFound);
+    };
+    conn.transaction(|conn| {
+        let ticket = lock_open_ticket(conn, ticket_id)?;
+        if ticket.requester_uuid != Some(*user) {
+            return Err(PlaceError::NotFound);
+        }
+        let placed = ticket_places::table
+            .find(ticket_id)
+            .select(ticket_places::ticket_id)
+            .first::<i32>(conn)
+            .optional()?;
+        if placed.is_some() {
+            return Err(PlaceError::NotFound);
+        }
+        let copy = requester_copy(conn, reader, site_id, location_id)?;
+        let place: TicketPlace = diesel::insert_into(ticket_places::table)
+            .values((
+                ticket_places::ticket_id.eq(ticket_id),
+                ticket_places::created_by.eq(actor),
+                &copy,
+            ))
+            .returning(TicketPlace::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_place.
+        emit_place(conn, &ticket, SyncOp::Insert, ADDED, &place)?;
         Ok(place)
     })
 }

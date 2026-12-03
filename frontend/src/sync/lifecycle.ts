@@ -1005,7 +1005,11 @@ export async function pullDelta(): Promise<boolean> {
     for (const sid of returned) ahead.delete(sid)
     // After the cursor is stored: bringing assets back re-reads the snapshot,
     // which moves the cursor on itself.
-    await followAssetVisibility(body.capabilities?.assets_visible, 'delta')
+    await followAssetVisibility(
+      body.capabilities?.assets_visible,
+      'delta',
+      body.capabilities?.assets_scope,
+    )
     // Not awaited: a page the resnapshot's own closing delta reads must not
     // wait on the resnapshot.
     if (body.resnapshot) void resnapshotSubscribedGroups()
@@ -1314,6 +1318,7 @@ async function readBootstrap(
         await followAssetVisibility(
           meta.assets_visible,
           groups.some((g) => g.startsWith('workspace:')) ? 'workspace-snapshot' : 'other-snapshot',
+          meta.assets_scope,
         )
       } else if ('__model__' in line) {
         if (ownersTick !== pool.currentSubscriptionTick()) {

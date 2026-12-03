@@ -24,26 +24,45 @@ use crate::services::imports::assets::{
 use crate::services::search::indexing_tasks;
 use crate::services::search::SearchService;
 
-/// Whether `auth` gets no assets: a requester in a workspace that shows
-/// requesters none (`site_settings.requester_asset_visibility`). Staff see
-/// every asset. A failed read hides them. Hidden reads as absent: a list
-/// leaves every asset out, and a route for one asset answers 404.
-pub(crate) fn assets_hidden_from(conn: &mut crate::db::DbConnection, auth: &AuthContext) -> bool {
-    !auth.can_handle_tickets()
-        && !repository::assets::requester_asset_visibility(conn)
-            .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All)
+/// Which assets `auth` gets (`repository::assets::asset_sight`): staff every
+/// one; a requester every one, their client's, or none, as the workspace
+/// shows requesters (`site_settings.requester_asset_visibility`). A failed
+/// read gets none. Hidden reads as absent: a list leaves the asset out, and
+/// a route for one asset answers 404.
+pub(crate) fn asset_sight_for(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+) -> repository::assets::AssetSight {
+    repository::assets::asset_sight(conn, &PlaceReader::from_auth(auth)).unwrap_or_else(|e| {
+        error!(error = ?e, "asset visibility unreadable; showing no asset");
+        repository::assets::AssetSight::none()
+    })
 }
 
-/// [`Error::NotFound`] when `auth` gets no assets, for a route about one
-/// asset, so its existing not-found arm answers.
-pub(crate) fn require_assets_visible(
+/// [`Error::NotFound`] when `auth` gets no asset at all, for a route about
+/// assets in general (the status picker), so its not-found arm answers.
+pub(crate) fn require_any_asset_visible(
     conn: &mut crate::db::DbConnection,
     auth: &AuthContext,
 ) -> Result<(), Error> {
-    if assets_hidden_from(conn, auth) {
+    if asset_sight_for(conn, auth).sees_none() {
         Err(Error::NotFound)
     } else {
         Ok(())
+    }
+}
+
+/// [`Error::NotFound`] when `auth` doesn't get asset `asset_id`, for a route
+/// about one asset, so its existing not-found arm answers.
+pub(crate) fn require_asset_visible(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+    asset_id: i32,
+) -> Result<(), Error> {
+    if asset_sight_for(conn, auth).sees_asset(conn, asset_id)? {
+        Ok(())
+    } else {
+        Err(Error::NotFound)
     }
 }
 
@@ -877,20 +896,25 @@ pub async fn calendar_overlay(
         kind: String,
         #[diesel(sql_type = diesel::sql_types::Date)]
         warranty_end_date: NaiveDate,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Int4>)]
+        client_id: Option<i32>,
     }
     let rows: Result<Vec<WarrantyOverlayRow>, Error> = tc.run(|conn| {
         use diesel::RunQueryDsl;
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        diesel::sql_query(
-            "SELECT id, name, kind, NULLIF(attributes->>'warranty_end_date','')::date AS warranty_end_date \
+        let mut rows: Vec<WarrantyOverlayRow> = diesel::sql_query(
+            "SELECT id, name, kind, NULLIF(attributes->>'warranty_end_date','')::date AS warranty_end_date, client_id \
              FROM assets \
              WHERE NULLIF(attributes->>'warranty_end_date','')::date BETWEEN $1 AND $2",
         )
         .bind::<diesel::sql_types::Date, _>(start)
         .bind::<diesel::sql_types::Date, _>(end)
-        .load(conn)
+        .load(conn)?;
+        sight.retain(&mut rows, |row| row.client_id);
+        Ok(rows)
     });
     // The date is an attribute: only where the viewer's kind shows it.
     let visible = visible_attributes(&mut tc, &auth);
@@ -1098,10 +1122,12 @@ pub async fn create_rollout(
 /// Get all devices
 pub async fn get_all_devices(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        let devices = repository::get_all_devices(conn)?;
+        let mut devices = repository::get_all_devices(conn)?;
+        sight.retain(&mut devices, |a| a.client_id);
         Ok(devices_to_responses(conn, devices))
     });
 
@@ -1199,11 +1225,13 @@ pub async fn export_assets(
             ids: ids.as_deref(),
             visible: Some(&visible),
         };
-        let rows = if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        let mut rows = if sight.sees_none() {
             Vec::new()
         } else {
             repository::assets::list_for_export(conn, filters)?
         };
+        sight.retain(&mut rows, |a| a.client_id);
         let ids: Vec<i32> = rows.iter().map(|a| a.id).collect();
         let extra = match scope {
             ExportScope::Snapshot => ExportExtra::None,
@@ -1599,7 +1627,7 @@ pub async fn record_card(
     let asset_id = path.into_inner();
     let ticket_details = crate::handlers::asset_timeline::reads_tickets(&req);
     let result = tc.run(|conn| {
-        require_assets_visible(conn, &auth)?;
+        require_asset_visible(conn, &auth, asset_id)?;
         let asset = repository::get_device_by_id(conn, asset_id)?;
         // The card is the asset's history, not its audit trail: no field
         // changes.
@@ -1652,10 +1680,15 @@ pub async fn record_card(
 pub async fn get_asset_locations(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let sites = visible_attributes(&mut tc, &auth).location_text_sites();
     match tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        crate::repository::assets::list_asset_locations(conn, sites.as_deref())
+        crate::repository::assets::list_asset_locations(
+            conn,
+            sites.as_deref(),
+            sight.owners().as_deref(),
+        )
     }) {
         Ok(locations) => HttpResponse::Ok().json(
             locations
@@ -1745,7 +1778,8 @@ pub async fn get_paginated_devices(
     };
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok((Vec::new(), 0));
         }
         let ids = match import {
@@ -1768,6 +1802,7 @@ pub async fn get_paginated_devices(
             low_stock,
             ids.as_deref(),
             &keys,
+            &sight,
         )?;
         let mut extras = Vec::with_capacity(devices.len());
         let devices: Vec<Asset> = devices
@@ -1829,7 +1864,7 @@ pub async fn get_device_by_id(
     let device_id = path.into_inner();
 
     let result = tc.run(|conn| {
-        require_assets_visible(conn, &auth)?;
+        require_asset_visible(conn, &auth, device_id)?;
         let device = repository::get_device_by_id(conn, device_id)?;
         let user = device
             .primary_user_uuid
@@ -1881,10 +1916,12 @@ pub async fn get_user_devices(
     };
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        let devices = crate::repository::assets::get_devices_for_user(conn, &user_uuid)?;
+        let mut devices = crate::repository::assets::get_devices_for_user(conn, &user_uuid)?;
+        sight.retain(&mut devices, |a| a.client_id);
         Ok(devices_to_responses(conn, devices))
     });
 
@@ -2513,7 +2550,8 @@ pub async fn get_paginated_devices_excluding(
     let search = query.search.clone();
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok((Vec::new(), 0));
         }
         let (devices, total_count) =
@@ -2523,6 +2561,7 @@ pub async fn get_paginated_devices_excluding(
                 page_size,
                 search.as_deref(),
                 &exclude_ids,
+                &sight,
             )?;
         let device_responses = devices_to_responses(conn, devices);
         Ok((device_responses, total_count))

@@ -1,8 +1,9 @@
 // Workspace-wide asset choices.
 import apiClient from '../apiClient'
 
-/** What requesters see of the workspace's assets. Staff always see every asset. */
-export type RequesterAssetVisibility = 'all' | 'none'
+/** What requesters see of the workspace's assets: every one, the ones their
+ * client owns, or none. Staff always see every asset. */
+export type RequesterAssetVisibility = 'all' | 'client' | 'none'
 
 export interface AssetSettings {
   requester_visibility: RequesterAssetVisibility

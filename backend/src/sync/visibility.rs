@@ -9,8 +9,9 @@
 //! workspace's sessions only when it is about one of its people
 //! (`repository::directory`) and carries only the fields the viewer may see
 //! ([`crate::sync::user_projection`]), a knowledge gap is left out for a
-//! viewer who can't open a page it names, a requester gets no asset
-//! record when the workspace shows requesters no assets, and a site, a
+//! viewer who can't open a page it names, a requester gets only the asset
+//! records the workspace shows them (`repository::assets::asset_sight`:
+//! every asset, their client's, or none), and a site, a
 //! location inside one or a client reaches whoever
 //! `repository::places::access` opens it to, a requester who may no longer
 //! see one getting a delete in its place. It is the single place that
@@ -43,6 +44,7 @@ use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::{PlatformRole, SyncAggregate, SyncOp, User};
+use crate::repository::assets::AssetSight;
 use crate::repository::places::{self, PlaceReader};
 use crate::repository::ticket_visibility::{self, VisibilityContext};
 use crate::repository::{comments, directory, documentation, knowledge_gaps, user_helpers};
@@ -138,6 +140,11 @@ pub struct ActionView {
     pub gap_id: Option<i64>,
     /// `data.site_id` when present (a location's site).
     pub site_id: Option<i32>,
+    /// `data.asset_id` when present (a ticket's link to an asset, usage, a
+    /// loan).
+    pub asset_id: Option<i32>,
+    /// `data.client_id` when present: on an `asset` row, whose it is.
+    pub client_id: Option<i32>,
 }
 
 impl ActionView {
@@ -211,6 +218,8 @@ impl ActionView {
                 .collect(),
             gap_id: aggregate_id.parse().ok(),
             site_id: i32_at("site_id"),
+            asset_id: i32_at("asset_id"),
+            client_id: i32_at("client_id"),
         }
     }
 }
@@ -230,8 +239,8 @@ pub fn marks_access_change_for(event_type: &str, aggregate_id: &str, user_uuid: 
 }
 
 /// Records about an asset that reach requesters: the asset, its link to a
-/// ticket, usage on a ticket, and a loan to them. None of them reaches a
-/// requester when the workspace shows requesters no assets.
+/// ticket, usage on a ticket, and a loan to them. Each reaches a requester
+/// only when the asset is one the workspace shows them.
 fn is_asset_record(agg: SyncAggregate) -> bool {
     matches!(
         agg,
@@ -240,6 +249,28 @@ fn is_asset_record(agg: SyncAggregate) -> bool {
             | SyncAggregate::AssetUsage
             | SyncAggregate::AssetLoan
     )
+}
+
+/// Whether an asset record goes to a viewer with the batch's asset sight: an
+/// `asset` row when its owner is one they get (a bare-id delete whenever
+/// they get any asset: a prune of one they never held is a no-op), and a
+/// link, usage or loan when the asset it names is. Any other record: true.
+fn asset_record_visible(v: &ActionView, r: &Resolved) -> bool {
+    let Some(agg) = v.aggregate.filter(|a| is_asset_record(*a)) else {
+        return true;
+    };
+    if r.assets.sees_none() {
+        return false;
+    }
+    if let AssetSight::All = r.assets {
+        return true;
+    }
+    if agg == SyncAggregate::Asset {
+        return (v.is_delete && v.bare_id) || r.assets.sees(v.client_id);
+    }
+    v.asset_id
+        .and_then(|id| r.asset_owners.get(&id))
+        .is_some_and(|owner| r.assets.sees(*owner))
 }
 
 /// True when this aggregate carries a ticket id and so needs the
@@ -264,10 +295,15 @@ struct Resolved {
     hidden_gaps: HashSet<i64>,
     /// Which of the batch's `user` rows are about this workspace's people.
     people: HashSet<Uuid>,
-    /// The workspace shows requesters no assets and the viewer is one: no
-    /// asset record reaches them (`site_settings.requester_asset_visibility`).
-    /// Read per batch, so a change reaches open streams with their next one.
-    assets_hidden: bool,
+    /// Which assets the viewer gets (`repository::assets::asset_sight`):
+    /// every one for staff; for a requester every one, their client's, or
+    /// none. Read per batch, so a change reaches open streams with their next
+    /// one. None on a failed read.
+    assets: AssetSight,
+    /// Under a client sight, the owner of each asset the batch's links, usage
+    /// and loans name. An asset missing here (gone, or a failed read) is one
+    /// the viewer doesn't get.
+    asset_owners: HashMap<i32, Option<i32>>,
     /// The batch's plugins the viewer is in the audience of
     /// (`services::plugins::access`). A failed lookup leaves it empty.
     visible_plugins: HashSet<Uuid>,
@@ -295,7 +331,12 @@ impl Resolved {
             hidden_collections: HashSet::new(),
             hidden_gaps: HashSet::new(),
             people: HashSet::new(),
-            assets_hidden: !viewer.sees_all(),
+            assets: if viewer.sees_all() {
+                AssetSight::All
+            } else {
+                AssetSight::none()
+            },
+            asset_owners: HashMap::new(),
             visible_plugins: HashSet::new(),
             // Staff see every place without a lookup, so theirs can't fail.
             places: if viewer.sees_all() {
@@ -349,6 +390,13 @@ fn action_delivery(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> Deliver
     let retracts_place = !viewer.sees_all()
         && v.aggregate.is_some_and(places::access::retracts)
         && v.aggregate_id.is_some();
+    // So does an asset a requester shown their client's assets no longer
+    // gets (moved to another client), so a client that held it drops it.
+    // Under `none` the client has dropped every asset already.
+    let retracts_asset = !viewer.sees_all()
+        && v.aggregate == Some(SyncAggregate::Asset)
+        && v.aggregate_id.is_some()
+        && matches!(&r.assets, AssetSight::OwnedBy(owners) if !owners.is_empty());
     // A documentation row addressed to people (a re-send after a change to
     // one person's roles or groups) is for them alone: no one else's access
     // changed.
@@ -364,7 +412,7 @@ fn action_delivery(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> Deliver
     if action_is_visible(v, viewer, r) {
         return Delivery::Send;
     }
-    if (is_doc || retracts_place) && v.aggregate_id.is_some() {
+    if (is_doc || retracts_place || retracts_asset) && v.aggregate_id.is_some() {
         Delivery::Retract
     } else {
         Delivery::Drop
@@ -402,6 +450,7 @@ impl Retraction {
             SyncAggregate::Site => "site.deleted",
             SyncAggregate::SiteLocation => "site_location.deleted",
             SyncAggregate::Client => "client.deleted",
+            SyncAggregate::Asset => "asset.deleted",
             _ => return None,
         };
         let id: i32 = aggregate_id.parse().ok()?;
@@ -469,8 +518,8 @@ fn action_is_visible(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> bool 
                     || v.subject_uuid
                         .is_some_and(|u| u == me || r.people.contains(&u))
             }
-            // Everyone, unless the workspace shows requesters no assets.
-            SyncAggregate::Asset => !r.assets_hidden,
+            // Everyone the workspace shows the asset to.
+            SyncAggregate::Asset => asset_record_visible(v, r),
             // Those in the plugin's audience. A delete names only the plugin,
             // and lets any client holding it tear it down.
             SyncAggregate::Plugin => {
@@ -494,7 +543,8 @@ fn action_is_visible(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> bool 
         Audience::Admin => viewer.is_admin,
         Audience::Addressee => addressed_to_me,
         Audience::StaffAndAddressee => {
-            viewer.sees_all() || (addressed_to_me && !(is_asset_record(agg) && r.assets_hidden))
+            viewer.sees_all()
+                || (addressed_to_me && (!is_asset_record(agg) || asset_record_visible(v, r)))
         }
         // Documentation: exclusion model, visible to everyone EXCEPT the
         // rows in the hidden set. Fail-closed drops all doc rows.
@@ -532,7 +582,7 @@ fn ticket_row_is_visible(
     let Some(visible) = r.visible_tickets.as_ref() else {
         return true; // sees_all
     };
-    if is_asset_record(agg) && r.assets_hidden {
+    if is_asset_record(agg) && !asset_record_visible(v, r) {
         return false;
     }
     // Bare-id prune signals (`{id}` only) carry no information about a
@@ -680,19 +730,46 @@ pub fn deliveries<T>(
     };
 
     // --- Assets (only for restricted viewers) ---
-    // Whether the workspace shows requesters its assets, read on this
-    // connection's pin. A failed read hides them (fail-closed).
-    let assets_hidden = !sees_all
-        && views
-            .iter()
-            .any(|v| v.aggregate.is_some_and(is_asset_record))
-        && match crate::repository::assets::requester_asset_visibility(conn) {
-            Ok(setting) => setting == crate::models::RequesterAssetVisibility::None,
+    // Which assets the workspace shows the viewer, read on this connection's
+    // pin, and under a client sight the owners of the assets the batch's
+    // links, usage and loans name. A failed read shows none (fail-closed).
+    let has_asset_records = views
+        .iter()
+        .any(|v| v.aggregate.is_some_and(is_asset_record));
+    let assets = if sees_all || !has_asset_records {
+        AssetSight::All
+    } else {
+        match crate::repository::assets::asset_sight(conn, &viewer.places()) {
+            Ok(sight) => sight,
             Err(e) => {
                 tracing::error!(error = %e, "sync visibility: asset visibility lookup failed; dropping asset rows (fail-closed)");
-                true
+                AssetSight::none()
             }
-        };
+        }
+    };
+    let named: Vec<i32> = if matches!(&assets, AssetSight::OwnedBy(o) if !o.is_empty()) {
+        views
+            .iter()
+            .filter(|v| {
+                v.aggregate
+                    .is_some_and(|a| is_asset_record(a) && a != SyncAggregate::Asset)
+            })
+            .filter_map(|v| v.asset_id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (assets, asset_owners) = if named.is_empty() {
+        (assets, HashMap::new())
+    } else {
+        match crate::repository::assets::owners_of(conn, &named) {
+            Ok(owners) => (assets, owners),
+            Err(e) => {
+                tracing::error!(error = %e, "sync visibility: asset owner lookup failed; dropping asset rows (fail-closed)");
+                (AssetSight::none(), HashMap::new())
+            }
+        }
+    };
 
     // --- Plugins (applies to every viewer) ---
     // A plugin's records reach those its components are shown to. A plugin
@@ -804,7 +881,8 @@ pub fn deliveries<T>(
         hidden_collections,
         hidden_gaps,
         people,
-        assets_hidden,
+        assets,
+        asset_owners,
         visible_plugins,
         places,
         doc_fail,
@@ -995,6 +1073,8 @@ mod tests {
             addressees: Vec::new(),
             gap_id: None,
             site_id: None,
+            asset_id: None,
+            client_id: None,
         }
     }
 
@@ -1026,7 +1106,8 @@ mod tests {
             hidden_collections: HashSet::new(),
             hidden_gaps: HashSet::new(),
             people: HashSet::new(),
-            assets_hidden: false,
+            assets: AssetSight::All,
+            asset_owners: HashMap::new(),
             visible_plugins: HashSet::new(),
             places: if viewer.sees_all() {
                 places::access::PlaceSight::all()
@@ -1090,7 +1171,9 @@ mod tests {
         }
         for viewer in [member(), staff()] {
             let mut r = resolved(&viewer);
-            r.assets_hidden = !viewer.sees_all();
+            if !viewer.sees_all() {
+                r.assets = AssetSight::none();
+            }
             for v in records() {
                 assert_eq!(
                     action_is_visible(&v, &viewer, &r),
@@ -1110,6 +1193,81 @@ mod tests {
             &member(),
             &failed
         ));
+    }
+
+    /// The workspace shows requesters their client's assets (client 3): a
+    /// member gets an asset row their client owns, and a link, usage or
+    /// loan of one; another client's asset, or the workspace's own, is
+    /// retracted, and the records naming it are dropped. A bare-id delete
+    /// passes. Staff get everything.
+    #[test]
+    fn a_client_sight_sends_only_the_clients_assets() {
+        let me = Uuid::nil();
+        let member = member();
+        let mut r = resolved(&member);
+        r.assets = AssetSight::OwnedBy(std::collections::BTreeSet::from([3]));
+        r.asset_owners = HashMap::from([(10, Some(3)), (20, Some(4)), (30, None)]);
+        let asset = |id: i32, client: Option<i32>| ActionView {
+            aggregate_id: Some(id),
+            client_id: client,
+            ..view(SyncAggregate::Asset, false)
+        };
+        assert_eq!(
+            action_delivery(&asset(10, Some(3)), &member, &r),
+            Delivery::Send
+        );
+        for (id, client) in [(20, Some(4)), (30, None)] {
+            assert_eq!(
+                action_delivery(&asset(id, client), &member, &r),
+                Delivery::Retract,
+                "asset {id}"
+            );
+        }
+        let prune = ActionView {
+            aggregate_id: Some(20),
+            bare_id: true,
+            ..view(SyncAggregate::Asset, true)
+        };
+        assert_eq!(action_delivery(&prune, &member, &r), Delivery::Send);
+        let about = |agg, asset_id| {
+            let mut v = view(agg, false);
+            v.ticket_id = Some(1);
+            v.asset_id = Some(asset_id);
+            v.addressees = vec![me];
+            v
+        };
+        for agg in [
+            SyncAggregate::TicketAsset,
+            SyncAggregate::AssetUsage,
+            SyncAggregate::AssetLoan,
+        ] {
+            assert!(action_is_visible(&about(agg, 10), &member, &r), "{agg:?}");
+            for other in [20, 30, 99] {
+                assert!(
+                    !action_is_visible(&about(agg, other), &member, &r),
+                    "{agg:?} of asset {other}"
+                );
+                assert_eq!(
+                    action_delivery(&about(agg, other), &member, &r),
+                    Delivery::Drop,
+                    "{agg:?} of asset {other}"
+                );
+            }
+        }
+        let staff = staff();
+        let r = resolved(&staff);
+        assert_eq!(
+            action_delivery(&asset(20, Some(4)), &staff, &r),
+            Delivery::Send
+        );
+        // Under `none`, an asset row is dropped, not retracted: the client
+        // dropped every asset when `assets_visible` went false.
+        let mut none = resolved(&member);
+        none.assets = AssetSight::none();
+        assert_eq!(
+            action_delivery(&asset(10, Some(3)), &member, &none),
+            Delivery::Drop
+        );
     }
 
     fn check_with_comments(v: &ActionView, viewer: &SyncViewer, comments: &[i32]) -> bool {

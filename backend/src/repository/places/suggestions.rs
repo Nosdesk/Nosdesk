@@ -43,13 +43,15 @@ pub fn location_suggestions(
     if !reader.sees_everything() {
         return Ok(Vec::new());
     }
-    Ok(crate::repository::assets::list_asset_locations(conn, None)?
-        .into_iter()
-        .map(|s| Suggestion {
-            text: s.location,
-            asset_count: s.asset_count,
-        })
-        .collect())
+    Ok(
+        crate::repository::assets::list_asset_locations(conn, None, None)?
+            .into_iter()
+            .map(|s| Suggestion {
+                text: s.location,
+                asset_count: s.asset_count,
+            })
+            .collect(),
+    )
 }
 
 /// Make a location of `site_id` (under `parent_id`, or at its top level)

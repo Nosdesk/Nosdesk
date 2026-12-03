@@ -219,7 +219,7 @@ pub async fn place(mut tc: TenantConn, auth: AuthContext, path: web::Path<i32>) 
     let asset_id = path.into_inner();
     let reader = PlaceReader::from_auth(&auth);
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         let asset = assets_repo::get_device_by_id(conn, asset_id)?;
         let standin = live_standin(conn, &auth, &reader, asset_id)?;
         Ok((repo::whereabouts(conn, &reader, &asset)?, standin))
@@ -252,7 +252,7 @@ pub async fn list(
     let reader = PlaceReader::from_auth(&auth);
     let limit = query.limit.unwrap_or(100);
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         let sight = access::site_sight(conn, &reader)?;
         repo::moves_for_asset(conn, &sight, asset_id, query.before, limit)
