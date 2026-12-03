@@ -307,6 +307,21 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 debug = "line-tables-only"
 split-debuginfo = "packed"
 
+# The regex engine, optimised in dev and test builds too. The lint tests in
+# tests/it run their patterns over the whole source; unoptimised, the slowest
+# took a minute and more on CI and set when each tests/it shard finished.
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
 # Fast-compiling unoptimised profile for throwaway dev/staging images (the
 # dev-image CI workflow passes --profile fast). Inherits release config but
 # drops optimisation: opt-level 0 + many codegen units compiles far faster
