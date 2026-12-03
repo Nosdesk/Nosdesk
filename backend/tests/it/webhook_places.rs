@@ -562,7 +562,7 @@ async fn site_events_carry_ids_and_names_and_a_home_only_its_id() {
 
     // An edit, an archive and a restore each go out; an edit of the home
     // goes out as its id alone.
-    in_a(&f, |c| {
+    let archived = in_a(&f, |c| {
         let staff = PlaceReader::Staff;
         sites::update(
             c,
@@ -574,7 +574,7 @@ async fn site_events_carry_ids_and_names_and_a_home_only_its_id() {
                 ..Default::default()
             },
         )?;
-        sites::archive(c, &staff, p.hq)?;
+        let archived = sites::archive(c, &staff, p.hq)?;
         sites::restore(c, &staff, p.hq)?;
         sites::update(
             c,
@@ -584,26 +584,42 @@ async fn site_events_carry_ids_and_names_and_a_home_only_its_id() {
                 name: Some("Jane's flat".into()),
                 ..Default::default()
             },
-        )
+        )?;
+        Ok::<_, backend::repository::places::PlaceError>(archived)
     });
     let got = heard(&f);
+    let hq = |archived_at: Value| {
+        json!({
+            "id": p.hq,
+            "name": "Main office",
+            "code": "MEL-HQ",
+            "client_id": p.acme,
+            "kind": "office",
+            "status": "closed",
+            "residential": false,
+            "archived_at": archived_at,
+        })
+    };
+    let home = json!({
+        "id": p.home,
+        "name": null,
+        "code": null,
+        "client_id": null,
+        "kind": null,
+        "status": null,
+        "residential": true,
+        "archived_at": null,
+    });
+    assert!(archived.archived_at.is_some());
     assert_eq!(
-        events(&got),
-        [
-            "site.updated",
-            "site.archived",
-            "site.restored",
-            "site.updated"
-        ],
-        "{got:#?}"
+        got,
+        vec![
+            ("site.updated".to_string(), hq(Value::Null)),
+            ("site.archived".to_string(), hq(json!(archived.archived_at))),
+            ("site.restored".to_string(), hq(Value::Null)),
+            ("site.updated".to_string(), home),
+        ]
     );
-    assert_eq!(got[0].1["name"], "Main office");
-    assert_eq!(got[0].1["status"], "closed");
-    assert!(got[1].1["archived_at"].is_string(), "{}", got[1].1);
-    assert_eq!(got[2].1["archived_at"], Value::Null);
-    assert_eq!(got[3].1["id"], p.home);
-    assert_eq!(got[3].1["name"], Value::Null);
-    assert!(!got[3].1.to_string().contains("flat"), "{}", got[3].1);
 }
 
 #[actix_web::test]

@@ -66,6 +66,9 @@ const SKIPPED: &[&str] = &[
     "ticket.rated",
     // Reordering a ticket within a day is no activity.
     "ticket.rank_changed",
+    // The webhook name for a ticket's place (`ticket_place.*` sync events),
+    // never a ticket sync event.
+    "ticket.place_changed",
 ];
 
 fn actor(ws: &WorkspaceSeed) -> ActorContext {
