@@ -335,9 +335,3 @@ mod workspace_role_resolution;
 mod workspace_scoped_keys;
 mod workspace_search_reindex;
 mod workspace_smtp_relay;
-
-// TEMP: proves the Backend (Rust) gate fails when one shard fails.
-#[test]
-fn ci_gate_goes_red_when_a_shard_fails() {
-    panic!("deliberate failure");
-}
