@@ -11697,6 +11697,7 @@ location-search-off = Address search isn't turned on here.
 csv-import-type-sites = Sites and locations
 import-field-sites-name = Name
 import-field-sites-code = Code
+import-field-sites-client = Client
 import-field-sites-external-ref = External reference
 import-field-sites-kind = Kind
 import-field-sites-status = Status

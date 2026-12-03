@@ -13586,6 +13586,8 @@ csv-import-type-sites = Locaties en plekken
 import-field-sites-name = Naam
 # MT: pending native review (nl-NL)
 import-field-sites-code = Code
+# MACHINE TRANSLATION, pending native review
+import-field-sites-client = Klant
 # MT: pending native review (nl-NL)
 import-field-sites-external-ref = Externe referentie
 # MT: pending native review (nl-NL)
