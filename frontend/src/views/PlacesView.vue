@@ -417,12 +417,17 @@ const backTarget = computed(() => {
 const chosen = computed(() => summary.value != null || clientSummary.value != null)
 
 // A client coming into scope fits the map to its sites, and leaving it fits
-// every site again. Moving between one client's sites keeps the view.
+// every site again. Moving between one client's sites keeps the view. A
+// chosen place wins: a client's site chosen from Find, a link or search
+// brings its client into scope as well, and the map goes to the site.
 watch(
   scopeClientId,
   (now, before) => {
     if (now === before) return
-    void nextTick(() => map.value?.fit?.())
+    void nextTick(() => {
+      if (selectedPin.value) return
+      map.value?.fit?.()
+    })
   },
 )
 
