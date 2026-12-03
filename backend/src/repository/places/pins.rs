@@ -8,7 +8,9 @@
 //! - **jobs**: the open tickets that have a place, grouped by where they
 //!   are. Jobs at one site share the site's pin. Jobs at one unnamed address
 //!   share a pin too, grouped by the copy's `address_hash`; a pin dropped
-//!   with no address stands alone.
+//!   with no address stands alone. A job whose site has moved since its copy
+//!   (the address hashes differ) stands at its copy until someone chooses
+//!   Update, whether the move is unanswered or was answered Keep (A7).
 //!
 //! **Who.** Staff and the system only. A requester is answered with nothing
 //! from every layer, their own client's sites included: no requester's
@@ -291,10 +293,20 @@ fn location_layer(
     Ok((pins, more))
 }
 
-/// The key of the place a ticket's copy stands at.
-fn job_key(place: &TicketPlace) -> String {
-    match (place.site_id, place.address_hash.as_deref()) {
-        (Some(site), _) => format!("site:{site}"),
+/// The site a job stands at: its site while the copy still matches it. A
+/// site that has moved since the copy (another address hash) leaves the job
+/// at its copy until someone chooses Update (A7), as the ticket's place card
+/// reads it (`ticket_places::site_move_date`).
+fn standing_site<'a>(place: &TicketPlace, sites: &'a HashMap<i32, Site>) -> Option<&'a Site> {
+    let site = sites.get(&place.site_id?)?;
+    (site.address_hash == place.address_hash).then_some(site)
+}
+
+/// The key of the place a ticket's job stands at: its site's, else its
+/// copy's address, else its own.
+fn job_key(place: &TicketPlace, site: Option<&Site>) -> String {
+    match (site, place.address_hash.as_deref()) {
+        (Some(site), _) => format!("site:{}", site.id),
         (None, Some(hash)) => format!("address:{hash}"),
         (None, None) => format!("ticket:{}", place.ticket_id),
     }
@@ -345,14 +357,15 @@ fn job_groups(
     let mut order: Vec<String> = Vec::new();
     let mut groups: BTreeMap<String, JobPin> = BTreeMap::new();
     for place in &places {
-        let key = job_key(place);
+        let site = standing_site(place, &site_rows);
+        let key = job_key(place, site);
         let job = JobAt {
             ticket_id: place.ticket_id,
             location_id: place.location_id,
         };
         if let Some(group) = groups.get_mut(&key) {
             // Jobs at one address share the first pin found among them.
-            if group.latitude.is_none() && group.site_id.is_none() {
+            if group.latitude.is_none() && !group.key.starts_with("site:") {
                 group.latitude = place.latitude;
                 group.longitude = place.longitude;
                 group.precision = place.precision().map(str::to_string);
@@ -362,8 +375,7 @@ fn job_groups(
             continue;
         }
         // A job at a site is drawn where the site is now; one whose site
-        // has gone from the reader keeps what it copied.
-        let site = place.site_id.and_then(|id| site_rows.get(&id));
+        // has moved since, or has gone from the reader, keeps what it copied.
         let pin = match site {
             Some(site) => JobPin {
                 key: key.clone(),

@@ -52,6 +52,14 @@ export function jobPlaceWords(
     const at = places.get(place.ticket_id)
     const site = place.site_id == null ? undefined : siteById.get(place.site_id)
     if (site) {
+      // A site that has moved since the job's copy leaves the job at its
+      // copy until someone chooses Update (A7): the jobs layer then draws it
+      // by the copy (a key other than the site's), and the street and the
+      // maps link follow the layer.
+      if (at && at.key !== `site:${site.id}`) {
+        words.set(place.ticket_id, { town: site.name, street: at.address ?? at.street, maps: mapsHrefOf(at, at.address) })
+        continue
+      }
       const street = site.address ?? at?.street ?? at?.address ?? null
       words.set(place.ticket_id, {
         town: site.name,

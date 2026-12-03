@@ -1099,6 +1099,93 @@ async fn keep_answers_a_sites_move_for_everyone_until_it_moves_again() {
     assert_eq!(got["code"], "TICKET_CLOSED");
 }
 
+/// The map's jobs layer reads a job where the ticket says it is: at its site
+/// while the copy matches it, and at the copy once the site has moved, both
+/// while nobody has answered and after Keep, until Update copies the site
+/// again (A7). My day's street and Open in Maps read this layer.
+#[actix_web::test]
+async fn a_job_whose_site_moved_stands_at_its_copy_on_the_map_until_update() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let kept = ticket(&f, Some(f.requester), false);
+    let updated = ticket(&f, Some(f.requester), false);
+    set(&f, kept, at_site(&f, None));
+    set(&f, updated, at_site(&f, None));
+    let copy = stored(&f, kept).expect("kept");
+
+    // The group holding `id` in the jobs layer.
+    let group_of = |got: &Value, id: i32| -> Value {
+        got["jobs"]
+            .as_array()
+            .expect("jobs")
+            .iter()
+            .find(|g| {
+                g["jobs"]
+                    .as_array()
+                    .is_some_and(|jobs| jobs.iter().any(|j| j["ticket_id"] == id))
+            })
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let pins = "/api/places/pins?layers=jobs";
+    let site_key = format!("site:{}", f.site.id);
+
+    let (status, got) = call(&f, f.agent, Method::GET, pins, None).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(group_of(&got, kept)["key"], site_key.as_str(), "{got}");
+
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::update(
+            c,
+            &PlaceReader::Staff,
+            f.site.id,
+            SiteEdit {
+                street: Some(Some("200 Swan St".into())),
+                ..Default::default()
+            },
+        )
+    });
+
+    // Unanswered: both jobs stand at the address they copied, together.
+    let (_, got) = call(&f, f.agent, Method::GET, pins, None).await;
+    let group = group_of(&got, kept);
+    assert_eq!(
+        group["key"],
+        format!("address:{}", copy.address_hash.clone().expect("a hash")).as_str(),
+        "{got}"
+    );
+    assert_eq!(group["street"], "14 Church St");
+    assert_eq!(group["latitude"], copy.latitude.expect("a pin"));
+    assert_eq!(group_of(&got, updated)["key"], group["key"]);
+
+    // Keep is the same answer on the map.
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/tickets/{kept}/place/keep"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    // Update copies the site again, and that job is at the site once more.
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/tickets/{updated}/place/refresh"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+
+    let (_, got) = call(&f, f.agent, Method::GET, pins, None).await;
+    assert_eq!(group_of(&got, kept)["street"], "14 Church St", "{got}");
+    let at_site = group_of(&got, updated);
+    assert_eq!(at_site["key"], site_key.as_str(), "{got}");
+    assert_eq!(at_site["street"], "200 Swan St");
+}
+
 #[actix_web::test]
 async fn a_deleted_location_leaves_the_copy_and_its_path() {
     let db = common::TestDb::new();
