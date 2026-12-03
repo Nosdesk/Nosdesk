@@ -3,9 +3,13 @@
 //!
 //! A row names one site and, optionally, one location inside it. The site
 //! is found by its external reference, else its code, else the name of a
-//! live site of the workspace's own (with no client: names are unique per
-//! client, so a client's site is found by its code or reference); a row
-//! that finds none makes one, with no client. A location is a path from
+//! live site of the client the row's Client cell names (names are unique
+//! per client, so two clients can each have a "Head office"), or of the
+//! workspace's own with that cell blank; a row that finds none makes one,
+//! for that client. A Client cell names a client by its name or code; one
+//! the workspace hasn't got is the row's error, as an import never makes a
+//! client (the first client closes unassigned sites to requesters, which
+//! is the Clients page's to say). A location is a path from
 //! the top of the site ("Level 2 > Comms room", `>` or `›` between levels),
 //! or a name under the path in the Parent location column. Each level a
 //! path names is found by name under the one above it, or made. So the same
@@ -20,6 +24,8 @@
 //! `archived`, plus `parent`, `location` and `location_kind`:
 //!   - name            required; for a new site, its name
 //!   - code            optional; finds the site, unique in the workspace
+//!   - client          optional; the client whose site it is, by name or
+//!                     code; blank keeps the site's client
 //!   - external_ref    optional; finds the site, its id where it came from
 //!   - kind, status (planned | active | closed), street, city, region,
 //!     postal_code, country, time_zone, notes
@@ -37,7 +43,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::db::DbConnection;
-use crate::models::{Site, SiteLocation, SiteSource, SiteStatus};
+use crate::models::{Client, Site, SiteLocation, SiteSource, SiteStatus};
+use crate::repository::places::clients;
 use crate::repository::places::locations::{self, LocationEdit, LocationInput};
 use crate::repository::places::placing::{self, PATH_SEPARATOR};
 use crate::repository::places::sites::{self, SiteEdit, SiteInput};
@@ -56,6 +63,7 @@ use super::values::{self, Choice};
 pub const HEADERS: &[&str] = &[
     "name",
     "code",
+    "client",
     "external_ref",
     "kind",
     "status",
@@ -76,9 +84,10 @@ pub const HEADERS: &[&str] = &[
 
 /// The site's own fields, as the rows' cells and a site's planned values
 /// name them.
-const SITE_FIELDS: [&str; 15] = [
+const SITE_FIELDS: [&str; 16] = [
     "name",
     "code",
+    "client",
     "external_ref",
     "kind",
     "status",
@@ -94,8 +103,8 @@ const SITE_FIELDS: [&str; 15] = [
     "notes",
 ];
 
-/// The fields compared ignoring case: what sites are found by.
-const FOLDED: [&str; 2] = ["name", "code"];
+/// The fields compared ignoring case: what sites and clients are found by.
+const FOLDED: [&str; 3] = ["name", "code", "client"];
 
 /// An import is a workspace admin's job over every place.
 const READER: PlaceReader = PlaceReader::System;
@@ -114,6 +123,7 @@ impl Importer for SiteImporter {
         Ok(vec![
             FieldSpec::fixed(t, "name", "Name", Core, Text, true),
             FieldSpec::fixed(t, "code", "Code", Core, Text, false),
+            FieldSpec::fixed(t, "client", "Client", Core, Text, false),
             FieldSpec::fixed(t, "external_ref", "External reference", Core, Text, false),
             FieldSpec::fixed(t, "kind", "Kind", Core, Text, false),
             FieldSpec::fixed(t, "status", "Status", Core, Enum, false).with_enum(
@@ -145,6 +155,13 @@ impl Importer for SiteImporter {
             ("placename", "name"),
             ("sitecode", "code"),
             ("shortcode", "code"),
+            ("clientname", "client"),
+            ("customer", "client"),
+            ("customername", "client"),
+            ("tenant", "client"),
+            ("organization", "client"),
+            ("organisation", "client"),
+            ("company", "client"),
             ("externalref", "external_ref"),
             ("externalid", "external_ref"),
             ("id", "external_ref"),
@@ -327,12 +344,12 @@ fn write_row(
     let after = &work.after;
     let site_id = match work.site {
         SiteRef::New => {
-            let site = sites::create(conn, &READER, site_input(after, ctx))?;
+            let site = sites::create(conn, &READER, site_input(after, work.client, ctx))?;
             site.id
         }
         SiteRef::Planned(index) => {
             let id = planner.sites[index].id.ok_or(PlaceError::NotFound)?;
-            let edit = site_edit(&work.changes);
+            let edit = site_edit(&work.changes, work.client);
             if !edit_is_empty(&edit) {
                 sites::update(conn, &READER, id, edit)?;
             }
@@ -386,8 +403,8 @@ fn write_row(
     Ok((site_id, made))
 }
 
-/// A new site from its planned values.
-fn site_input(after: &Values, ctx: &ImportContext) -> SiteInput {
+/// A new site from its planned values, for `client`.
+fn site_input(after: &Values, client: Option<i32>, ctx: &ImportContext) -> SiteInput {
     let text = |field: &str| after.get(field).cloned().flatten();
     SiteInput {
         name: text("name").unwrap_or_default(),
@@ -407,12 +424,14 @@ fn site_input(after: &Values, ctx: &ImportContext) -> SiteInput {
         source: Some(SiteSource::Import),
         import_job_id: Some(ctx.job_id),
         created_by: ctx.actor,
-        client_id: None,
+        client_id: client,
     }
 }
 
-/// The edit that writes `changes` to a site. A pin is set on its own.
-fn site_edit(changes: &BTreeMap<String, FieldChange>) -> SiteEdit {
+/// The edit that writes `changes` to a site, `client` being the site's
+/// client after them. A pin is set on its own. A blank cell never writes,
+/// so a client is changed and never cleared.
+fn site_edit(changes: &BTreeMap<String, FieldChange>, client: Option<i32>) -> SiteEdit {
     let set = |field: &str| changes.get(field).map(|c| c.after.clone());
     SiteEdit {
         name: set("name").flatten(),
@@ -428,7 +447,7 @@ fn site_edit(changes: &BTreeMap<String, FieldChange>) -> SiteEdit {
         notes: set("notes"),
         residential: set("residential").map(|v| v.as_deref() == Some(YES)),
         external_ref: set("external_ref"),
-        client_id: None,
+        client_id: client.filter(|_| changes.contains_key("client")).map(Some),
     }
 }
 
@@ -446,6 +465,7 @@ fn edit_is_empty(edit: &SiteEdit) -> bool {
         && edit.notes.is_none()
         && edit.residential.is_none()
         && edit.external_ref.is_none()
+        && edit.client_id.is_none()
 }
 
 const YES: &str = "yes";
@@ -467,11 +487,10 @@ struct PlannedSite {
     values: Values,
     /// The row of the file that first set each field.
     set_by: HashMap<&'static str, usize>,
-    /// It belongs to a client. A file names the workspace's own sites, so a
-    /// client's site is found by its code or external reference, never its
-    /// name: names are unique per client (two clients can each have a "Head
-    /// office"), and a name alone can't say whose.
-    client: bool,
+    /// The client whose site it is. Names are unique per client (two
+    /// clients can each have a "Head office"), so a name finds a site only
+    /// with its client.
+    client: Option<i32>,
 }
 
 /// A live location the file can name.
@@ -521,6 +540,8 @@ struct RowWork {
     location_kind: Option<String>,
     /// The kind the row gives a location that is there before it.
     kind_change: Option<FieldChange>,
+    /// The site's client once the row is written.
+    client: Option<i32>,
     label: String,
     key: Option<String>,
 }
@@ -564,13 +585,15 @@ impl RowWork {
 struct Planner {
     sites: Vec<PlannedSite>,
     locations: Vec<PlannedLocation>,
+    clients: ClientDirectory,
     by_external_ref: HashMap<String, usize>,
     /// By lowercased code.
     by_code: HashMap<String, usize>,
-    /// Live sites by lowercased name.
-    by_name: HashMap<String, usize>,
-    /// Archived sites by lowercased name, the last archived of a name.
-    archived_names: HashMap<String, usize>,
+    /// Live sites by client and lowercased name.
+    by_name: HashMap<(Option<i32>, String), usize>,
+    /// Archived sites by client and lowercased name, the last archived of a
+    /// name.
+    archived_names: HashMap<(Option<i32>, String), usize>,
     /// Live locations by site, parent and lowercased name.
     children: HashMap<(usize, Option<usize>, String), usize>,
     /// Live locations by site and lowercased name, anywhere in the site.
@@ -580,9 +603,11 @@ struct Planner {
 impl Planner {
     fn load(conn: &mut DbConnection) -> Result<Self, diesel::result::Error> {
         let directory = placing::directory(conn, &READER)?;
+        let clients = ClientDirectory::new(clients::list(conn, &READER, true)?);
         let mut planner = Self {
             sites: Vec::new(),
             locations: Vec::new(),
+            clients,
             by_external_ref: HashMap::new(),
             by_code: HashMap::new(),
             by_name: HashMap::new(),
@@ -597,9 +622,9 @@ impl Planner {
                 id: Some(site.id),
                 archived: site.archived_at.is_some(),
                 existed: true,
-                values: values_of(site),
+                values: values_of(site, &planner.clients),
                 set_by: HashMap::new(),
-                client: site.client_id.is_some(),
+                client: site.client_id,
             });
         }
         // Parents before children: by depth.
@@ -649,11 +674,12 @@ impl Planner {
         if let Some(Some(code)) = site.values.get("code") {
             self.by_code.insert(code.to_lowercase(), index);
         }
-        if let Some(Some(name)) = site.values.get("name").filter(|_| !site.client) {
+        if let Some(Some(name)) = site.values.get("name") {
+            let key = (site.client, name.to_lowercase());
             if site.archived {
-                self.archived_names.insert(name.to_lowercase(), index);
+                self.archived_names.insert(key, index);
             } else {
-                self.by_name.insert(name.to_lowercase(), index);
+                self.by_name.insert(key, index);
             }
         }
     }
@@ -679,12 +705,21 @@ impl Planner {
     }
 
     /// The site a row names: by external reference, else code, else the
-    /// name of a live site, else of an archived one. `None` when it names
-    /// none, so it makes one.
+    /// name of a live site of the client its Client cell names (or of the
+    /// workspace's own, the cell blank), else of an archived one. `None`
+    /// when it names none, so it makes one.
     fn find(&self, row: &HashMap<String, String>) -> Option<(usize, String)> {
         let external_ref = cell(row, "external_ref");
         let code = cell(row, "code");
         let name = cell(row, "name");
+        // The clients whose names to look in: those the Client cell names
+        // (a live one before an archived one of the same name), or the
+        // workspace's own with it blank. A cell that names no client finds
+        // no site by name.
+        let owners: Vec<Option<i32>> = match cell(row, "client") {
+            Some(text) => self.clients.named(&text).into_iter().map(Some).collect(),
+            None => vec![None],
+        };
         external_ref
             .as_ref()
             .and_then(|r| self.by_external_ref.get(r).map(|&i| (i, r.clone())))
@@ -693,13 +728,13 @@ impl Planner {
                     .and_then(|c| self.by_code.get(&c.to_lowercase()).map(|&i| (i, c.clone())))
             })
             .or_else(|| {
-                name.as_ref().and_then(|n| {
-                    let lower = n.to_lowercase();
-                    self.by_name
-                        .get(&lower)
-                        .or_else(|| self.archived_names.get(&lower))
-                        .map(|&i| (i, n.clone()))
-                })
+                let n = name.as_ref()?;
+                let lower = n.to_lowercase();
+                let keys = || owners.iter().map(|&owner| (owner, lower.clone()));
+                keys()
+                    .find_map(|key| self.by_name.get(&key))
+                    .or_else(|| keys().find_map(|key| self.archived_names.get(&key)))
+                    .map(|&i| (i, n.clone()))
             })
     }
 
@@ -718,7 +753,7 @@ impl Planner {
             }
         }
         let mut errors: Errors = Vec::new();
-        let cells = read_cells(row, ctx.options.decimal_mark(), &mut errors);
+        let mut cells = read_cells(row, ctx.options.decimal_mark(), &mut errors);
 
         let (site, before, set_by, key) = match &found {
             Some((index, key)) => {
@@ -751,6 +786,43 @@ impl Planner {
                 (SiteRef::New, fresh, None, cell(row, "name"))
             }
         };
+
+        // The client the row names, by its name as the workspace has it.
+        let client_before = match site {
+            SiteRef::Planned(index) => self.sites[index].client,
+            SiteRef::New => None,
+        };
+        let mut client_after = client_before;
+        if let Some(Some(text)) = cells.get("client").cloned() {
+            // The site's own client by its name first: an archived client
+            // can share its name with a live one, and an export names it.
+            let own = client_before
+                .and_then(|id| self.clients.get(id))
+                .filter(|c| c.name.to_lowercase() == text.to_lowercase());
+            match own.or_else(|| self.clients.find(&text)) {
+                None => {
+                    errors.push((
+                        Some("client".into()),
+                        format!("no client is named '{text}'; add it in Clients first"),
+                    ));
+                    cells.remove("client");
+                }
+                Some(found) if found.archived_at.is_some() && client_before != Some(found.id) => {
+                    errors.push((
+                        Some("client".into()),
+                        format!(
+                            "the client '{}' is archived; restore it in Clients first",
+                            found.name
+                        ),
+                    ));
+                    cells.remove("client");
+                }
+                Some(found) => {
+                    client_after = Some(found.id);
+                    cells.insert("client", Some(found.name.clone()));
+                }
+            }
+        }
 
         // A site found by one key keeps the external reference it has.
         if let (SiteRef::Planned(_), Some(Some(now)), Some(Some(given))) =
@@ -827,7 +899,11 @@ impl Planner {
                 || changes.contains_key("longitude")
         });
 
-        self.check_names(site, &changes, &mut errors);
+        // A cell that names the client the site has already changes nothing.
+        if client_after == client_before {
+            changes.remove("client");
+        }
+        self.check_names(site, client_after, &after, &changes, &mut errors);
         check_fields(site, &after, &changes, &mut errors);
 
         // The location the row names, if any.
@@ -871,15 +947,19 @@ impl Planner {
             path,
             location_kind,
             kind_change,
+            client: client_after,
             label,
             key,
         })
     }
 
-    /// Refuse a name or code another site already has.
+    /// Refuse a name another site of the same client already has, or a
+    /// code another site has. `client` is the site's client after the row.
     fn check_names(
         &self,
         site: SiteRef,
+        client: Option<i32>,
+        after: &Values,
         changes: &BTreeMap<String, FieldChange>,
         errors: &mut Errors,
     ) {
@@ -887,13 +967,16 @@ impl Planner {
             SiteRef::Planned(index) => Some(index),
             SiteRef::New => None,
         };
-        if let Some(Some(name)) = changes.get("name").map(|c| &c.after) {
-            let lower = name.to_lowercase();
-            if self.by_name.get(&lower).is_some_and(|&i| Some(i) != this) {
-                errors.push((
-                    Some("name".into()),
-                    format!("another site is named '{name}'"),
-                ));
+        // A new name, or the old one under a new client.
+        let renamed = changes.contains_key("name") || changes.contains_key("client");
+        if let (true, Some(Some(name))) = (renamed, after.get("name")) {
+            let key = (client, name.to_lowercase());
+            if self.by_name.get(&key).is_some_and(|&i| Some(i) != this) {
+                let message = match client.and_then(|id| self.clients.name_of(id)) {
+                    Some(owner) => format!("another site of {owner} is named '{name}'"),
+                    None => format!("another site is named '{name}'"),
+                };
+                errors.push((Some("name".into()), message));
             }
         }
         if let Some(Some(code)) = changes.get("code").map(|c| &c.after) {
@@ -1119,7 +1202,7 @@ impl Planner {
                 existed: false,
                 values: work.after.clone(),
                 set_by: work.set.iter().map(|f| (*f, row)).collect(),
-                client: false,
+                client: work.client,
             }),
             SiteRef::Planned(index) => {
                 let mut site = self.sites[index].clone();
@@ -1130,10 +1213,12 @@ impl Planner {
                 if site.id.is_none() {
                     site.id = site_id;
                 }
+                site.client = work.client;
                 // Names and codes it no longer has stop finding it.
                 if let Some(Some(old)) = self.sites[index].values.get("name") {
-                    if work.changes.contains_key("name") {
-                        self.by_name.remove(&old.to_lowercase());
+                    if work.changes.contains_key("name") || work.changes.contains_key("client") {
+                        self.by_name
+                            .remove(&(self.sites[index].client, old.to_lowercase()));
                     }
                 }
                 if let Some(Some(old)) = self.sites[index].values.get("code") {
@@ -1180,11 +1265,93 @@ impl Planner {
 
 type Errors = Vec<(Option<String>, String)>;
 
-/// A site's values as rows compare them.
-fn values_of(site: &Site) -> Values {
+/// The workspace's clients, live and archived, as a Client cell names them.
+struct ClientDirectory {
+    clients: Vec<Client>,
+    /// Live clients by lowercased name and by lowercased code.
+    live: HashMap<String, usize>,
+    /// Archived clients by lowercased name and code, the last archived of
+    /// each: a site keeps its archived client's name in an export.
+    archived: HashMap<String, usize>,
+}
+
+impl ClientDirectory {
+    fn new(clients: Vec<Client>) -> Self {
+        let mut live = HashMap::new();
+        let mut archived = HashMap::new();
+        for (index, client) in clients.iter().enumerate() {
+            let into = if client.archived_at.is_some() {
+                &mut archived
+            } else {
+                &mut live
+            };
+            into.insert(client.name.to_lowercase(), index);
+            if let Some(code) = &client.code {
+                into.entry(code.to_lowercase()).or_insert(index);
+            }
+        }
+        Self {
+            clients,
+            live,
+            archived,
+        }
+    }
+
+    /// The client `text` names, by name or code ignoring case: a live one
+    /// before an archived one.
+    fn find(&self, text: &str) -> Option<&Client> {
+        let lower = text.trim().to_lowercase();
+        self.live
+            .get(&lower)
+            .or_else(|| self.archived.get(&lower))
+            .map(|&i| &self.clients[i])
+    }
+
+    /// Every client `text` names by name or code, ignoring case: the live
+    /// one first, then the archived ones.
+    fn named(&self, text: &str) -> Vec<i32> {
+        let lower = text.trim().to_lowercase();
+        let mut ids: Vec<i32> = self
+            .live
+            .get(&lower)
+            .map(|&i| self.clients[i].id)
+            .into_iter()
+            .collect();
+        ids.extend(
+            self.clients
+                .iter()
+                .filter(|c| c.archived_at.is_some())
+                .filter(|c| {
+                    c.name.to_lowercase() == lower
+                        || c.code
+                            .as_deref()
+                            .is_some_and(|code| code.to_lowercase() == lower)
+                })
+                .map(|c| c.id),
+        );
+        ids
+    }
+
+    fn get(&self, id: i32) -> Option<&Client> {
+        self.clients.iter().find(|c| c.id == id)
+    }
+
+    fn name_of(&self, id: i32) -> Option<&str> {
+        self.get(id).map(|c| c.name.as_str())
+    }
+}
+
+/// A site's values as rows compare them; its client by name.
+fn values_of(site: &Site, clients: &ClientDirectory) -> Values {
     let mut v = Values::new();
     v.insert("name", Some(site.name.clone()));
     v.insert("code", site.code.clone());
+    v.insert(
+        "client",
+        site.client_id
+            .and_then(|id| clients.name_of(id))
+            .map(str::to_string),
+    );
     v.insert("external_ref", site.external_ref.clone());
     v.insert("kind", site.kind.clone());
     v.insert("status", Some(site.status.clone()));
@@ -1344,7 +1511,7 @@ fn check_fields(
                 ..Default::default()
             })
         }
-        SiteRef::Planned(_) => sites::check_edit(site_edit(changes)),
+        SiteRef::Planned(_) => sites::check_edit(site_edit(changes, None)),
     };
     if let Err(e) = refused {
         let (column, message) = place_message(e);
@@ -1412,12 +1579,16 @@ fn skipped(row: usize, values: &HashMap<String, String>, errors: Errors) -> RowR
         .with_label(label)
 }
 
+/// Columns a file made before them may lack: a template from before
+/// clients has no Client column, and reads as naming none.
+const OPTIONAL_HEADERS: &[&str] = &["client"];
+
 fn check_headers(headers: &[String]) -> Option<String> {
     let provided: HashSet<&str> = headers.iter().map(String::as_str).collect();
     let missing: Vec<&str> = HEADERS
         .iter()
         .copied()
-        .filter(|h| !provided.contains(h))
+        .filter(|h| !provided.contains(h) && !OPTIONAL_HEADERS.contains(h))
         .collect();
     (!missing.is_empty()).then(|| format!("missing required columns: {}", missing.join(", ")))
 }

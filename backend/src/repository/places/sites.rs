@@ -885,19 +885,41 @@ pub fn snapshot_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResu
         .collect())
 }
 
-/// Every site for the staff export, archived ones too, by name. Anyone but
-/// staff gets none: the export carries notes and residential addresses.
-pub fn export_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<Site>> {
+/// A site as the export writes it: the site and its client's name.
+#[derive(Debug, Clone)]
+pub struct ExportSite {
+    pub site: Site,
+    /// The name of the client whose site it is; `None` for the workspace's
+    /// own.
+    pub client: Option<String>,
+}
+
+/// Every site for the staff export, archived ones too, by name, each with
+/// its client's name. Anyone but staff gets none: the export carries notes
+/// and residential addresses.
+pub fn export_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<ExportSite>> {
     if !reader.sees_everything() {
         return Ok(Vec::new());
     }
     let Some(query) = access::sites_query(reader) else {
         return Ok(Vec::new());
     };
-    query
+    let rows: Vec<Site> = query
         .order((sql::<Text>("lower(sites.name)"), sites::id))
         .select(Site::as_select())
-        .load(conn)
+        .load(conn)?;
+    // Archived clients too: an archived client's sites keep its name.
+    let names: std::collections::HashMap<i32, String> = super::clients::list(conn, reader, true)?
+        .into_iter()
+        .map(|c| (c.id, c.name))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|site| ExportSite {
+            client: site.client_id.and_then(|id| names.get(&id).cloned()),
+            site,
+        })
+        .collect())
 }
 
 #[cfg(test)]

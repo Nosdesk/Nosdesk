@@ -1,16 +1,17 @@
 //! The sites CSV export: one row per site, staff only.
 //!
-//! Its columns are the site fields the sites importer (P13) is to read.
-//! Every cell goes through `csv_formula_safe`. The export carries notes and
-//! residential addresses, so the route hands it to staff alone, and the
-//! repository gives anyone else no rows.
+//! Its columns are the site fields the sites importer (P13) reads, with
+//! the site's client by name. Every cell goes through `csv_formula_safe`.
+//! The export carries notes and residential addresses, so the route hands
+//! it to staff alone, and the repository gives anyone else no rows.
 
-use crate::models::Site;
+use crate::repository::places::sites::ExportSite;
 
 /// The export's columns, in order.
 pub const HEADERS: &[&str] = &[
     "name",
     "code",
+    "client",
     "kind",
     "status",
     "street",
@@ -28,13 +29,15 @@ pub const HEADERS: &[&str] = &[
 ];
 
 /// One site as its export row, in [`HEADERS`] order.
-pub fn row(site: &Site) -> Vec<String> {
+pub fn row(row: &ExportSite) -> Vec<String> {
+    let site = &row.site;
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
     let number = |v: Option<f64>| v.map(|n| n.to_string()).unwrap_or_default();
     let flag = |b: bool| if b { "yes" } else { "no" }.to_string();
     vec![
         site.name.clone(),
         text(&site.code),
+        text(&row.client),
         text(&site.kind),
         site.status.clone(),
         text(&site.street),
@@ -53,7 +56,7 @@ pub fn row(site: &Site) -> Vec<String> {
 }
 
 /// The CSV for `sites`.
-pub fn csv(sites: &[Site]) -> Result<Vec<u8>, csv::Error> {
+pub fn csv(sites: &[ExportSite]) -> Result<Vec<u8>, csv::Error> {
     let headers: Vec<String> = HEADERS.iter().map(|h| h.to_string()).collect();
     let rows: Vec<Vec<String>> = sites.iter().map(row).collect();
     crate::services::imports::assets::write_cells_csv(&headers, &rows)

@@ -875,8 +875,8 @@ async fn the_sites_export_is_csv_for_staff() {
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(
         lines[0],
-        "name,code,kind,status,street,city,region,postal_code,country,latitude,longitude,\
-         time_zone,residential,notes,external_ref,archived"
+        "name,code,client,kind,status,street,city,region,postal_code,country,latitude,\
+         longitude,time_zone,residential,notes,external_ref,archived"
     );
     assert_eq!(lines.len(), 3);
     assert!(
