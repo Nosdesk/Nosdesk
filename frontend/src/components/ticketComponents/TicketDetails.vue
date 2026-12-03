@@ -25,6 +25,7 @@ import UserAvatar from "@/components/UserAvatar.vue";
 import TicketTagsField from "@/components/ticketComponents/TicketTagsField.vue";
 import TicketWatchersField from "@/components/ticketComponents/TicketWatchersField.vue";
 import TicketDevicesField from "@/components/ticketComponents/TicketAssetsField.vue";
+import PropertyChipRow from "@/components/ticketComponents/PropertyChipRow.vue";
 import TicketAssetUsage from "@/components/ticketComponents/TicketAssetUsage.vue";
 import TicketLinkedTicketsField from "@/components/ticketComponents/TicketLinkedTicketsField.vue";
 import TicketProjectsField from "@/components/ticketComponents/TicketProjectsField.vue";
@@ -95,6 +96,7 @@ const qrCodeDataUrl = ref<string | null>(null);
 // its data lazily the first time and caches per ticket id (see
 // SlaExplainPopover for the cache rule).
 const slaPillRef = ref<HTMLElement | null>(null);
+const placeRowEl = ref<HTMLElement | null>(null);
 const slaExplainOpen = ref(false);
 
 // Branding for print header
@@ -213,6 +215,9 @@ const props = defineProps<{
   /** Show the ticket without offering to change it: a merged ticket, whose
    *  work goes on in the ticket it was merged into. */
   readonly?: boolean;
+  /** No place and nothing to suggest, so no place card is drawn: Place
+   *  sits here with the other add actions (02-experience.md 6.1). */
+  placeAddable?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -247,6 +252,7 @@ const emit = defineEmits<{
   /** Open the device-attach modal. Modal state lives in the
    *  parent (TicketView) since the modal renders at page scope. */
   (e: "add-device"): void;
+  (e: "add-place", anchor: HTMLElement | null): void;
   /** Detach a device from the ticket. */
   (e: "remove-device", deviceId: number): void;
   /** Fired after a usage row lands; the parent should refresh
@@ -1362,6 +1368,14 @@ watchEffect(async () => {
                Tags and Watchers above so the sidebar reads as one
                cohesive property list. Modals for picking new
                attachments live in the parent. -->
+          <div v-if="placeAddable && !readonly" ref="placeRowEl" data-testid="ticket-details-place">
+            <PropertyChipRow
+              :label="$t('ticket-place-heading')"
+              :add-label="$t('ticket-place-add')"
+              @add="emit('add-place', placeRowEl)"
+            />
+          </div>
+
           <TicketDevicesField
             v-if="assetsVisible"
             :devices="devices ?? []"

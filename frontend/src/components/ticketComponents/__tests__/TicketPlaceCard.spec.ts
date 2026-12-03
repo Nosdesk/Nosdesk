@@ -162,6 +162,15 @@ describe('a suggestion', () => {
     contact.listUserAddresses.mockRejectedValue(new Error('403'))
     await mountCard()
     expect(card().exists()).toBe(false)
+    // No card, so the ticket's details offer Add place instead.
+    expect((wrapper.findComponent(TicketPlaceCard).vm as unknown as { addable: boolean }).addable).toBe(true)
+  })
+
+  it('leaves Add place to the card while it suggests an address', async () => {
+    places.getTicketPlace.mockResolvedValue(null)
+    await mountCard()
+    expect(card().exists()).toBe(true)
+    expect((wrapper.findComponent(TicketPlaceCard).vm as unknown as { addable: boolean }).addable).toBe(false)
   })
 })
 
