@@ -1,0 +1,5 @@
+Contains Ordnance Survey data © Crown copyright and database right 2026.
+Contains Royal Mail data © Royal Mail copyright and database right 2026.
+Contains National Statistics data © Crown copyright and database right 2026.
+Open Government Licence: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+Any sub-licence must carry the same acknowledgement requirement.

@@ -94,6 +94,13 @@ export const adminNavGroups: AdminNavGroup[] = [
         keywords: ['assets', 'records', 'record types', 'service history', 'repairs', 'inspections', 'maintenance', 'firmware', 'outcomes', 'work done']
       },
       {
+        titleKey: 'admin-nav-places-title',
+        descriptionKey: 'admin-nav-places-description',
+        icon: 'mapPin',
+        route: '/admin/places',
+        keywords: ['places', 'sites', 'map', 'maps', 'location', 'address', 'addresses', 'geocoding', 'packs', 'tiles', 'country', 'credits', 'attribution', 'openstreetmap', 'privacy']
+      },
+      {
         titleKey: 'admin-nav-sla-title',
         descriptionKey: 'admin-nav-sla-description',
         icon: 'clock',

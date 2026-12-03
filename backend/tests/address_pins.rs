@@ -19,6 +19,9 @@
 //! - a brief says a place with no pin waits for one, and that no pack
 //!   covers it when its country has none loaded;
 //! - with the workspace's map off nothing is pinned, sites included;
+//! - Admin > Places reads the packs, the default country and how far the
+//!   map has got, and Try again searches what the packs couldn't place
+//!   (after a new pack, say), leaving closed tickets as they were;
 //! - no coordinate reaches a sync action or an audit value.
 //!
 //! Its own binary: `LOCATION_ENABLED` is read once per process, and every
@@ -58,6 +61,7 @@ use backend::services::location::backfill::{self, Tally};
 use backend::services::location::{Geocoder, LocationService};
 use backend::sync::actor::ActorContext;
 use backend::sync::session::{elevate_session_role, reset_session_role, run_in_workspace};
+use backend::utils::map_tiles::{MapTiles, TileBase};
 
 use common::{TestDb, TestPool, WorkspaceSeed};
 
@@ -213,6 +217,7 @@ impl Fixture {
             App::new()
                 .app_data(web::Data::new(self.pool.clone()))
                 .app_data(web::Data::new(self.location.clone()))
+                .app_data(web::Data::new(MapTiles::on(TileBase::from_setting(None))))
                 .wrap_fn(move |req, srv| {
                     req.extensions_mut().insert(workspace.clone());
                     req.extensions_mut().insert(claims.clone());
@@ -224,6 +229,7 @@ impl Fixture {
                     web::scope("/api")
                         .configure(backend::handlers::users::config)
                         .configure(backend::handlers::location::config)
+                        .configure(backend::handlers::location_setup::config)
                         .configure(backend::handlers::places::config),
                 ),
         )
@@ -1101,3 +1107,201 @@ async fn a_brief_says_when_no_pack_covers_a_places_country() {
     assert_eq!(status, StatusCode::OK, "{brief}");
     assert_eq!(brief["gaps"], json!(["no_pin", "no_pack"]), "{brief}");
 }
+
+const AT_HAY: (f64, f64) = (-31.94672, 115.82551);
+
+fn subiaco(street: &str) -> AddressParts {
+    AddressParts {
+        street: Some(street.into()),
+        city: Some("Subiaco".into()),
+        region: Some("WA".into()),
+        postal_code: Some("6008".into()),
+        country: Some("Australia".into()),
+    }
+}
+
+/// The first packs, and a Subiaco house they don't hold.
+fn with_subiaco(dir: &Path) {
+    let mut au = PackBuilder::for_country("Test G-NAF, later", Country::Australia);
+    au.add(&record("100", AT_100));
+    au.add(&record("102", AT_102));
+    au.add(&Record {
+        street: "Hay Street".into(),
+        number: "12".into(),
+        locality: "Subiaco".into(),
+        postcode: "6008".into(),
+        region: "WA".into(),
+        lat: AT_HAY.0,
+        lon: AT_HAY.1,
+    });
+    au.finish(dir.join("au.pack")).expect("au.pack");
+}
+
+fn close(f: &Fixture, ticket: i32) {
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let done = backend::repository::workflow_states::first_in_category(
+            c,
+            WorkflowStateCategory::Done,
+        )?;
+        backend::repository::tickets::update_ticket_partial(
+            c,
+            ticket,
+            TicketUpdate {
+                workflow_state_id: Some(done.id),
+                ..Default::default()
+            },
+            None,
+        )
+        .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("close the job");
+}
+
+#[actix_web::test]
+async fn admin_places_reads_the_packs_and_try_again_searches_what_wasnt_found() {
+    let f = seed();
+    f.map(f.ws.workspace_id, FeatureState::Shown);
+    let person = f.ws.member_uuid;
+    let mut hay = perth("12 Hay Street");
+    hay["city"] = json!("Subiaco");
+    hay["postal_code"] = json!("6008");
+    let at_hay = id_of(&f.add(person, hay).await) as i32;
+    let po_box = id_of(&f.add(person, perth("PO Box 12")).await) as i32;
+    let mut site = site_input("Subiaco office", Some("12 Hay Street"), false);
+    site.city = Some("Subiaco".into());
+    site.postal_code = Some("6008".into());
+    let site = f.site(site);
+    let open = job(
+        &f,
+        "Subiaco job",
+        PlaceSource::Typed {
+            address: subiaco("12 Hay Street"),
+            pin: None,
+        },
+        false,
+    );
+    let later_closed = job(
+        &f,
+        "Old Subiaco job",
+        PlaceSource::Typed {
+            address: subiaco("12 Hay Street"),
+            pin: None,
+        },
+        false,
+    );
+
+    // The first packs have no Subiaco: each is tried and not found.
+    backfill::walk(&f.pool, &f.location, f.map_workspace(), BATCH_OF_TEN)
+        .await
+        .expect("walk");
+    close(&f, later_closed);
+    let closed_before = columns(&f.place_of(later_closed));
+    assert_eq!(f.row(at_hay).geocoded_hash, f.row(at_hay).address_hash);
+
+    let (status, view) = f
+        .call(f.ws.admin_uuid, "GET", "/api/admin/places", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["location_enabled"], true);
+    assert_eq!(
+        view["tiles"],
+        json!({
+            "base": "https://maps.nosdesk.com",
+            "archive_version": "20261103",
+            "nosdesk_host": true,
+        })
+    );
+    assert_eq!(view["packs_folder"], "read");
+    assert_eq!(view["packs"][0]["file"], "au.pack");
+    assert_eq!(view["packs"][0]["country"], "AU");
+    assert_eq!(view["packs"][0]["source"], "Test G-NAF");
+    assert_eq!(view["packs"][0]["notice_from"], "built_in");
+    assert!(view["packs"][0]["notice"]
+        .as_str()
+        .is_some_and(|n| n.contains("Geoscape")));
+    assert_eq!(view["skipped"], json!([]));
+    assert_eq!(
+        view["default_country"],
+        json!({ "code": "AU", "from": "only_country", "covered": true })
+    );
+    let backfill = &view["backfill"];
+    assert_eq!(backfill["maps_on"], true);
+    assert_eq!(backfill["addresses"]["not_found"], 2, "{backfill}");
+    assert_eq!(backfill["sites"]["not_found"], 1, "{backfill}");
+    assert_eq!(backfill["open_tickets"]["not_found"], 1, "{backfill}");
+    let (status, _) = f.call(f.agent, "GET", "/api/admin/places", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "admins only");
+
+    // Staff read the credits: the same packs, each with its notice.
+    let (status, credits) = f.call(f.agent, "GET", "/api/location/credits", None).await;
+    assert_eq!(status, StatusCode::OK, "{credits}");
+    assert_eq!(credits["packs"], view["packs"]);
+    assert_eq!(credits["tiles"], view["tiles"]);
+
+    // A pack that covers Subiaco arrives. What was tried stays tried.
+    let later = tempfile::tempdir().expect("tempdir");
+    with_subiaco(later.path());
+    let newer = Arc::new(LocationService::new(Geocoder::open_dir(later.path())));
+    let tally = backfill::run(&f.pool, &newer).await.expect("run");
+    assert_eq!(tally, Tally::default(), "nothing searched again by itself");
+    assert_eq!(f.row(at_hay).latitude, None);
+
+    let (status, _) = f
+        .call(f.agent, "POST", "/api/admin/places/backfill/retry", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "admins only");
+    let (status, body) = f
+        .call(
+            f.ws.admin_uuid,
+            "POST",
+            "/api/admin/places/backfill/retry",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["retried"], 4,
+        "two addresses, the site and the open job"
+    );
+    let backfill = &body["places"]["backfill"];
+    assert_eq!(backfill["addresses"]["waiting"], 2, "{backfill}");
+    assert_eq!(backfill["addresses"]["not_found"], 0, "{backfill}");
+    assert_eq!(backfill["open_tickets"]["waiting"], 1, "{backfill}");
+
+    // Any process searches them on its next run: the rows say so.
+    let tally = backfill::run(&f.pool, &newer).await.expect("run");
+    assert_eq!(
+        tally,
+        Tally {
+            placed: 3,
+            not_found: 1,
+            cleared: 0,
+            left_waiting: 0
+        }
+    );
+    assert_eq!(f.row(at_hay).latitude, Some(AT_HAY.0));
+    assert_eq!(f.site_now(site.id).latitude, Some(AT_HAY.0));
+    assert_eq!(f.place_of(open).latitude, Some(AT_HAY.0));
+    let post = f.row(po_box);
+    assert_eq!((post.latitude, post.geocoded_hash.is_some()), (None, true));
+    assert_eq!(
+        columns(&f.place_of(later_closed)),
+        closed_before,
+        "a closed job keeps what it had"
+    );
+
+    // With the map off there's nothing to search.
+    f.map(f.ws.workspace_id, FeatureState::Off);
+    let (status, body) = f
+        .call(
+            f.ws.admin_uuid,
+            "POST",
+            "/api/admin/places/backfill/retry",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "maps_off");
+}
+
+const BATCH_OF_TEN: i64 = 10;

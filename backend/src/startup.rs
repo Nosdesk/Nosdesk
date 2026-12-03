@@ -1351,6 +1351,9 @@ pub fn configure_app(
                             crate::handlers::location::config(cfg);
                         }
                     })
+                    // Admin > Places and the map credits page: mounted with
+                    // location off too, so they can say it is off.
+                    .configure(crate::handlers::location_setup::config)
                     // Requester sign-in provider (workspace admins).
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)

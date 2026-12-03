@@ -45,6 +45,19 @@ async fn location_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn location_setup_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::location_setup::config,
+        &[
+            ("GET", "/location/credits"),
+            ("GET", "/admin/places"),
+            ("POST", "/admin/places/backfill/retry"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn sse_config_routes_registered() {
     assert_config_registers(crate::handlers::sse::config, &[("POST", "/events/token")]).await;
 }

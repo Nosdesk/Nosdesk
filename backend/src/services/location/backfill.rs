@@ -33,8 +33,12 @@
 //! off, nothing is read or written. A walk checks the map is still on before
 //! each batch, so turning it off stops one partway through.
 //!
-//! Progress shows through `GET /api/location/backfill`: counts read from
-//! the rows, and whether this process is walking the workspace now.
+//! Progress shows through `GET /api/location/backfill` and Admin > Places
+//! (`GET /api/admin/places`): counts read from the rows, and whether this
+//! process is walking the workspace now. What the packs couldn't place is
+//! recorded as tried and left alone until its text changes, or until an
+//! admin asks for it to be searched again
+//! (`POST /api/admin/places/backfill/retry`), as after a new pack arrives.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::AddAssign;
@@ -151,6 +155,16 @@ impl PinWork {
             .entry(workspace_id)
             .or_default()
             .insert((kind, id, hash.to_string()));
+    }
+
+    /// Search `workspace_id`'s places again: forget what this process got
+    /// no answer for, and walk it on the next run. What the packs couldn't
+    /// place is forgotten in the rows themselves, so every process sees it
+    /// (`POST /api/admin/places/backfill/retry`).
+    pub fn retry(&self, workspace_id: i32) {
+        let mut state = self.state();
+        state.unanswered.remove(&workspace_id);
+        state.walked.remove(&workspace_id);
     }
 
     pub fn progress(&self, workspace_id: i32) -> WalkProgress {

@@ -20,6 +20,7 @@
 pub mod address;
 pub mod backfill;
 mod country;
+pub mod packs;
 pub mod pin;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ mod load;
 
 pub use address::{address_hash, normalise, NormalAddress};
 pub use country::{country_code, CountryFrom, CountryHints};
+pub use packs::{PackInfo, PacksFolder, SkipReason, SkippedPack};
 
 use std::path::Path;
 use std::sync::Arc;
@@ -243,6 +245,25 @@ struct CountrySet {
 pub struct Geocoder {
     /// By country code.
     sets: Vec<CountrySet>,
+    /// Every pack searched, by country and then search order, with what it
+    /// credits.
+    packs: Vec<PackInfo>,
+    /// Pack files in the folder that aren't searched, and why.
+    skipped: Vec<SkippedPack>,
+    folder: PacksFolder,
+}
+
+/// The country a search with nothing else to go on runs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DefaultCountry {
+    /// ISO 3166 alpha-2.
+    pub code: String,
+    /// [`CountryFrom::Locale`] (the workspace's default locale, as an admin
+    /// set it) or [`CountryFrom::OnlyCountry`].
+    pub from: CountryFrom,
+    /// Whether this server has packs for it. A locale's country may have
+    /// none; its searches then decline rather than look elsewhere.
+    pub covered: bool,
 }
 
 /// Where a pack sits in its country's search order, by file name: the
@@ -267,7 +288,16 @@ fn search_rank(code: &str, file: &str) -> (u8, String) {
 impl Geocoder {
     /// No packs: every search declines with [`Reason::Off`].
     pub fn off() -> Self {
-        Self { sets: Vec::new() }
+        Self::empty(PacksFolder::Unset)
+    }
+
+    fn empty(folder: PacksFolder) -> Self {
+        Self {
+            sets: Vec::new(),
+            packs: Vec::new(),
+            skipped: Vec::new(),
+            folder,
+        }
     }
 
     /// Open the packs in the folder `LOCATION_PACKS_DIR` names. Unset or
@@ -292,7 +322,7 @@ impl Geocoder {
                     error = %e,
                     "Location geocoding off: the LOCATION_PACKS_DIR folder can't be read"
                 );
-                return Self::off();
+                return Self::empty(PacksFolder::Unreadable);
             }
         };
         let mut files: Vec<String> = entries
@@ -304,20 +334,31 @@ impl Geocoder {
         files.sort();
 
         let mut sets: Vec<CountrySet> = Vec::new();
+        let mut infos: Vec<PackInfo> = Vec::new();
+        let mut skipped: Vec<SkippedPack> = Vec::new();
         for file in files {
             // Packs built from sources no one has cleared are named so; they
             // must never answer a search.
             if file.to_ascii_uppercase().contains("UNREVIEWED") {
                 warn!("Location pack {file} skipped: its sources are not cleared for use");
+                skipped.push(SkippedPack {
+                    file,
+                    reason: SkipReason::Unreviewed,
+                });
                 continue;
             }
             let pack = match Pack::open(dir.join(&file)) {
                 Ok(pack) => pack,
                 Err(e) => {
                     warn!(error = %e, "Location pack {file} skipped: it can't be opened");
+                    skipped.push(SkippedPack {
+                        file,
+                        reason: SkipReason::Unreadable,
+                    });
                     continue;
                 }
             };
+            infos.push(PackInfo::read(dir, &file, &pack));
             let code = pack.country().code();
             match sets.iter_mut().find(|s| s.code == code) {
                 Some(set) => {
@@ -340,6 +381,8 @@ impl Geocoder {
             (set.packs, set.files) = order.into_iter().unzip();
         }
         sets.sort_by_key(|s| s.code);
+        // Listed as they're searched: by country, then each country's order.
+        infos.sort_by_cached_key(|p| (p.country, search_rank(p.country, &p.file)));
 
         if sets.is_empty() {
             info!("Location geocoding off: no packs in the LOCATION_PACKS_DIR folder");
@@ -351,7 +394,12 @@ impl Geocoder {
                 .join("; ");
             info!(count = sets.len(), "Location geocoding on: {summary}");
         }
-        Self { sets }
+        Self {
+            sets,
+            packs: infos,
+            skipped,
+            folder: PacksFolder::Read,
+        }
     }
 
     /// Whether any packs are loaded.
@@ -369,6 +417,52 @@ impl Geocoder {
         self.set(country).map(|s| s.files.as_slice())
     }
 
+    /// Every pack searched, with its notice and licences: what the credits
+    /// page lists.
+    pub fn packs(&self) -> &[PackInfo] {
+        &self.packs
+    }
+
+    /// Pack files in the folder that aren't searched.
+    pub fn skipped(&self) -> &[SkippedPack] {
+        &self.skipped
+    }
+
+    /// How the packs folder was found at startup.
+    pub fn folder(&self) -> PacksFolder {
+        self.folder
+    }
+
+    /// The only country this server has packs for, when it has exactly one.
+    fn only_country(&self) -> Option<&'static str> {
+        match self.sets.as_slice() {
+            [only] => Some(only.code),
+            _ => None,
+        }
+    }
+
+    /// The country a search runs in when neither the request, the address
+    /// nor the text names one: the region of the workspace's default
+    /// `locale` if an admin chose it, else the only country with packs, as
+    /// [`search`](Self::search) decides. `None` when a search would ask.
+    pub fn default_country(&self, locale: Option<&str>) -> Option<DefaultCountry> {
+        let hints = CountryHints {
+            locale: locale.map(str::to_string),
+            ..CountryHints::default()
+        };
+        let (code, from) = match country::choose("", &hints) {
+            country::Choice::Country(code, from) => (code, from),
+            country::Choice::Unreadable | country::Choice::Unknown => {
+                (self.only_country()?.to_string(), CountryFrom::OnlyCountry)
+            }
+        };
+        Some(DefaultCountry {
+            covered: self.set(&code).is_some(),
+            code,
+            from,
+        })
+    }
+
     fn set(&self, code: &str) -> Option<&CountrySet> {
         self.sets.iter().find(|s| s.code == code)
     }
@@ -384,9 +478,9 @@ impl Geocoder {
                 return Geocode::declined(None, Some(CountryFrom::Request), Reason::UnknownCountry)
             }
             // Nothing to go on: the only country there is, else ask.
-            country::Choice::Unknown => match self.sets.as_slice() {
-                [only] => (only.code.to_string(), CountryFrom::OnlyCountry),
-                _ => return Geocode::declined(None, None, Reason::CountryNeeded),
+            country::Choice::Unknown => match self.only_country() {
+                Some(only) => (only.to_string(), CountryFrom::OnlyCountry),
+                None => return Geocode::declined(None, None, Reason::CountryNeeded),
             },
         };
         let Some(set) = self.set(&code) else {
@@ -689,6 +783,160 @@ mod tests {
         let g = Geocoder::open_dir(dir.path());
         assert_eq!(g.countries(), vec!["AU"]);
         assert_eq!(g.files("AU"), Some(&["au.pack".to_string()][..]));
+    }
+
+    #[test]
+    fn every_pack_searched_is_listed_with_its_notice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fixtures::australia(dir.path());
+        fixtures::united_states(dir.path());
+        fixtures::united_states_map(dir.path(), "us-map.pack");
+        fixtures::united_states_map(dir.path(), "us-local.pack");
+        std::fs::write(
+            dir.path().join("us.pack.NOTICE.txt"),
+            "Test addresses, credited as their pack says.\n",
+        )
+        .expect("write");
+        std::fs::copy(
+            dir.path().join("au.pack"),
+            dir.path().join("au-oa-UNREVIEWED.pack"),
+        )
+        .expect("copy");
+        std::fs::write(dir.path().join("broken.pack"), b"not a pack").expect("write");
+        let g = Geocoder::open_dir(dir.path());
+        assert_eq!(g.folder(), PacksFolder::Read);
+
+        let listed: Vec<(&str, &str)> = g
+            .packs()
+            .iter()
+            .map(|p| (p.country, p.file.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("AU", "au.pack"),
+                ("US", "us.pack"),
+                ("US", "us-local.pack"),
+                ("US", "us-map.pack"),
+            ]
+        );
+        // Every searched country's packs are listed, and nothing else.
+        for code in g.countries() {
+            let files: Vec<&str> = g
+                .packs()
+                .iter()
+                .filter(|p| p.country == code)
+                .map(|p| p.file.as_str())
+                .collect();
+            let searched: Vec<&str> = g
+                .files(code)
+                .expect("set")
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut files_sorted = files.clone();
+            files_sorted.sort_unstable();
+            let mut searched_sorted = searched.clone();
+            searched_sorted.sort_unstable();
+            assert_eq!(files_sorted, searched_sorted, "{code}");
+        }
+
+        let pack = |file: &str| {
+            g.packs()
+                .iter()
+                .find(|p| p.file == file)
+                .expect(file)
+                .clone()
+        };
+        // The file beside the pack wins.
+        let us = pack("us.pack");
+        assert_eq!(
+            us.notice.as_deref(),
+            Some("Test addresses, credited as their pack says.")
+        );
+        assert_eq!(us.notice_from, Some(packs::NoticeFrom::File));
+        assert_eq!(us.source, "Test addresses");
+        assert_eq!(us.addresses, 2);
+        // A pack Nosdesk builds, copied in without its file: Nosdesk's copy.
+        let au = pack("au.pack");
+        assert_eq!(au.notice_from, Some(packs::NoticeFrom::BuiltIn));
+        assert!(au
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("G-NAF © Geoscape Australia")));
+        assert_eq!(au.licences[0].name, "Open G-NAF End User Licence Agreement");
+        assert!(pack("us-map.pack")
+            .licences
+            .iter()
+            .any(|l| l.name.contains("ODbL")));
+        // A pack nobody built here, with no notice: searched, and listed as
+        // having none.
+        let local = pack("us-local.pack");
+        assert_eq!((local.notice, local.notice_from), (None, None));
+        assert!(local.licences.is_empty());
+
+        assert_eq!(
+            g.skipped(),
+            [
+                SkippedPack {
+                    file: "au-oa-UNREVIEWED.pack".into(),
+                    reason: SkipReason::Unreviewed,
+                },
+                SkippedPack {
+                    file: "broken.pack".into(),
+                    reason: SkipReason::Unreadable,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_packs_folder_says_why_nothing_loaded() {
+        assert_eq!(Geocoder::off().folder(), PacksFolder::Unset);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = Geocoder::open_dir(&dir.path().join("absent"));
+        assert_eq!(missing.folder(), PacksFolder::Unreadable);
+        assert!(missing.packs().is_empty());
+        let empty = Geocoder::open_dir(dir.path());
+        assert_eq!(empty.folder(), PacksFolder::Read);
+        assert!(empty.packs().is_empty() && empty.skipped().is_empty());
+    }
+
+    #[test]
+    fn the_default_country_is_the_one_a_bare_search_runs_in() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fixtures::australia(dir.path());
+        let one = Geocoder::open_dir(dir.path());
+        let only = DefaultCountry {
+            code: "AU".into(),
+            from: CountryFrom::OnlyCountry,
+            covered: true,
+        };
+        // The locale every workspace starts on says nothing.
+        assert_eq!(one.default_country(None), Some(only.clone()));
+        assert_eq!(one.default_country(Some("en-US")), Some(only));
+        // A locale an admin chose wins, covered or not.
+        assert_eq!(
+            one.default_country(Some("en-NZ")),
+            Some(DefaultCountry {
+                code: "NZ".into(),
+                from: CountryFrom::Locale,
+                covered: false,
+            })
+        );
+
+        let (_dir, two) = two_countries();
+        assert_eq!(two.default_country(None), None);
+        assert_eq!(two.default_country(Some("fr")), None);
+        assert_eq!(
+            two.default_country(Some("en-AU")),
+            Some(DefaultCountry {
+                code: "AU".into(),
+                from: CountryFrom::Locale,
+                covered: true,
+            })
+        );
+        assert_eq!(Geocoder::off().default_country(None), None);
     }
 
     #[test]

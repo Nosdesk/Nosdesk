@@ -268,6 +268,27 @@ pub fn unpin(
         .optional()
 }
 
+// sync-audit-only: a person's address pin is personal location, kept out of sync payloads (location decision A16) and read over REST; the audit trigger records which columns changed, not their values
+/// Forget that the packs couldn't place the pinned workspace's addresses,
+/// so the background job searches them again: rows with text, no pin, and
+/// an answer settled for that text. A pin set by hand is a pin, so it's left
+/// alone. Answers how many.
+pub fn retry_not_found(conn: &mut DbConnection) -> QueryResult<usize> {
+    diesel::update(
+        user_addresses::table
+            .filter(user_addresses::workspace_id.eq(pinned_workspace()))
+            .filter(user_addresses::address_hash.is_not_null())
+            .filter(user_addresses::latitude.is_null())
+            .filter(user_addresses::geocode_source.is_null())
+            .filter(user_addresses::geocoded_hash.eq(user_addresses::address_hash)),
+    )
+    .set((
+        user_addresses::geocoded_hash.eq(None::<String>),
+        user_addresses::geocoded_at.eq(None::<DateTime<Utc>>),
+    ))
+    .execute(conn)
+}
+
 /// Up to `limit` of the pinned workspace's addresses after `after_id`, by id.
 pub fn batch_after(
     conn: &mut DbConnection,
