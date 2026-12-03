@@ -43,6 +43,7 @@ const iconClasses = computed(() => {
     project:       { bg: 'bg-accent-muted',          text: 'text-accent' },
     site:          { bg: 'bg-surface-hover',         text: 'text-secondary' },
     site_location: { bg: 'bg-surface-hover',         text: 'text-secondary' },
+    client:        { bg: 'bg-surface-hover',         text: 'text-secondary' },
   };
   return styles[props.result.entity_type] ?? { bg: 'bg-surface-alt', text: 'text-tertiary' };
 });

@@ -12,7 +12,8 @@ export type SearchEntityType =
   | 'user'
   | 'project'
   | 'site'
-  | 'site_location';
+  | 'site_location'
+  | 'client';
 
 /**
  * A single search result
@@ -110,6 +111,9 @@ export interface GroupedSearchResults {
    *  asks for them by kind (`PLACE_SEARCH_TYPES`). */
   sites: SearchResult[];
   siteLocations: SearchResult[];
+  /** Clients, opted into with the places (`PLACE_SEARCH_TYPES`): staff
+   *  find every client, a requester only their own. */
+  clients: SearchResult[];
 }
 
 // A frontend icon-registry key (@/components/common/icons in the web app).
@@ -140,12 +144,13 @@ export const ENTITY_TYPE_CONFIG: Record<SearchEntityType, {
   project:       { key: 'projects',      labelKey: 'search-entity-type-projects',      labelFallback: 'Projects',      icon: 'folder' },
   site:          { key: 'sites',         labelKey: 'search-entity-type-sites',         labelFallback: 'Sites',         icon: 'mapPin' },
   site_location: { key: 'siteLocations', labelKey: 'search-entity-type-site-locations', labelFallback: 'Locations',    icon: 'mapPin' },
+  client:        { key: 'clients',       labelKey: 'search-entity-type-clients',       labelFallback: 'Clients',       icon: 'building' },
 };
 
-/** The place kinds. The server returns a site or a location only to a
- *  search whose `types` names one, so a client with no row for them never
- *  loses a result slot to one. */
-export const PLACE_SEARCH_TYPES: readonly SearchEntityType[] = ['site', 'site_location'];
+/** The place kinds, and clients with them. The server returns a site, a
+ *  location or a client only to a search whose `types` names one, so an
+ *  app with no row for them never loses a result slot to one. */
+export const PLACE_SEARCH_TYPES: readonly SearchEntityType[] = ['site', 'site_location', 'client'];
 
 /** Every kind the palette has a row for, as a `types` value: what a search
  *  across everything sends once it wants places too. */
@@ -155,7 +160,7 @@ export function allSearchTypes(): string {
 
 /** Display order for search result groups */
 export const ENTITY_DISPLAY_ORDER: SearchEntityType[] = [
-  'ticket', 'project', 'documentation', 'device', 'site', 'site_location', 'user', 'comment', 'attachment',
+  'ticket', 'project', 'documentation', 'device', 'client', 'site', 'site_location', 'user', 'comment', 'attachment',
 ];
 
 /** Create an empty GroupedSearchResults object */
@@ -170,6 +175,7 @@ export function emptyGroupedResults(): GroupedSearchResults {
     projects: [],
     sites: [],
     siteLocations: [],
+    clients: [],
   };
 }
 

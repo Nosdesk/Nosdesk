@@ -4,7 +4,8 @@ import { flushPromises, type VueWrapper } from '@vue/test-utils'
 
 // Places in the sidebar follows the workspace's `places` area: Shown sits
 // between Assets and People, Tucked away moves to a More group at the end,
-// Off draws nothing. A requester never sees the link.
+// Off draws nothing. A requester never sees the link. Clients follows
+// People once the workspace has a client, for staff alone.
 
 vi.mock('@nosdesk/core/services/instanceConfig', () => ({
   fetchInstanceConfig: async () => {},
@@ -22,8 +23,9 @@ vi.mock('@/services/activeWorkspace', () => ({
 vi.mock('@/composables/useNotificationFeed', () => ({
   useNotificationFeed: () => ({ unreadCount: ref(0) }),
 }))
+const caps = vi.hoisted(() => ({ clients: false }))
 vi.mock('@/composables/useWorkspaceCapabilities', () => ({
-  useWorkspaceCapabilities: () => ({ assetsVisible: ref(true) }),
+  useWorkspaceCapabilities: () => ({ assetsVisible: ref(true), hasClients: ref(caps.clients) }),
 }))
 vi.mock('@/composables/useTriageCount', () => ({ useTriageCount: () => ref(0) }))
 vi.mock('@/plugins/loader', () => ({ getSlotRegistrations: () => [] }))
@@ -39,7 +41,7 @@ import { applyWorkspaceFeatures, resetWorkspaceFeatures } from '@/composables/us
 import { mountWithProviders } from '@/test/mountWithProviders'
 import { makeWorkspaceRouter, stubRoute } from '@/test/workspaceRouter'
 
-const routes = ['/', '/tickets', '/projects', '/assets', '/places', '/users', '/documentation', '/inbox'].map((path) =>
+const routes = ['/', '/tickets', '/projects', '/assets', '/places', '/users', '/clients', '/documentation', '/inbox'].map((path) =>
   stubRoute(path, path === '/' ? 'home' : path.slice(1)),
 )
 const noopDirective = { install: (app: import('vue').App) => void app.directive('prefetch', {}) }
@@ -61,6 +63,7 @@ async function sidebar(): Promise<string[]> {
 
 beforeEach(() => {
   viewer.staff = true
+  caps.clients = false
   localStorage.setItem('navbarCollapsed', 'false')
 })
 afterEach(() => {
@@ -94,5 +97,26 @@ describe('Places in the sidebar', () => {
     viewer.staff = false
     applyWorkspaceFeatures({ places: 'shown' })
     expect(await sidebar()).not.toContain('nav-places')
+  })
+})
+
+describe('Clients in the sidebar', () => {
+  it('is not drawn until the workspace has a client', async () => {
+    applyWorkspaceFeatures({ places: 'shown' })
+    expect(await sidebar()).not.toContain('nav-clients')
+  })
+
+  it('follows People once there is one', async () => {
+    caps.clients = true
+    applyWorkspaceFeatures({ places: 'shown' })
+    const links = await sidebar()
+    expect(links.indexOf('nav-clients')).toBe(links.indexOf('nav-users') + 1)
+  })
+
+  it('is not drawn for a requester, who may have a client of their own', async () => {
+    caps.clients = true
+    viewer.staff = false
+    applyWorkspaceFeatures({ places: 'shown' })
+    expect(await sidebar()).not.toContain('nav-clients')
   })
 })

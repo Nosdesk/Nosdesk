@@ -14056,6 +14056,152 @@ places-timeline-standin-left-for-repair = { $original } is weg voor reparatie. {
 places-timeline-standin-became-replacement = { $standin } is de definitieve vervanger van { $original } geworden
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+
+# Klanten: de organisaties die een werkruimte bedient, hun pagina en domeinen, en de klant van een persoon, vestiging, asset en ticket (location 1.2, P15) (machine, nog na te kijken door moedertaalspreker).
+nav-clients = Klanten
+route-title-clients = Klanten
+route-title-client-view = Klant
+search-entity-type-clients = Klanten
+clients-title = Klanten
+clients-add = Klant toevoegen
+clients-find = Klant zoeken
+clients-find-none = Geen klant met de naam “{ $query }”.
+clients-empty-title = Nog geen klanten
+clients-empty-body = Een klant is een organisatie waarvoor u het werk doet. De naam staat op de vestigingen, personen, assets en tickets van de klant, zodat u alles van die klant op één plek ziet en het “Hoofdkantoor” van twee klanten uit elkaar houdt.
+clients-first-note = Zodra u een klant toevoegt, zien aanvragers alleen de vestigingen van hun eigen klant. Vestigingen die bij geen enkele klant horen, zijn dan alleen zichtbaar voor medewerkers.
+clients-col-name = Naam
+clients-col-sites = Vestigingen
+clients-col-people = Personen
+clients-col-assets = Assets
+clients-col-open-tickets = Open tickets
+clients-count-sites = { $count ->
+        [one] 1 vestiging
+       *[other] { $count } vestigingen
+    }
+clients-count-people = { $count ->
+        [one] 1 persoon
+       *[other] { $count } personen
+    }
+clients-holds-nothing = Nog niets
+clients-holds-nothing-long = Nog niets draagt de naam van deze klant. Geef de klant een vestiging, personen, assets of tickets.
+clients-show-archived = { $count ->
+        [one] 1 gearchiveerde klant tonen
+       *[other] { $count } gearchiveerde klanten tonen
+    }
+clients-hide-archived = Gearchiveerde klanten verbergen
+clients-show-all = Alle { $count } tonen
+clients-save-failed = Die wijziging kon niet worden opgeslagen. Probeer het opnieuw.
+clients-form-add-title = Klant toevoegen
+clients-form-edit-title = Klant bewerken
+clients-form-name = Naam
+clients-form-name-placeholder = Acme Vracht
+clients-form-name-required = Geef de klant een naam.
+clients-form-name-taken = Een andere klant heeft die naam al.
+clients-form-code = Code
+clients-form-code-hint = Een korte naam voor lijsten, zoals ACME. Optioneel.
+clients-form-code-taken = Een andere klant heeft die code al.
+clients-form-notes = Notities
+clients-form-notes-hint = Alleen voor medewerkers: contracten, wie te bellen, alles wat het weten waard is.
+clients-notes-add = Notities over deze klant toevoegen
+clients-archived-note = Gearchiveerd. De vestigingen, personen, assets en tickets houden de naam, maar de klant staat niet meer in keuzelijsten en de domeinen brengen niemand nieuw binnen.
+clients-menu = Acties voor klant
+clients-menu-edit = Gegevens bewerken
+clients-menu-domains = Domeinen bewerken
+clients-menu-archive = Archiveren
+clients-menu-restore = Herstellen
+clients-archive-title = { $name } archiveren?
+clients-archive-body = De klant verdwijnt uit keuzelijsten en zoekresultaten. Alles wat de naam draagt, houdt die, en de domeinen brengen niemand nieuw binnen. U kunt de klant later herstellen.
+clients-missing-title = Deze klant is er niet
+clients-missing-body = De klant is misschien verwijderd, of u hebt er geen toegang toe.
+clients-sites = Vestigingen
+clients-sites-empty = Nog geen vestigingen.
+clients-add-site = Vestiging toevoegen
+clients-people = Personen
+clients-people-source-domain = { $count ->
+        [one] 1 via het e-maildomein
+       *[other] { $count } via het e-maildomein
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 toegevoegd door medewerkers
+       *[other] { $count } toegevoegd door medewerkers
+    }
+clients-people-source-import = { $count ->
+        [one] 1 uit een import
+       *[other] { $count } uit een import
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 uit de directory
+       *[other] { $count } uit de directory
+    }
+clients-fact-code = Code
+clients-fact-external-ref = Externe referentie
+clients-fact-source = Afkomstig van
+clients-fact-source-import = Een import
+clients-fact-added = Toegevoegd
+clients-picker-none = Geen klant
+clients-picker-archived = { $name } (gearchiveerd)
+clients-picker-find = Klant zoeken
+clients-picker-no-match = Geen klant gevonden.
+clients-domains-heading = Domeinen
+clients-domains-add-short = Toevoegen
+clients-domains-rule = Personen met een geverifieerd adres op deze domeinen worden automatisch lid.
+clients-domains-empty = Voeg de e-maildomeinen van de klant toe; personen met een geverifieerd adres daarop worden automatisch lid van de klant.
+clients-domains-title = Domeinen van { $client }
+clients-domains-explain = Personen met een e-mailadres op een van deze domeinen worden lid van { $client } zodra dat adres hier is geverifieerd: ze zijn ermee ingelogd, hebben gereageerd op een e-mail naar dat adres, of uw inlogprovider of directory staat ervoor in. Tot die tijd wachten ze, en ze worden lid zodra het zover is. Niemand wordt uit een andere klant gehaald.
+clients-domains-archived = { $client } is gearchiveerd, dus de domeinen brengen niemand binnen tot de klant is hersteld.
+clients-domains-add-label = Domein toevoegen
+clients-domains-add-placeholder = example.com
+clients-domains-add = Toevoegen
+clients-domains-remove = { $domain } verwijderen
+clients-domains-none = Geen domeinen. Personen worden alleen lid van deze klant als medewerkers ze toevoegen.
+clients-domains-not-a-domain = “{ $domain }” is geen domein.
+clients-domains-check-failed = Die wijziging kon niet worden gecontroleerd. Probeer het opnieuw.
+clients-domains-joining = { $count ->
+        [one] 1 persoon wordt nu lid van { $client }
+       *[other] { $count } personen worden nu lid van { $client }
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 wordt lid zodra het adres is geverifieerd
+       *[other] { $count } worden lid zodra hun adres is geverifieerd
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 blijft bij een andere klant
+       *[other] { $count } blijven bij een andere klant
+    }
+clients-domains-nobody-yet = Nog niemand hier heeft een adres op dit domein.
+clients-domains-leaving = { $count ->
+        [one] 1 persoon die via { $domains } lid werd, verlaat { $client }.
+       *[other] { $count } personen die via { $domains } lid werden, verlaten { $client }.
+    }
+clients-domains-removed-nobody = Niemand werd lid via { $domains }, dus niemand vertrekt.
+clients-domains-joined = { $count ->
+        [one] 1 persoon is lid geworden van { $client }.
+       *[other] { $count } personen zijn lid geworden van { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 persoon heeft { $client } verlaten.
+       *[other] { $count } personen hebben { $client } verlaten.
+    }
+places-our-places = Onze plaatsen
+places-client-label = Klant
+places-client-no-sites = Nog geen vestigingen
+places-add-client = Klant toevoegen
+places-site-client = Klant
+places-site-client-hint = Van wie de vestiging is. Een aanvrager ziet de vestigingen van de eigen klant.
+user-client-title = Klant
+user-client-hint = Bij welke klant deze persoon hier hoort. Iemand kan ook lid worden via een geverifieerd e-maildomein.
+user-client-set-by-hand = Handmatig ingesteld: blijft bij { $client }, wat het e-maildomein ook is.
+asset-client-heading = Klant
+asset-client-none = Van ons
+asset-client-hint = Van wie de asset is, waar die ook staat.
+asset-client-save-failed = De klant kon niet worden opgeslagen. Probeer het opnieuw.
+asset-move-client-hint = Overgenomen van de vestiging de eerste keer dat het een plaats krijgt. Latere verplaatsingen laten het ongemoeid.
+ticket-detail-prop-client = Klant
+admin-rule-conditions-field-ticket-client = Klant
+admin-rule-conditions-field-ticket-requester-client = Klant van de aanvrager
+admin-rule-conditions-field-ticket-client-id = Klant
+# End of location 1.2, P15.
+
 # Plaatsen: de kaarten. De kaart onder iemands adres, en Mijn dag naast de kaart (location 1.2, P12) (machine, na te lezen door een moedertaalspreker).
 user-addresses-show-map = Kaart tonen
 user-addresses-hide-map = Kaart verbergen

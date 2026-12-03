@@ -14065,6 +14065,152 @@ places-timeline-standin-left-for-repair = { $original } est parti en réparation
 places-timeline-standin-became-replacement = { $standin } est devenu le remplaçant définitif de { $original }
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+
+# Clients : les organisations qu'un espace de travail sert, leur page et leurs domaines, et le client d'une personne, d'un site, d'un équipement et d'un ticket (location 1.2, P15) (machine, à relire par un locuteur natif).
+nav-clients = Clients
+route-title-clients = Clients
+route-title-client-view = Client
+search-entity-type-clients = Clients
+clients-title = Clients
+clients-add = Ajouter un client
+clients-find = Trouver un client
+clients-find-none = Aucun client nommé « { $query } ».
+clients-empty-title = Pas encore de client
+clients-empty-body = Un client est une organisation pour laquelle vous travaillez. Son nom figure sur ses sites, ses personnes, ses équipements et ses tickets : vous voyez tout ce qui le concerne au même endroit, et vous distinguez le « Siège » de deux clients.
+clients-first-note = Dès que vous ajoutez un client, les demandeurs ne voient que les sites de leur propre client. Les sites qui n'appartiennent à aucun client ne sont alors visibles que par l'équipe.
+clients-col-name = Nom
+clients-col-sites = Sites
+clients-col-people = Personnes
+clients-col-assets = Équipements
+clients-col-open-tickets = Tickets ouverts
+clients-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+clients-count-people = { $count ->
+        [one] 1 personne
+       *[other] { $count } personnes
+    }
+clients-holds-nothing = Rien pour l'instant
+clients-holds-nothing-long = Rien ne porte encore le nom de ce client. Donnez-lui un site, des personnes, des équipements ou des tickets.
+clients-show-archived = { $count ->
+        [one] Afficher 1 client archivé
+       *[other] Afficher { $count } clients archivés
+    }
+clients-hide-archived = Masquer les clients archivés
+clients-show-all = Tout afficher ({ $count })
+clients-save-failed = Cette modification n'a pas pu être enregistrée. Réessayez.
+clients-form-add-title = Ajouter un client
+clients-form-edit-title = Modifier le client
+clients-form-name = Nom
+clients-form-name-placeholder = Acme Fret
+clients-form-name-required = Donnez un nom au client.
+clients-form-name-taken = Un autre client porte déjà ce nom.
+clients-form-code = Code
+clients-form-code-hint = Un nom court pour les listes, comme ACME. Facultatif.
+clients-form-code-taken = Un autre client a déjà ce code.
+clients-form-notes = Notes
+clients-form-notes-hint = Pour l'équipe uniquement : contrats, qui appeler, tout ce qui est utile à savoir.
+clients-notes-add = Ajouter des notes sur ce client
+clients-archived-note = Archivé. Ses sites, personnes, équipements et tickets gardent son nom, mais il n'apparaît plus dans les sélecteurs et ses domaines ne font plus entrer personne.
+clients-menu = Actions sur le client
+clients-menu-edit = Modifier les informations
+clients-menu-domains = Modifier les domaines
+clients-menu-archive = Archiver
+clients-menu-restore = Restaurer
+clients-archive-title = Archiver { $name } ?
+clients-archive-body = Il disparaît des sélecteurs et de la recherche. Tout ce qui porte son nom le garde, et ses domaines ne font plus entrer personne. Vous pourrez le restaurer plus tard.
+clients-missing-title = Ce client n'est pas ici
+clients-missing-body = Il a peut-être été supprimé, ou vous n'y avez pas accès.
+clients-sites = Sites
+clients-sites-empty = Pas encore de site.
+clients-add-site = Ajouter un site
+clients-people = Personnes
+clients-people-source-domain = { $count ->
+        [one] 1 entrée par son domaine de messagerie
+       *[other] { $count } entrées par leur domaine de messagerie
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 ajoutée par l'équipe
+       *[other] { $count } ajoutées par l'équipe
+    }
+clients-people-source-import = { $count ->
+        [one] 1 issue d'une importation
+       *[other] { $count } issues d'une importation
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 issue de l'annuaire
+       *[other] { $count } issues de l'annuaire
+    }
+clients-fact-code = Code
+clients-fact-external-ref = Référence externe
+clients-fact-source = Provenance
+clients-fact-source-import = Une importation
+clients-fact-added = Ajouté le
+clients-picker-none = Aucun client
+clients-picker-archived = { $name } (archivé)
+clients-picker-find = Trouver un client
+clients-picker-no-match = Aucun client ne correspond.
+clients-domains-heading = Domaines
+clients-domains-add-short = Ajouter
+clients-domains-rule = Les personnes ayant une adresse vérifiée sur ces domaines rejoignent ce client automatiquement.
+clients-domains-empty = Ajoutez les domaines de messagerie du client : les personnes ayant une adresse vérifiée sur ces domaines le rejoignent automatiquement.
+clients-domains-title = Domaines de { $client }
+clients-domains-explain = Les personnes dont l'adresse e-mail est sur l'un de ces domaines rejoignent { $client } dès que cette adresse est vérifiée ici : elles se sont connectées avec, ont répondu à un e-mail envoyé à cette adresse, ou votre fournisseur de connexion ou votre annuaire s'en porte garant. En attendant, elles patientent et rejoignent le client dès que c'est le cas. Personne n'est retiré d'un autre client.
+clients-domains-archived = { $client } est archivé : ses domaines ne font entrer personne tant qu'il n'est pas restauré.
+clients-domains-add-label = Ajouter un domaine
+clients-domains-add-placeholder = example.com
+clients-domains-add = Ajouter
+clients-domains-remove = Retirer { $domain }
+clients-domains-none = Aucun domaine. Seule l'équipe peut ajouter des personnes à ce client.
+clients-domains-not-a-domain = « { $domain } » n'est pas un domaine.
+clients-domains-check-failed = Impossible de vérifier cette modification. Réessayez.
+clients-domains-joining = { $count ->
+        [one] 1 personne rejoint { $client } maintenant
+       *[other] { $count } personnes rejoignent { $client } maintenant
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 rejoindra une fois son adresse vérifiée
+       *[other] { $count } rejoindront une fois leur adresse vérifiée
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 reste dans un autre client
+       *[other] { $count } restent dans un autre client
+    }
+clients-domains-nobody-yet = Personne ici n'a encore d'adresse sur ce domaine.
+clients-domains-leaving = { $count ->
+        [one] 1 personne entrée par { $domains } quitte { $client }.
+       *[other] { $count } personnes entrées par { $domains } quittent { $client }.
+    }
+clients-domains-removed-nobody = Personne n'est entré par { $domains }, donc personne ne part.
+clients-domains-joined = { $count ->
+        [one] 1 personne a rejoint { $client }.
+       *[other] { $count } personnes ont rejoint { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 personne a quitté { $client }.
+       *[other] { $count } personnes ont quitté { $client }.
+    }
+places-our-places = Nos lieux
+places-client-label = Client
+places-client-no-sites = Pas encore de site
+places-add-client = Ajouter un client
+places-site-client = Client
+places-site-client-hint = À qui appartient le site. Un demandeur voit les sites de son propre client.
+user-client-title = Client
+user-client-hint = Le client auquel cette personne appartient ici. Elle peut aussi le rejoindre par son domaine de messagerie vérifié.
+user-client-set-by-hand = Défini à la main : elle reste dans { $client }, quel que soit son domaine de messagerie.
+asset-client-heading = Client
+asset-client-none = À nous
+asset-client-hint = À qui appartient l'équipement, où qu'il se trouve.
+asset-client-save-failed = Le client n'a pas pu être enregistré. Réessayez.
+asset-move-client-hint = Repris du site la première fois que l'équipement reçoit un lieu. Les déplacements suivants n'y touchent pas.
+ticket-detail-prop-client = Client
+admin-rule-conditions-field-ticket-client = Client
+admin-rule-conditions-field-ticket-requester-client = Client du demandeur
+admin-rule-conditions-field-ticket-client-id = Client
+# End of location 1.2, P15.
+
 # Lieux : les cartes. La carte sous l'adresse d'une personne, et Ma journée à côté de sa carte (location 1.2, P12) (machine, à relire par un locuteur natif).
 user-addresses-show-map = Afficher la carte
 user-addresses-hide-map = Masquer la carte
