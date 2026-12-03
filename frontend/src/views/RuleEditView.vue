@@ -45,7 +45,8 @@ import ReplyStepForm from '@/components/admin/rules/ReplyStepForm.vue';
 import ConditionBuilder from '@/components/admin/rules/ConditionBuilder.vue';
 import PluginEventTriggerForm from '@/components/admin/rules/PluginEventTriggerForm.vue';
 import TimeElapsedTriggerForm from '@/components/admin/rules/TimeElapsedTriggerForm.vue';
-import { CHANGEABLE_FIELDS, fromWire, toWire, treeComplete, type ConditionGroup } from '@/components/admin/rules/conditionTree';
+import { CHANGEABLE_FIELDS, changeableFields, fromWire, toWire, treeComplete, type ConditionGroup } from '@/components/admin/rules/conditionTree';
+import { useClients } from '@/composables/useClients';
 import { EVENT_RULES_RUN, promoteControls } from '@/components/admin/rules/eventRuleGate';
 import {
   readTriggerConfig,
@@ -203,11 +204,13 @@ function setTrigger(kind: RuleTriggerKind): void {
   triggerKind.value = kind;
 }
 
-/** The chips: the fields an update names, plus any other a saved rule named. */
-const changedFieldChoices = computed(() => [
-  ...CHANGEABLE_FIELDS,
-  ...changedFields.value.filter((f) => !CHANGEABLE_FIELDS.includes(f)),
-]);
+/** The chips: the fields an update names, plus any other a saved rule named.
+ *  The client's waits for the workspace's first client. */
+const clients = useClients();
+const changedFieldChoices = computed(() => {
+  const offered = changeableFields(clients.shown.value);
+  return [...offered, ...changedFields.value.filter((f) => !offered.includes(f))];
+});
 
 function toggleChangedField(field: string): void {
   changedFields.value = changedFields.value.includes(field)

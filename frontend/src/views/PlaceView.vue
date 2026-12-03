@@ -64,6 +64,7 @@ import { usePlacesMap } from '@/composables/usePlacesMap'
 import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { openExternalUrl } from '@/platform'
 import { useAuthStore } from '@/stores/auth'
+import { useClients } from '@/composables/useClients'
 import { assetStatusLabel } from '@/utils/assetStatusMeta'
 import { extractErrorMessage, isNotFoundError } from '@/utils/errors'
 
@@ -82,6 +83,7 @@ const { isMobile: narrow } = useMobileDetection('lg')
 const { sites, locations, assets, counts, openTickets, ticketPlaces } = usePlaces(() => !off.value)
 
 const canEdit = computed(() => auth.isTechnician)
+const { nameOf: clientNameOf } = useClients()
 
 const siteId = computed(() => Number(props.id))
 const locId = computed(() => (props.locationId ? Number(props.locationId) : null))
@@ -116,7 +118,18 @@ const name = computed(() =>
 )
 usePageTitle({ title: () => name.value || null })
 
+/** Whose site it is: the brief's, else the pool's. The first crumb, so
+ *  two clients' "Head office" are never told apart by town alone. */
+const client = computed(() => {
+  const fromBrief = brief.value?.identity.client
+  if (fromBrief) return fromBrief
+  const id = siteRow.value?.client_id
+  const name = clientNameOf(id)
+  return id != null && name ? { id, name } : null
+})
+
 const path = computed<PathPart[]>(() => [
+  ...(client.value ? [{ name: client.value.name, to: `/clients/${client.value.id}` }] : []),
   { name: siteName.value, to: `/places/${siteId.value}` },
   ...chain.value.map((l) => ({ name: l.name, to: `/places/${siteId.value}/${l.id}` })),
 ])
@@ -348,9 +361,8 @@ const contactsQuery = useWorkspaceQuery({
   enabled: () => !off.value,
 })
 const facts = computed(() => {
-  const out: { key: string; label: string; value: string }[] = []
-  const client = brief.value?.identity.client
-  if (client) out.push({ key: 'client', label: t('places-fact-client'), value: client.name })
+  const out: { key: string; label: string; value: string; to?: string }[] = []
+  if (client.value) out.push({ key: 'client', label: t('places-fact-client'), value: client.value.name, to: `/clients/${client.value.id}` })
   const zone = brief.value?.where.time_zone ?? siteRow.value?.time_zone
   if (zone) out.push({ key: 'zone', label: t('places-fact-time-zone'), value: zone.split('/').pop()!.replace(/_/g, ' ') })
   const contacts = (contactsQuery.data.value ?? [])
@@ -622,7 +634,10 @@ function deleteLocation(): Promise<void> {
         <dl v-if="facts.length" class="flex flex-col gap-1.5 text-sm">
           <div v-for="fact in facts" :key="fact.key" class="flex gap-3">
             <dt class="w-24 shrink-0 text-secondary">{{ fact.label }}</dt>
-            <dd class="min-w-0 text-primary [overflow-wrap:anywhere]">{{ fact.value }}</dd>
+            <dd class="min-w-0 text-primary [overflow-wrap:anywhere]">
+              <RouterLink v-if="fact.to" :to="fact.to" class="hover:underline" :data-testid="`place-fact-${fact.key}`">{{ fact.value }}</RouterLink>
+              <template v-else>{{ fact.value }}</template>
+            </dd>
           </div>
         </dl>
 

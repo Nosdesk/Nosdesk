@@ -6,7 +6,9 @@ do: a sole trader with jobs and no sites sees his jobs with nothing above
 them, and nobody is asked which kind of workspace this is. Find filters the
 names already here as you type. The archived filter and the map filter sit
 at the foot, where a quiet control belongs; neither gets a row of its own
-unless it has something to offer.
+unless it has something to offer. Until the workspace has a client, the
+foot also holds the one way in to make the first, so no other client
+control shows before there is one.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -38,6 +40,8 @@ const props = defineProps<{
   peek?: boolean
   /** The count line under Find at peek. */
   summary?: string
+  /** Offer "Add a client" at the foot: staff, and no client yet. */
+  clientsLink?: boolean
 }>()
 
 const query = defineModel<string>('query', { required: true })
@@ -154,13 +158,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
           <ToggleSwitch v-model="onlyOnMap" :label="$t('places-only-on-map')" size="sm" />
         </div>
         <div
-          v-else-if="shown === 'sites' && archivedCount > 0"
-          class="flex shrink-0 items-center border-t border-default px-4 py-2.5"
+          v-else-if="shown === 'sites' && (archivedCount > 0 || clientsLink)"
+          class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-default px-4 py-2.5"
           :class="touch ? 'text-base' : 'text-sm'"
         >
-          <button type="button" :class="TEXT_ACTION" :aria-pressed="showArchived" data-testid="places-archived-toggle" @click="showArchived = !showArchived">
+          <button v-if="archivedCount > 0" type="button" :class="TEXT_ACTION" :aria-pressed="showArchived" data-testid="places-archived-toggle" @click="showArchived = !showArchived">
             {{ showArchived ? $t('places-hide-archived') : $t('places-show-archived', { count: archivedCount }) }}
           </button>
+          <RouterLink v-if="clientsLink" :to="{ path: '/clients', query: { add: '1' } }" class="ml-auto" :class="TEXT_ACTION" data-testid="places-add-client">
+            {{ $t('places-add-client') }}
+          </RouterLink>
         </div>
       </template>
     </template>

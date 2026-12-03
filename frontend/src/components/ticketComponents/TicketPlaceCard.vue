@@ -22,7 +22,7 @@ import { useFluent } from 'fluent-vue'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import { listUserAddresses, listUserPhones, type UserAddress } from '@nosdesk/core/services/userContactService'
 import { useToastStore } from '@nosdesk/core/stores/toast'
-import type { TicketPlace } from '@nosdesk/core/types/places'
+import type { SiteRow, TicketPlace } from '@nosdesk/core/types/places'
 import { formatDate } from '@nosdesk/core/utils/dateUtils'
 import LinkButton from '@/components/common/LinkButton.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
@@ -44,7 +44,9 @@ import { TEXT_ACTION } from '@/components/places/styles'
 import { usePlacesMap } from '@/composables/usePlacesMap'
 import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { useAuthStore } from '@/stores/auth'
+import { useClients } from '@/composables/useClients'
 import { useSyncActions } from '@/composables/useSyncActions'
+import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { openExternalUrl } from '@/platform'
 import { extractErrorMessage } from '@/utils/errors'
@@ -330,6 +332,24 @@ const requester = computed(() =>
   props.requesterUuid ? { uuid: props.requesterUuid, name: props.requesterName?.trim() || t('ticket-place-the-requester') } : null,
 )
 
+/** Whose sites lead the picker: the ticket's client, else the
+ *  requester's, once the workspace has clients. */
+const clients = useClients()
+const ticketRow = useEntity<{ client_id?: number | null }>('ticket', () => props.ticketId)
+const requesterRow = useEntity<{ client_id?: number | null }>('user', () => props.requesterUuid ?? null)
+const poolSites = useAggregate<SiteRow>('site')
+const pickerClient = computed(() => {
+  if (!clients.shown.value) return null
+  const id = ticketRow.value?.client_id ?? requesterRow.value?.client_id ?? null
+  const client = id == null ? null : clients.byId.value.get(id)
+  if (!client) return null
+  return {
+    id: client.id,
+    name: client.name,
+    siteIds: poolSites.value.filter((s) => s.client_id === client.id).map((s) => s.id),
+  }
+})
+
 defineExpose({
   /** Open the picker from the ticket's menu, when no card is drawn. */
   openPicker,
@@ -479,6 +499,7 @@ defineExpose({
     :anchor="pickerAnchor"
     accepts="any"
     :requester="requester"
+    :client="pickerClient"
     :current="place"
     :back-label="`#${ticketNumber}`"
     :nameable="movingPin ? null : nameable"

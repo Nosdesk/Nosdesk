@@ -65,6 +65,15 @@ describe('suggestions', () => {
     expect(groups[0].rows.map((r) => r.name)).toEqual(['Workshop'])
   })
 
+  it("names no client under the client's own heading, and every other site's", () => {
+    const owned = [site(1, 'Head office', { client_id: 7 }), site(2, 'Workshop', { client_id: 7 })]
+    const clientName = (id: number | null | undefined) => (id === 7 ? 'Acme Freight' : null)
+    const under = suggestionGroups({ ...base, sites: owned, clientName, client: { id: 7, name: 'Acme Freight', siteIds: [1, 2] } }, t)
+    expect(under[0].rows.map((r) => r.detail)).toEqual(['1 Moray St, Southbank', '2 Moray St, Southbank'])
+    const loose = suggestionGroups({ ...base, sites: owned, clientName }, t)
+    expect(loose[0].rows[0].detail).toBe('Acme Freight · 1 Moray St, Southbank')
+  })
+
   it('leaves out archived sites, a recent already listed, and the pin with the map off', () => {
     const groups = suggestionGroups({ ...base, canPin: false, recents: [{ siteId: 1, locationId: null }, { siteId: 3, locationId: null }] }, t)
     expect(keys(groups)).toEqual(['sites'])
@@ -97,6 +106,17 @@ describe('find', () => {
     const groups = findGroups({ ...base, query: 'stuido b' }, t)
     expect(groups).toHaveLength(1)
     expect(groups[0].rows[0].name).toBe('place-picker-no-match-search(stuido b)')
+  })
+
+  it("names each site's client once clients exist, and finds a client's sites by its name", () => {
+    const owned = [site(1, 'Head office', { client_id: 7 }), site(2, 'Head office', { client_id: 8 }), site(4, 'Workshop')]
+    const clientName = (id: number | null | undefined) => (id === 7 ? 'Acme Freight' : id === 8 ? 'Bolt Electrical' : null)
+    const found = findGroups({ ...base, sites: owned, query: 'head', clientName }, t)
+    expect(found[0].rows.map((r) => r.detail)).toEqual(['Acme Freight · 1 Moray St, Southbank', 'Bolt Electrical · 2 Moray St, Southbank'])
+    const byClient = findGroups({ ...base, sites: owned, query: 'bolt', clientName }, t)
+    expect(byClient[0].rows.map((r) => r.choice)).toMatchObject([{ siteId: 2 }])
+    const inside = findGroups({ ...base, sites: owned, query: 'studio', clientName }, t)
+    expect(inside[0].rows[0].detail).toBe('Acme Freight › Head office › Level 1')
   })
 
   it('with search off, keeps an address as typed, and never for an asset', () => {

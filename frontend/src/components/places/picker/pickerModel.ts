@@ -211,10 +211,20 @@ export function addressName(a: UserAddress, t: Translate): string {
 
 /** A site's second column: its town, else its address, else why it has
  *  neither. A home's address isn't in the pool, so it says only that. */
-function siteDetail(site: SiteView, t: Translate): string {
-  if (site.address) return site.address
-  if (site.city) return site.city
-  return site.residential ? t('places-site-home') : t('places-no-fixed-address')
+/** A client's name by id, once clients exist: the picker names each
+ *  site's client, so two clients' "Head office" are told apart. */
+export type ClientNameOf = (id: number | null | undefined) => string | null
+
+function siteDetail(site: SiteView, t: Translate, clientName?: ClientNameOf): string {
+  const where = site.address || site.city || (site.residential ? t('places-site-home') : t('places-no-fixed-address'))
+  const client = clientName?.(site.client_id)
+  return client ? `${client} · ${where}` : where
+}
+
+/** A location's path under its site, its client first when it has one. */
+function pathDetail(site: SiteView, above: readonly { name: string }[], clientName?: ClientNameOf): string {
+  const client = clientName?.(site.client_id)
+  return [...(client ? [client] : []), site.name, ...above.map((l) => l.name)].join(' › ')
 }
 
 /** The name path of a site and a location inside it. */
@@ -252,7 +262,9 @@ export interface SuggestionInput {
   addresses?: readonly UserAddress[]
   /** The requester's client, once clients exist: its sites follow the
    *  addresses under its name. Without one, the workspace's sites do. */
-  client?: { name: string; siteIds: readonly number[] } | null
+  client?: { id?: number; name: string; siteIds: readonly number[] } | null
+  /** Each site's client by name, once clients exist. */
+  clientName?: ClientNameOf
   sites: readonly SiteView[]
   locations: readonly SiteLocationRow[]
   recents?: readonly RecentPlace[]
@@ -302,12 +314,13 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
   }
 
   const listed = new Set<number>()
-  const siteRow = (site: SiteView): PickerRow => {
+  const siteRow = (site: SiteView, underClient = false): PickerRow => {
     listed.add(site.id)
     return {
       key: `site:${site.id}`,
       name: site.name,
-      detail: siteDetail(site, t),
+      // Under its client's heading, the client goes without saying.
+      detail: siteDetail(site, t, underClient ? undefined : input.clientName),
       choice: siteChoice(site, null, input.locations),
     }
   }
@@ -319,11 +332,11 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
     const rows = input.client.siteIds
       .map((id) => byId.get(id))
       .filter((s): s is SiteView => !!s && !listed.has(s.id))
-      .map(siteRow)
+      .map((s) => siteRow(s, true))
     if (rows.length) groups.push({ key: 'client', heading: input.client.name, rows })
   } else {
     const rest = live.filter((s) => !listed.has(s.id))
-    const rows = rest.slice(0, SUGGESTED_SITES_MAX).map(siteRow)
+    const rows = rest.slice(0, SUGGESTED_SITES_MAX).map((s) => siteRow(s))
     const more = rest.length - rows.length
     if (rows.length) {
       groups.push({
@@ -348,7 +361,7 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
     recentRows.push({
       key: `recent:${site.id}:${recent.locationId ?? 0}`,
       name: leaf ? leaf.name : site.name,
-      detail: leaf ? [site.name, ...path.slice(0, -1).map((l) => l.name)].join(' › ') : siteDetail(site, t),
+      detail: leaf ? pathDetail(site, path.slice(0, -1), input.clientName) : siteDetail(site, t, input.clientName),
       choice: siteChoice(site, recent.locationId, input.locations),
     })
   }
@@ -378,6 +391,9 @@ export interface FindInput {
   /** The address may be kept as typed, with no pin (a ticket, with search
    *  off). */
   canType: boolean
+  /** Each site's client by name, once clients exist: a client's name
+   *  finds its sites too. */
+  clientName?: ClientNameOf
 }
 
 /**
@@ -398,12 +414,12 @@ export function findGroups(input: FindInput, t: Translate): PickerGroup[] {
   const push = (name: string, row: PickerRow) => (folded(name).startsWith(needle) ? starts : contains).push(row)
 
   for (const site of live) {
-    const hit = [site.name, site.code].some((v) => v && folded(v).includes(needle))
+    const hit = [site.name, site.code, input.clientName?.(site.client_id)].some((v) => v && folded(v).includes(needle))
     if (hit) {
       push(site.name, {
         key: `site:${site.id}`,
         name: site.name,
-        detail: siteDetail(site, t),
+        detail: siteDetail(site, t, input.clientName),
         choice: siteChoice(site, null, input.locations),
       })
     }
@@ -416,7 +432,7 @@ export function findGroups(input: FindInput, t: Translate): PickerGroup[] {
     push(l.name, {
       key: `loc:${l.id}`,
       name: l.name,
-      detail: [site.name, ...path.slice(0, -1).map((p) => p.name)].join(' › '),
+      detail: pathDetail(site, path.slice(0, -1), input.clientName),
       choice: siteChoice(site, l.id, input.locations),
     })
   }

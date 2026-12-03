@@ -144,6 +144,7 @@ const {
     updatePriority,
     updateSlaOverride,
     updateCategory,
+    updateClient,
     updateRequester,
     updateAssignee,
     updateTitle,
@@ -842,6 +843,7 @@ const rootEl = ref<HTMLElement | null>(null);
                                 @update:selectedWorkflowStateId="updateWorkflowState"
                                 @update:selectedPriority="updatePriority"
                                 @update:selectedCategory="updateCategory"
+                                @update:client="updateClient"
                                 @update:requester="updateRequester"
                                 @update:assignee="updateAssignee"
                                 @update:dueDate="updateDueDate"

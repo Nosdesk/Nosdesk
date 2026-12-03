@@ -28,6 +28,8 @@ import Button from '@/components/common/Button.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import Icon from '@/components/common/Icon.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
+import ClientPicker from '@/components/clients/ClientPicker.vue'
+import { useClients } from '@/composables/useClients'
 import { usePlacesMap } from '@/composables/usePlacesMap'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { extractErrorMessage } from '@/utils/errors'
@@ -61,8 +63,9 @@ const props = withDefaults(
     accepts?: PickerAccepts
     /** Whose addresses lead the list, on a ticket. */
     requester?: { uuid: string; name: string } | null
-    /** The requester's client and its sites, once clients exist. */
-    client?: { name: string; siteIds: number[] } | null
+    /** The requester's client and its sites, once clients exist. A site
+     *  named here is made for it, unless changed. */
+    client?: { id?: number; name: string; siteIds: number[] } | null
     /** The site the picker opened from: it leads, so a location inside it
      *  is two taps away. */
     nearSiteId?: number | null
@@ -101,6 +104,9 @@ const cache = useWorkspaceQueryCache()
 
 const sites = useAggregate<SiteRow>('site')
 const locations = useAggregate<SiteLocationRow>('site_location')
+const clients = useClients()
+/** Each site's client by name, once the workspace has clients. */
+const clientName = computed(() => (clients.shown.value ? clients.nameOf : undefined))
 
 const addressesQuery = useWorkspaceQuery({
   key: () => ['places', 'picker', 'addresses', props.requester?.uuid ?? ''],
@@ -164,6 +170,7 @@ const groups = computed<PickerGroup[]>(() => {
         canSearch: mapOn.value,
         canPin: mapOn.value,
         canType: props.accepts === 'any',
+        clientName: clientName.value,
       },
       t,
     )
@@ -174,6 +181,7 @@ const groups = computed<PickerGroup[]>(() => {
       requester: props.requester,
       addresses: addresses.value,
       client: props.client,
+      clientName: clientName.value,
       sites: sites.value,
       locations: locations.value,
       recents: recents.value,
@@ -251,6 +259,8 @@ const naming = ref<Exclude<PlaceChoice, SiteChoice> | null>(null)
 /** The name step was reached from the list's own "Name this place". */
 const namingOwn = ref(false)
 const name = ref('')
+/** Whose the new site is: the requester's client, unless changed. */
+const nameClient = ref<number | null>(null)
 const saving = ref(false)
 const nameError = ref('')
 
@@ -261,6 +271,7 @@ async function saveNamed(): Promise<void> {
   nameError.value = ''
   try {
     const { body, pinAfter } = siteFromChoice(choice, name.value)
+    if (clients.shown.value && nameClient.value != null) body.client_id = nameClient.value
     let site = await placesService.createSite(body)
     if (pinAfter) site = await placesService.setSitePin(site.id, pinAfter.latitude, pinAfter.longitude)
     void cache.invalidateQueries({ key: PLACES_SITE_LIST_KEY })
@@ -287,6 +298,7 @@ function askName(choice: Exclude<PlaceChoice, SiteChoice>, own: boolean): void {
   naming.value = choice
   namingOwn.value = own
   name.value = ''
+  nameClient.value = props.client?.id ?? null
   nameError.value = ''
   step.value = 'name'
 }
@@ -496,6 +508,14 @@ watch(step, async () => {
         :size="phone ? 'md' : 'sm'"
         maxlength="120"
         data-picker-focus
+      />
+      <ClientPicker
+        v-if="clients.shown.value"
+        v-model="nameClient"
+        :label="$t('places-site-client')"
+        :none-label="$t('places-our-places')"
+        :size="phone ? 'md' : 'sm'"
+        data-testid="place-picker-name-client"
       />
     </form>
 

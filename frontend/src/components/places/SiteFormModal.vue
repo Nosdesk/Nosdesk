@@ -1,6 +1,9 @@
 <!--
-Add a site, or edit one: its name, its address, whether it is someone's
-home, and how to get in.
+Add a site, or edit one: its name, whose it is, its address, whether it
+is someone's home, and how to get in.
+
+The client line appears once the workspace has a client: before then
+every site is the workspace's own and there is nothing to choose.
 
 Every address field may stay empty: a van or a pop-up studio is a site with
 no fixed address, and stays in the tree with no pin. The server places the
@@ -19,24 +22,30 @@ import Button from '@/components/common/Button.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import FormTextarea from '@/components/common/FormTextarea.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
+import ClientPicker from '@/components/clients/ClientPicker.vue'
+import { useClients } from '@/composables/useClients'
 import { extractErrorMessage } from '@/utils/errors'
 
 const props = defineProps<{
   show: boolean
   /** The site to edit; absent to add one. */
   site?: Site | null
+  /** A new site's client, when it is added from that client's page. */
+  clientId?: number | null
 }>()
 
 const emit = defineEmits<{ close: []; saved: [site: Site] }>()
 
 const { $t } = useFluent()
 const queryCache = useWorkspaceQueryCache()
+const { shown: clientsShown } = useClients()
 
 const FIELDS = ['name', 'street', 'city', 'region', 'postal_code', 'country', 'notes'] as const
 type Field = (typeof FIELDS)[number]
 
 const form = ref<Record<Field, string>>(blank())
 const residential = ref(false)
+const client = ref<number | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const nameError = ref<string | null>(null)
@@ -53,6 +62,7 @@ watch(
     for (const field of FIELDS) next[field] = props.site?.[field] ?? ''
     form.value = next
     residential.value = props.site?.residential ?? false
+    client.value = props.site ? (props.site.client_id ?? null) : (props.clientId ?? null)
     error.value = null
     nameError.value = null
   },
@@ -82,6 +92,7 @@ async function save(): Promise<void> {
         if (text(field) !== (props.site[field] ?? null)) edit[field] = text(field)
       }
       if (residential.value !== props.site.residential) edit.residential = residential.value
+      if (client.value !== (props.site.client_id ?? null)) edit.client_id = client.value
       saved = Object.keys(edit).length > 0 ? await placesService.updateSite(props.site.id, edit) : props.site
     } else {
       const body: SiteBody = {
@@ -93,6 +104,7 @@ async function save(): Promise<void> {
         country: text('country'),
         notes: text('notes'),
         residential: residential.value,
+        ...(client.value != null ? { client_id: client.value } : {}),
       }
       saved = await placesService.createSite(body)
     }
@@ -119,6 +131,15 @@ async function save(): Promise<void> {
         required
         autofocus
         @input="nameError = null"
+      />
+
+      <ClientPicker
+        v-if="clientsShown"
+        v-model="client"
+        :label="$t('places-site-client')"
+        :description="$t('places-site-client-hint')"
+        :none-label="$t('places-our-places')"
+        size="md"
       />
 
       <fieldset class="flex flex-col gap-3">

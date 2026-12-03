@@ -44,6 +44,7 @@ import { useTagsStore } from "@nosdesk/core/stores/tags";
 import type { Tag } from "@nosdesk/core/types/tag";
 import { useAuthStore } from "@/stores/auth";
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
+import { useClients } from "@/composables/useClients";
 import { deriveSlaState, type SlaPayload } from "@/composables/useSlaState";
 import { formatCompactDate, formatCompactRelativeTime, formatRelativeTime } from "@nosdesk/core/utils/dateUtils";
 import { dueDay, formatDay, startDay } from "@nosdesk/core/utils/ticketDates";
@@ -64,6 +65,19 @@ const assigneeRef = ref<InstanceType<typeof UserPicker> | null>(null);
 const authStore = useAuthStore();
 // A requester in a workspace that shows requesters no assets has none here.
 const { assetsVisible, slaEnabled } = useWorkspaceCapabilities();
+// Client UI appears once the workspace has a client, and for staff only.
+// Live clients are offered; one archived since it was chosen still names
+// itself while the ticket holds it.
+const clients = useClients();
+const clientOptions = computed(() => {
+  const out = [
+    { value: '', label: t('clients-picker-none') },
+    ...clients.live.value.map((c) => ({ value: String(c.id), label: c.name })),
+  ];
+  const held = props.ticket.client_id != null ? clients.byId.value.get(props.ticket.client_id) : null;
+  if (held?.archived_at) out.push({ value: String(held.id), label: t('clients-picker-archived', { name: held.name }) });
+  return out;
+});
 const canSelfAssign = computed(() => authStore.isTechnician);
 const isAssignedToMe = computed(
   () => !!authStore.user && selectedAssignee.value === authStore.user.uuid,
@@ -115,6 +129,8 @@ const props = defineProps<{
     assignee_user?: UserInfo | null;
     category_id?: number | null;
     category?: CategoryInfo | null;
+    /** Who the job is for (`ClientRow.id`), staff only. */
+    client_id?: number | null;
     /** Opened via a channel (email_imap, ...); drives the "via email" header pill. */
     origin_channel_id?: number | null;
     /** Provider string mirrored from the channel. */
@@ -203,6 +219,8 @@ const emit = defineEmits<{
   (e: "update:selectedWorkflowStateId", value: number): void;
   (e: "update:selectedPriority", value: TicketPriority): void;
   (e: "update:selectedCategory", value: string): void;
+  /** Who the job is for: a client's id, or null for none. */
+  (e: "update:client", value: number | null): void;
   (e: "update:requester", value: string): void;
   (e: "update:assignee", value: string): void;
   /** ISO string (start-of-day in user TZ) or null when cleared. */
@@ -736,6 +754,10 @@ watchEffect(async () => {
           <span class="print-meta-label">{{ t('ticket-detail-print-category') }}</span>
           <span class="print-meta-value">{{ categoryLabel }}</span>
         </div>
+        <div v-if="clients.shown.value && clients.nameOf(ticket.client_id)" class="print-field">
+          <span class="print-meta-label">{{ t('ticket-detail-prop-client') }}</span>
+          <span class="print-meta-value">{{ clients.nameOf(ticket.client_id) }}</span>
+        </div>
 
         <div class="print-field">
           <span class="print-meta-label">{{ t('ticket-detail-print-requester') }}</span>
@@ -1260,6 +1282,21 @@ watchEffect(async () => {
 
           <!-- Cluster C — Classification. How the ticket is bucketed. -->
           <div class="flex flex-col gap-2">
+
+          <!-- Client: who the job is for. Once the workspace has a
+               client, for staff; a ticket that names one keeps the row. -->
+          <div v-if="clients.shown.value || ticket.client_id != null" class="flex flex-col gap-1" data-testid="ticket-client">
+            <h3 class="text-xs font-medium text-tertiary min-h-6 flex items-center">{{ t('ticket-detail-prop-client') }}</h3>
+            <CustomDropdown
+              :value="ticket.client_id != null ? String(ticket.client_id) : ''"
+              :options="clientOptions"
+              type="category"
+              :disabled="readonly || !authStore.isTechnician"
+              class="w-full"
+              :placeholder="t('ticket-detail-prop-client')"
+              @update:value="emit('update:client', $event ? Number($event) : null)"
+            />
+          </div>
 
           <!-- Category Section -->
           <div v-if="categoryOptions && categoryOptions.length > 0" class="flex flex-col gap-1">

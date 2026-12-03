@@ -57,18 +57,20 @@ const SCOPE_ALIASES: Record<string, SearchEntityType> = {
   sites: 'site',
   location: 'site_location',
   locations: 'site_location',
+  client: 'client',
+  clients: 'client',
 };
 
 /**
- * The `types` a search sends. Places are opt-in on the server: a site or a
- * location inside one comes back only when `types` names it. So a search
- * across everything names every kind once the person can open Places
- * (staff, with the area not turned off); anyone else sends none, as
+ * The `types` a search sends. Places are opt-in on the server: a site, a
+ * location inside one or a client comes back only when `types` names it.
+ * So a search across everything names every kind once the person can open
+ * Places (staff, with the area not turned off); anyone else sends none, as
  * before, and gets no place. Scoped to Places, a search asks for sites and
  * the locations inside them together.
  */
 export function searchTypes(scope: string | undefined, places: boolean): string | undefined {
-  if (scope === 'site') return places ? PLACE_SEARCH_TYPES.join(',') : scope;
+  if (scope === 'site') return places ? PLACE_SEARCH_TYPES.filter((t) => t !== 'client').join(',') : scope;
   if (scope) return scope;
   return places ? allSearchTypes() : undefined;
 }

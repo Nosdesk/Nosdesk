@@ -10,10 +10,19 @@ import { getDateConfig, setDateConfig } from '@nosdesk/core/utils/dateUtils'
 import type { SiteChoice } from '@/components/places/picker/pickerModel'
 
 // The Move dialog: the tick that decides between a new usual place and a
-// trip, the body it sends, a backdated day, and the same dialog moving
-// several assets at once.
+// trip, the body it sends, a backdated day, the same dialog moving several
+// assets at once, and an asset's first place offering the site's client.
 
 const places = vi.hoisted(() => ({ move: vi.fn(), moveMany: vi.fn() }))
+const clients = vi.hoisted(() => ({ setAssetClient: vi.fn() }))
+vi.mock('@nosdesk/core/services/clientsService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nosdesk/core/services/clientsService')>()),
+  clientsService: clients,
+}))
+vi.mock('@/composables/useClients', async () => {
+  const { computed } = await import('vue')
+  return { useClients: () => ({ shown: computed(() => true) }) }
+})
 const toast = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }))
 
 vi.mock('@nosdesk/core/services/assetPlaceService', async (importOriginal) => ({
@@ -26,6 +35,7 @@ vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   workspaceReady: () => true,
 }))
 
+import * as pool from '@nosdesk/core/sync/pool'
 import AssetMoveModal from '../AssetMoveModal.vue'
 
 const STUDIO_A: SiteChoice = { kind: 'site', siteId: 3, locationId: 12, label: 'Head office › Studio A' }
@@ -64,6 +74,13 @@ const stubs = {
         checked: props.modelValue,
         onChange: (e: Event) => emit('update:modelValue', (e.target as HTMLInputElement).checked),
       }),
+  }),
+  // The client line hands back "none" on a click.
+  ClientPicker: defineComponent({
+    props: { modelValue: Number },
+    emits: ['update:modelValue'],
+    setup: (props, { emit }) => () =>
+      h('button', { 'data-value': String(props.modelValue), onClick: () => emit('update:modelValue', null) }),
   }),
   FormInput: defineComponent({
     props: { modelValue: String },
@@ -115,6 +132,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  pool.reset()
   vi.useRealTimers()
   setDateConfig(saved)
   vi.clearAllMocks()
@@ -182,6 +200,44 @@ describe('AssetMoveModal', () => {
     expect(places.move).not.toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith('asset-move-done-many-some')
     expect(w.emitted('moved')?.[0]).toEqual([{ moved: [7, 8], alreadyThere: [9] }])
+  })
+
+  describe("an asset's first place", () => {
+    // Studio A is at Acme Freight's site.
+    beforeEach(() => {
+      pool.upsert('site', 3, { id: 3, name: 'Head office', client_id: 5 })
+      clients.setAssetClient.mockResolvedValue({ id: 7, client_id: 5 })
+    })
+
+    it("offers the site's client as whose it is, and sets it with the move", async () => {
+      const w = await open({ assetId: 7, assetName: 'Camera 1', status: 'in_service', firstMove: true })
+      expect(w.find('[data-testid="asset-move-client"]').exists()).toBe(false)
+      await w.get('[data-testid="to"]').trigger('click')
+      expect(w.get('[data-testid="asset-move-client"]').attributes('data-value')).toBe('5')
+      await submit(w)
+      expect(clients.setAssetClient).toHaveBeenCalledWith(7, 5)
+    })
+
+    it('leaves the client alone when someone says it is ours', async () => {
+      const w = await open({ assetId: 7, assetName: 'Camera 1', status: 'in_service', firstMove: true })
+      await w.get('[data-testid="to"]').trigger('click')
+      await w.get('[data-testid="asset-move-client"]').trigger('click')
+      await submit(w)
+      expect(places.move).toHaveBeenCalled()
+      expect(clients.setAssetClient).not.toHaveBeenCalled()
+    })
+
+    it('offers nothing on a later move, or for an asset that has a client', async () => {
+      let w = await open({ assetId: 7, assetName: 'Camera 1', status: 'in_service' })
+      await w.get('[data-testid="to"]').trigger('click')
+      expect(w.find('[data-testid="asset-move-client"]').exists()).toBe(false)
+      w.unmount()
+      w = await open({ assetId: 7, assetName: 'Camera 1', status: 'in_service', firstMove: true, clientId: 9 })
+      await w.get('[data-testid="to"]').trigger('click')
+      expect(w.find('[data-testid="asset-move-client"]').exists()).toBe(false)
+      await submit(w)
+      expect(clients.setAssetClient).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps the dialog open and says why when the move is refused', async () => {

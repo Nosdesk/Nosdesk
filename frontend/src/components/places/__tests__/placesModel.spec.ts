@@ -3,12 +3,15 @@ import type { SiteLocationRow } from '@nosdesk/core/types/places'
 import { pickedOutline } from '../locationCatalogue'
 import {
   arrangeLocation,
+  clientKey,
   countPlaces,
   countsText,
+  groupCountsText,
   groupJobs,
   insideRows,
   locationPath,
   outlineText,
+  OWN_KEY,
   parseKey,
   siteKey,
   sitePins,
@@ -161,8 +164,96 @@ describe('pins', () => {
 
   it('reads a key back, and refuses anything else', () => {
     expect(parseKey('loc:12')).toEqual({ kind: 'loc', id: 12 })
-    expect(parseKey('client:3')).toBeNull()
+    expect(parseKey('client:3')).toEqual({ kind: 'client', id: 3 })
+    expect(parseKey('rack:3')).toBeNull()
+    expect(parseKey('own')).toBeNull()
     expect(parseKey('site:x')).toBeNull()
+  })
+})
+
+describe('the Sites tree with clients', () => {
+  // Acme Freight has Head office (with its locations) and a depot; Bolt
+  // Electrical has a depot of its own; Van 3 is the workspace's own.
+  // Kestrel Studios has no site yet, and Old client is archived.
+  const sites = [
+    site(1, 'Head office', { client_id: 7 }),
+    site(4, 'Depot', { client_id: 7, city: 'Laverton North' }),
+    site(5, 'Depot', { client_id: 8, city: 'Dandenong' }),
+    site(2, 'Van 3', { address: null, city: null, has_pin: false, latitude: null, longitude: null }),
+  ]
+  const clients = [
+    { id: 8, name: 'Bolt Electrical', code: 'BOLT' },
+    { id: 7, name: 'Acme Freight', code: 'ACME' },
+    { id: 9, name: 'Kestrel Studios' },
+    { id: 10, name: 'Old client', archived_at: '2026-06-01T00:00:00Z' },
+  ]
+  const counts = countPlaces(LOCATIONS, [{ site_id: 1, location_id: 12 }, { site_id: 4, location_id: null }], [], new Set())
+  const rows = (options: Partial<Parameters<typeof siteTreeRows>[4]> = {}) =>
+    siteTreeRows(sites, LOCATIONS, counts, t, { expanded: new Set(), clients, ...options })
+
+  it('puts each client above its sites, closed, and the workspace’s own under Our places', () => {
+    expect(rows().map((r) => [r.id, r.level, r.name, r.sub, r.open])).toEqual([
+      ['client:7', 0, 'Acme Freight', '2 places-count-sites · 2 places-count-assets', false],
+      ['client:8', 0, 'Bolt Electrical', '1 places-count-sites', false],
+      ['client:9', 0, 'Kestrel Studios', 'places-client-no-sites', undefined],
+      ['own', 0, 'places-our-places', '1 places-count-sites', false],
+    ])
+  })
+
+  it('opens a client onto its sites, and a site onto its locations, a level deeper', () => {
+    const open = rows({ expanded: new Set(['client:7', 'site:1']) })
+    expect(open.map((r) => [r.level, r.name])).toEqual([
+      [0, 'Acme Freight'],
+      [1, 'Depot'],
+      [1, 'Head office'],
+      [2, 'Level 1'],
+      [2, 'Level 2'],
+      [0, 'Bolt Electrical'],
+      [0, 'Kestrel Studios'],
+      [0, 'places-our-places'],
+    ])
+  })
+
+  it('finds a site under its client, and a client by name with all its sites', () => {
+    expect(rows({ query: 'dande' }).map((r) => r.name)).toEqual(['Bolt Electrical', 'Depot'])
+    expect(rows({ query: 'acme' }).map((r) => [r.level, r.name])).toEqual([
+      [0, 'Acme Freight'],
+      [1, 'Depot'],
+      [1, 'Head office'],
+    ])
+    expect(rows({ query: 'studio b' }).map((r) => r.name)).toEqual(['Acme Freight', 'Head office', 'Level 1', 'Studio B'])
+  })
+
+  it('tells two clients’ depots apart by the level they sit under', () => {
+    const open = rows({ expanded: new Set(['client:7', 'client:8']) })
+    const depots = open.filter((r) => r.name === 'Depot').map((r) => r.sub)
+    expect(depots).toEqual(['Laverton North · 1 places-count-assets', 'Dandenong'])
+  })
+
+  it('draws no group for an archived client with no site, nor Our places with none', () => {
+    const own = siteTreeRows(sites.slice(0, 3), LOCATIONS, counts, t, { expanded: new Set(), clients })
+    expect(own.map((r) => r.id)).not.toContain('own')
+    expect(own.map((r) => r.id)).not.toContain('client:10')
+  })
+
+  it('is the flat tree it always was with no client', () => {
+    const flat = siteTreeRows(sites, LOCATIONS, counts, t, { expanded: new Set(), clients: [] })
+    expect(flat.map((r) => [r.level, r.name])).toEqual([
+      [0, 'Depot'],
+      [0, 'Depot'],
+      [0, 'Head office'],
+      [0, 'Van 3'],
+    ])
+  })
+
+  it('reads a client’s key, and Our places as a group rather than a place', () => {
+    expect(parseKey(clientKey(7))).toEqual({ kind: 'client', id: 7 })
+    expect(parseKey(OWN_KEY)).toBeNull()
+  })
+
+  it('counts a group’s sites and what is at them', () => {
+    expect(groupCountsText([1, 4], counts, t)).toBe('2 places-count-sites · 2 places-count-assets')
+    expect(groupCountsText([], counts, t)).toBe('places-client-no-sites')
   })
 })
 
