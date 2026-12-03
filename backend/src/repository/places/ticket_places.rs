@@ -1316,6 +1316,47 @@ pub fn pin_counts(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<
     Ok(counts)
 }
 
+// sync-audit-only: clears only the geocoder's not-found mark, which no sync payload carries; the trigger's updated_at goes out with the place's next real change
+/// Forget that the packs couldn't place the copied addresses of the open
+/// tickets `reader` sees, so the background job searches them again: text,
+/// no pin, and an answer settled for that text. A closed ticket's place is
+/// never touched. Answers how many.
+pub fn retry_not_found(conn: &mut DbConnection, reader: &PlaceReader) -> Result<usize, PlaceError> {
+    access::require_writer(reader)?;
+    let Some(query) = access::ticket_places_query(reader) else {
+        return Ok(0);
+    };
+    let open = || {
+        tickets::table
+            .filter(tickets::closed_at.is_null())
+            .select(tickets::id)
+    };
+    let ids: Vec<i32> = query
+        .filter(ticket_places::latitude.is_null())
+        .filter(ticket_places::address_hash.is_not_null())
+        .filter(ticket_places::geocoded_hash.eq(ticket_places::address_hash))
+        .filter(ticket_places::ticket_id.eq_any(open()))
+        .select(ticket_places::ticket_id)
+        .load(conn)?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    // The conditions again in the write: a ticket may have closed, or a pin
+    // reached its copy, since the read.
+    Ok(diesel::update(
+        ticket_places::table
+            .filter(ticket_places::ticket_id.eq_any(&ids))
+            .filter(ticket_places::ticket_id.eq_any(open()))
+            .filter(ticket_places::latitude.is_null())
+            .filter(ticket_places::geocoded_hash.eq(ticket_places::address_hash)),
+    )
+    .set((
+        ticket_places::geocoded_hash.eq(None::<String>),
+        ticket_places::geocoded_at.eq(None::<DateTime<Utc>>),
+    ))
+    .execute(conn)?)
+}
+
 // ---- When a site or location changes ----------------------------------------
 
 /// A page of the open tickets' places at `site_id`, by ticket, after

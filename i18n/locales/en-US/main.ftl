@@ -12297,3 +12297,115 @@ plan-day-map-unplaced =
        *[other] { $count } jobs have no pin on the map.
     }
 # End of location 1.2, P12.
+# Location 1.2, P21: the map credits page and Admin > Places. The credits
+# themselves are legal wording and stay in English in the code (M8).
+location-map-credits-link = Credits
+route-title-place-credits = Map credits
+route-title-admin-places = Places
+admin-nav-places-title = Places
+admin-nav-places-description = The map, address search and their credits
+place-credits-map-heading = The map
+place-credits-map-data = Map data
+place-credits-basemap = Base map
+place-credits-landcover = Land cover
+place-credits-renderer = Drawn by
+place-credits-tiles-from = Tiles from
+place-credits-map-tiles = Map tiles
+place-credits-maps-off = Maps are off on this server.
+place-credits-tiles-off = Not set up on this server.
+place-credits-archive = Archive { $version }
+place-credits-packs-heading = Address search
+place-credits-no-packs = This server has no address packs.
+place-credits-pack-no-notice = No notice came with this pack.
+place-credits-pack-sources = All sources
+place-credits-privacy-heading = Privacy
+place-credits-privacy-tiles = Each map loads its tiles from { $host }, which sees your IP address and the area on screen. No address, name or ticket is sent.
+place-credits-privacy-tile-logs = Its logs keep no tile paths.
+place-credits-privacy-policy = Nosdesk privacy policy
+place-credits-privacy-search = Runs on this server. Addresses aren't sent anywhere.
+place-credits-privacy-open-in-maps = Sends the address to Apple Maps or Google Maps only when you choose it.
+admin-places-title = Places
+admin-places-description = The map, address search and their credits.
+admin-places-workspace-heading = This workspace
+admin-places-map = Map
+admin-places-map-on-desc = On. Maps load tiles from { $host }, and this server places addresses, sites and open jobs.
+admin-places-map-on-no-tiles-desc = On. This server places addresses, sites and open jobs.
+admin-places-map-off-desc = Off. No maps, no address search and no tile requests.
+admin-places-map-not-offered = Not available: maps are off on this server.
+admin-places-area = Places in the sidebar
+admin-places-area-desc = Tucked away moves it under More. Places work either way.
+admin-places-area-shown = Shown
+admin-places-area-tucked = Tucked away
+admin-places-country = Default country
+admin-places-country-from-locale = From the workspace's language
+admin-places-country-from-only = The only country with an address pack
+admin-places-country-not-covered = This server has no address pack for it
+admin-places-country-none = None
+admin-places-country-none-desc = An address with no country asks which country to search.
+admin-places-feature-error = That change couldn't be saved. Try again.
+admin-places-server-heading = This server
+admin-places-server-maps = Maps
+admin-places-on = On
+admin-places-off = Off
+admin-places-not-read = Not read while maps are off
+admin-places-server-tiles = Map tiles
+admin-places-tiles-off = Not set up: no maps are drawn
+admin-places-server-archive = Tile archive
+admin-places-server-packs = Address packs
+admin-places-packs-folder-unset = No packs folder set
+admin-places-packs-folder-unreadable = The packs folder can't be read
+admin-places-packs-none = No packs in the folder
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 pack
+       *[other] { $packs } packs
+    } for { $countries ->
+        [one] 1 country
+       *[other] { $countries } countries
+    }
+admin-places-hint-enabled = Set it to true to draw maps and search addresses.
+admin-places-hint-tile-base = Unset means https://maps.nosdesk.com. Blank turns tiles off.
+admin-places-hint-archive = Set it only to move to a newer archive on the tile host.
+admin-places-hint-packs = A folder of .pack files, each with its .NOTICE.txt beside it.
+admin-places-server-privacy = Privacy
+admin-places-privacy-tiles = Tile requests go to { $host }, which sees each viewer's IP address and the area on screen.
+admin-places-restart = These are set in the server's environment and read when it starts. Restart it after a change.
+admin-places-packs-heading = Address packs
+admin-places-credits-link = Credits and notices
+admin-places-pack-licence-in-notice = Licence in its notice
+admin-places-pack-no-notice = No notice. Add { $file } beside the pack.
+admin-places-packs-empty = No packs, so addresses aren't searched.
+admin-places-skipped-unreviewed = Not searched: its sources haven't been cleared for use.
+admin-places-skipped-unreadable = Not searched: this version of Nosdesk can't read it.
+admin-places-backfill-heading = Placed on the map
+admin-places-backfill-addresses = People's addresses
+admin-places-backfill-sites = Sites
+admin-places-backfill-jobs = Open jobs
+admin-places-backfill-status = Background search
+admin-places-backfill-none = None to place
+admin-places-backfill-placed = { $count } placed
+admin-places-backfill-waiting = { $count } waiting
+admin-places-backfill-not-found = { $count } not found
+admin-places-backfill-walking = Searching now
+admin-places-backfill-walked = Last searched { $at }
+admin-places-backfill-not-walked = Not searched yet
+admin-places-retry = Search again
+admin-places-retry-desc =
+    { $count ->
+        [one] Searches the packs again for the 1 place not found, as after adding a pack.
+       *[other] Searches the packs again for the { $count } places not found, as after adding a pack.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 place will be searched again within a minute.
+       *[other] { $count } places will be searched again within a minute.
+    }
+admin-places-retry-error = The search couldn't be started. Try again.
+admin-places-map-on-title = Turn the map on?
+admin-places-map-on-message = This server places the workspace's addresses, sites and open jobs on the map. Maps load tiles from { $host }, which sees each viewer's IP address and the area on screen.
+admin-places-map-on-message-no-tiles = This server places the workspace's addresses, sites and open jobs on the map.
+admin-places-map-on-confirm = Turn on
+admin-places-map-off-title = Turn the map off?
+admin-places-map-off-message = Maps and address search stop for this workspace. Pins already placed are kept, and hidden.
+admin-places-map-off-confirm = Turn off
+# End of location 1.2, P21.

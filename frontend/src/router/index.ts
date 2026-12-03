@@ -505,6 +505,20 @@ const router = createRouter({
         createButtonIcon: 'plus',
       }
     },
+    // Who made the map: OpenStreetMap's licence, the tiles and every address
+    // pack's notice. Every map's credit links here. Staff only, as maps are:
+    // the portal draws none.
+    {
+      path: '/places/credits',
+      name: 'place-credits',
+      component: () => import('../views/PlaceCreditsView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-place-credits',
+        parent: '/places'
+      }
+    },
     {
       path: '/places/:id(\\d+)/:locationId(\\d+)?',
       name: 'place-view',
@@ -1030,6 +1044,12 @@ const router = createRouter({
           name: 'admin-bug-reports',
           component: () => import('../views/admin/BugReportsView.vue'),
           meta: { titleKey: 'route-title-admin-bug-reports', requiresAuth: true, adminRequired: true, platformAdminRequired: true }
+        },
+        {
+          path: 'places',
+          name: 'admin-places',
+          component: () => import('../views/admin/PlacesAdminView.vue'),
+          meta: { titleKey: 'route-title-admin-places' }
         },
         {
           path: 'data-import',

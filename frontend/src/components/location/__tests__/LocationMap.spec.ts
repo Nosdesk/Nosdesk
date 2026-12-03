@@ -6,8 +6,9 @@
  * message ids (no catalogue is loaded).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
-import type { VueWrapper } from '@vue/test-utils'
+import { defineComponent, h, nextTick } from 'vue'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import LocationMap from '../LocationMap.vue'
 import type { MapPin } from '../types'
@@ -196,6 +197,81 @@ describe('LocationMap attribution', () => {
     expect(w.find('[data-testid="location-map-credit"]').text()).toContain(
       'ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium',
     )
+  })
+
+  const creditsLink = (w: VueWrapper) =>
+    w.find('[data-testid="location-map-credit"] [data-testid="location-map-credits-link"]')
+
+  // Every surface draws its map through this component in one of these
+  // forms, and no prop takes the credit or its link away.
+  it.each<[string, Record<string, unknown>]>([
+    ['an interactive map', {}],
+    ['a static card', { interactive: false }],
+    ['a fixed centre pin', { centerPin: true, center: { lat: -37.8179, lon: 144.9671 } }],
+    ['numbered pins', { pins: [pin({ order: 1 }), pin({ id: 'q', order: 2, lat: -37.81, lon: 144.96 })] }],
+    ['selectable pins in clusters', { selectable: true, cluster: true }],
+    ['a map with every optional part off', { cluster: false, cooperative: false, fallbackFoot: false, approximateChip: false }],
+  ])('links the credit on %s to the credits page', async (_name, props) => {
+    const w = await mount({ pins: [pin()], ...props })
+    const link = creditsLink(w)
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('/places/credits')
+    expect(link.text()).toBe('location-map-credits-link')
+    // The credit's own wording and link stay as they were.
+    expect(w.find('[data-testid="location-map-credit"] a[href="https://www.openstreetmap.org/copyright"]').text()).toBe(
+      'OpenStreetMap contributors',
+    )
+  })
+
+  it('keeps the credit and its link when the tiles fail', async () => {
+    const w = await mount({ pins: [pin()] })
+    expect(tiles().length).toBeGreaterThan(0)
+    await failTiles()
+    expect(w.find('[data-testid="location-map-unavailable"]').exists()).toBe(true)
+    expect(creditsLink(w).attributes('href')).toBe('/places/credits')
+  })
+
+  it("opens the credits page in the map's workspace, without leaving the app", async () => {
+    const Page = defineComponent({ render: () => h('div') })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/:workspace?/tickets/:id', name: 'ticket', component: Page },
+        { path: '/:workspace?/places/credits', name: 'place-credits', component: Page },
+      ],
+    })
+    await router.push('/acme/tickets/5')
+    wrapper = mountWithProviders(LocationMap, { tileSource: SPIKE_TILE_SOURCE, pins: [pin()] }, {}, [router])
+    await frames()
+    const link = creditsLink(wrapper)
+    expect(link.attributes('href')).toBe('/acme/places/credits')
+    await link.trigger('click', { button: 0 })
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/acme/places/credits')
+  })
+
+  it('opens the credits in a new tab from inside a dialog, keeping the choice there', async () => {
+    const Page = defineComponent({ render: () => h('div') })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/:workspace?/tickets/:id', name: 'ticket', component: Page },
+        { path: '/:workspace?/places/credits', name: 'place-credits', component: Page },
+      ],
+    })
+    await router.push('/acme/tickets/5')
+    const InDialog = defineComponent({
+      render: () => h('div', { role: 'dialog' }, [h(LocationMap, { tileSource: SPIKE_TILE_SOURCE, pins: [pin()], centerPin: true })]),
+    })
+    wrapper = mountWithProviders(InDialog, {}, {}, [router])
+    await frames()
+    const link = creditsLink(wrapper)
+    expect(link.attributes('href')).toBe('/acme/places/credits')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    await link.trigger('click', { button: 0 })
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/acme/tickets/5')
   })
 })
 
@@ -634,6 +710,7 @@ describe('LocationMap credit when it will not fit on one line', () => {
     expect(visible(w)).toBe(true)
     expect(text(w).find('a[href="https://www.openstreetmap.org/copyright"]').text()).toBe('OpenStreetMap contributors')
     expect(text(w).text()).toContain('Protomaps')
+    expect(text(w).find('[data-testid="location-map-credits-link"]').attributes('href')).toBe('/places/credits')
     await toggle(w).trigger('click')
     expect(toggle(w).attributes('aria-expanded')).toBe('false')
     expect(visible(w)).toBe(false)

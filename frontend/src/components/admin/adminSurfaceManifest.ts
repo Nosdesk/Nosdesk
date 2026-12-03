@@ -23,6 +23,9 @@ export const ADMIN_SURFACE_TIER: Record<string, AdminSurfaceTier> = {
   '/admin/workflow': 'tenant',
   '/admin/asset-kinds': 'tenant',
   '/admin/asset-record-types': 'tenant',
+  // Maps and address search for the workspace; what the server offers is
+  // shown read-only, so a workspace admin can see it without changing it.
+  '/admin/places': 'tenant',
   '/admin/sla': 'tenant',
   '/admin/saved-replies': 'tenant',
   '/admin/channels': 'tenant',

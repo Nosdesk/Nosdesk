@@ -26,15 +26,19 @@
 use std::sync::Arc;
 
 use actix_web::{web, HttpRequest, HttpResponse};
+use chrono::{DateTime, Utc};
+use diesel::QueryResult;
 use fluent_bundle::FluentValue;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::error;
 
+use crate::db::DbConnection;
 use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
 use crate::repository::places::{sites, ticket_places, PlaceReader};
 use crate::repository::{address_pins, site_settings, workspace_features};
+use crate::services::location::pin::PinCounts;
 use crate::services::location::{
     country_code, CountryHints, Geocode, LocationService, Outcome, Reason,
 };
@@ -172,6 +176,48 @@ pub async fn search(
     }))
 }
 
+/// How far a workspace's map has placed its people's addresses, sites and
+/// open tickets' places. Counts only: no address and no coordinate.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackfillStatus {
+    /// The workspace's map (the `maps` engine).
+    pub maps_on: bool,
+    /// Packs are loaded, so there is something to search with.
+    pub geocoding: bool,
+    pub addresses: PinCounts,
+    pub sites: PinCounts,
+    pub open_tickets: PinCounts,
+    /// This process is walking the workspace now.
+    pub walking: bool,
+    /// When this process's last finished walk started.
+    pub walked_at: Option<DateTime<Utc>>,
+}
+
+/// The backfill's status for `workspace_id`, read as `auth` (a workspace
+/// admin, who sees every place). The caller checks the role.
+pub fn backfill_status(
+    conn: &mut DbConnection,
+    auth: &AuthContext,
+    location: &LocationService,
+    workspace_id: i32,
+) -> QueryResult<BackfillStatus> {
+    let maps_on = workspace_features::maps_on(conn, workspace_id)?;
+    let addresses = address_pins::counts(conn)?;
+    let reader = PlaceReader::from_auth(auth);
+    let sites = sites::pin_counts(conn, &reader)?;
+    let open_tickets = ticket_places::pin_counts(conn, &reader)?;
+    let walk = location.pin_work().progress(workspace_id);
+    Ok(BackfillStatus {
+        maps_on,
+        geocoding: location.geocoder().is_on(),
+        addresses,
+        sites,
+        open_tickets,
+        walking: walk.walking,
+        walked_at: walk.walked_at,
+    })
+}
+
 /// GET /api/location/backfill
 pub async fn backfill(
     auth: AuthContext,
@@ -188,29 +234,11 @@ pub async fn backfill(
     let Some(workspace_id) = tc.workspace_id() else {
         return errors::not_found_msg("No such API route");
     };
-    let read = tc.run(|conn| {
-        let maps_on = workspace_features::maps_on(conn, workspace_id)?;
-        let addresses = address_pins::counts(conn)?;
-        let reader = PlaceReader::from_auth(&auth);
-        let sites = sites::pin_counts(conn, &reader)?;
-        let open_tickets = ticket_places::pin_counts(conn, &reader)?;
-        Ok((maps_on, addresses, sites, open_tickets))
-    });
-    let (maps_on, addresses, sites, open_tickets) = match read {
-        Ok(read) => read,
+    match tc.run(|conn| backfill_status(conn, &auth, &location, workspace_id)) {
+        Ok(status) => HttpResponse::Ok().json(status),
         Err(e) => {
             error!(error = %e, "reading the map's backfill failed");
-            return errors::internal("Failed to read how far the map has got");
+            errors::internal("Failed to read how far the map has got")
         }
-    };
-    let walk = location.pin_work().progress(workspace_id);
-    HttpResponse::Ok().json(json!({
-        "maps_on": maps_on,
-        "geocoding": location.geocoder().is_on(),
-        "addresses": addresses,
-        "sites": sites,
-        "open_tickets": open_tickets,
-        "walking": walk.walking,
-        "walked_at": walk.walked_at,
-    }))
+    }
 }
