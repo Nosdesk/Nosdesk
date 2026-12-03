@@ -592,6 +592,7 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
 
     let capture = Capture::default();
     let logged = capture.0.clone();
+    common::tracing_capture_ready();
     let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture));
     let mut failures = Vec::new();
     for mut job in jobs {
