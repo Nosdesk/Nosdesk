@@ -390,6 +390,17 @@ async function sendReply(): Promise<void> {
               <dd class="text-primary tabular-nums text-right">#{{ detail.data.value.ticket.number }}</dd>
               <dt class="text-secondary">{{ t('portal-details-opened') }}</dt>
               <dd class="text-primary text-right">{{ formatDate(detail.data.value.ticket.created) }}</dd>
+              <!-- Where the job is, as text when it is one of their client's
+                   places. No map in the portal. -->
+              <template v-if="detail.data.value.place">
+                <dt class="text-secondary">{{ t('portal-details-where') }}</dt>
+                <dd class="flex flex-col items-end gap-0.5 text-right min-w-0">
+                  <span class="text-primary break-words">{{ detail.data.value.place.label }}</span>
+                  <span v-if="detail.data.value.place.address" class="text-xs text-secondary break-words">
+                    {{ detail.data.value.place.address }}
+                  </span>
+                </dd>
+              </template>
               <dt class="text-secondary">{{ t('portal-details-updated') }}</dt>
               <dd class="text-primary text-right">{{ formatRelativeTime(detail.data.value.ticket.modified) }}</dd>
               <template v-if="detail.data.value.ticket.requested_by">

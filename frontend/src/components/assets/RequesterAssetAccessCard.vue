@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * Workspace setting: what requesters see of the workspace's assets, all or
- * none. Saves on change. Staff always see every asset.
+ * Workspace setting: what requesters see of the workspace's assets: all of
+ * them, the ones their client owns, or none. Saves on change. Staff always
+ * see every asset.
  */
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
@@ -34,8 +35,20 @@ watch(
 
 const options = computed(() => [
   { value: 'all' as const, label: t('asset-access-all') },
+  { value: 'client' as const, label: t('asset-access-client') },
   { value: 'none' as const, label: t('asset-access-none') },
 ])
+
+const hint = computed(() => {
+  switch (visibility.value) {
+    case 'none':
+      return t('asset-access-none-hint')
+    case 'client':
+      return t('asset-access-client-hint')
+    default:
+      return t('asset-access-all-hint')
+  }
+})
 
 async function choose(next: RequesterAssetVisibility): Promise<void> {
   if (next === visibility.value || saving.value) return
@@ -71,8 +84,6 @@ async function choose(next: RequesterAssetVisibility): Promise<void> {
       class="self-start"
       @update:model-value="choose"
     />
-    <p class="text-xs text-secondary">
-      {{ visibility === 'none' ? t('asset-access-none-hint') : t('asset-access-all-hint') }}
-    </p>
+    <p class="text-xs text-secondary">{{ hint }}</p>
   </section>
 </template>

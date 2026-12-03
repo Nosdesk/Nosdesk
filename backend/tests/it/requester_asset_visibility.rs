@@ -1503,3 +1503,277 @@ async fn the_purchase_cost_reaches_staff_only() {
         );
     }
 }
+
+/// The ids of the asset records among `rows` that `kind` names: feed rows
+/// sent whole (`op` not a delete) and snapshot rows. A `ticket_asset` names
+/// its asset.
+fn record_ids(rows: &[Value], kind: &str) -> HashSet<i64> {
+    rows.iter()
+        .filter(|r| {
+            r.get("aggregate")
+                .or_else(|| r.get("__model__"))
+                .and_then(Value::as_str)
+                == Some(kind)
+                && r.get("op").and_then(Value::as_str) != Some("D")
+        })
+        .filter_map(|r| {
+            let row = r.get("data").unwrap_or(r);
+            row.get(if kind == "ticket_asset" {
+                "asset_id"
+            } else {
+                "id"
+            })
+            .and_then(Value::as_i64)
+        })
+        .collect()
+}
+
+/// The assets a client holds after applying feed `rows` in order: a row
+/// sent whole adds one, a delete takes it away.
+fn final_assets(rows: &[Value]) -> HashSet<i64> {
+    let mut held = HashSet::new();
+    for r in rows {
+        if r.get("aggregate").and_then(Value::as_str) != Some("asset") {
+            continue;
+        }
+        let Some(id) = r["data"]["id"].as_i64() else {
+            continue;
+        };
+        if r.get("op").and_then(Value::as_str) == Some("D") {
+            held.remove(&id);
+        } else {
+            held.insert(id);
+        }
+    }
+    held
+}
+
+/// The ids of the assets `rows` sends as deletes.
+fn deleted_assets(rows: &[Value]) -> HashSet<i64> {
+    rows.iter()
+        .filter(|r| {
+            r.get("aggregate").and_then(Value::as_str) == Some("asset")
+                && r.get("op").and_then(Value::as_str) == Some("D")
+        })
+        .filter_map(|r| r["data"]["id"].as_i64())
+        .collect()
+}
+
+/// A second and third laptop for the member, beside the fixture's, each on
+/// their ticket: one owned by `owner`, one the workspace's own.
+fn more_laptops(f: &Fixture, owner: i32) -> (i32, i32) {
+    use backend::repository::places::{clients, PlaceReader};
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let mut ids = Vec::new();
+        for (name, serial) in [("Bolt laptop", "SN-BOLT-1"), ("Own laptop", "SN-OWN-1")] {
+            let id = backend::repository::assets::create_device(
+                c,
+                NewAsset {
+                    name: name.to_string(),
+                    serial_number: Some(serial.to_string()),
+                    manufacturer: None,
+                    model: None,
+                    location: None,
+                    notes: None,
+                    primary_user_uuid: Some(f.member),
+                    purchase_date: None,
+                    asset_tag: None,
+                    kind: "computer".to_string(),
+                    attributes: json!({}),
+                    quantity: None,
+                    unit: None,
+                    external_sync_source: None,
+                    low_stock_threshold: None,
+                    created_by: None,
+                    purchase_cost_minor: None,
+                    purchase_cost_currency: None,
+                },
+            )?
+            .id;
+            backend::repository::tickets::add_device_to_ticket(c, f.ticket, id)?;
+            ids.push(id);
+        }
+        clients::set_asset_client(c, &PlaceReader::Staff, ids[0], Some(owner)).map_err(
+            |e| match e {
+                backend::repository::places::PlaceError::Db(e) => e,
+                other => panic!("own the laptop: {other:?}"),
+            },
+        )?;
+        Ok::<_, diesel::result::Error>((ids[0], ids[1]))
+    })
+    .expect("more laptops")
+}
+
+/// Requester asset visibility `client` (location 1.2, P16): a requester sees
+/// the assets their client owns, and no other, on every path. The member
+/// belongs to Acme, whose laptop is the fixture's; Bolt's laptop and the
+/// workspace's own are on the same ticket and held by the same member. The
+/// snapshot, delta and live stream send Acme's laptop and its link, and send
+/// the other two as deletes naming only their ids; every asset route lists
+/// Acme's alone and answers 404 for the others; the ticket embeds Acme's
+/// alone. Staff are unaffected. A member in no client sees none, and a
+/// member moved to Bolt is told the assets they get changed.
+#[actix_web::test]
+async fn requesters_see_their_clients_assets_under_client() {
+    use backend::models::ClientSource;
+    use backend::repository::places::clients::{self, ClientInput};
+    use backend::repository::places::{PlaceError, PlaceReader};
+    common::ensure_test_keyring();
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let staff = PlaceReader::Staff;
+    let unplace = |e: PlaceError| match e {
+        PlaceError::Db(e) => e,
+        other => panic!("{other:?}"),
+    };
+    let (acme, bolt) = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let made = |c: &mut backend::db::DbConnection, name: &str| {
+            clients::create(
+                c,
+                &staff,
+                ClientInput {
+                    name: name.into(),
+                    ..Default::default()
+                },
+            )
+            .map(|client| client.id)
+            .map_err(unplace)
+        };
+        let acme = made(c, "Acme Freight")?;
+        let bolt = made(c, "Bolt Logistics")?;
+        clients::set_person_client(c, &staff, f.member, Some(acme), ClientSource::Manual)
+            .map_err(unplace)?;
+        clients::set_asset_client(c, &staff, f.asset, Some(acme)).map_err(unplace)?;
+        Ok::<_, diesel::result::Error>((acme, bolt))
+    })
+    .expect("clients");
+    let (boltish, own) = more_laptops(&f, bolt);
+    let (mine, others) = (
+        HashSet::from([i64::from(f.asset)]),
+        HashSet::from([i64::from(boltish), i64::from(own)]),
+    );
+    let every: HashSet<i64> = mine.union(&others).copied().collect();
+
+    assert_eq!(set_visibility(&f, f.admin, "client").await, StatusCode::OK);
+    let saved = get_json(&f, f.admin, "/api/admin/asset-settings").await;
+    assert_eq!(saved["requester_visibility"], json!("client"));
+
+    // Sync: the snapshot, the delta and the live stream.
+    let (meta, rows) = bootstrap(&f, f.member).await;
+    assert_eq!(meta["assets_visible"], json!(true));
+    assert_eq!(meta["assets_scope"], json!(format!("client:{acme}")));
+    assert_eq!(record_ids(&rows, "asset"), mine, "bootstrap assets");
+    assert_eq!(record_ids(&rows, "ticket_asset"), mine, "bootstrap links");
+    let (actions, capabilities) = delta(&f, f.member).await;
+    assert_eq!(
+        capabilities["assets_scope"],
+        json!(format!("client:{acme}"))
+    );
+    assert_eq!(record_ids(&actions, "asset"), mine, "delta assets");
+    assert_eq!(final_assets(&actions), mine, "delta leaves Acme's alone");
+    assert_eq!(record_ids(&actions, "ticket_asset"), mine, "delta links");
+    assert!(
+        deleted_assets(&actions).is_superset(&others),
+        "delta retracts the others"
+    );
+    let text = serde_json::to_string(&actions).expect("json");
+    assert!(
+        !text.contains("SN-BOLT-1") && !text.contains("SN-OWN-1"),
+        "{text}"
+    );
+    let streamed = stream_rows(&f, f.member).await;
+    assert_eq!(record_ids(&streamed, "asset"), mine, "live assets");
+    assert_eq!(final_assets(&streamed), mine, "live leaves Acme's alone");
+    assert_eq!(record_ids(&streamed, "ticket_asset"), mine, "live links");
+    assert!(
+        deleted_assets(&streamed).is_superset(&others),
+        "live retracts the others"
+    );
+
+    // REST: lists, one asset's routes, the ticket's devices, the export.
+    let all = get_json(&f, f.member, "/api/assets").await;
+    assert_eq!(ids(&all).into_iter().collect::<HashSet<_>>(), mine);
+    let page = get_json(&f, f.member, "/api/assets/paginated").await;
+    assert_eq!(ids(&page["data"]).into_iter().collect::<HashSet<_>>(), mine);
+    assert_eq!(page["total"], json!(1), "the total counts what's shown");
+    let excluding = get_json(&f, f.member, "/api/assets/paginated/excluding").await;
+    assert_eq!(
+        ids(&excluding["data"]).into_iter().collect::<HashSet<_>>(),
+        mine
+    );
+    let held = get_json(&f, f.member, &format!("/api/users/{}/assets", f.member)).await;
+    assert_eq!(ids(&held).into_iter().collect::<HashSet<_>>(), mine);
+    let profile = get_json(
+        &f,
+        f.member,
+        &format!("/api/users/{}/profile?include=devices", f.member),
+    )
+    .await;
+    assert_eq!(
+        ids(&profile["devices"]).into_iter().collect::<HashSet<_>>(),
+        mine
+    );
+    let ticket = get_json(&f, f.member, &format!("/api/tickets/{}", f.ticket)).await;
+    assert_eq!(
+        ids(&ticket["devices"]).into_iter().collect::<HashSet<_>>(),
+        mine
+    );
+    let (_, export) = call(&f, f.member, Method::GET, "/api/assets/export", None).await;
+    assert!(export.contains("SN-REQ-VIS-1"), "{export}");
+    assert!(
+        !export.contains("SN-BOLT-1") && !export.contains("SN-OWN-1"),
+        "{export}"
+    );
+    for (asset, want) in [
+        (f.asset, StatusCode::OK),
+        (boltish, StatusCode::NOT_FOUND),
+        (own, StatusCode::NOT_FOUND),
+    ] {
+        for route in [
+            "",
+            "/record-card",
+            "/timeline",
+            "/lifecycle",
+            "/loans",
+            "/media",
+            "/usage",
+            "/audits",
+        ] {
+            let uri = format!("/api/assets/{asset}{route}");
+            assert_eq!(get_status(&f, f.member, &uri).await, want, "GET {uri}");
+        }
+    }
+
+    // Staff see every asset.
+    let all = get_json(&f, f.agent, "/api/assets").await;
+    assert_eq!(ids(&all).into_iter().collect::<HashSet<_>>(), every);
+    let (meta, rows) = bootstrap(&f, f.agent).await;
+    assert_eq!(meta["assets_scope"], json!("all"));
+    assert_eq!(record_ids(&rows, "asset"), every);
+
+    // Moved to Bolt, the member gets Bolt's laptop instead, and the scope
+    // says so; in no client, none.
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        clients::set_person_client(c, &staff, f.member, Some(bolt), ClientSource::Manual)
+            .map_err(unplace)
+    })
+    .expect("to Bolt");
+    let (meta, rows) = bootstrap(&f, f.member).await;
+    assert_eq!(meta["assets_scope"], json!(format!("client:{bolt}")));
+    assert_eq!(
+        record_ids(&rows, "asset"),
+        HashSet::from([i64::from(boltish)])
+    );
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        clients::set_person_client(c, &staff, f.member, None, ClientSource::Manual).map_err(unplace)
+    })
+    .expect("to no client");
+    let (meta, rows) = bootstrap(&f, f.member).await;
+    assert_eq!(meta["assets_visible"], json!(false));
+    assert_eq!(meta["assets_scope"], json!("none"));
+    assert_eq!(record_ids(&rows, "asset"), HashSet::new());
+    assert_eq!(
+        get_status(&f, f.member, &format!("/api/assets/{}", f.asset)).await,
+        StatusCode::NOT_FOUND
+    );
+}

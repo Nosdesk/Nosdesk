@@ -707,7 +707,7 @@ pub async fn list_for_asset(
         };
         check_window(query.from, query.to).map_err(Refusal::BadRequest)?;
         let limit = query.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         let viewer = viewer(conn, &auth, reads_audit)?;
         // Only staff see records, so only theirs read the type.

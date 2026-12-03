@@ -91,7 +91,7 @@ pub async fn list_for_asset(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::list_for_asset(conn, asset_id)
     }) {
@@ -117,10 +117,15 @@ pub async fn list_for_ticket(mut tc: TenantConn, access: TicketAccess) -> impl R
     let ticket_id = access.ticket_id;
     let auth = access.auth;
     match tc.run(|conn| {
-        if crate::handlers::assets::assets_hidden_from(conn, &auth) {
+        let sight = crate::handlers::assets::asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        repo::list_for_ticket(conn, ticket_id)
+        let mut rows = repo::list_for_ticket(conn, ticket_id)?;
+        let ids: Vec<i32> = rows.iter().map(|l| l.asset_id).collect();
+        let shown = sight.visible_ids(conn, &ids)?;
+        rows.retain(|l| shown.contains(&l.asset_id));
+        Ok(rows)
     }) {
         Ok(mut rows) => {
             strip_staff_loan_fields(&mut rows, &auth);
