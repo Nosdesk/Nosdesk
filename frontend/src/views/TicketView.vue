@@ -840,6 +840,8 @@ const rootEl = ref<HTMLElement | null>(null);
                                 :link-drop-drag-label="dragState.ticket ? (dragState.ticket.number !== undefined ? `#${dragState.ticket.number} ${dragState.ticket.title}` : dragState.ticket.title) : null"
                                 :internal-comments="internalComments"
                                 :readonly="ticket.merged_into_ticket_id != null"
+                                :place-addable="placeVisible && !placeReadonly && !!placeCard?.addable"
+                                @add-place="(anchor: HTMLElement | null) => placeCard?.openPicker(anchor)"
                                 @update:selectedWorkflowStateId="updateWorkflowState"
                                 @update:selectedPriority="updatePriority"
                                 @update:selectedCategory="updateCategory"

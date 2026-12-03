@@ -23,6 +23,8 @@ import { useTicketDeletionCleanup } from '@/composables/useTicketDeletionCleanup
 import { useDocDeletionCleanup } from '@/composables/useDocDeletionCleanup'
 import { usePageActionsStore } from '@nosdesk/core/stores/pageActions'
 import { setMentionNavigationHandler } from '@/plugins/prosemirror-mention-view'
+import { useAuthStore } from '@/stores/auth'
+import { useWorkspaceGroupSubscription } from '@/sync/useWorkspaceGroup'
 
 // Swipe-back TARGET list views to KeepAlive so native back / popstate restores
 // them (scroll + state) instead of re-mounting. Scoped on purpose: details are
@@ -79,6 +81,14 @@ const titleManager = useTitleManager()
 
 // Mobile search bar state - used for conditional padding
 const { isActive: isMobileSearchActive } = useMobileSearch()
+
+// The sync pool backs every staff page: places, clients, assets, tickets.
+// The frame keeps the active workspace's group subscribed for staff at every
+// width; it used to come with the desktop sidebar's docs tree, so a phone
+// opened on Places or Clients read an empty pool. Requesters work in the
+// portal and never need it here.
+const auth = useAuthStore()
+useWorkspaceGroupSubscription(undefined, () => auth.isTechnician)
 
 // Real-time notification handling
 useNotificationSSE()

@@ -179,6 +179,30 @@ describe('useJobPlaceWords', () => {
     expect(result.value.get(7)?.maps).toContain('-37.856100,144.992100')
   })
 
+  it('keeps a job at its copy once its site has moved, until someone chooses Update', async () => {
+    // The pool has the site where it is now; the jobs layer draws the job
+    // at the address it copied, keyed by that address (A7).
+    site(1, 'Head office', { address: '18 Church St, Richmond VIC 3121', latitude: -37.8112, longitude: 145.0003 })
+    placed(726, 1)
+    layer(
+      group([726], {
+        key: 'address:v1:copy',
+        site_id: 1,
+        address_hash: 'v1:copy',
+        street: '14 Church St',
+        city: 'Richmond',
+        address: '14 Church St, Richmond VIC 3121',
+        latitude: -37.8116,
+        longitude: 145.0003,
+        residential: false,
+      }),
+    )
+    await use(ref([726]))
+    expect(result.value.get(726)).toMatchObject({ town: 'Head office', street: '14 Church St, Richmond VIC 3121' })
+    expect(result.value.get(726)?.maps).toContain('-37.811600,145.000300')
+    expect(decodeURIComponent(result.value.get(726)?.maps ?? '')).not.toContain('18 Church St')
+  })
+
   it('asks the server nothing for a list with no placed job', async () => {
     await use(ref([1, 2]))
     expect(places.pins).not.toHaveBeenCalled()

@@ -170,14 +170,16 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     for (const place of [...openPlaces.value].sort((a, b) => a.ticket_id - b.ticket_id)) {
       const ticket = openTickets.value.get(place.ticket_id)!
       const site = place.site_id == null ? undefined : siteById.value.get(place.site_id)
-      if (site) {
+      const at = jobPlaces.value.get(place.ticket_id)
+      // A job whose site has moved since its copy stands at the copy until
+      // someone chooses Update (A7); the jobs layer keys it by the copy.
+      if (site && !(at && at.key !== siteKey(site.id))) {
         const pin = pinOf(siteKey(site.id), site.name, site, site.address, site.city)
         if (!pin) continue
         pins.set(pin.id, pin)
         ids.set(ticket.id, pin.id)
         continue
       }
-      const at = jobPlaces.value.get(place.ticket_id)
       if (!at) continue
       const shared = byPlace.get(at.key)
       if (shared) {

@@ -643,6 +643,38 @@ async fn the_fields_endpoint_lists_the_targets() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// Every field an import offers has its label in the English catalogue, so
+/// the mapping screen never shows a message id (the sites import's Client
+/// column once read "import-field-sites-client").
+#[actix_web::test]
+async fn every_import_field_has_a_label_in_the_catalogue() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    let ws = import_workspace(&pool);
+    let catalogue = include_str!("../../../i18n/locales/en-US/main.ftl");
+
+    for kind in ["assets", "users", "tickets", "asset_records", "sites"] {
+        let (status, body) = call_import_route(
+            &pool,
+            &ws,
+            ws.admin_uuid,
+            TestRequest::get().uri(&format!("/api/admin/import/fields?type={kind}")),
+        )
+        .await;
+        let body = json(&body);
+        assert_eq!(status, StatusCode::OK, "{kind}: {body}");
+        for field in body["fields"].as_array().expect("fields") {
+            let Some(key) = field["label_key"].as_str() else {
+                continue;
+            };
+            assert!(
+                catalogue.contains(&format!("\n{key} =")),
+                "{kind}: {key} has no message in en-US/main.ftl"
+            );
+        }
+    }
+}
+
 /// The mapping endpoint refuses a mapping it can't run, naming the
 /// problem, and accepts the default kind in place of a Kind column. Name
 /// and Kind block only when every row creates.

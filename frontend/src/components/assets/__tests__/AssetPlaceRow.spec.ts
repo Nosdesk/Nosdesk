@@ -170,6 +170,8 @@ describe('AssetPlaceRow', () => {
     expect(line.findComponent(RouterLinkStub).props('to')).toBe('/assets/21')
 
     await w.get('[data-testid="asset-place-end-standin"]').trigger('click')
+    // The stand-in's own usual place is read as the dialog opens.
+    await flushPromises()
     expect(w.findAll('input[type="checkbox"]')).toHaveLength(2)
     await w.get('[data-testid="asset-standin-end-submit"]').trigger('click')
     await flushPromises()
@@ -192,10 +194,25 @@ describe('AssetPlaceRow', () => {
     expect(rental.text()).toContain('Rental from Videocraft')
     expect(rental.findComponent(RouterLinkStub).exists()).toBe(false)
     await described.get('[data-testid="asset-place-end-standin"]').trigger('click')
+    await flushPromises()
     expect(described.findAll('input[type="checkbox"]')).toHaveLength(1)
     await described.get('[data-testid="asset-standin-end-submit"]').trigger('click')
     await flushPromises()
     expect(standins.end).toHaveBeenCalledWith(5, { return_original: true })
+  })
+
+  it('offers no line to send back an asset that has no usual place, and sends neither', async () => {
+    // Both moved as a trip and never had a usual place: each stays put.
+    places.whereabouts.mockResolvedValue(whereabouts({ current: BENCH, usual: null, away: false, standin: span('original') }))
+    const w = await render()
+    await w.get('[data-testid="asset-place-end-standin"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('input[type="checkbox"]')).toHaveLength(0)
+    expect(w.get('[data-testid="asset-standin-end"]').text()).not.toContain('asset-standin-end-hint')
+    expect(w.get('[data-testid="asset-standin-end"]').text()).toContain('asset-standin-end-nothing-to-return')
+    await w.get('[data-testid="asset-standin-end-submit"]').trigger('click')
+    await flushPromises()
+    expect(standins.end).toHaveBeenCalledWith(5, { return_original: false, return_standin: false })
   })
 
   it('says there is no place yet, keeps the typed text, and offers to set one', async () => {

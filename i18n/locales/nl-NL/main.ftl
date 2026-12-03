@@ -13586,6 +13586,8 @@ csv-import-type-sites = Locaties en plekken
 import-field-sites-name = Naam
 # MT: pending native review (nl-NL)
 import-field-sites-code = Code
+# MACHINE TRANSLATION, pending native review
+import-field-sites-client = Klant
 # MT: pending native review (nl-NL)
 import-field-sites-external-ref = Externe referentie
 # MT: pending native review (nl-NL)
@@ -14008,6 +14010,9 @@ asset-move-usual = Dit is vanaf nu de gebruikelijke plaats
 asset-move-usual-many = Dit is vanaf nu hun gebruikelijke plaats
 asset-move-usual-on = Deze plaats wordt waar het thuishoort.
 asset-move-usual-off = Een uitstap: de gebruikelijke plaats blijft zoals die is.
+# MACHINE TRANSLATION, pending native review
+asset-move-usual-on-many = Deze plaats wordt waar ze thuishoren.
+asset-move-usual-off-many = Een uitstap: hun gebruikelijke plaatsen blijven zoals ze zijn.
 asset-move-submit = Verplaatsen
 asset-move-failed = Die verplaatsing kon niet worden opgeslagen. Probeer het opnieuw.
 asset-move-already-there = { $name } staat al bij { $place }.
@@ -14023,6 +14028,8 @@ asset-standin-end-title = De tijdelijke vervanging beëindigen
 asset-standin-end-return-original = { $asset } terugzetten op de gebruikelijke plaats
 asset-standin-end-return-standin = { $standin } terugsturen naar de gebruikelijke plaats
 asset-standin-end-hint = Vink een regel uit om dat item te laten staan waar het is.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Beide blijven waar ze zijn, want geen van beide heeft een gebruikelijke plaats om naar terug te gaan.
 asset-standin-end-failed = De vervanging kon niet worden beëindigd. Probeer het opnieuw.
 asset-standin-where-going = Waar gaat het heen?
 asset-standin-where-going-placeholder = Kies een plaats, of laat het staan waar het is

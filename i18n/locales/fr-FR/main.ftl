@@ -13595,6 +13595,8 @@ csv-import-type-sites = Sites et emplacements
 import-field-sites-name = Nom
 # MT: pending native review (fr-FR)
 import-field-sites-code = Code
+# MACHINE TRANSLATION, pending native review
+import-field-sites-client = Client
 # MT: pending native review (fr-FR)
 import-field-sites-external-ref = Référence externe
 # MT: pending native review (fr-FR)
@@ -14017,6 +14019,9 @@ asset-move-usual = C’est désormais son lieu habituel
 asset-move-usual-many = C’est désormais leur lieu habituel
 asset-move-usual-on = Ce lieu devient celui où il se trouve d’habitude.
 asset-move-usual-off = Un déplacement temporaire : son lieu habituel ne change pas.
+# MACHINE TRANSLATION, pending native review
+asset-move-usual-on-many = Ce lieu devient celui où ils se trouvent d’habitude.
+asset-move-usual-off-many = Un déplacement temporaire : leurs lieux habituels ne changent pas.
 asset-move-submit = Déplacer
 asset-move-failed = Ce déplacement n’a pas pu être enregistré. Réessayez.
 asset-move-already-there = { $name } se trouve déjà à { $place }.
@@ -14032,6 +14037,8 @@ asset-standin-end-title = Terminer le remplacement temporaire
 asset-standin-end-return-original = Remettre { $asset } à son lieu habituel
 asset-standin-end-return-standin = Renvoyer { $standin } à son lieu habituel
 asset-standin-end-hint = Décochez une ligne pour laisser cet élément où il est.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Les deux restent où ils sont, car aucun n’a de lieu habituel où retourner.
 asset-standin-end-failed = Le remplacement n’a pas pu être terminé. Réessayez.
 asset-standin-where-going = Où va-t-il ?
 asset-standin-where-going-placeholder = Choisir un lieu, ou le laisser où il est

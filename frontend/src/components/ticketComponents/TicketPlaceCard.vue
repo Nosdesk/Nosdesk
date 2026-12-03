@@ -351,6 +351,9 @@ defineExpose({
   openPicker,
   /** Whether the ticket has a place, for the menu's wording. */
   hasPlace: computed(() => place.value !== null),
+  /** Settled with no place and nothing to suggest, so no card is drawn:
+   *  the details card offers Add place instead. */
+  addable: computed(() => settled.value && !shown.value && !props.readonly),
   remove,
 })
 </script>

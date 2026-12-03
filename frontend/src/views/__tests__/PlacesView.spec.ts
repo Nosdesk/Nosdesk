@@ -45,7 +45,7 @@ vi.mock('@/composables/useMobileDetection', async () => {
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isTechnician: env.staff }) }))
 // The map as its contract: the pins it is given, and a pin someone chooses.
 const mapProps = ref<Record<string, unknown> | null>(null)
-const mapCalls = vi.hoisted(() => ({ setView: vi.fn() }))
+const mapCalls = vi.hoisted(() => ({ setView: vi.fn(), fit: vi.fn() }))
 vi.mock('@/components/location/LocationMap.vue', () => ({
   default: defineComponent({
     name: 'LocationMap',
@@ -54,7 +54,7 @@ vi.mock('@/components/location/LocationMap.vue', () => ({
     emits: ['update:selected', 'update:highlighted', 'view', 'center'],
     setup(props, { expose }) {
       // What a host may ask of the map once it is up.
-      expose({ setView: mapCalls.setView, view: () => ({ center: { lat: -37.8, lon: 144.9 }, zoom: 10 }) })
+      expose({ setView: mapCalls.setView, fit: mapCalls.fit, view: () => ({ center: { lat: -37.8, lon: 144.9 }, zoom: 10 }) })
       return () => {
         if (!props.centerPin) mapProps.value = { ...props }
         return h('div', { 'data-testid': 'map-stub' })
@@ -91,6 +91,7 @@ beforeEach(() => {
   env.staff = true
   mapProps.value = null
   mapCalls.setView.mockReset()
+  mapCalls.fit.mockReset()
   places.listSites.mockResolvedValue({ sites: [], next_cursor: null })
   places.siteBrief.mockResolvedValue(brief())
   places.locationBrief.mockResolvedValue(brief())
@@ -397,5 +398,36 @@ describe('Places with clients', () => {
     await router.push('/places?site=4')
     await flushPromises()
     expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id).sort()).toEqual(['site:1', 'site:4'])
+  })
+
+  it('goes to a client’s site chosen with no client chosen, rather than fitting the client’s sites', async () => {
+    seedClients()
+    const w = await mountAt()
+    w.findComponent({ name: 'LocationMap' }).vm.$emit('view', {
+      center: { lat: -37.8, lon: 144.9 },
+      zoom: 10,
+      bounds: { north: -37, south: -38.5, west: 144, east: 146 },
+    })
+    await flushPromises()
+    // Find, a link and search all arrive as the chosen site in the address.
+    await router.push('/places?site=1')
+    await flushPromises()
+    const pin = (mapProps.value!.pins as { id: string; lat: number; lon: number }[]).find((p) => p.id === 'site:1')!
+    expect(mapCalls.setView).toHaveBeenLastCalledWith({ lat: pin.lat, lon: pin.lon }, expect.any(Number))
+    expect(mapCalls.fit).not.toHaveBeenCalled()
+  })
+
+  it('still fits the map to a client’s sites when the client itself is chosen', async () => {
+    seedClients()
+    const w = await mountAt()
+    w.findComponent({ name: 'LocationMap' }).vm.$emit('view', {
+      center: { lat: -37.8, lon: 144.9 },
+      zoom: 10,
+      bounds: { north: -37, south: -38.5, west: 144, east: 146 },
+    })
+    await flushPromises()
+    await router.push('/places?client=7')
+    await flushPromises()
+    expect(mapCalls.fit).toHaveBeenCalledTimes(1)
   })
 })

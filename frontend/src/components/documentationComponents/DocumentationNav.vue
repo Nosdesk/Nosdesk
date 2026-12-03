@@ -745,10 +745,10 @@ const pageParentMap = ref<Record<string, string | null>>({})
 // docs"), so we hold off on the empty state. The pool is cache-first
 // (IndexedDB), so on a warm refresh the rows are already here and this
 // flips true without the user ever seeing a loading state.
-// Subscribe to the active workspace's sync group (which streams the docs
-// collections + pages into the pool) and gate the loading state on it.
-// Re-subscribes on a workspace switch; `ready` releases even on a bootstrap
-// error so the nav never stays stuck blank.
+// The app frame subscribes the active workspace's sync group (which streams
+// the docs collections + pages into the pool); this call shares that
+// subscription and gives the loading state its `ready`. `ready` releases even
+// on a bootstrap error so the nav never stays stuck blank.
 const { ready: docsReady } = useWorkspaceGroupSubscription()
 
 // Show the skeleton only when a cold bootstrap is genuinely slow

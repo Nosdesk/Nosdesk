@@ -257,12 +257,15 @@ function onKeydown(event: KeyboardEvent): void {
           <!-- The next job only: where to go, and the way there. The
                control keeps its own press, so it neither drags nor opens
                the row. -->
+          <!-- The street takes the line and the button follows it; in a
+               narrow column (the list beside the day's map) the button
+               wraps under the street rather than squeezing it. -->
           <div
             v-if="next"
-            class="flex basis-full items-center justify-between gap-3 pt-0.5"
+            class="flex basis-full flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5"
             data-row-next
           >
-            <span class="min-w-0 text-sm leading-5 text-primary [overflow-wrap:anywhere]">{{ next.street }}</span>
+            <span class="min-w-[min(12rem,100%)] flex-1 text-sm leading-5 text-primary [overflow-wrap:anywhere]">{{ next.street }}</span>
             <span class="flex shrink-0 items-center max-md:min-h-11" data-no-drag @pointerdown.stop @click.stop>
               <LinkButton :href="next.maps" size="sm" data-row-maps @click.prevent="openMaps">
                 {{ $t('location-map-open-in-maps') }}
