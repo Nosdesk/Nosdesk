@@ -14023,6 +14023,8 @@ asset-standin-end-title = De tijdelijke vervanging beëindigen
 asset-standin-end-return-original = { $asset } terugzetten op de gebruikelijke plaats
 asset-standin-end-return-standin = { $standin } terugsturen naar de gebruikelijke plaats
 asset-standin-end-hint = Vink een regel uit om dat item te laten staan waar het is.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Beide blijven waar ze zijn, want geen van beide heeft een gebruikelijke plaats om naar terug te gaan.
 asset-standin-end-failed = De vervanging kon niet worden beëindigd. Probeer het opnieuw.
 asset-standin-where-going = Waar gaat het heen?
 asset-standin-where-going-placeholder = Kies een plaats, of laat het staan waar het is

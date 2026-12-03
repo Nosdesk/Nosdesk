@@ -152,6 +152,26 @@ const returnStandin = ref(true)
 const ending = ref(false)
 const endError = ref('')
 
+/** The other asset of the swap, read when the dialog opens: whether each
+ *  one has a usual place to go back to decides which lines are offered. */
+const otherId = computed(() => {
+  const s = where.value?.standin
+  if (!s) return null
+  return s.role === 'standin' ? s.original.id : (s.standin?.id ?? null)
+})
+const otherQuery = useWorkspaceQuery({
+  key: () => assetPlaceKeys.forAsset(otherId.value ?? 0),
+  query: () => assetPlaceService.whereabouts(otherId.value!).catch(() => null),
+  enabled: () => endOpen.value && otherId.value != null,
+})
+const otherUsual = computed(() => otherQuery.data.value?.usual ?? null)
+/** A line is offered only for an asset that has a usual place: with none,
+ *  it stays where it is either way. */
+const offersReturnOriginal = computed(() => !!(standin.value?.role === 'standin' ? otherUsual.value : usual.value))
+const offersReturnStandin = computed(
+  () => !!standin.value && !standin.value.described && !!(standin.value.role === 'standin' ? usual.value : otherUsual.value),
+)
+
 function askEnd(): void {
   returnOriginal.value = true
   returnStandin.value = true
@@ -166,9 +186,9 @@ async function endStandin(): Promise<void> {
   endError.value = ''
   try {
     await assetStandinService.end(s.id, {
-      return_original: returnOriginal.value,
+      return_original: returnOriginal.value && offersReturnOriginal.value,
       // A described item has nowhere of its own to go back to.
-      ...(s.described ? {} : { return_standin: returnStandin.value }),
+      ...(s.described ? {} : { return_standin: returnStandin.value && offersReturnStandin.value }),
     })
     endOpen.value = false
     refresh()
@@ -275,13 +295,14 @@ async function endStandin(): Promise<void> {
 
     <Modal v-if="standin && canMove" :show="endOpen" :title="$t('asset-standin-end-title')" size="sm" @close="endOpen = false">
       <div class="flex flex-col gap-3" data-testid="asset-standin-end">
-        <div class="flex items-center max-md:min-h-11">
+        <div v-if="offersReturnOriginal" class="flex items-center max-md:min-h-11">
           <Checkbox v-model="returnOriginal" :label="$t('asset-standin-end-return-original', { asset: standin.originalName })" />
         </div>
-        <div v-if="!standin.described" class="flex items-center max-md:min-h-11">
+        <div v-if="offersReturnStandin" class="flex items-center max-md:min-h-11">
           <Checkbox v-model="returnStandin" :label="$t('asset-standin-end-return-standin', { standin: standin.standinName })" />
         </div>
-        <p class="text-xs text-secondary max-md:text-sm">{{ $t('asset-standin-end-hint') }}</p>
+        <p v-if="offersReturnOriginal || offersReturnStandin" class="text-xs text-secondary max-md:text-sm">{{ $t('asset-standin-end-hint') }}</p>
+        <p v-else class="text-sm text-secondary">{{ $t('asset-standin-end-nothing-to-return') }}</p>
         <p v-if="endError" class="text-sm text-status-error" role="alert">{{ endError }}</p>
       </div>
       <template #footer>

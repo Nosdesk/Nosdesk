@@ -12102,6 +12102,7 @@ asset-standin-end-title = End the stand-in
 asset-standin-end-return-original = Return { $asset } to its usual place
 asset-standin-end-return-standin = Send { $standin } back to its usual place
 asset-standin-end-hint = Untick a line to leave that one where it is.
+asset-standin-end-nothing-to-return = Both stay where they are, as neither has a usual place to go back to.
 asset-standin-end-failed = The stand-in couldn’t be ended. Try again.
 asset-standin-where-going = Where is it going?
 asset-standin-where-going-placeholder = Choose a place, or leave it where it is

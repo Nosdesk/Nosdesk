@@ -14032,6 +14032,8 @@ asset-standin-end-title = Terminer le remplacement temporaire
 asset-standin-end-return-original = Remettre { $asset } à son lieu habituel
 asset-standin-end-return-standin = Renvoyer { $standin } à son lieu habituel
 asset-standin-end-hint = Décochez une ligne pour laisser cet élément où il est.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Les deux restent où ils sont, car aucun n’a de lieu habituel où retourner.
 asset-standin-end-failed = Le remplacement n’a pas pu être terminé. Réessayez.
 asset-standin-where-going = Où va-t-il ?
 asset-standin-where-going-placeholder = Choisir un lieu, ou le laisser où il est
