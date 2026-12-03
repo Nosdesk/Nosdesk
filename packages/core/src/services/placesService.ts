@@ -20,6 +20,7 @@ import type {
   SitePage,
   SiteStatus,
   TicketPlace,
+  TicketPlaceSuggestion,
 } from '../types/places';
 
 /** Pinia Colada cache keys. */
@@ -33,6 +34,8 @@ export const placesKeys = {
   siteBrief: (siteId: number) => ['places', 'site', siteId, 'brief'] as const,
   locationBrief: (locationId: number) => ['places', 'location', locationId, 'brief'] as const,
   ticketPlaceBrief: (ticketId: number) => ['places', 'ticket', ticketId, 'brief'] as const,
+  /** What the card suggests while the ticket has no place. */
+  ticketPlaceSuggestion: (ticketId: number) => ['places', 'ticket', ticketId, 'suggestion'] as const,
   /** What the workspace's maps draw (pinned sites, locations and where
    *  every open job is): one read for Places, My day and the lists. */
   mapPins: ['places', 'pins'] as const,
@@ -398,6 +401,21 @@ export const placesService = {
    *  stops asking every agent until the site moves again. */
   async keepTicketPlace(ticketId: number): Promise<TicketPlace> {
     const { data } = await apiClient.post<TicketPlace>(`/tickets/${ticketId}/place/keep`);
+    return data;
+  },
+
+  /** Mark a place that isn't a site's as someone's home, or clear the
+   *  marker ("this is a business"). The copy stays as it is. */
+  async markTicketPlace(ticketId: number, residential: boolean): Promise<TicketPlace> {
+    const { data } = await apiClient.patch<TicketPlace>(`/tickets/${ticketId}/place`, { residential });
+    return data;
+  },
+
+  /** What the card suggests while the ticket has no place: where the
+   *  requester works, else their client's only site, else their own
+   *  address when they have no client. Read live; nothing is stored. */
+  async ticketPlaceSuggestion(ticketId: number): Promise<TicketPlaceSuggestion> {
+    const { data } = await apiClient.get<TicketPlaceSuggestion>(`/tickets/${ticketId}/place/suggestion`);
     return data;
   },
 

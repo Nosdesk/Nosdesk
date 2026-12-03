@@ -23,6 +23,7 @@ const places = vi.hoisted(() => ({
   getTicketPlace: vi.fn(),
   updateSite: vi.fn(),
   updateLocation: vi.fn(),
+  restoreSite: vi.fn(),
 }))
 vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/placesService')>()),
@@ -187,6 +188,27 @@ describe('the site page', () => {
     await flushPromises()
     expect(places.siteTimeline).toHaveBeenLastCalledWith(1, { before: 'c1' })
     expect(w.find('[data-testid="place-timeline-older"]').exists()).toBe(false)
+  })
+})
+
+describe('an archived site', () => {
+  it('opens for staff, says it is archived, and offers Restore', async () => {
+    places.siteBrief.mockResolvedValue(
+      brief({ gaps: ['archived'], identity: { ...brief().identity, site: { ...brief().identity.site!, archived: true } } }),
+    )
+    places.restoreSite.mockResolvedValue({})
+    const w = await mountAt('/places/1')
+    expect(w.text()).toContain('places-archived-note')
+    await w.find('[data-testid="place-menu"]').trigger('click')
+    await flushPromises()
+    const restore = [...document.body.querySelectorAll('button, [role="menuitem"]')].find((b) =>
+      b.textContent?.includes('places-menu-restore'),
+    ) as HTMLElement | undefined
+    expect(restore).toBeDefined()
+    expect(document.body.textContent).not.toContain('places-menu-archive')
+    restore!.click()
+    await flushPromises()
+    expect(places.restoreSite).toHaveBeenCalledWith(1)
   })
 })
 

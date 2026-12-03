@@ -1,7 +1,8 @@
 //! A ticket's place (location 1.2, P7): link plus copy, the pin correction
 //! that follows to open tickets, the address change that asks, the closed
-//! ticket that never changes, the list filters, the history line, and the
-//! erasure rule purge runs.
+//! ticket that never changes, the list filters, the history line, the
+//! erasure rule purge runs, what the card suggests for a ticket with no
+//! place, and the home marker set by hand.
 //!
 //! The workspace has Head office (14 Church St, Richmond VIC 3121, pinned)
 //! with Level 2 and Studio B inside it, an agent, and the seeded member as
@@ -1750,6 +1751,16 @@ async fn a_requester_reads_and_writes_no_tickets_place() {
             format!("/api/tickets/{placed}/place/keep"),
             None,
         ),
+        (
+            Method::PATCH,
+            format!("/api/tickets/{placed}/place"),
+            Some(json!({ "residential": true })),
+        ),
+        (
+            Method::GET,
+            format!("/api/tickets/{bare}/place/suggestion"),
+            None,
+        ),
     ] {
         let (status, body) = call_raw(&f, f.requester, method.clone(), &uri, body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {body}");
@@ -1758,4 +1769,395 @@ async fn a_requester_reads_and_writes_no_tickets_place() {
     let after = stored(&f, placed).expect("kept");
     assert_eq!(after.updated_at, before.updated_at);
     assert!(stored(&f, bare).is_none());
+}
+
+// ---- What the card suggests, and the home marker ----------------------------
+
+/// Where `person` works, written as a profile holds it. Nothing in the app
+/// writes the columns yet (`03-decisions.md`, Places core), so the test
+/// writes the row itself.
+fn works_at(f: &Fixture, person: Uuid, site_id: Option<i32>, location_id: Option<i32>) {
+    use diesel::sql_types::{Integer, Nullable, Uuid as SqlUuid};
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        diesel::sql_query(
+            "INSERT INTO user_profiles (user_uuid, custom_fields, directory_synced, site_id, \
+             location_id) VALUES ($1, '{}'::jsonb, false, $2, $3) \
+             ON CONFLICT (workspace_id, user_uuid) \
+             DO UPDATE SET site_id = EXCLUDED.site_id, location_id = EXCLUDED.location_id",
+        )
+        .bind::<SqlUuid, _>(person)
+        .bind::<Nullable<Integer>, _>(site_id)
+        .bind::<Nullable<Integer>, _>(location_id)
+        .execute(c)
+        .map(|_| ())
+    })
+    .expect("where they work");
+}
+
+/// A site of `client_id` in Laverton North, `status` as given.
+fn client_site(f: &Fixture, client_id: i32, name: &str, status: &str) -> Site {
+    places(&f.pool, f.ws.workspace_id, |c| {
+        let site = sites::create(
+            c,
+            &PlaceReader::Staff,
+            SiteInput {
+                name: name.into(),
+                street: Some("2 Boundary Rd".into()),
+                city: Some("Laverton North".into()),
+                region: Some("VIC".into()),
+                postal_code: Some("3026".into()),
+                country: Some("Australia".into()),
+                status: Some(status.into()),
+                client_id: Some(client_id),
+                ..Default::default()
+            },
+        )?;
+        sites::set_pin(c, &PlaceReader::Staff, site.id, -37.8536, 144.7642)
+    })
+}
+
+async fn suggestion(f: &Fixture, ticket_id: i32) -> Value {
+    let (status, got) = call(
+        f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{ticket_id}/place/suggestion"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    got
+}
+
+#[actix_web::test]
+async fn the_card_suggests_where_they_work_then_their_clients_only_site_then_their_address() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let t = ticket(&f, Some(f.requester), false);
+    let staff = PlaceReader::Staff;
+
+    // 3. No client and no work site: their own address, which the card
+    // reads under the contact rule.
+    let got = suggestion(&f, t).await;
+    assert_eq!(got["kind"], "own_address", "{got}");
+    assert_eq!(got["person_uuid"], f.requester.to_string());
+
+    // 1. Where they work: the copy choosing it would make, path and pin.
+    works_at(&f, f.requester, Some(f.site.id), Some(f.studio.id));
+    let got = suggestion(&f, t).await;
+    assert_eq!(got["kind"], "work_site", "{got}");
+    assert_eq!(got["site_id"], f.site.id);
+    assert_eq!(got["location_id"], f.studio.id);
+    assert_eq!(got["label"], "Head office › Level 2 › Studio B");
+    assert_eq!(got["address"], "14 Church St, Richmond VIC 3121, Australia");
+    assert_eq!(got["has_point"], true);
+    assert_eq!(got["residential"], false);
+    assert_eq!(got["client"], Value::Null);
+    assert!(place_events(&f).is_empty(), "a suggestion writes nothing");
+    assert!(stored(&f, t).is_none());
+
+    // A work site that isn't active falls through: here, to their address.
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::update(
+            c,
+            &staff,
+            f.site.id,
+            SiteEdit {
+                status: Some("closed".into()),
+                ..Default::default()
+            },
+        )
+    });
+    assert_eq!(suggestion(&f, t).await["kind"], "own_address");
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::update(
+            c,
+            &staff,
+            f.site.id,
+            SiteEdit {
+                status: Some("active".into()),
+                ..Default::default()
+            },
+        )
+    });
+
+    // 2. A client with one active site: that site, named with its client.
+    // A planned site doesn't count.
+    let acme = places(&f.pool, f.ws.workspace_id, |c| {
+        backend::repository::places::clients::create(
+            c,
+            &staff,
+            backend::repository::places::clients::ClientInput {
+                name: "Acme Plumbing".into(),
+                ..Default::default()
+            },
+        )
+    });
+    places(&f.pool, f.ws.workspace_id, |c| {
+        backend::repository::places::clients::set_person_client(
+            c,
+            &staff,
+            f.requester,
+            Some(acme.id),
+            backend::models::ClientSource::Manual,
+        )
+    });
+    works_at(&f, f.requester, None, None);
+    let depot = client_site(&f, acme.id, "Acme Depot", "active");
+    client_site(&f, acme.id, "Acme Yard", "planned");
+    let got = suggestion(&f, t).await;
+    assert_eq!(got["kind"], "client_site", "{got}");
+    assert_eq!(got["site_id"], depot.id);
+    assert_eq!(got["location_id"], Value::Null);
+    assert_eq!(got["label"], "Acme Depot");
+    assert_eq!(got["client"]["name"], "Acme Plumbing");
+
+    // Two active sites and no work site: nothing, and never their home.
+    let warehouse = client_site(&f, acme.id, "Acme Warehouse", "active");
+    assert_eq!(suggestion(&f, t).await["kind"], "none");
+
+    // Where they work comes first, whatever their client has.
+    works_at(&f, f.requester, Some(warehouse.id), None);
+    let got = suggestion(&f, t).await;
+    assert_eq!(got["kind"], "work_site", "{got}");
+    assert_eq!(got["site_id"], warehouse.id);
+    assert_eq!(got["client"]["name"], "Acme Plumbing");
+
+    // An archived work site falls through to the client's only active site.
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::archive(c, &staff, warehouse.id)
+    });
+    let got = suggestion(&f, t).await;
+    assert_eq!(got["kind"], "client_site", "{got}");
+    assert_eq!(got["site_id"], depot.id);
+
+    // A client with no active site: nothing, since they have a client.
+    places(&f.pool, f.ws.workspace_id, |c| {
+        sites::archive(c, &staff, depot.id)
+    });
+    assert_eq!(suggestion(&f, t).await["kind"], "none");
+
+    // Use for this job is the picker's write: the place is the preview.
+    works_at(&f, f.requester, Some(f.site.id), Some(f.level.id));
+    let preview = suggestion(&f, t).await;
+    let uri = format!("/api/tickets/{t}/place");
+    let (status, placed) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "site_id": preview["site_id"], "location_id": preview["location_id"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{placed}");
+    for key in [
+        "site_id",
+        "location_id",
+        "label",
+        "address",
+        "latitude",
+        "longitude",
+    ] {
+        assert_eq!(placed[key], preview[key], "{key}");
+    }
+
+    // A ticket with a place, a closed one and one with no requester are
+    // suggested nothing.
+    assert_eq!(suggestion(&f, t).await["kind"], "none");
+    let closed = ticket(&f, Some(f.requester), true);
+    assert_eq!(suggestion(&f, closed).await["kind"], "none");
+    let nobodys = ticket(&f, None, false);
+    assert_eq!(suggestion(&f, nobodys).await["kind"], "none");
+}
+
+#[actix_web::test]
+async fn the_home_marker_is_set_by_hand_on_an_address_or_a_pin_only() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let t = ticket(&f, Some(f.requester), false);
+    let uri = format!("/api/tickets/{t}/place");
+    let mark = |residential: bool| Some(json!({ "residential": residential }));
+
+    // A typed address is a home until staff say otherwise.
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "address": { "street": "100 St Georges Terrace", "city": "Perth" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["residential"], true);
+    let before = stored(&f, t).expect("placed");
+
+    // A requester is refused as for a ticket with no place, and nothing
+    // changes.
+    let (_, none) = call_raw(
+        &f,
+        f.requester,
+        Method::GET,
+        &format!(
+            "/api/tickets/{}/place",
+            ticket(&f, Some(f.requester), false)
+        ),
+        None,
+    )
+    .await;
+    let (status, refused) = call_raw(&f, f.requester, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(refused, none);
+    assert!(stored(&f, t).expect("kept").residential);
+
+    // "This is a business": the marker alone changes; the copy stays.
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["residential"], false);
+    let after = stored(&f, t).expect("kept");
+    assert!(!after.residential);
+    assert_eq!(after.street, before.street);
+    assert_eq!(after.address_hash, before.address_hash);
+    assert_eq!(after.origin, before.origin);
+    assert_eq!(
+        events_named(&f, ticket_places::CHANGED),
+        vec![t],
+        "one change, as Place changed"
+    );
+    let (_, _, data) = place_events(&f).pop().expect("the change");
+    assert_eq!(data["residential"], false);
+    assert!(!data.to_string().contains("Georges"), "ids and flags only");
+
+    // Marked as it is: nothing is written.
+    let (status, _) = call(&f, f.agent, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events_named(&f, ticket_places::CHANGED).len(), 1);
+
+    // History says the place changed, never what it is.
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/tickets/{t}/activity"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen: Vec<&str> = got["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|e| e["aggregate"] == "ticket_place")
+        .map(|e| e["event_type"].as_str().expect("type"))
+        .collect();
+    assert_eq!(seen, vec![ticket_places::CHANGED, ticket_places::ADDED]);
+    assert!(!got.to_string().contains("Georges"));
+
+    // And back: "This is someone's home".
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(true)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["residential"], true);
+
+    // A pin alone takes the marker too.
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "pin": { "latitude": -31.95, "longitude": 115.86 } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["residential"], false);
+
+    // A site's place takes the site's answer.
+    set(&f, t, at_site(&f, None));
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    assert_eq!(got["field"], "residential");
+
+    // A copy of someone's home address stays a home, by either route; a
+    // copy of their work address can be marked one.
+    let home = address(&f, f.requester, "home", "12 High St");
+    let work = address(&f, f.requester, "work", "1 Office Rd");
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "address_id": home })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "address_id": home, "residential": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    assert!(stored(&f, t).expect("kept").residential);
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::PUT,
+        &uri,
+        Some(json!({ "address_id": work })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(true)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["residential"], true);
+
+    // A closed ticket keeps its place, marker and all.
+    close(&f, t);
+    let (status, got) = call(&f, f.agent, Method::PATCH, &uri, mark(false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{got}");
+}
+
+#[actix_web::test]
+async fn an_address_marked_a_business_is_kept_through_the_requesters_erasure() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let business = ticket(&f, Some(f.requester), false);
+    let home = ticket(&f, Some(f.requester), false);
+    for t in [business, home] {
+        let (status, got) = call(
+            &f,
+            f.agent,
+            Method::PUT,
+            &format!("/api/tickets/{t}/place"),
+            Some(json!({
+                "address": { "street": "27 Earl St", "city": "Windsor", "postal_code": "3181" },
+                "pin": { "latitude": -37.8561, "longitude": 144.9921 }
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+    }
+    let (status, got) = call(
+        &f,
+        f.agent,
+        Method::PATCH,
+        &format!("/api/tickets/{business}/place"),
+        Some(json!({ "residential": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+
+    purge(&f, f.requester);
+
+    let kept = stored(&f, business).expect("kept");
+    assert_eq!(kept.street.as_deref(), Some("27 Earl St"));
+    assert_eq!(kept.latitude, Some(-37.8561));
+    let cut = stored(&f, home).expect("coarsened");
+    assert_eq!(cut.street, None);
+    assert_eq!(cut.city.as_deref(), Some("Windsor"));
+    assert_eq!(cut.latitude, None);
 }

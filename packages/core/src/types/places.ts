@@ -168,6 +168,40 @@ export interface TicketPlace extends TicketPlaceRow {
   created_at: string;
 }
 
+/** A site the card suggests for a ticket with no place, as choosing it
+ *  would copy it: where the requester works, or their client's only
+ *  active site. */
+export interface SuggestedSite {
+  kind: 'work_site' | 'client_site';
+  site_id: number;
+  location_id: number | null;
+  /** The name path ("Acme Depot › Workshop"). */
+  label: string | null;
+  street: string | null;
+  city: string | null;
+  region: string | null;
+  postal_code: string | null;
+  country: string | null;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  has_point: boolean;
+  precision: PlacePrecision | null;
+  place_confirmed: boolean | null;
+  residential: boolean;
+  /** The site's client, to say whose site it is. */
+  client: { id: number; name: string } | null;
+}
+
+/** What the card suggests for a ticket with no place
+ *  (`GET /tickets/{id}/place/suggestion`). `own_address`: the requester
+ *  has no client and no work site, so the card offers their own address,
+ *  read under the contact rule. */
+export type TicketPlaceSuggestion =
+  | SuggestedSite
+  | { kind: 'own_address'; person_uuid: string }
+  | { kind: 'none' };
+
 // ---- Map pins (`repository::places::pins`) -----------------------------------
 
 /** A site's pin on a map of the workspace. Staff only. */

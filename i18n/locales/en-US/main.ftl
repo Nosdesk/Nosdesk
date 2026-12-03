@@ -12140,6 +12140,20 @@ places-timeline-standin-became-replacement = { $standin } became the replacement
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
 
+# Location 1.2: the ticket card's suggestions (where the requester works, their
+# client's only site) and the home marker on an address or a pin.
+ticket-place-suggested-work = Suggested: where { $name } works
+ticket-place-suggested-work-plain = Suggested: where the requester works
+ticket-place-suggested-client-site = Suggested: { $client }’s only site
+ticket-place-suggested-client-site-plain = Suggested: their client’s only site
+ticket-place-marker-home = Treated as someone’s home
+ticket-place-marker-business = Treated as a business
+ticket-place-mark-business = This is a business
+ticket-place-mark-home = This is someone’s home
+ticket-place-marker-hint = Only staff see this address. If the requester’s data is erased, a home is reduced to its suburb and a business is kept as it is.
+ticket-place-marker-failed = The place couldn’t be marked. Try again.
+# End of location 1.2, card suggestions and home marker.
+
 # Clients: the organisations a workspace serves, their page and their domains, and the client on a person, a site, an asset and a ticket (location 1.2, P15).
 nav-clients = Clients
 route-title-clients = Clients
