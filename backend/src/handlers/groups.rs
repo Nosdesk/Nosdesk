@@ -89,9 +89,8 @@ pub async fn get_group_details(
 
     match tc.run(|conn| {
         let mut details = repository::groups::get_group_details(conn, &group_uuid)?;
-        if crate::handlers::assets::assets_hidden_from(conn, &auth) {
-            details.devices.clear();
-        }
+        crate::handlers::assets::asset_sight_for(conn, &auth)
+            .retain(&mut details.devices, |a| a.client_id);
         crate::handlers::assets::strip_staff_asset_fields(conn, &mut details.devices, &auth);
         Ok(details)
     }) {

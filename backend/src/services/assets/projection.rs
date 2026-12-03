@@ -305,15 +305,19 @@ pub fn for_viewer(asset: &mut Value, visible: &VisibleAttributes) {
 }
 
 /// Asset rows embedded in a response for `reader`, who isn't staff (a
-/// ticket's devices): none when the workspace shows requesters no assets,
-/// else each without its notes, its purchase cost and the attributes its
-/// kind keeps for staff, with the places and client of an asset at a site
-/// their client opens to them, as the asset routes give them.
+/// ticket's devices): only the assets the workspace shows them
+/// (`repository::assets::asset_sight`: every one, their client's, or none),
+/// each without its notes, its purchase cost and the attributes its kind
+/// keeps for staff, with the places and client of an asset at a site their
+/// client opens to them, as the asset routes give them. A setting that
+/// can't be read shows none.
 pub fn requester_rows(conn: &mut DbConnection, reader: &PlaceReader, rows: &mut Vec<Asset>) {
-    let shown = crate::repository::assets::requester_asset_visibility(conn)
-        .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All);
-    if !shown {
-        rows.clear();
+    let sight = crate::repository::assets::asset_sight(conn, reader).unwrap_or_else(|e| {
+        tracing::error!(error = %e, "asset visibility unreadable; showing no asset");
+        crate::repository::assets::AssetSight::none()
+    });
+    sight.retain(rows, |a| a.client_id);
+    if rows.is_empty() {
         return;
     }
     let visible = VisibleAttributes::for_reader(conn, reader);

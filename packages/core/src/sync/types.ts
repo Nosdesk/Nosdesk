@@ -110,6 +110,9 @@ export interface DeltaResponse {
     approvals_enabled?: boolean
     approvals_held?: boolean
     assets_visible?: boolean
+    /** Which assets the viewer gets: `all`, `none`, or `client:` and their
+     * client's ids. */
+    assets_scope?: string
     /** The workspace's shape: each switchable feature's state. */
     features?: Record<string, string>
   }
@@ -146,6 +149,11 @@ export interface BootstrapMeta {
   /** The viewer sees the workspace's assets: staff always, a requester
    * unless the workspace shows requesters none. */
   assets_visible?: boolean
+  /** Which assets the viewer gets: `all`, `none`, or `client:` and their
+   * client's ids (a workspace can show requesters their client's). A change
+   * drops the assets the pool holds and reads them again. Absent from an
+   * older backend. */
+  assets_scope?: string
   /** The workspace's shape: each switchable feature's state (`shown`,
    * `tucked` or `off`). Absent from an older backend. */
   features?: Record<string, string>

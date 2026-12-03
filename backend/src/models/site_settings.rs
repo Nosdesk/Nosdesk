@@ -122,6 +122,11 @@ impl SiteSettings {
 pub enum RequesterAssetVisibility {
     /// Every asset, as staff do.
     All,
+    /// The assets their client owns (`assets.client_id`, location 1.2, P16),
+    /// and no other: an asset of another client's, or the workspace's own,
+    /// reaches them as `None` would have it. A requester in no client sees
+    /// none.
+    Client,
     /// No asset: not in their sync pool, not on any asset route, not embedded
     /// in a ticket, group or profile.
     None,
@@ -131,6 +136,7 @@ impl RequesterAssetVisibility {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::All => "all",
+            Self::Client => "client",
             Self::None => "none",
         }
     }
@@ -138,6 +144,7 @@ impl RequesterAssetVisibility {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "all" => Some(Self::All),
+            "client" => Some(Self::Client),
             "none" => Some(Self::None),
             _ => None,
         }

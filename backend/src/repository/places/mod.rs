@@ -1,7 +1,8 @@
 //! Places: sites, the locations nested inside them, who to contact at a
 //! site (location 1.2, P5), the place a ticket's job is at (P7), and the
 //! clients the workspace serves, whose sites their people see (P14,
-//! [`clients`]).
+//! [`clients`]), and what a requester sees of them in the portal (P16,
+//! [`portal`]).
 //!
 //! Every function here takes a [`PlaceReader`], reads and writes, so the one
 //! rule in [`access`] answers every exit: the REST routes, the sync snapshot,
@@ -27,6 +28,7 @@ pub mod erasure;
 pub mod locations;
 pub mod pins;
 pub mod placing;
+pub mod portal;
 pub mod search;
 pub mod sites;
 pub mod suggestions;

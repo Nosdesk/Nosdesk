@@ -168,7 +168,7 @@ fn site_rows(conn: &mut DbConnection, site_id: i32) -> QueryResult<Vec<SiteLocat
 
 /// `rows` in outline order: each location, then the ones inside it, siblings
 /// by their order, then name.
-fn outline_order(rows: Vec<SiteLocation>) -> Vec<SiteLocation> {
+pub(super) fn outline_order(rows: Vec<SiteLocation>) -> Vec<SiteLocation> {
     let mut children: HashMap<Option<i32>, Vec<SiteLocation>> = HashMap::new();
     let ids: HashSet<i32> = rows.iter().map(|l| l.id).collect();
     for row in rows {

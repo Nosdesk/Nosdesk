@@ -154,6 +154,158 @@ pub fn requester_asset_visibility(
     })
 }
 
+/// Which assets a viewer gets at all: the one rule for the REST routes, the
+/// sync snapshot, delta and live stream, and every response that embeds an
+/// asset. Staff and the system get every asset; a requester what
+/// [`requester_asset_visibility`] gives them: every asset, the ones their
+/// client owns (`client`, location 1.2, P16), or none. What of each asset
+/// they get is `services::assets::projection`'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetSight {
+    /// Every asset.
+    All,
+    /// The assets owned (`assets.client_id`) by these clients; none when
+    /// empty.
+    OwnedBy(std::collections::BTreeSet<i32>),
+}
+
+impl AssetSight {
+    /// No asset: what a viewer gets when the setting or their clients
+    /// couldn't be read.
+    pub fn none() -> Self {
+        Self::OwnedBy(std::collections::BTreeSet::new())
+    }
+
+    /// Whether the viewer gets no asset whatever it is: the workspace shows
+    /// requesters none, or shows them their client's and they are in none.
+    pub fn sees_none(&self) -> bool {
+        matches!(self, Self::OwnedBy(clients) if clients.is_empty())
+    }
+
+    /// Whether the viewer gets an asset owned by `client_id` (`None` for the
+    /// workspace's own).
+    pub fn sees(&self, client_id: Option<i32>) -> bool {
+        match self {
+            Self::All => true,
+            Self::OwnedBy(clients) => client_id.is_some_and(|c| clients.contains(&c)),
+        }
+    }
+
+    /// `query` narrowed to the assets the viewer gets.
+    pub fn narrow<'a>(
+        &self,
+        query: assets::BoxedQuery<'a, diesel::pg::Pg>,
+    ) -> assets::BoxedQuery<'a, diesel::pg::Pg> {
+        match self {
+            Self::All => query,
+            Self::OwnedBy(clients) => query
+                .filter(assets::client_id.eq_any(clients.iter().copied().collect::<Vec<i32>>())),
+        }
+    }
+
+    /// The sight as one word for a sync client to compare: `all`, `none`, or
+    /// `client:` and the owners' ids, in order.
+    pub fn scope(&self) -> String {
+        match self {
+            Self::All => "all".to_string(),
+            Self::OwnedBy(clients) if clients.is_empty() => "none".to_string(),
+            Self::OwnedBy(clients) => format!(
+                "client:{}",
+                clients
+                    .iter()
+                    .map(i32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        }
+    }
+
+    /// The owners an SQL filter keeps: `None` for every asset.
+    pub fn owners(&self) -> Option<Vec<i32>> {
+        match self {
+            Self::All => None,
+            Self::OwnedBy(clients) => Some(clients.iter().copied().collect()),
+        }
+    }
+
+    /// `rows` without the assets the viewer doesn't get; `client_of` reads
+    /// a row's owner.
+    pub fn retain<T>(&self, rows: &mut Vec<T>, client_of: impl Fn(&T) -> Option<i32>) {
+        if let Self::OwnedBy(_) = self {
+            rows.retain(|row| self.sees(client_of(row)));
+        }
+    }
+
+    /// Of `asset_ids`, the ones the viewer gets, read in one query; every
+    /// one for [`Self::All`].
+    pub fn visible_ids(
+        &self,
+        conn: &mut DbConnection,
+        asset_ids: &[i32],
+    ) -> QueryResult<std::collections::HashSet<i32>> {
+        if asset_ids.is_empty() || self.sees_none() {
+            return Ok(std::collections::HashSet::new());
+        }
+        if let Self::All = self {
+            return Ok(asset_ids.iter().copied().collect());
+        }
+        Ok(self
+            .narrow(assets::table.into_boxed())
+            .filter(assets::id.eq_any(asset_ids.to_vec()))
+            .select(assets::id)
+            .load::<i32>(conn)?
+            .into_iter()
+            .collect())
+    }
+
+    /// Whether the viewer gets asset `asset_id`. Every id under
+    /// [`Self::All`]: the route's own read answers for one that doesn't
+    /// exist. Otherwise false for one that doesn't.
+    pub fn sees_asset(&self, conn: &mut DbConnection, asset_id: i32) -> QueryResult<bool> {
+        match self {
+            Self::All => Ok(true),
+            Self::OwnedBy(_) => Ok(self.visible_ids(conn, &[asset_id])?.contains(&asset_id)),
+        }
+    }
+}
+
+/// The owner (`client_id`) of each of `asset_ids` that exists, for deciding
+/// records that name an asset by id ([`AssetSight`]).
+pub fn owners_of(
+    conn: &mut DbConnection,
+    asset_ids: &[i32],
+) -> QueryResult<std::collections::HashMap<i32, Option<i32>>> {
+    if asset_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(assets::table
+        .filter(assets::id.eq_any(asset_ids.to_vec()))
+        .select((assets::id, assets::client_id))
+        .load::<(i32, Option<i32>)>(conn)?
+        .into_iter()
+        .collect())
+}
+
+/// Which assets `reader` gets, from the pinned workspace's setting and, for
+/// `client`, the requester's own clients
+/// (`places::access::own_client_ids`). The one place the setting is turned
+/// into a decision; every exit asks this.
+pub fn asset_sight(
+    conn: &mut DbConnection,
+    reader: &crate::repository::places::PlaceReader,
+) -> QueryResult<AssetSight> {
+    if reader.sees_everything() {
+        return Ok(AssetSight::All);
+    }
+    Ok(match requester_asset_visibility(conn)? {
+        RequesterAssetVisibility::All => AssetSight::All,
+        RequesterAssetVisibility::None => AssetSight::none(),
+        RequesterAssetVisibility::Client => AssetSight::OwnedBy(
+            crate::repository::places::access::own_client_ids(conn, reader)?.unwrap_or_default(),
+        ),
+    })
+}
+
 // Asset operations
 pub fn get_all_devices(conn: &mut DbConnection) -> QueryResult<Vec<Asset>> {
     assets::table.order_by(assets::id.asc()).load::<Asset>(conn)
@@ -466,6 +618,7 @@ pub fn get_paginated_devices(
     low_stock_only: bool,
     ids: Option<&[i32]>,
     visible: &VisibleAttributes,
+    sight: &AssetSight,
 ) -> Result<(Vec<AssetListRow>, i64), Error> {
     let warranty_kinds = visible.kinds_showing("warranty_status");
     let status_ids = status_id_filter(conn, status_id)?;
@@ -473,7 +626,7 @@ pub fn get_paginated_devices(
     // consumer yet. The former `?type=` param fed this slot, which
     // silently filtered on `manufacturer`; that dead pathway is gone.
     let total = apply_device_filters(
-        assets::table.into_boxed(),
+        sight.narrow(assets::table.into_boxed()),
         search.as_deref(),
         warranty.as_deref(),
         None,
@@ -492,7 +645,7 @@ pub fn get_paginated_devices(
     let total: i64 = total.count().get_result(conn)?;
 
     let mut query = apply_device_filters(
-        assets::table.into_boxed(),
+        sight.narrow(assets::table.into_boxed()),
         search.as_deref(),
         warranty.as_deref(),
         None,
@@ -782,15 +935,19 @@ pub struct AssetLocationSummary {
 ///
 /// `sites` (`None` for staff) keeps to the assets with no site or one of
 /// those sites: another asset's text is a note the viewer doesn't get.
+/// `owners` (`None` for every asset) keeps to the assets those clients own
+/// (`AssetSight::owners`).
 pub fn list_asset_locations(
     conn: &mut DbConnection,
     sites: Option<&[i32]>,
+    owners: Option<&[i32]>,
 ) -> QueryResult<Vec<AssetLocationSummary>> {
     diesel::sql_query(
         "SELECT BTRIM(location) AS location, COUNT(*)::bigint AS asset_count \
          FROM assets \
          WHERE NULLIF(BTRIM(location), '') IS NOT NULL \
            AND ($1 OR site_id IS NULL OR site_id = ANY($2)) \
+           AND ($3 OR client_id = ANY($4)) \
          GROUP BY BTRIM(location) \
          ORDER BY LOWER(BTRIM(location)) ASC \
          LIMIT 200",
@@ -798,6 +955,10 @@ pub fn list_asset_locations(
     .bind::<diesel::sql_types::Bool, _>(sites.is_none())
     .bind::<diesel::sql_types::Array<diesel::sql_types::Integer>, _>(
         sites.unwrap_or_default().to_vec(),
+    )
+    .bind::<diesel::sql_types::Bool, _>(owners.is_none())
+    .bind::<diesel::sql_types::Array<diesel::sql_types::Integer>, _>(
+        owners.unwrap_or_default().to_vec(),
     )
     .load(conn)
 }
@@ -1213,9 +1374,10 @@ pub fn get_paginated_devices_excluding_ids(
     page_size: i64,
     search: Option<&str>,
     exclude_ids: &[i32],
+    sight: &AssetSight,
 ) -> QueryResult<(Vec<Asset>, i64)> {
     let mut count_query = apply_device_filters(
-        assets::table.into_boxed(),
+        sight.narrow(assets::table.into_boxed()),
         search,
         None,
         None,
@@ -1231,7 +1393,7 @@ pub fn get_paginated_devices_excluding_ids(
     let total_count = count_query.count().get_result::<i64>(conn)?;
 
     let mut data_query = apply_device_filters(
-        assets::table.into_boxed(),
+        sight.narrow(assets::table.into_boxed()),
         search,
         None,
         None,

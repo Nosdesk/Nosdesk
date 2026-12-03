@@ -238,6 +238,7 @@ fn stream_bootstrap_inner(
                 "approvals_enabled": capabilities.approvals_enabled,
                 "approvals_held": capabilities.approvals_held,
                 "assets_visible": capabilities.assets_visible,
+                "assets_scope": capabilities.assets_scope,
                 "features": capabilities.features,
                 "has_sites": capabilities.has_sites,
                 "has_site_locations": capabilities.has_site_locations,
@@ -353,9 +354,15 @@ fn stream_bootstrap_inner(
     // lookup, and the count is bounded (~hundreds in the wild),
     // not unbounded like tickets. The row is the live event payload,
     // so bootstrap and incremental updates carry the same fields. A
-    // requester gets none when the workspace shows requesters no assets.
+    // requester gets only the assets the workspace shows them
+    // (`repository::assets::asset_sight`): every one, their client's, or
+    // none.
     let asset_rows: Vec<Asset> = if capabilities.assets_visible {
-        assets::table.order(assets::name.asc()).load(conn)?
+        capabilities
+            .asset_sight
+            .narrow(assets::table.into_boxed())
+            .order(assets::name.asc())
+            .load(conn)?
     } else {
         Vec::new()
     };
@@ -810,7 +817,7 @@ fn stream_bootstrap_inner(
             conn,
             &detail_ticket_ids,
             viewer.ctx.sees_all(),
-            capabilities.assets_visible,
+            &capabilities.asset_sight,
             tx,
         )?;
     }
@@ -830,7 +837,7 @@ fn stream_ticket_detail_extras(
     conn: &mut crate::db::DbConnection,
     ticket_ids: &[i32],
     sees_all: bool,
-    assets_visible: bool,
+    asset_sight: &crate::repository::assets::AssetSight,
     tx: &Sink,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Restricted viewers see only public comments on their visible
@@ -891,12 +898,17 @@ fn stream_ticket_detail_extras(
         }
     }
 
-    let asset_links: Vec<TicketAsset> = if assets_visible {
-        ticket_assets::table
-            .filter(ticket_assets::ticket_id.eq_any(ticket_ids))
-            .load(conn)?
-    } else {
+    // The links to the assets the viewer gets.
+    let asset_links: Vec<TicketAsset> = if asset_sight.sees_none() {
         Vec::new()
+    } else {
+        let mut links: Vec<TicketAsset> = ticket_assets::table
+            .filter(ticket_assets::ticket_id.eq_any(ticket_ids))
+            .load(conn)?;
+        let ids: Vec<i32> = links.iter().map(|l| l.asset_id).collect();
+        let shown = asset_sight.visible_ids(conn, &ids)?;
+        links.retain(|l| shown.contains(&l.asset_id));
+        links
     };
     for ta in asset_links {
         send(
