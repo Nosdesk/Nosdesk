@@ -1,0 +1,279 @@
+name: CI experiment (temporary)
+
+# Temporary measurement jobs for the backend test-time work. Removed before
+# the pull request is ready for review.
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  it:
+    name: exp it ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: stock-t4, pg: stock, tmpfs: '', runner: libtest, threads: 4 }
+          - { name: nofsync-t4, pg: nofsync, tmpfs: '', runner: libtest, threads: 4 }
+          - { name: tmpfs-t4, pg: nofsync, tmpfs: '--tmpfs /var/lib/postgresql', runner: libtest, threads: 4 }
+          - { name: tmpfs-t8, pg: nofsync, tmpfs: '--tmpfs /var/lib/postgresql', runner: libtest, threads: 8 }
+          - { name: tmpfs-t16, pg: nofsync, tmpfs: '--tmpfs /var/lib/postgresql', runner: libtest, threads: 16 }
+          - { name: tmpfs-nextest-j8, pg: nofsync, tmpfs: '--tmpfs /var/lib/postgresql', runner: nextest, threads: 8 }
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: nosdesk
+          POSTGRES_PASSWORD: nosdesk_password
+          POSTGRES_DB: nosdesk_test
+        ports:
+          - 5432:5432
+        options: >-
+          ${{ matrix.tmpfs }}
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+    steps:
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile
+          sudo swapon /ci-swapfile
+          free -m
+          df -h / /mnt
+          nproc
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: '1.100.0'
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          shared-key: backend
+          save-if: false
+
+      - name: Install cargo-nextest
+        if: matrix.runner == 'nextest'
+        uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-nextest
+
+      - name: Configure Postgres
+        if: matrix.pg != 'stock'
+        env:
+          PG_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET max_connections = 500"
+          docker restart "$PG_ID"
+          for i in $(seq 1 60); do
+            if docker exec "$PG_ID" pg_isready -U nosdesk -q; then break; fi
+            sleep 1
+          done
+          docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "SHOW fsync" -c "SHOW max_connections"
+          docker exec "$PG_ID" df -h /var/lib/postgresql
+
+      - name: Build tests/it
+        working-directory: backend
+        run: |
+          ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
+          mem_log=$!
+          trap 'kill $mem_log' EXIT
+          start=$(date +%s)
+          cargo test --test it --no-run
+          echo "BUILD_SECONDS $(( $(date +%s) - start ))"
+          df -h /
+          du -sh target
+
+      - name: Run tests/it
+        working-directory: backend
+        timeout-minutes: 30
+        env:
+          RUNNER_KIND: ${{ matrix.runner }}
+          THREADS: ${{ matrix.threads }}
+          PG_ID: ${{ job.services.postgres.id }}
+        run: |
+          ( vmstat -t 15 ) &
+          vm=$!
+          ( while sleep 30; do docker stats --no-stream --format 'stats {{.Name}} cpu {{.CPUPerc}} mem {{.MemUsage}}' "$PG_ID"; done ) &
+          ds=$!
+          trap 'kill $vm $ds' EXIT
+          start=$(date +%s)
+          if [ "$RUNNER_KIND" = nextest ]; then
+            cargo nextest run --test it -j "$THREADS" --no-fail-fast --final-status-level slow
+          else
+            cargo test --test it -- --test-threads "$THREADS"
+          fi
+          echo "RUN_SECONDS $(( $(date +%s) - start ))"
+
+  unit:
+    name: exp unit
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: nosdesk
+          POSTGRES_PASSWORD: nosdesk_password
+          POSTGRES_DB: nosdesk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+    steps:
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile
+          sudo swapon /ci-swapfile
+          df -h / /mnt
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: '1.100.0'
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          shared-key: backend
+          save-if: false
+
+      - name: Build and run lib tests
+        working-directory: backend
+        run: |
+          ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
+          mem_log=$!
+          trap 'kill $mem_log' EXIT
+          start=$(date +%s)
+          cargo test --lib --no-run
+          echo "BUILD_SECONDS $(( $(date +%s) - start ))"
+          start=$(date +%s)
+          cargo test --lib
+          echo "RUN_SECONDS $(( $(date +%s) - start ))"
+          df -h /
+          du -sh target
+
+  rest:
+    name: exp rest
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: nosdesk
+          POSTGRES_PASSWORD: nosdesk_password
+          POSTGRES_DB: nosdesk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+    steps:
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile
+          sudo swapon /ci-swapfile
+          df -h / /mnt
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: '1.100.0'
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend
+          shared-key: backend
+          save-if: false
+
+      - name: Build and run the other integration binaries
+        working-directory: backend
+        run: |
+          ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
+          mem_log=$!
+          trap 'kill $mem_log' EXIT
+          targets=""
+          for f in tests/*.rs; do targets="$targets --test $(basename "$f" .rs)"; done
+          targets="$targets --test hosted"
+          start=$(date +%s)
+          # shellcheck disable=SC2086
+          cargo test $targets --no-run
+          echo "BUILD_SECONDS $(( $(date +%s) - start ))"
+          start=$(date +%s)
+          # shellcheck disable=SC2086
+          cargo test $targets --no-fail-fast
+          echo "RUN_SECONDS $(( $(date +%s) - start ))"
+          df -h /
+          du -sh target

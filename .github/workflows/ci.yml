@@ -157,7 +157,8 @@ jobs:
 
       - name: cargo test
         working-directory: backend
-        # A green run builds and tests in about 12 minutes. A hung test
+        # A green run builds in about 11 minutes and tests in about 13
+        # (run 47039698915, December 2026). A hung test
         # has left the runner to die at around 50 minutes, taking the
         # log with it; failing the step first keeps the log, where
         # libtest names any test running for over 60 seconds.
