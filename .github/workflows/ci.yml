@@ -203,6 +203,7 @@ jobs:
           docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "SHOW fsync" -c "SHOW synchronous_commit" -c "SHOW full_page_writes" -c "SHOW max_connections"
           docker exec "$PG_ID" df -h /var/lib/postgresql
           docker ps --format '{{.Image}} {{.Status}}'
+          lscpu | grep -E 'Model name|^CPU\(s\)'
 
       # ---- unit ----
 
