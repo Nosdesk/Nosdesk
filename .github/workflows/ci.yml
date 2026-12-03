@@ -59,9 +59,9 @@ jobs:
   # The backend's tests, split across runners. One runner used to build and
   # run all of them, 24 to 28 minutes of a 30-minute step in December 2026:
   # the library and its unit-test build compiled side by side, went past the
-  # runner's 16 GB and paged for about six minutes, and tests/it ran for nine
-  # to ten. Each leg here builds only what it runs, so one large rustc runs
-  # per runner and none of them swaps, and tests/it runs in shards.
+  # runner's 16 GB and paged for about six minutes, and tests/it ran for ten.
+  # Each leg here builds only what it runs, so one large rustc runs per
+  # runner and none of them swaps, and tests/it runs in shards.
   #
   # - unit: rustfmt, the library's unit tests, cargo deny.
   # - integration: every test binary but tests/it, the binaries' own test
@@ -183,9 +183,9 @@ jobs:
           toolchain: '1.100.0'
           components: rustfmt
 
-      # rust-cache hashes every installed toolchain into its key, and runner
-      # images ship different stable toolchains beside the pinned one, so
-      # about half the runs missed the cache and rebuilt every dependency.
+      # rust-cache hashes every installed toolchain into its key, and some
+      # runner images ship a newer stable beside the pinned one, so a run on
+      # one of them missed the cache and rebuilt every dependency.
       - name: Keep only the pinned toolchain
         run: |
           keep=$(rustup default | cut -d' ' -f1)
