@@ -594,6 +594,22 @@ mod tests {
     }
 
     #[test]
+    fn map_credits_are_a_places_read_and_admin_places_is_admin() {
+        assert_eq!(
+            req(Method::GET, "/api/location/credits"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/admin/places"),
+            Capability(Domain::Admin, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/admin/places/backfill/retry"),
+            Capability(Domain::Admin, Action::Write)
+        );
+    }
+
+    #[test]
     fn a_tickets_place_is_a_places_route_and_the_ticket_stays_a_tickets_one() {
         assert_eq!(
             req(Method::GET, "/api/tickets/7/place"),

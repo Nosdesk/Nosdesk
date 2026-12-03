@@ -14034,3 +14034,115 @@ plan-day-map-unplaced =
        *[other] { $count } taken hebben geen speld op de kaart.
     }
 # End of location 1.2, P12.
+# Plaatsen 1.2, P21: de bronnenpagina van de kaart en Beheer > Plaatsen (machine, nog na te kijken door moedertaalspreker).
+location-map-credits-link = Bronnen
+route-title-place-credits = Kaartbronnen
+route-title-admin-places = Plaatsen
+admin-nav-places-title = Plaatsen
+admin-nav-places-description = De kaart, zoeken op adres en hun bronnen
+place-credits-map-heading = De kaart
+place-credits-map-data = Kaartgegevens
+place-credits-basemap = Basiskaart
+place-credits-landcover = Bodembedekking
+place-credits-renderer = Getekend door
+place-credits-tiles-from = Tegels van
+place-credits-map-tiles = Kaarttegels
+place-credits-maps-off = Kaarten staan uit op deze server.
+place-credits-tiles-off = Niet ingesteld op deze server.
+place-credits-archive = Archief { $version }
+place-credits-packs-heading = Zoeken op adres
+place-credits-no-packs = Deze server heeft geen adrespakketten.
+place-credits-pack-data = { $source } · { $count } adressen
+place-credits-pack-no-notice = Bij dit pakket zat geen vermelding.
+place-credits-pack-sources = Alle bronnen
+place-credits-privacy-heading = Privacy
+place-credits-privacy-tiles = Elke kaart laadt zijn tegels van { $host }, dat uw IP-adres en het getoonde gebied ziet. Er wordt geen adres, naam of ticket verstuurd.
+place-credits-privacy-tile-logs = De logs bewaren geen tegelpaden.
+place-credits-privacy-policy = Privacybeleid van Nosdesk
+place-credits-privacy-search = Draait op deze server. Adressen worden nergens heen gestuurd.
+place-credits-privacy-open-in-maps = Stuurt het adres alleen naar Apple Kaarten of Google Maps als u daarvoor kiest.
+admin-places-title = Plaatsen
+admin-places-description = De kaart, zoeken op adres en hun bronnen.
+admin-places-workspace-heading = Deze werkruimte
+admin-places-map = Kaart
+admin-places-map-on-desc = Aan. Kaarten laden tegels van { $host }, en deze server zet adressen, locaties en open klussen op de kaart.
+admin-places-map-on-no-tiles-desc = Aan. Deze server zet adressen, locaties en open klussen op de kaart.
+admin-places-map-off-desc = Uit. Geen kaarten, geen zoeken op adres en geen tegelverzoeken.
+admin-places-map-not-offered = Niet beschikbaar: kaarten staan uit op deze server.
+admin-places-area = Plaatsen in de zijbalk
+admin-places-area-desc = Weggestopt zet het onder Meer. Plaatsen werken hoe dan ook.
+admin-places-area-shown = Zichtbaar
+admin-places-area-tucked = Weggestopt
+admin-places-country = Standaardland
+admin-places-country-from-locale = Uit de taal van de werkruimte
+admin-places-country-from-only = Het enige land met een adrespakket
+admin-places-country-not-covered = Deze server heeft er geen adrespakket voor
+admin-places-country-none = Geen
+admin-places-country-none-desc = Bij een adres zonder land wordt gevraagd in welk land te zoeken.
+admin-places-feature-error = Deze wijziging kon niet worden opgeslagen. Probeer het opnieuw.
+admin-places-server-heading = Deze server
+admin-places-server-maps = Kaarten
+admin-places-on = Aan
+admin-places-off = Uit
+admin-places-not-read = Niet gelezen zolang kaarten uit staan
+admin-places-server-tiles = Kaarttegels
+admin-places-tiles-off = Niet ingesteld: er worden geen kaarten getekend
+admin-places-server-archive = Tegelarchief
+admin-places-server-packs = Adrespakketten
+admin-places-packs-folder-unset = Geen pakkettenmap ingesteld
+admin-places-packs-folder-unreadable = De pakkettenmap kan niet worden gelezen
+admin-places-packs-none = Geen pakketten in de map
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 pakket
+       *[other] { $packs } pakketten
+    } voor { $countries ->
+        [one] 1 land
+       *[other] { $countries } landen
+    }
+admin-places-hint-enabled = Zet het op true om kaarten te tekenen en op adres te zoeken.
+admin-places-hint-tile-base = Niet ingesteld betekent https://maps.nosdesk.com. Leeg zet tegels uit.
+admin-places-hint-archive = Stel het alleen in om over te stappen op een nieuwer archief op de tegelserver.
+admin-places-hint-packs = Een map met .pack-bestanden, elk met zijn .NOTICE.txt ernaast.
+admin-places-server-privacy = Privacy
+admin-places-privacy-tiles = Tegelverzoeken gaan naar { $host }, dat het IP-adres van elke kijker en het getoonde gebied ziet.
+admin-places-restart = Deze staan in de omgeving van de server en worden bij het starten gelezen. Herstart hem na een wijziging.
+admin-places-packs-heading = Adrespakketten
+admin-places-credits-link = Bronnen en vermeldingen
+admin-places-pack-licence-in-notice = Licentie in de vermelding
+admin-places-pack-no-notice = Geen vermelding. Zet { $file } naast het pakket.
+admin-places-packs-empty = Geen pakketten, dus er wordt niet op adres gezocht.
+admin-places-skipped-unreviewed = Niet doorzocht: de bronnen zijn niet vrijgegeven voor gebruik.
+admin-places-skipped-unreadable = Niet doorzocht: deze versie van Nosdesk kan het niet lezen.
+admin-places-backfill-heading = Op de kaart gezet
+admin-places-backfill-addresses = Adressen van personen
+admin-places-backfill-sites = Locaties
+admin-places-backfill-jobs = Open klussen
+admin-places-backfill-status = Zoeken op de achtergrond
+admin-places-backfill-none = Niets op de kaart te zetten
+admin-places-backfill-placed = { $count } op de kaart
+admin-places-backfill-waiting = { $count } wachtend
+admin-places-backfill-not-found = { $count } niet gevonden
+admin-places-backfill-walking = Wordt nu doorzocht
+admin-places-backfill-walked = Laatst gezocht { $at }
+admin-places-backfill-not-walked = Nog niet gezocht
+admin-places-retry = Opnieuw zoeken
+admin-places-retry-desc =
+    { $count ->
+        [one] Doorzoekt de pakketten opnieuw naar de plaats die niet is gevonden, zoals na het toevoegen van een pakket.
+       *[other] Doorzoekt de pakketten opnieuw naar de { $count } plaatsen die niet zijn gevonden, zoals na het toevoegen van een pakket.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 plaats wordt binnen een minuut opnieuw gezocht.
+       *[other] { $count } plaatsen worden binnen een minuut opnieuw gezocht.
+    }
+admin-places-retry-error = Het zoeken kon niet worden gestart. Probeer het opnieuw.
+admin-places-map-on-title = De kaart aanzetten?
+admin-places-map-on-message = Deze server zet de adressen, locaties en open klussen van de werkruimte op de kaart. Kaarten laden tegels van { $host }, dat het IP-adres van elke kijker en het getoonde gebied ziet.
+admin-places-map-on-message-no-tiles = Deze server zet de adressen, locaties en open klussen van de werkruimte op de kaart.
+admin-places-map-on-confirm = Aanzetten
+admin-places-map-off-title = De kaart uitzetten?
+admin-places-map-off-message = Kaarten en zoeken op adres stoppen voor deze werkruimte. Al geplaatste spelden blijven bewaard, en verborgen.
+admin-places-map-off-confirm = Uitzetten
+# End of location 1.2, P21.

@@ -28,7 +28,8 @@ The credit sits in the bottom corner. Where it won't fit on one line (a
 narrow card, larger text) it shows in full first, then folds into a ©
 button once it has been on screen for five seconds or someone uses the map,
 as OpenStreetMap's attribution guidelines allow; a tap or keyboard focus
-opens it again.
+opens it again. It ends with a link to the credits page, which carries the
+licences in full and every address pack's notice. No prop hides it.
 
 When the tile host can't be reached, the pins stay on a plain surface in
 the map's land colour, a line at the foot gives the address and Open in
@@ -39,8 +40,9 @@ Web and mobile share it: the mobile app runs this frontend. The maths is
 in `@nosdesk/core/utils/mapTiles`; the gestures are in `mapEngine.ts`.
 -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
+import { routerKey } from 'vue-router'
 
 import IconButton from '@/components/common/IconButton.vue'
 import LinkButton from '@/components/common/LinkButton.vue'
@@ -70,6 +72,8 @@ import {
 } from '@nosdesk/core/utils/mapTiles'
 import { MapEngine, type MapBounds, type MapStatus, type MapView } from './mapEngine'
 import { markBox, placeLabel, type Box, type MarkShape } from './mapLabels'
+// The credit's wording, a legal constant (M8), shared with the credits page.
+import { ESA_CREDIT, OSM_COPYRIGHT_URL, OSM_CREDIT, PROTOMAPS_CREDIT, PROTOMAPS_URL } from './mapCredits'
 import { mapPalette } from './mapPalette'
 import type { MapPin } from './types'
 
@@ -173,11 +177,38 @@ const CLUSTER_RADIUS = 36
  *  seconds or on map interaction, if it can be opened again from the corner. */
 const CREDIT_SHOWN_MS = 5000
 
-/** The credit's wording, a legal constant (M8). */
-const OSM_CREDIT = 'OpenStreetMap contributors'
-const PROTOMAPS_CREDIT = 'Protomaps'
-const ESA_CREDIT =
-  '© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium'
+
+/** The credits page: OpenStreetMap's licence in full, the tiles, and every
+ *  address pack's notice. Every map's credit links to it. */
+const CREDITS_ROUTE = 'place-credits'
+const CREDITS_PATH = '/places/credits'
+
+// Optional: a map mounted outside the app (a spec, the demo page) has no
+// router and links to the plain path.
+const router = inject(routerKey, null)
+
+/** The credits page in the workspace the map is shown in. */
+function creditsTarget(): { name: string; params: Record<string, string> } {
+  const slug = router?.currentRoute.value.params.workspace
+  return { name: CREDITS_ROUTE, params: typeof slug === 'string' && slug ? { workspace: slug } : {} }
+}
+
+const creditsHref = computed(() => {
+  if (!router) return CREDITS_PATH
+  try {
+    return router.resolve(creditsTarget()).href
+  } catch {
+    return CREDITS_PATH
+  }
+})
+
+/** In the app, open the credits page without reloading; a modified click
+ *  (a new tab) is the browser's. */
+function openCredits(ev: MouseEvent): void {
+  if (!router || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
+  ev.preventDefault()
+  router.push(creditsTarget()).catch(() => undefined)
+}
 
 const viewport = ref<HTMLElement | null>(null)
 const baseStage = ref<HTMLElement | null>(null)
@@ -1168,8 +1199,15 @@ defineExpose({
           </button>
           <span v-show="creditShown" :id="creditId" class="py-0.5 pr-1.5" :class="creditCompact ? 'pt-1' : 'pl-1.5'">
             <template v-if="!creditCompact">&copy; </template>
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" class="underline">{{ OSM_CREDIT }}</a>,
-            <a href="https://protomaps.com" target="_blank" rel="noopener noreferrer" class="underline">{{ PROTOMAPS_CREDIT }}</a><template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template>
+            <a :href="OSM_COPYRIGHT_URL" target="_blank" rel="noopener noreferrer" class="underline">{{ OSM_CREDIT }}</a>,
+            <a :href="PROTOMAPS_URL" target="_blank" rel="noopener noreferrer" class="underline">{{ PROTOMAPS_CREDIT }}</a><template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template>
+            &middot;
+            <a
+              :href="creditsHref"
+              class="underline"
+              data-testid="location-map-credits-link"
+              @click="openCredits"
+            >{{ t('location-map-credits-link') }}</a>
           </span>
         </div>
         <!-- The full credit on one line, unseen, so the map can tell when it won't fit. -->
@@ -1177,7 +1215,7 @@ defineExpose({
           ref="creditMeasure"
           class="nd-map-credit-measure invisible absolute bottom-0 left-0 whitespace-nowrap px-1.5 py-0.5 text-2xs"
           aria-hidden="true"
-        >&copy; {{ OSM_CREDIT }}, {{ PROTOMAPS_CREDIT }}<template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template></span>
+        >&copy; {{ OSM_CREDIT }}, {{ PROTOMAPS_CREDIT }}<template v-if="showLandcoverCredit">. {{ ESA_CREDIT }}</template> &middot; {{ t('location-map-credits-link') }}</span>
         <div
           v-if="showFoot"
           class="pointer-events-auto flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-default bg-surface px-3 py-2 text-xs"

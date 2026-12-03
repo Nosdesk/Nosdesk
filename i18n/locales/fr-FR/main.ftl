@@ -14043,3 +14043,115 @@ plan-day-map-unplaced =
        *[other] { $count } tâches n’ont pas de repère sur la carte.
     }
 # End of location 1.2, P12.
+# Lieux 1.2, P21 : la page des crédits de la carte et Administration > Lieux (machine, à relire par un locuteur natif).
+location-map-credits-link = Crédits
+route-title-place-credits = Crédits de la carte
+route-title-admin-places = Lieux
+admin-nav-places-title = Lieux
+admin-nav-places-description = La carte, la recherche d'adresses et leurs crédits
+place-credits-map-heading = La carte
+place-credits-map-data = Données cartographiques
+place-credits-basemap = Fond de carte
+place-credits-landcover = Occupation du sol
+place-credits-renderer = Dessinée par
+place-credits-tiles-from = Tuiles depuis
+place-credits-map-tiles = Tuiles de carte
+place-credits-maps-off = Les cartes sont désactivées sur ce serveur.
+place-credits-tiles-off = Non configurées sur ce serveur.
+place-credits-archive = Archive { $version }
+place-credits-packs-heading = Recherche d'adresses
+place-credits-no-packs = Ce serveur n'a aucun paquet d'adresses.
+place-credits-pack-data = { $source } · { $count } adresses
+place-credits-pack-no-notice = Aucune mention n'accompagne ce paquet.
+place-credits-pack-sources = Toutes les sources
+place-credits-privacy-heading = Confidentialité
+place-credits-privacy-tiles = Chaque carte charge ses tuiles depuis { $host }, qui voit votre adresse IP et la zone affichée. Aucune adresse, aucun nom ni aucun ticket n'est envoyé.
+place-credits-privacy-tile-logs = Ses journaux ne conservent pas les chemins des tuiles.
+place-credits-privacy-policy = Politique de confidentialité de Nosdesk
+place-credits-privacy-search = S'exécute sur ce serveur. Les adresses ne sont envoyées nulle part.
+place-credits-privacy-open-in-maps = Envoie l'adresse à Apple Plans ou Google Maps uniquement quand vous le choisissez.
+admin-places-title = Lieux
+admin-places-description = La carte, la recherche d'adresses et leurs crédits.
+admin-places-workspace-heading = Cet espace de travail
+admin-places-map = Carte
+admin-places-map-on-desc = Activée. Les cartes chargent leurs tuiles depuis { $host }, et ce serveur situe les adresses, les sites et les tâches ouvertes.
+admin-places-map-on-no-tiles-desc = Activée. Ce serveur situe les adresses, les sites et les tâches ouvertes.
+admin-places-map-off-desc = Désactivée. Ni cartes, ni recherche d'adresses, ni requêtes de tuiles.
+admin-places-map-not-offered = Indisponible : les cartes sont désactivées sur ce serveur.
+admin-places-area = Lieux dans la barre latérale
+admin-places-area-desc = Masqué le range sous Plus. Les lieux fonctionnent dans les deux cas.
+admin-places-area-shown = Affiché
+admin-places-area-tucked = Masqué
+admin-places-country = Pays par défaut
+admin-places-country-from-locale = D'après la langue de l'espace de travail
+admin-places-country-from-only = Le seul pays doté d'un paquet d'adresses
+admin-places-country-not-covered = Ce serveur n'a aucun paquet d'adresses pour ce pays
+admin-places-country-none = Aucun
+admin-places-country-none-desc = Une adresse sans pays demande dans quel pays chercher.
+admin-places-feature-error = Cette modification n'a pas pu être enregistrée. Réessayez.
+admin-places-server-heading = Ce serveur
+admin-places-server-maps = Cartes
+admin-places-on = Activé
+admin-places-off = Désactivé
+admin-places-not-read = Non lu tant que les cartes sont désactivées
+admin-places-server-tiles = Tuiles de carte
+admin-places-tiles-off = Non configurées : aucune carte n'est dessinée
+admin-places-server-archive = Archive des tuiles
+admin-places-server-packs = Paquets d'adresses
+admin-places-packs-folder-unset = Aucun dossier de paquets défini
+admin-places-packs-folder-unreadable = Le dossier des paquets est illisible
+admin-places-packs-none = Aucun paquet dans le dossier
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 paquet
+       *[other] { $packs } paquets
+    } pour { $countries ->
+        [one] 1 pays
+       *[other] { $countries } pays
+    }
+admin-places-hint-enabled = Mettez-le à true pour dessiner des cartes et chercher des adresses.
+admin-places-hint-tile-base = Non défini, il vaut https://maps.nosdesk.com. Vide, il désactive les tuiles.
+admin-places-hint-archive = Ne le définissez que pour passer à une archive plus récente sur l'hôte des tuiles.
+admin-places-hint-packs = Un dossier de fichiers .pack, chacun accompagné de son .NOTICE.txt.
+admin-places-server-privacy = Confidentialité
+admin-places-privacy-tiles = Les requêtes de tuiles vont à { $host }, qui voit l'adresse IP de chaque personne et la zone affichée.
+admin-places-restart = Ces réglages sont définis dans l'environnement du serveur et lus à son démarrage. Redémarrez-le après une modification.
+admin-places-packs-heading = Paquets d'adresses
+admin-places-credits-link = Crédits et mentions
+admin-places-pack-licence-in-notice = Licence dans sa mention
+admin-places-pack-no-notice = Aucune mention. Ajoutez { $file } à côté du paquet.
+admin-places-packs-empty = Aucun paquet : les adresses ne sont pas recherchées.
+admin-places-skipped-unreviewed = Non utilisé : ses sources n'ont pas été validées.
+admin-places-skipped-unreadable = Non utilisé : cette version de Nosdesk ne peut pas le lire.
+admin-places-backfill-heading = Situés sur la carte
+admin-places-backfill-addresses = Adresses des personnes
+admin-places-backfill-sites = Sites
+admin-places-backfill-jobs = Tâches ouvertes
+admin-places-backfill-status = Recherche en arrière-plan
+admin-places-backfill-none = Rien à situer
+admin-places-backfill-placed = { $count } situés
+admin-places-backfill-waiting = { $count } en attente
+admin-places-backfill-not-found = { $count } introuvables
+admin-places-backfill-walking = Recherche en cours
+admin-places-backfill-walked = Dernière recherche { $at }
+admin-places-backfill-not-walked = Pas encore recherché
+admin-places-retry = Chercher de nouveau
+admin-places-retry-desc =
+    { $count ->
+        [one] Cherche de nouveau dans les paquets le lieu introuvable, comme après l'ajout d'un paquet.
+       *[other] Cherche de nouveau dans les paquets les { $count } lieux introuvables, comme après l'ajout d'un paquet.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 lieu sera recherché de nouveau dans la minute.
+       *[other] { $count } lieux seront recherchés de nouveau dans la minute.
+    }
+admin-places-retry-error = La recherche n'a pas pu être lancée. Réessayez.
+admin-places-map-on-title = Activer la carte ?
+admin-places-map-on-message = Ce serveur situe sur la carte les adresses, les sites et les tâches ouvertes de l'espace de travail. Les cartes chargent leurs tuiles depuis { $host }, qui voit l'adresse IP de chaque personne et la zone affichée.
+admin-places-map-on-message-no-tiles = Ce serveur situe sur la carte les adresses, les sites et les tâches ouvertes de l'espace de travail.
+admin-places-map-on-confirm = Activer
+admin-places-map-off-title = Désactiver la carte ?
+admin-places-map-off-message = Les cartes et la recherche d'adresses s'arrêtent pour cet espace de travail. Les repères déjà placés sont conservés, et masqués.
+admin-places-map-off-confirm = Désactiver
+# End of location 1.2, P21.

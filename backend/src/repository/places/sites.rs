@@ -789,6 +789,42 @@ pub fn waiting_for_geocoder(
         .load(conn)
 }
 
+// sync-audit-only: forgets only that the packs couldn't place a site; its sync payload (pin and precision) doesn't change
+/// Forget that the packs couldn't place the live sites `reader` sees, so
+/// the background job searches them again: an address, no pin, and an
+/// answer settled for that address. A pin set by hand is left alone.
+/// Answers how many.
+pub fn retry_not_found(conn: &mut DbConnection, reader: &PlaceReader) -> Result<usize, PlaceError> {
+    access::require_writer(reader)?;
+    let Some(query) = access::sites_query(reader) else {
+        return Ok(0);
+    };
+    let ids: Vec<i32> = query
+        .filter(sites::archived_at.is_null())
+        .filter(sites::address_hash.is_not_null())
+        .filter(sites::latitude.is_null())
+        .filter(sites::geocode_source.is_null())
+        .filter(sites::geocoded_hash.eq(sites::address_hash))
+        .select(sites::id)
+        .load(conn)?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    // The conditions again in the write: a pin may have been set since.
+    Ok(diesel::update(
+        sites::table
+            .filter(sites::id.eq_any(&ids))
+            .filter(sites::latitude.is_null())
+            .filter(sites::geocode_source.is_null())
+            .filter(sites::geocoded_hash.eq(sites::address_hash)),
+    )
+    .set((
+        sites::geocoded_hash.eq(None::<String>),
+        sites::geocoded_at.eq(None::<chrono::DateTime<Utc>>),
+    ))
+    .execute(conn)?)
+}
+
 /// How far the live sites `reader` sees are placed on the map: the
 /// backfill's status. A pin always marks the address as it is, since a new
 /// address drops it.
