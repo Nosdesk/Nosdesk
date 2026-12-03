@@ -12150,7 +12150,6 @@ place-credits-tiles-off = Not set up on this server.
 place-credits-archive = Archive { $version }
 place-credits-packs-heading = Address search
 place-credits-no-packs = This server has no address packs.
-place-credits-pack-data = { $source } · { $count } addresses
 place-credits-pack-no-notice = No notice came with this pack.
 place-credits-pack-sources = All sources
 place-credits-privacy-heading = Privacy

@@ -249,6 +249,30 @@ describe('LocationMap attribution', () => {
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/acme/places/credits')
   })
+
+  it('opens the credits in a new tab from inside a dialog, keeping the choice there', async () => {
+    const Page = defineComponent({ render: () => h('div') })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/:workspace?/tickets/:id', name: 'ticket', component: Page },
+        { path: '/:workspace?/places/credits', name: 'place-credits', component: Page },
+      ],
+    })
+    await router.push('/acme/tickets/5')
+    const InDialog = defineComponent({
+      render: () => h('div', { role: 'dialog' }, [h(LocationMap, { tileSource: SPIKE_TILE_SOURCE, pins: [pin()], centerPin: true })]),
+    })
+    wrapper = mountWithProviders(InDialog, {}, {}, [router])
+    await frames()
+    const link = creditsLink(wrapper)
+    expect(link.attributes('href')).toBe('/acme/places/credits')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    await link.trigger('click', { button: 0 })
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/acme/tickets/5')
+  })
 })
 
 describe('LocationMap when tiles fail', () => {

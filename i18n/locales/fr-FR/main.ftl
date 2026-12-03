@@ -14061,7 +14061,6 @@ place-credits-tiles-off = Non configurées sur ce serveur.
 place-credits-archive = Archive { $version }
 place-credits-packs-heading = Recherche d'adresses
 place-credits-no-packs = Ce serveur n'a aucun paquet d'adresses.
-place-credits-pack-data = { $source } · { $count } adresses
 place-credits-pack-no-notice = Aucune mention n'accompagne ce paquet.
 place-credits-pack-sources = Toutes les sources
 place-credits-privacy-heading = Confidentialité

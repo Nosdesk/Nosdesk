@@ -1242,7 +1242,7 @@ pub fn pin_counts(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<
     Ok(counts)
 }
 
-// sync-audit-only: forgets only that the packs couldn't place an open ticket's copy; its sync payload (has_point and precision) doesn't change
+// sync-audit-only: clears only the geocoder's not-found mark, which no sync payload carries; the trigger's updated_at goes out with the place's next real change
 /// Forget that the packs couldn't place the copied addresses of the open
 /// tickets `reader` sees, so the background job searches them again: text,
 /// no pin, and an answer settled for that text. A closed ticket's place is

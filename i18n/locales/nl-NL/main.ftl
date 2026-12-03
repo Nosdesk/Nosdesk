@@ -14052,7 +14052,6 @@ place-credits-tiles-off = Niet ingesteld op deze server.
 place-credits-archive = Archief { $version }
 place-credits-packs-heading = Zoeken op adres
 place-credits-no-packs = Deze server heeft geen adrespakketten.
-place-credits-pack-data = { $source } · { $count } adressen
 place-credits-pack-no-notice = Bij dit pakket zat geen vermelding.
 place-credits-pack-sources = Alle bronnen
 place-credits-privacy-heading = Privacy

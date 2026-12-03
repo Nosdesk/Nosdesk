@@ -202,10 +202,15 @@ const creditsHref = computed(() => {
   }
 })
 
+const mapRoot = ref<HTMLElement | null>(null)
+/** Inside a dialog (Move pin, the place picker), the credits open in a new
+ *  tab, so a choice half made there isn't lost by leaving the page. */
+const inDialog = ref(false)
+
 /** In the app, open the credits page without reloading; a modified click
- *  (a new tab) is the browser's. */
+ *  (a new tab) is the browser's, and so is one from inside a dialog. */
 function openCredits(ev: MouseEvent): void {
-  if (!router || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
+  if (!router || inDialog.value || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
   ev.preventDefault()
   router.push(creditsTarget()).catch(() => undefined)
 }
@@ -917,6 +922,7 @@ function onOnline(): void {
 }
 
 onMounted(() => {
+  inDialog.value = Boolean(mapRoot.value?.closest('[role="dialog"], [role="alertdialog"]'))
   window.addEventListener('online', onOnline)
   start()
 })
@@ -996,6 +1002,7 @@ defineExpose({
 
 <template>
   <div
+    ref="mapRoot"
     class="nd-location-map relative isolate h-full w-full overflow-hidden"
     :class="{ 'nd-map-dark': dark, 'nd-map-static': !interactive, 'nd-map-cooperative': cooperative }"
     :style="{ backgroundColor: noTiles ? undefined : land }"
@@ -1204,6 +1211,8 @@ defineExpose({
             &middot;
             <a
               :href="creditsHref"
+              :target="inDialog ? '_blank' : undefined"
+              :rel="inDialog ? 'noopener noreferrer' : undefined"
               class="underline"
               data-testid="location-map-credits-link"
               @click="openCredits"

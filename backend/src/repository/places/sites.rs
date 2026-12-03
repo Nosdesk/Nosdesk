@@ -789,7 +789,7 @@ pub fn waiting_for_geocoder(
         .load(conn)
 }
 
-// sync-audit-only: forgets only that the packs couldn't place a site; its sync payload (pin and precision) doesn't change
+// sync-audit-only: clears only the geocoder's not-found mark, which no sync payload carries; the trigger's updated_at goes out with the site's next real change
 /// Forget that the packs couldn't place the live sites `reader` sees, so
 /// the background job searches them again: an address, no pin, and an
 /// answer settled for that address. A pin set by hand is left alone.

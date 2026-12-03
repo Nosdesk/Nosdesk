@@ -12,7 +12,6 @@
  */
 import { computed } from 'vue'
 import BackButton from '@/components/common/BackButton.vue'
-import PageTitleSlot from '@/components/PageTitleSlot.vue'
 import NoticeText from '@/components/location/NoticeText.vue'
 import { countryName } from '@/components/places/picker/pickerModel'
 import {
@@ -65,13 +64,10 @@ const server = computed(() => {
 const packs = computed(() => creditsQuery.data.value?.packs ?? [])
 const packsLoaded = computed(() => creditsQuery.data.value != null)
 const locale = computed(() => getDateConfig().defaultLocale)
-const number = computed(() => new Intl.NumberFormat(locale.value))
 </script>
 
 <template>
   <div class="flex flex-col" data-testid="place-credits">
-    <PageTitleSlot class="mx-2.5 mt-3" />
-
     <div class="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-4 sm:px-6">
       <BackButton fallback-route="/places" :label="$t('places-title')" compact />
 
@@ -153,9 +149,7 @@ const number = computed(() => new Intl.NumberFormat(locale.value))
             <h3 class="text-sm font-medium text-primary">{{ countryName(pack.country, locale) }}</h3>
             <span class="font-mono text-xs text-secondary">{{ pack.file }}</span>
           </header>
-          <p class="text-xs text-secondary">
-            {{ $t('place-credits-pack-data', { source: pack.source, count: number.format(pack.addresses) }) }}
-          </p>
+          <p class="text-xs text-secondary">{{ pack.source }}</p>
           <p v-if="pack.notice" class="whitespace-pre-line text-sm text-primary" data-testid="credits-pack-notice">
             <NoticeText :text="pack.notice" />
           </p>
