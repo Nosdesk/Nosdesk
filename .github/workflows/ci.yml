@@ -202,16 +202,7 @@ jobs:
         with:
           workspaces: backend
           shared-key: backend-tests
-          save-if: ${{ matrix.part == 'unit' }} # TEMP measurement
-
-      - name: Postgres settings (TEMP measurement)
-        env:
-          PG_ID: ${{ job.services.postgres.id }}
-        run: |
-          docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "SHOW fsync" -c "SHOW synchronous_commit" -c "SHOW full_page_writes" -c "SHOW max_connections"
-          docker exec "$PG_ID" df -h /var/lib/postgresql
-          docker ps --format '{{.Image}} {{.Status}}'
-          lscpu | grep -E 'Model name|^CPU\(s\)'
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 'unit' }}
 
       # ---- unit ----
 
@@ -355,7 +346,6 @@ jobs:
         timeout-minutes: 10
         env:
           SHARD: ${{ matrix.shard }}
-          PG_ID: ${{ job.services.postgres.id }}
         run: |
           mapfile -t mine < <(cargo test -q --test it -- --list --format terse \
             | sed -n 's/: test$//p' \
@@ -363,7 +353,6 @@ jobs:
           echo "Shard $SHARD of $IT_SHARDS: ${#mine[@]} tests"
           # No names would run the whole binary.
           [ "${#mine[@]}" -gt 0 ]
-          ( peak=0; while sleep 2; do n=$(docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "select count(*) from pg_stat_activity where backend_type = 'client backend'" 2>/dev/null || echo 0); [ "$n" -gt "$peak" ] && peak=$n && echo "TEMP peak connections $peak"; done ) &
           cargo test --test it -- --exact --test-threads 8 "${mine[@]}"
 
   # The required check. The main ruleset requires "Backend (Rust)", once the
