@@ -109,8 +109,10 @@ jobs:
           # Durability off, and the data directory in memory (the --tmpfs
           # option): nothing here outlives the job. tests/it clones a
           # template database for each test and drops it after, which with
-          # fsync on kept the disk busy. On one runner, tests/it took 554
-          # seconds on four threads, 388 with these settings, and 285 on
+          # fsync on kept the disk busy: on four threads 35% of the CPU sat
+          # idle or waited on I/O, against 15% with these settings.
+          # Measured once per variant, each on its own runner: tests/it took
+          # 554 seconds on four threads, 388 with these settings, and 285 on
           # the eight threads a shard runs with. A shard peaks at about 40
           # connections.
           POSTGRES_INITDB_ARGS: >-
@@ -338,15 +340,22 @@ jobs:
 
       # Every IT_SHARDS-th test in name order, starting at this shard's
       # offset, so each shard takes a share of every module. Eight threads
-      # on the four-CPU runner: tests/it waits on Postgres as much as it
-      # computes, and 16 ran slower than eight.
+      # on the four-CPU runner: at four, 13% of the CPU sat idle while tests
+      # waited on Postgres; at eight, 6%, and 16 ran no faster.
       - name: cargo test (tests/it shard)
         if: matrix.part == 'it'
         working-directory: backend
         timeout-minutes: 10
         env:
           SHARD: ${{ matrix.shard }}
+          LEGS: ${{ strategy.job-total }}
         run: |
+          # Every leg but unit and integration is a shard. A shard missing
+          # from the matrix would leave its tests unrun with the gate green.
+          if [ "$IT_SHARDS" -ne $((LEGS - 2)) ]; then
+            echo "IT_SHARDS is $IT_SHARDS but the matrix has $((LEGS - 2)) tests/it shards" >&2
+            exit 1
+          fi
           mapfile -t mine < <(cargo test -q --test it -- --list --format terse \
             | sed -n 's/: test$//p' \
             | awk -v s="$SHARD" -v n="$IT_SHARDS" '(NR - 1) % n == s - 1')
