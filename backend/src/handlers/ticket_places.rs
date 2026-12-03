@@ -20,6 +20,10 @@
 //!
 //!   with `"residential"` to say whether it is someone's home when the
 //!   source's answer is wrong ("this is a business").
+//! - `PATCH /api/tickets/{id}/place` with `{ "residential": bool }`: mark a
+//!   place that isn't a site's as someone's home, or clear the marker ("this
+//!   is a business"), keeping the copy as it is
+//!   (`ticket_places::set_residential`).
 //! - `DELETE /api/tickets/{id}/place`: take it off.
 //! - `POST /api/tickets/{id}/place/refresh`: copy the linked site again (the
 //!   Update answer to `site_moved`).
@@ -28,6 +32,11 @@
 //!   the site moves again.
 //! - `GET /api/tickets/{id}/place/brief`: the place's brief, asked through
 //!   the job (`handlers::place_brief`).
+//! - `GET /api/tickets/{id}/place/suggestion`: what the card suggests while
+//!   the ticket has no place: where the requester works, else their client's
+//!   only site, else `own_address` when they have no client, else `none`
+//!   (`repository::places::ticket_suggestion`). Nothing is stored until
+//!   someone chooses it through `PUT`.
 //!
 //! Staff only in 1.2.0: anyone else gets the answer a ticket with no place
 //! gives, whatever the ticket holds. A closed ticket's place never changes
@@ -52,14 +61,19 @@ use crate::repository::places::sites;
 use crate::repository::places::ticket_places::{
     self, Geocoded, GivenPin, PlaceInput, PlaceSource, PlaceView,
 };
-use crate::repository::places::PlaceReader;
+use crate::repository::places::{ticket_suggestion, PlaceReader};
 use crate::services::location::GeocodeNow;
 use crate::services::places::geocode;
 
 pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/tickets/{id}/place", web::get().to(get_place))
         .route("/tickets/{id}/place", web::put().to(set_place))
+        .route("/tickets/{id}/place", web::patch().to(mark_place))
         .route("/tickets/{id}/place", web::delete().to(clear_place))
+        .route(
+            "/tickets/{id}/place/suggestion",
+            web::get().to(suggest_place),
+        )
         .route("/tickets/{id}/place/refresh", web::post().to(refresh_place))
         .route("/tickets/{id}/place/keep", web::post().to(keep_site_move))
         .configure(crate::handlers::place_brief::config_ticket);
@@ -352,6 +366,42 @@ pub async fn set_place(
             place,
             site_moved_at: None,
         })),
+        Err(e) => place_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MarkBody {
+    pub residential: bool,
+}
+
+/// `PATCH /api/tickets/{id}/place`
+pub async fn mark_place(
+    mut tc: TenantConn,
+    access: TicketAccess,
+    body: web::Json<MarkBody>,
+) -> HttpResponse {
+    let Some(reader) = staff_reader(&access) else {
+        return not_found();
+    };
+    let ticket_id = access.ticket_id;
+    let residential = body.residential;
+    match tc
+        .run_result(|conn| ticket_places::set_residential(conn, &reader, ticket_id, residential))
+    {
+        Ok(view) => HttpResponse::Ok().json(ticket_places::rest_json(&view)),
+        Err(e) => place_error(e),
+    }
+}
+
+/// `GET /api/tickets/{id}/place/suggestion`
+pub async fn suggest_place(mut tc: TenantConn, access: TicketAccess) -> HttpResponse {
+    let Some(reader) = staff_reader(&access) else {
+        return not_found();
+    };
+    let ticket_id = access.ticket_id;
+    match tc.run_result(|conn| ticket_suggestion::for_ticket(conn, &reader, ticket_id)) {
+        Ok(suggestion) => HttpResponse::Ok().json(ticket_suggestion::rest_json(&suggestion)),
         Err(e) => place_error(e),
     }
 }

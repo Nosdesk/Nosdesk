@@ -1,5 +1,6 @@
 //! Places: sites, the locations nested inside them, who to contact at a
-//! site (location 1.2, P5), the place a ticket's job is at (P7), and the
+//! site (location 1.2, P5), the place a ticket's job is at (P7) and the one
+//! its card suggests while it has none ([`ticket_suggestion`]), and the
 //! clients the workspace serves, whose sites their people see (P14,
 //! [`clients`]), and what a requester sees of them in the portal (P16,
 //! [`portal`]).
@@ -36,6 +37,7 @@ pub mod search;
 pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;
+pub mod ticket_suggestion;
 pub mod webhooks;
 
 pub use access::{PlaceReader, SiteSight};

@@ -541,12 +541,34 @@ fn resolve_with(
         }
     };
     if let Some(residential) = input.residential {
+        check_marker(&copy.origin, copy.origin_type.as_deref(), residential)?;
         copy.residential = residential;
     }
     if copy.site_id.is_none() && copy.address_parts().is_empty() && copy.latitude.is_none() {
         return Err(PlaceError::Empty);
     }
     Ok(copy)
+}
+
+/// Whether a place from `origin` may be marked `residential` by hand. A copy
+/// of someone's home address stays a home: the person's own record says so,
+/// and the erasure of their data reads the marker. Changing the address's
+/// type on the person is the way to say otherwise.
+fn check_marker(
+    origin: &str,
+    origin_type: Option<&str>,
+    residential: bool,
+) -> Result<(), PlaceError> {
+    if !residential && origin == PlaceOrigin::PersonAddress.as_str() && origin_type == Some("home")
+    {
+        return Err(PlaceError::Invalid {
+            field: "residential",
+            message: "a copy of someone's home address stays a home; change the address's type \
+                      on the person instead"
+                .into(),
+        });
+    }
+    Ok(())
 }
 
 /// The copy `input` makes, read as `reader`, without writing it: the handler
@@ -1157,6 +1179,55 @@ pub fn keep_site_move(
             .get_result(conn)?;
         // emit::record fires inside emit_place.
         emit_place(conn, &ticket, SyncOp::Update, SITE_MOVE_KEPT, &place)?;
+        Ok(PlaceView {
+            place,
+            site_moved_at: None,
+        })
+    })
+}
+
+/// Mark the ticket's place as someone's home, or clear the marker ("this is
+/// a business"), keeping the copy as it is. The ticket must be open and its
+/// place not a site's: a site's place takes the site's answer, changed on
+/// the site. A copy of someone's home address stays a home
+/// ([`check_marker`]). Marked as it already is, nothing is written. The
+/// change goes out as [`CHANGED`], so history says the place changed and
+/// never what it is.
+///
+/// What the marker decides for a place that isn't a site: whether erasing
+/// the person it is tied to cuts it to its suburb ([`tied_to`] reads only
+/// homes). Requesters never see such a place, marked or not
+/// (`access::requester_ticket_places_query` needs a site).
+pub fn set_residential(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ticket_id: i32,
+    residential: bool,
+) -> Result<PlaceView, PlaceError> {
+    access::require_writer(reader)?;
+    conn.transaction(|conn| {
+        let ticket = lock_open_ticket(conn, ticket_id)?;
+        let place = current(conn, reader, ticket_id)?.ok_or(PlaceError::NotFound)?;
+        if place.site_id.is_some() {
+            return Err(PlaceError::Invalid {
+                field: "residential",
+                message: "a site's place is a home when the site is one; change it on the site"
+                    .into(),
+            });
+        }
+        check_marker(&place.origin, place.origin_type.as_deref(), residential)?;
+        if place.residential == residential {
+            return Ok(PlaceView {
+                place,
+                site_moved_at: None,
+            });
+        }
+        let place: TicketPlace = diesel::update(ticket_places::table.find(ticket_id))
+            .set(ticket_places::residential.eq(residential))
+            .returning(TicketPlace::as_returning())
+            .get_result(conn)?;
+        // emit::record fires inside emit_place.
+        emit_place(conn, &ticket, SyncOp::Update, CHANGED, &place)?;
         Ok(PlaceView {
             place,
             site_moved_at: None,

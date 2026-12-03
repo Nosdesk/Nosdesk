@@ -8,27 +8,36 @@ sure the pin is, then how to get there. One grid: the map, the lines and
 the actions share the card's gutter. Two sizes: the place and its
 secondary.
 
-Three states. With a place: its copy, as chosen. With none, and a requester
-who has an address: that address as a suggestion, read live and copied only
-on a tap (E3), so a home address isn't on a ticket nobody put it on. With
-neither: nothing is drawn, and "Add place" is in the ticket's menu.
+Three states. With a place: its copy, as chosen. With none: a suggestion,
+read live and copied only on a tap (E3), so a home address isn't on a ticket
+nobody put it on. The server picks it, in order: where the requester works,
+else their client's only active site, else their own address when they have
+no client. A client with several sites and no work site gives none, as a
+wrong map is worse than none. With neither: nothing is drawn, and "Add
+place" is in the ticket's details and menu.
+
+A place that isn't a site's (an address or a pin) carries the home marker:
+typed addresses and pins start as someone's home, and staff can say "this
+is a business". A site's place takes the site's answer, and a copy of a
+person's home address stays a home.
 
 Staff only. A requester's ticket never mounts this, and the API answers
 them as it would for a ticket with no place.
 -->
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import { listUserAddresses, listUserPhones, type UserAddress } from '@nosdesk/core/services/userContactService'
 import { useToastStore } from '@nosdesk/core/stores/toast'
-import type { SiteRow, TicketPlace } from '@nosdesk/core/types/places'
+import type { SiteRow, SuggestedSite, TicketPlace, TicketPlaceSuggestion } from '@nosdesk/core/types/places'
 import { formatDate } from '@nosdesk/core/utils/dateUtils'
 import LinkButton from '@/components/common/LinkButton.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
 import type { MapPin } from '@/components/location/types'
 import PlacePath, { type PathPart } from '@/components/places/PlacePath.vue'
 import PlacePickerHost from '@/components/places/picker/PlacePickerHost.vue'
+import { rememberPlace } from '@/components/places/picker/recentPlaces'
 import {
   addressLine,
   addressName,
@@ -109,26 +118,68 @@ useSyncActions(
 
 // ---- The suggestion ---------------------------------------------------------
 
+const suggesting = computed(() => settled.value && place.value === null && !props.readonly)
+
+/** What the server suggests: a site (where the requester works, or their
+ *  client's only active site), their own address, or nothing. */
+const suggestionQuery = useWorkspaceQuery({
+  key: () => [...placesKeys.ticketPlaceSuggestion(props.ticketId), props.requesterUuid ?? ''],
+  query: (): Promise<TicketPlaceSuggestion> =>
+    placesService.ticketPlaceSuggestion(props.ticketId).catch(() => ({ kind: 'none' as const })),
+  enabled: () => suggesting.value,
+})
+const suggestionKind = computed(() => (suggesting.value ? (suggestionQuery.data.value?.kind ?? null) : null))
+const suggestedSite = computed<SuggestedSite | null>(() => {
+  const s = suggesting.value ? suggestionQuery.data.value : undefined
+  return s && (s.kind === 'work_site' || s.kind === 'client_site') ? s : null
+})
+
+/** A site, a client, a location or the requester changed: what is
+ *  suggested may have too. */
+useSyncActions(
+  (actions) => {
+    if (!suggesting.value) return
+    const uuid = props.requesterUuid
+    if (actions.some((a) => a.aggregate !== 'user' || (uuid != null && a.aggregate_id === uuid))) {
+      void cache.invalidateQueries({ key: placesKeys.ticketPlaceSuggestion(props.ticketId) })
+    }
+  },
+  { aggregates: ['site', 'site_location', 'client', 'user'], debounceMs: 500 },
+)
+
 const addressesQuery = useWorkspaceQuery({
   key: () => ['places', 'picker', 'addresses', props.requesterUuid ?? ''],
   // Someone who can't read the person's contact details gets no
   // suggestion, not an error.
   query: (): Promise<UserAddress[]> => listUserAddresses(props.requesterUuid!).catch(() => []),
-  enabled: () => !!props.requesterUuid && settled.value && place.value === null && !props.readonly,
+  enabled: () => !!props.requesterUuid && suggestionKind.value === 'own_address',
 })
-/** The requester's primary address, else their first: read live, so it
- *  follows the address until someone copies it. */
-const suggestion = computed<UserAddress | null>(() => {
-  if (place.value || !settled.value || props.readonly) return null
+/** The requester's primary address, else their first, when the server
+ *  says to suggest it: read live, so it follows the address until someone
+ *  copies it. */
+const suggestedAddress = computed<UserAddress | null>(() => {
+  if (suggestionKind.value !== 'own_address') return null
   const list = Array.isArray(addressesQuery.data.value) ? addressesQuery.data.value : []
   const usable = list.filter((a) => addressLine(a))
   return usable.find((a) => a.is_primary) ?? usable[0] ?? null
 })
 
+/** Whatever will be suggested is known, so neither a suggestion nor Add
+ *  place flashes in before the requester's client is. */
+const suggestionSettled = computed(() => {
+  if (!settled.value) return false
+  if (!suggesting.value) return true
+  const kind = suggestionKind.value
+  if (kind === null) return false
+  if (kind !== 'own_address' || !props.requesterUuid) return true
+  return addressesQuery.data.value !== undefined
+})
+
 const phonesQuery = useWorkspaceQuery({
   key: () => ['places', 'ticket-card', 'phones', props.requesterUuid ?? ''],
   query: () => listUserPhones(props.requesterUuid!).catch(() => []),
-  enabled: () => !!props.phone && !!props.requesterUuid && (place.value !== null || suggestion.value !== null),
+  enabled: () =>
+    !!props.phone && !!props.requesterUuid && (place.value !== null || suggestedSite.value !== null || suggestedAddress.value !== null),
 })
 const call = computed(() => {
   const list = Array.isArray(phonesQuery.data.value) ? phonesQuery.data.value : []
@@ -152,11 +203,22 @@ interface Shown {
   suggested: string | null
 }
 
+const firstName = computed(() => props.requesterName?.trim().split(/\s+/)[0] || null)
+
+/** Why a site is suggested, in words. */
+function suggestedSiteWords(site: SuggestedSite): string {
+  if (site.kind === 'work_site') {
+    return firstName.value ? t('ticket-place-suggested-work', { name: firstName.value }) : t('ticket-place-suggested-work-plain')
+  }
+  return site.client ? t('ticket-place-suggested-client-site', { client: site.client.name }) : t('ticket-place-suggested-client-site-plain')
+}
+
 const shown = computed<Shown | null>(() => {
   const p = place.value
   if (p) {
-    // The path as chosen. A site that is still there links to its page;
-    // one deleted or archived away from the reader stays as plain text.
+    // The path as chosen. The site links to its page while the reader can
+    // open it, archived or not (staff restore it there); a deleted site,
+    // or one the reader can't open, stays as plain text (6.2).
     const names = p.label ? p.label.split(' › ') : null
     const sitePage = brief.value?.hand_off.place_page ?? null
     const path = names
@@ -171,7 +233,20 @@ const shown = computed<Shown | null>(() => {
       suggested: null,
     }
   }
-  const s = suggestion.value
+  const site = suggestedSite.value
+  if (site) {
+    // A live, active site: its page opens.
+    const names = site.label ? site.label.split(' › ') : null
+    return {
+      path: names ? names.map((name, i) => ({ name, to: i === 0 ? `/places/${site.site_id}` : undefined })) : null,
+      address: site.address,
+      reason: approximateWordsOf(site, site.city, t),
+      pin: pinOf(`job:${props.ticketId}`, site.label ?? site.address ?? t('ticket-place-heading'), site, site.address, site.city),
+      maps: mapsHrefOf(site, site.address),
+      suggested: suggestedSiteWords(site),
+    }
+  }
+  const s = suggestedAddress.value
   if (!s) return null
   const line = addressLine(s)
   const point = {
@@ -180,7 +255,7 @@ const shown = computed<Shown | null>(() => {
     precision: s.pin?.precision ?? null,
     place_confirmed: s.pin?.place_confirmed ?? null,
   }
-  const first = props.requesterName?.trim().split(/\s+/)[0]
+  const first = firstName.value
   const kind = addressName(s, t).toLocaleLowerCase()
   return {
     path: null,
@@ -250,9 +325,36 @@ async function write(run: () => Promise<TicketPlace | void>, failed: string): Pr
   }
 }
 
+/** Copy the suggestion onto the ticket: a site is linked (and its
+ *  location), as choosing it in the picker would; an address is copied. */
 function useSuggestion(): void {
-  const s = suggestion.value
+  const site = suggestedSite.value
+  if (site) {
+    rememberPlace(site.site_id, site.location_id)
+    const body = site.location_id == null ? { site_id: site.site_id } : { site_id: site.site_id, location_id: site.location_id }
+    void write(() => placesService.setTicketPlace(props.ticketId, body), 'ticket-place-save-failed')
+    return
+  }
+  const s = suggestedAddress.value
   if (s) void write(() => placesService.setTicketPlace(props.ticketId, { address_id: s.id }), 'ticket-place-save-failed')
+}
+
+// ---- The home marker --------------------------------------------------------
+
+/** On a place that isn't a site's (an address or a pin): whether it is
+ *  treated as someone's home. A site's place takes the site's answer, and
+ *  a copy of a person's home address stays a home, so neither offers it.
+ *  The server refuses both too. */
+const marker = computed<{ home: boolean } | null>(() => {
+  const p = place.value
+  if (!p || p.site_id != null || props.readonly) return null
+  if (p.origin === 'person_address' && p.origin_type === 'home') return null
+  return { home: p.residential }
+})
+const markerHintId = useId()
+
+function setMarker(home: boolean): void {
+  void write(() => placesService.markTicketPlace(props.ticketId, home), 'ticket-place-marker-failed')
 }
 
 function remove(): void {
@@ -353,7 +455,7 @@ defineExpose({
   hasPlace: computed(() => place.value !== null),
   /** Settled with no place and nothing to suggest, so no card is drawn:
    *  the details card offers Add place instead. */
-  addable: computed(() => settled.value && !shown.value && !props.readonly),
+  addable: computed(() => suggestionSettled.value && !shown.value && !props.readonly),
   remove,
 })
 </script>
@@ -478,6 +580,24 @@ defineExpose({
         >
           {{ $t('ticket-place-change') }}
         </button>
+      </div>
+
+      <!-- The home marker: what it changes, said under it. -->
+      <div v-if="marker" class="flex flex-col gap-0.5 border-t border-default pt-3" data-testid="ticket-place-marker">
+        <p class="flex flex-wrap items-baseline gap-x-3 text-secondary" :class="phone ? 'text-sm' : 'text-xs'">
+          <span data-testid="ticket-place-marker-state">{{ marker.home ? $t('ticket-place-marker-home') : $t('ticket-place-marker-business') }}</span>
+          <button
+            type="button"
+            :class="[TEXT_ACTION, phone && 'min-h-11']"
+            :disabled="busy"
+            :aria-describedby="markerHintId"
+            data-testid="ticket-place-marker-toggle"
+            @click="setMarker(!marker.home)"
+          >
+            {{ marker.home ? $t('ticket-place-mark-business') : $t('ticket-place-mark-home') }}
+          </button>
+        </p>
+        <p :id="markerHintId" class="text-tertiary" :class="phone ? 'text-sm' : 'text-xs'">{{ $t('ticket-place-marker-hint') }}</p>
       </div>
 
       <RouterLink
