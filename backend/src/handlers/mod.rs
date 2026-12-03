@@ -70,6 +70,7 @@ pub mod invitation;
 pub mod knowledge_gaps;
 pub mod ldap_integration;
 pub mod location;
+pub mod location_setup;
 pub mod manufacturers;
 pub mod microsoft_graph;
 pub mod msgraph_integration;
