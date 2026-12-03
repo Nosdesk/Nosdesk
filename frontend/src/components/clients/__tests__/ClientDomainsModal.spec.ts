@@ -88,7 +88,7 @@ beforeEach(() => {
       elsewhere: 0,
     })),
     removed: ['acmefreight.com.au', 'acme.com'].filter((d) => !domains.includes(d)),
-    leaving: domains.includes('acme.com') ? 0 : 3,
+    leaving: new Set(domains).has('acme.com') ? 0 : 3,
     preview,
   }))
 })

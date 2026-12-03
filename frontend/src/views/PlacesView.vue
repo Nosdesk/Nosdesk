@@ -418,12 +418,11 @@ const chosen = computed(() => summary.value != null || clientSummary.value != nu
 
 // A client coming into scope fits the map to its sites, and leaving it fits
 // every site again. Moving between one client's sites keeps the view.
-const mapRef = ref<InstanceType<typeof LocationMap> | null>(null)
 watch(
   scopeClientId,
   (now, before) => {
     if (now === before) return
-    void nextTick(() => mapRef.value?.fit?.())
+    void nextTick(() => map.value?.fit?.())
   },
 )
 
@@ -512,7 +511,6 @@ async function removePin(): Promise<void> {
     <div v-if="phone && mapOn" class="relative min-h-0 flex-1 overflow-hidden" data-layout="phone-map">
       <div class="absolute inset-x-0 top-0" :style="{ bottom: mapBottom }">
         <LocationMap
-          ref="mapRef"
           :selected="selectedPin"
           :pins="pins"
           selectable
@@ -610,7 +608,6 @@ async function removePin(): Promise<void> {
       <!-- The rest of the page: the map, or with no map the chosen place. -->
       <div v-if="!phone && mapOn" class="min-w-0 flex-1" data-testid="places-map">
         <LocationMap
-          ref="mapRef"
           v-model:highlighted="highlightedPin"
           :selected="selectedPin"
           :pins="pins"
