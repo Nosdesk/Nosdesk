@@ -636,6 +636,14 @@ mod tests {
             Capability(Domain::Places, Action::Write)
         );
         assert_eq!(
+            req(Method::PATCH, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place/suggestion"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
             req(Method::GET, "/api/tickets/7"),
             Capability(Domain::Tickets, Action::Read)
         );

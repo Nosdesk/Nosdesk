@@ -543,6 +543,17 @@ impl AddressText for TicketPlaceCopy {
     }
 }
 
+impl TicketPlaceCopy {
+    /// How close the copied pin is, as [`TicketPlace::precision`] says it.
+    pub fn precision(&self) -> Option<&str> {
+        pin_precision(
+            self.latitude,
+            self.geocode_source.as_deref(),
+            self.geocode_precision.as_deref(),
+        )
+    }
+}
+
 /// A ticket place's pin and where it came from, written together: what a
 /// site's pin correction moves.
 #[derive(Debug, Clone, PartialEq, AsChangeset)]

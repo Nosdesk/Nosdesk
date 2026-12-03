@@ -14064,6 +14064,19 @@ places-timeline-standin-became-replacement = { $standin } is de definitieve verv
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
 
+# Plaatsen 1.2: de suggesties op de kaart van een ticket en de woningmarkering op een adres of speld (machine, nog na te kijken door moedertaalspreker).
+ticket-place-suggested-work = Suggestie: waar { $name } werkt
+ticket-place-suggested-work-plain = Suggestie: waar de aanvrager werkt
+ticket-place-suggested-client-site = Suggestie: de enige vestiging van { $client }
+ticket-place-suggested-client-site-plain = Suggestie: de enige vestiging van hun klant
+ticket-place-marker-home = Behandeld als iemands woning
+ticket-place-marker-business = Behandeld als een bedrijf
+ticket-place-mark-business = Dit is een bedrijf
+ticket-place-mark-home = Dit is iemands woning
+ticket-place-marker-hint = Alleen medewerkers zien dit adres. Als de gegevens van de aanvrager worden gewist, wordt een woning teruggebracht tot de plaats en blijft een bedrijf zoals het is.
+ticket-place-marker-failed = De plaats kon niet worden gemarkeerd. Probeer het opnieuw.
+# End of location 1.2, card suggestions and home marker.
+
 # Klanten: de organisaties die een werkruimte bedient, hun pagina en domeinen, en de klant van een persoon, vestiging, asset en ticket (location 1.2, P15) (machine, nog na te kijken door moedertaalspreker).
 nav-clients = Klanten
 route-title-clients = Klanten
