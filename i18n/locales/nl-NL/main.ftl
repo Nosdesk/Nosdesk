@@ -14008,6 +14008,9 @@ asset-move-usual = Dit is vanaf nu de gebruikelijke plaats
 asset-move-usual-many = Dit is vanaf nu hun gebruikelijke plaats
 asset-move-usual-on = Deze plaats wordt waar het thuishoort.
 asset-move-usual-off = Een uitstap: de gebruikelijke plaats blijft zoals die is.
+# MACHINE TRANSLATION, pending native review
+asset-move-usual-on-many = Deze plaats wordt waar ze thuishoren.
+asset-move-usual-off-many = Een uitstap: hun gebruikelijke plaatsen blijven zoals ze zijn.
 asset-move-submit = Verplaatsen
 asset-move-failed = Die verplaatsing kon niet worden opgeslagen. Probeer het opnieuw.
 asset-move-already-there = { $name } staat al bij { $place }.

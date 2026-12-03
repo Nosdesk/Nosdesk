@@ -206,7 +206,7 @@ async function submit(): Promise<void> {
           />
         </div>
         <p class="text-xs text-secondary max-md:text-sm">
-          {{ usual ? $t('asset-move-usual-on') : $t('asset-move-usual-off') }}
+          {{ usual ? $t(bulk ? 'asset-move-usual-on-many' : 'asset-move-usual-on') : $t(bulk ? 'asset-move-usual-off-many' : 'asset-move-usual-off') }}
         </p>
       </div>
       <p v-if="errorMessage" class="text-sm text-status-error" role="alert">{{ errorMessage }}</p>
