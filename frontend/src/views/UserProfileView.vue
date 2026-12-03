@@ -20,6 +20,8 @@ import NosdeskAccountCard from "@/components/identity/NosdeskAccountCard.vue";
 import UserContactCard from "@/components/settings/UserContactCard.vue";
 import UserPhonesCard from "@/components/settings/UserPhonesCard.vue";
 import UserAddressesCard from "@/components/settings/UserAddressesCard.vue";
+import UserClientCard from "@/components/settings/UserClientCard.vue";
+import { useClients } from "@/composables/useClients";
 import UserDevicesCard from "@/components/settings/UserDevicesCard.vue";
 import UserAssignedTickets from "@/components/UserAssignedTickets.vue";
 import BaseDropdown from "@/components/common/BaseDropdown.vue";
@@ -148,6 +150,7 @@ const roleOptions = computed(() => [
 // their own; only admins can change roles.
 const isOwnProfile = computed(() => authStore.user?.uuid === userUuid.value);
 const canEdit = computed(() => isOwnProfile.value || authStore.isAdmin);
+const clients = useClients();
 const canEditRole = computed(() => authStore.isAdmin);
 
 // Check if the profile user can have assigned tickets (technicians and admins only)
@@ -694,6 +697,12 @@ watch(
                          cards' bottom margins, so the gap comes from the parent
                          instead. md+ switches back to the masonry. -->
                     <div class="flex flex-col gap-4 md:block md:columns-2 xl:columns-3">
+                        <!-- Client: which of the workspace's clients they belong
+                             to. Staff only, once the workspace has a client. -->
+                        <div v-if="userProfile?.uuid && clients.shown.value" class="break-inside-avoid md:mb-4">
+                            <UserClientCard :uuid="userProfile.uuid" />
+                        </div>
+
                         <!-- Email Addresses Section -->
                         <div v-if="userProfile?.uuid && targetExternallyManaged" class="break-inside-avoid md:mb-4">
                             <NosdeskAccountCard :user="userProfile" />

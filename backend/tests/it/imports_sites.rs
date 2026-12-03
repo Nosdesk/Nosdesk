@@ -3,8 +3,9 @@
 //! don't read are skipped with their reasons while the rest land; a location
 //! path deeper than eight levels is refused before anything of it is
 //! written; a home's address stays out of sync and the audit log; an export
-//! reads back as unchanged; and only a workspace admin, or a token with the
-//! admin scope, imports. The asset import's place columns take a whole path
+//! reads back as unchanged; a Client column finds each client's sites by
+//! name and gives a new site its client; and only a workspace admin, or a
+//! token with the admin scope, imports. The asset import's place columns take a whole path
 //! in a site column.
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use backend::db::DbConnection;
 use backend::extractors::WorkspaceContext;
 use backend::middleware::RequestContext;
 use backend::models::{Claims, Site, SiteLocation};
+use backend::repository::places::clients::{self, ClientInput};
 use backend::repository::places::locations::{self, LocationInput};
 use backend::repository::places::sites::{self, SiteEdit, SiteInput};
 use backend::repository::places::{placing, PlaceError, PlaceReader};
@@ -684,6 +686,182 @@ fn the_sites_export_reads_back_as_unchanged() {
             summary.unchanged
         ),
         (0, 0, 3),
+        "{:?}",
+        outcomes(&rows)
+    );
+}
+
+// Clients.
+
+/// Acme Freight (code ACME) with a Head office of its own beside the
+/// workspace's, Bolt Electrical (BOLT), and Kestrel Studios, archived.
+/// Answers (acme, bolt, Acme's Head office).
+fn seed_clients(f: &Fixture) -> (i32, i32, i32) {
+    in_ws(f, |c| {
+        let staff = PlaceReader::Staff;
+        let client = |c: &mut DbConnection, name: &str, code: &str| {
+            clients::create(
+                c,
+                &staff,
+                ClientInput {
+                    name: name.into(),
+                    code: Some(code.into()),
+                    ..Default::default()
+                },
+            )
+            .map(|x| x.id)
+            .map_err(place_err)
+        };
+        let acme = client(c, "Acme Freight", "ACME")?;
+        let bolt = client(c, "Bolt Electrical", "BOLT")?;
+        let kestrel = client(c, "Kestrel Studios", "KES")?;
+        clients::archive(c, &staff, kestrel).map_err(place_err)?;
+        let acme_hq = sites::create(
+            c,
+            &staff,
+            SiteInput {
+                name: "Head office".into(),
+                street: Some("5 Wharf Rd".into()),
+                client_id: Some(acme),
+                ..Default::default()
+            },
+        )
+        .map(|s| s.id)
+        .map_err(place_err)?;
+        Ok((acme, bolt, acme_hq))
+    })
+}
+
+#[test]
+fn a_client_column_finds_each_clients_sites_and_gives_a_new_site_its_client() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let (acme, bolt, acme_hq) = seed_clients(&f);
+    let text = file(&[
+        // Acme's Head office, by its client's code: a new street.
+        &[
+            ("name", "Head office"),
+            ("client", "acme"),
+            ("street", "9 Dock Rd"),
+        ],
+        // The workspace's own Head office, the cell blank: as it is.
+        &[("name", "Head office"), ("street", "1 Example St")],
+        // A new site of Bolt's, with a location.
+        &[
+            ("name", "Depot"),
+            ("client", "Bolt Electrical"),
+            ("location", "Bay 1"),
+        ],
+        // The annex, by its code, becomes Bolt's.
+        &[("code", "ANX"), ("client", "BOLT")],
+        // No such client.
+        &[("name", "Warehouse"), ("client", "Nobody Pty Ltd")],
+        // An archived client takes no site.
+        &[("name", "Studio"), ("client", "Kestrel Studios")],
+        // Bolt's new Depot, found by its name under its client, takes a code.
+        &[
+            ("name", "Depot"),
+            ("client", "Bolt Electrical"),
+            ("code", "DEP"),
+        ],
+    ]);
+    let ctx = common::import_ctx();
+    let (_, rows) = check(&f, &text, &ctx);
+    assert_eq!(
+        errors_of(&rows),
+        vec![
+            (
+                6,
+                Some("client".into()),
+                "no client is named 'Nobody Pty Ltd'; add it in Clients first".into()
+            ),
+            (
+                7,
+                Some("client".into()),
+                "the client 'Kestrel Studios' is archived; restore it in Clients first".into()
+            ),
+        ]
+    );
+    assert_eq!(
+        outcomes(&rows),
+        vec![
+            (2, RowOutcome::Update),
+            (3, RowOutcome::Unchanged),
+            (4, RowOutcome::Create),
+            (5, RowOutcome::Update),
+            (6, RowOutcome::Skipped),
+            (7, RowOutcome::Skipped),
+            (8, RowOutcome::Update),
+        ]
+    );
+    assert_eq!(
+        rows[3]
+            .fields_written
+            .get("client")
+            .map(|c| c.after.clone()),
+        Some(Some("Bolt Electrical".to_string())),
+        "the change names the client"
+    );
+
+    commit(&f, &text, &ctx);
+    let (sites_now, _) = places(&f);
+    let by_id = |id: i32| {
+        sites_now
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .expect("site")
+    };
+    assert_eq!(by_id(acme_hq).street.as_deref(), Some("9 Dock Rd"));
+    assert_eq!(by_id(acme_hq).client_id, Some(acme));
+    assert_eq!(
+        by_id(f.hq).client_id,
+        None,
+        "the workspace's own stays its own"
+    );
+    assert_eq!(by_id(f.hq).street.as_deref(), Some("1 Example St"));
+    let depot = sites_now
+        .iter()
+        .find(|s| s.name == "Depot")
+        .cloned()
+        .expect("the depot is made");
+    assert_eq!(depot.client_id, Some(bolt));
+    assert_eq!(depot.code.as_deref(), Some("DEP"));
+    assert!(paths(&f, depot.id).contains_key("Bay 1"));
+    let annex = site_named(&f, "Annex").expect("annex");
+    assert_eq!(
+        annex.client_id,
+        Some(bolt),
+        "a client is changed by its code"
+    );
+    assert!(site_named(&f, "Warehouse").is_none());
+
+    // The export names each site's client, and reads back as unchanged.
+    let exported = in_ws(&f, |c| {
+        let all = sites::export_rows(c, &PlaceReader::Staff)?;
+        Ok(
+            String::from_utf8(backend::services::places::export::csv(&all).expect("csv"))
+                .expect("utf-8"),
+        )
+    });
+    let header: Vec<&str> = exported
+        .lines()
+        .next()
+        .expect("header")
+        .split(',')
+        .collect();
+    assert_eq!(&header[..3], &["name", "code", "client"]);
+    assert!(
+        exported
+            .lines()
+            .any(|l| l.starts_with("Depot,DEP,Bolt Electrical,")),
+        "{exported}"
+    );
+    let (summary, rows) = check(&f, &exported, &ctx);
+    assert_eq!(errors_of(&rows), vec![]);
+    assert_eq!(
+        (summary.would_create, summary.would_update),
+        (0, 0),
         "{:?}",
         outcomes(&rows)
     );

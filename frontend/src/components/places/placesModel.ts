@@ -22,19 +22,27 @@ export interface SiteView extends SiteRow {
 
 // ---- Keys -------------------------------------------------------------------
 
-/** One id space for rows and pins, so a row and its pin select each other. */
-export type PlaceKey = `site:${number}` | `loc:${number}` | `job:${number}`
+/** One id space for rows and pins, so a row and its pin select each other.
+ *  A client is a level of the tree (and a scope for the map), and `own` is
+ *  the group of the workspace's own sites, "Our places", once clients exist. */
+export type PlaceKey = `site:${number}` | `loc:${number}` | `job:${number}` | `client:${number}` | 'own'
 
 export const siteKey = (id: number): PlaceKey => `site:${id}`
 export const locationKey = (id: number): PlaceKey => `loc:${id}`
 export const jobKey = (ticketId: number): PlaceKey => `job:${ticketId}`
+export const clientKey = (id: number): PlaceKey => `client:${id}`
+export const OWN_KEY: PlaceKey = 'own'
 
-export function parseKey(key: string | null | undefined): { kind: 'site' | 'loc' | 'job'; id: number } | null {
+export type PlaceKind = 'site' | 'loc' | 'job' | 'client'
+
+/** A key's kind and id. `own` is a group, not a place, so it parses to
+ *  null: choosing it opens or closes it. */
+export function parseKey(key: string | null | undefined): { kind: PlaceKind; id: number } | null {
   if (!key) return null
   const [kind, raw] = key.split(':')
   const id = Number(raw)
   if (!Number.isInteger(id) || id <= 0) return null
-  return kind === 'site' || kind === 'loc' || kind === 'job' ? { kind, id } : null
+  return kind === 'site' || kind === 'loc' || kind === 'job' || kind === 'client' ? { kind, id } : null
 }
 
 // ---- Counts -----------------------------------------------------------------
@@ -143,18 +151,48 @@ function folded(text: string): string {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
+/** A client as the tree draws it: a level above its sites. */
+export interface TreeClient {
+  id: number
+  name: string
+  code?: string | null
+  archived_at?: string | null
+}
+
 export interface SiteTreeOptions {
   /** Rows that are open, by key. */
   expanded: ReadonlySet<string>
   /** What Find holds. While set, every match shows, opened to it. */
   query?: string
   showArchived?: boolean
+  /** The workspace's clients. With any, each is a level above its sites
+   *  and the workspace's own sites sit under "Our places"; with none the
+   *  sites are the top level. */
+  clients?: readonly TreeClient[]
+}
+
+/** What a group of sites holds: how many sites, and the assets and open
+ *  tickets at them. */
+export function groupCountsText(siteIds: readonly number[], counts: PlaceCounts, t: Translate): string {
+  if (siteIds.length === 0) return t('places-client-no-sites')
+  const total: PlaceCount = { assets: 0, tickets: 0 }
+  for (const id of siteIds) {
+    const c = counts.sites.get(id)
+    total.assets += c?.assets ?? 0
+    total.tickets += c?.tickets ?? 0
+  }
+  return [t('places-count-sites', { count: siteIds.length }), countsText(total, t)].filter(Boolean).join(' · ')
 }
 
 /**
  * The Sites tree, flattened for rendering: each site, then its locations
  * while it is open. Typing in Find keeps the sites and locations whose name
  * matches, with the levels above each match so it keeps its path.
+ *
+ * Once the workspace has clients, each client is a level above its sites
+ * (a client whose name matches keeps all its sites), and the workspace's
+ * own sites sit under "Our places". With none, the sites are the top
+ * level and the tree is as it always was.
  */
 export function siteTreeRows(
   sites: readonly SiteView[],
@@ -172,67 +210,133 @@ export function siteTreeRows(
     bySite.set(l.site_id, list)
   }
 
-  const rows: PlaceTreeRow[] = []
   const shown = sites
     .filter((s) => options.showArchived || !s.archived_at)
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
 
-  for (const site of shown) {
-    const inside = bySite.get(site.id) ?? []
-    const children = childrenByParent(inside)
-    const siteMatches =
-      !needle || [site.name, site.code, site.city, site.address].some((v) => v && folded(v).includes(needle))
+  const clients = options.clients ?? []
+  if (clients.length === 0) {
+    const rows: PlaceTreeRow[] = []
+    for (const site of shown) rows.push(...siteRows(site, bySite, counts, t, options, needle, 0))
+    return rows
+  }
 
-    // With Find set: the locations that match, and every level above them.
-    let keep: Set<number> | null = null
-    if (needle) {
-      keep = new Set()
-      const byId = new Map(inside.map((l) => [l.id, l]))
-      for (const l of inside) {
-        if (!folded(l.name).includes(needle)) continue
-        let at: SiteLocationRow | undefined = l
-        while (at && !keep.has(at.id)) {
-          keep.add(at.id)
-          at = at.parent_id == null ? undefined : byId.get(at.parent_id)
-        }
-      }
-      if (!siteMatches && keep.size === 0) continue
-    }
-
-    const key = siteKey(site.id)
-    const top = (children.get(null) ?? []).filter((l) => !keep || keep.has(l.id))
-    const open = keep ? keep.size > 0 : options.expanded.has(key)
-    const words = countsText(counts.sites.get(site.id), t)
+  const rows: PlaceTreeRow[] = []
+  const known = new Set(clients.map((c) => c.id))
+  const group = (
+    key: PlaceKey,
+    name: string,
+    members: SiteView[],
+    extra: { archived?: boolean; matches: boolean; always: boolean },
+  ) => {
+    // A group whose own name matches shows every site of it, unfiltered.
+    const inner = extra.matches ? '' : needle
+    const children: PlaceTreeRow[] = []
+    for (const site of members) children.push(...siteRows(site, bySite, counts, t, options, inner, 1))
+    if (needle && !extra.matches && children.length === 0) return
+    if (!needle && members.length === 0 && !extra.always) return
+    const open = needle ? children.length > 0 : options.expanded.has(key)
     rows.push({
       id: key,
       level: 0,
-      name: site.name,
-      sub: [siteTown(site, t), words].filter(Boolean).join(' · '),
-      open: top.length > 0 ? open : undefined,
-      archived: !!site.archived_at,
+      name,
+      sub: groupCountsText(
+        members.filter((s) => !s.archived_at).map((s) => s.id),
+        counts,
+        t,
+      ),
+      open: members.length > 0 ? open : undefined,
+      archived: extra.archived,
     })
-    if (!open) continue
+    if (open) rows.push(...children)
+  }
 
-    const walk = (list: SiteLocationRow[], level: number) => {
-      for (const l of list) {
-        if (keep && !keep.has(l.id)) continue
-        const kids = (children.get(l.id) ?? []).filter((c) => !keep || keep.has(c.id))
-        const lKey = locationKey(l.id)
-        const lOpen = keep ? kids.length > 0 : options.expanded.has(lKey)
-        const count = counts.locations.get(l.id)
-        rows.push({
-          id: lKey,
-          level,
-          name: l.name,
-          aside: count?.assets ? String(count.assets) : undefined,
-          open: kids.length > 0 ? lOpen : undefined,
-        })
-        if (lOpen) walk(kids, level + 1)
+  for (const client of [...clients].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)) {
+    const members = shown.filter((s) => s.client_id === client.id)
+    if (client.archived_at && members.length === 0) continue
+    const matches = !!needle && [client.name, client.code].some((v) => v && folded(v).includes(needle))
+    group(clientKey(client.id), client.name, members, {
+      archived: !!client.archived_at,
+      matches,
+      always: !client.archived_at,
+    })
+  }
+  // The workspace's own, and any site whose client the viewer doesn't hold.
+  const own = shown.filter((s) => s.client_id == null || !known.has(s.client_id))
+  group(OWN_KEY, t('places-our-places'), own, {
+    matches: !!needle && folded(t('places-our-places')).includes(needle),
+    always: false,
+  })
+  return rows
+}
+
+/** One site's rows at `base`: the site, then its locations while it is
+ *  open. Empty when Find holds something neither it nor a location inside
+ *  it matches. */
+function siteRows(
+  site: SiteView,
+  bySite: Map<number, SiteLocationRow[]>,
+  counts: PlaceCounts,
+  t: Translate,
+  options: SiteTreeOptions,
+  needle: string,
+  base: number,
+): PlaceTreeRow[] {
+  const inside = bySite.get(site.id) ?? []
+  const children = childrenByParent(inside)
+  const siteMatches =
+    !needle || [site.name, site.code, site.city, site.address].some((v) => v && folded(v).includes(needle))
+
+  // With Find set: the locations that match, and every level above them.
+  let keep: Set<number> | null = null
+  if (needle) {
+    keep = new Set()
+    const byId = new Map(inside.map((l) => [l.id, l]))
+    for (const l of inside) {
+      if (!folded(l.name).includes(needle)) continue
+      let at: SiteLocationRow | undefined = l
+      while (at && !keep.has(at.id)) {
+        keep.add(at.id)
+        at = at.parent_id == null ? undefined : byId.get(at.parent_id)
       }
     }
-    walk(top, 1)
+    if (!siteMatches && keep.size === 0) return []
   }
+
+  const rows: PlaceTreeRow[] = []
+  const key = siteKey(site.id)
+  const top = (children.get(null) ?? []).filter((l) => !keep || keep.has(l.id))
+  const open = keep ? keep.size > 0 : options.expanded.has(key)
+  const words = countsText(counts.sites.get(site.id), t)
+  rows.push({
+    id: key,
+    level: base,
+    name: site.name,
+    sub: [siteTown(site, t), words].filter(Boolean).join(' · '),
+    open: top.length > 0 ? open : undefined,
+    archived: !!site.archived_at,
+  })
+  if (!open) return rows
+
+  const walk = (list: SiteLocationRow[], level: number) => {
+    for (const l of list) {
+      if (keep && !keep.has(l.id)) continue
+      const kids = (children.get(l.id) ?? []).filter((c) => !keep || keep.has(c.id))
+      const lKey = locationKey(l.id)
+      const lOpen = keep ? kids.length > 0 : options.expanded.has(lKey)
+      const count = counts.locations.get(l.id)
+      rows.push({
+        id: lKey,
+        level,
+        name: l.name,
+        aside: count?.assets ? String(count.assets) : undefined,
+        open: kids.length > 0 ? lOpen : undefined,
+      })
+      if (lOpen) walk(kids, level + 1)
+    }
+  }
+  walk(top, base + 1)
   return rows
 }
 

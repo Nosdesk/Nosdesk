@@ -40,7 +40,7 @@ const def = computed(() => fieldDef(props.leaf.field))
 const shape = computed(() => valueShape(props.leaf.op))
 
 const fieldOptions = computed(() => {
-  const options = fieldsFor(ctx.trigger(), ctx.clock()).map((f) => ({ value: f.name, label: ctx.fieldLabel(f.name) }))
+  const options = fieldsFor(ctx.trigger(), ctx.clock(), ctx.hasClients()).map((f) => ({ value: f.name, label: ctx.fieldLabel(f.name) }))
   // A field from another trigger stays listed so the leaf still reads.
   if (!options.some((o) => o.value === props.leaf.field)) {
     options.push({ value: props.leaf.field, label: ctx.fieldLabel(props.leaf.field) })
@@ -67,6 +67,9 @@ const choiceOptions = computed<{ value: string | number; label: string }[]>(() =
       return ctx.categoryOptions.value
     case 'ticket.tag_ids':
       return ctx.tagOptions.value
+    case 'ticket.client':
+    case 'ticket.requester.client':
+      return ctx.clientOptions.value
     case 'event.changed_fields':
       return ctx.changedFieldOptions.value
     case 'ticket.priority':
