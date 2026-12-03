@@ -19,7 +19,8 @@
 //!   - `{ "pin": { latitude, longitude } }`: a pin and nothing else;
 //!
 //!   with `"residential"` to say whether it is someone's home when the
-//!   source's answer is wrong ("this is a business").
+//!   source's answer is wrong ("this is a business"), except that a copy of
+//!   someone's home address stays a home (`false` is refused with it).
 //! - `PATCH /api/tickets/{id}/place` with `{ "residential": bool }`: mark a
 //!   place that isn't a site's as someone's home, or clear the marker ("this
 //!   is a business"), keeping the copy as it is

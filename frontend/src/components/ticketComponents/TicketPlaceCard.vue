@@ -120,10 +120,13 @@ useSyncActions(
 
 const suggesting = computed(() => settled.value && place.value === null && !props.readonly)
 
+/** One key for the read and for asking again: the ticket's, and whose. */
+const suggestionKey = () => [...placesKeys.ticketPlaceSuggestion(props.ticketId), props.requesterUuid ?? '']
+
 /** What the server suggests: a site (where the requester works, or their
  *  client's only active site), their own address, or nothing. */
 const suggestionQuery = useWorkspaceQuery({
-  key: () => [...placesKeys.ticketPlaceSuggestion(props.ticketId), props.requesterUuid ?? ''],
+  key: suggestionKey,
   query: (): Promise<TicketPlaceSuggestion> =>
     placesService.ticketPlaceSuggestion(props.ticketId).catch(() => ({ kind: 'none' as const })),
   enabled: () => suggesting.value,
@@ -141,7 +144,7 @@ useSyncActions(
     if (!suggesting.value) return
     const uuid = props.requesterUuid
     if (actions.some((a) => a.aggregate !== 'user' || (uuid != null && a.aggregate_id === uuid))) {
-      void cache.invalidateQueries({ key: placesKeys.ticketPlaceSuggestion(props.ticketId) })
+      void cache.invalidateQueries({ key: suggestionKey() })
     }
   },
   { aggregates: ['site', 'site_location', 'client', 'user'], debounceMs: 500 },

@@ -49,7 +49,19 @@ vi.mock('@/composables/usePlacesMap', async () => {
     }),
   }
 })
-vi.mock('@/composables/useSyncActions', () => ({ useSyncActions: () => {} }))
+// The card's live handlers, to fire sync actions at.
+const sync = vi.hoisted(() => ({ handlers: [] as { run: (actions: unknown[]) => void; aggregates: string[] }[] }))
+vi.mock('@/composables/useSyncActions', () => ({
+  useSyncActions: (run: (actions: unknown[]) => void, options: { aggregates?: string[] } = {}) =>
+    void sync.handlers.push({ run, aggregates: options.aggregates ?? [] }),
+}))
+/** Deliver `actions` as the sync stream would, to the handlers that asked for their aggregate. */
+function fire(actions: { aggregate: string; aggregate_id: string; data?: unknown }[]): void {
+  for (const h of sync.handlers) {
+    const mine = actions.filter((a) => h.aggregates.length === 0 || h.aggregates.includes(a.aggregate))
+    if (mine.length) h.run(mine.map((a) => ({ data: {}, ...a })))
+  }
+}
 vi.mock('@/components/location/LocationMap.vue', () => ({
   default: defineComponent({ name: 'LocationMap', props: { pins: Array, interactive: Boolean }, setup: () => () => h('div', { 'data-testid': 'map-stub' }) }),
 }))
@@ -91,6 +103,7 @@ const card = () => wrapper.find('[data-testid="ticket-place"]')
 const picker = () => wrapper.findComponent({ name: 'PlacePickerHost' })
 
 beforeEach(() => {
+  sync.handlers.length = 0
   localStorage.clear()
   env.map.value = true
   env.staff = true
@@ -323,6 +336,27 @@ describe('what is suggested, in order', () => {
     await mountCard()
     expect(card().exists()).toBe(false)
     expect(addable()).toBe(false)
+  })
+
+  it('asks again when a site, a client or the requester changes, and not for someone else', async () => {
+    places.getTicketPlace.mockResolvedValue(null)
+    places.ticketPlaceSuggestion.mockResolvedValue({ kind: 'none' })
+    await mountCard()
+    expect(places.ticketPlaceSuggestion).toHaveBeenCalledTimes(1)
+    // A second active site went, so the client has one: it is suggested now.
+    places.ticketPlaceSuggestion.mockResolvedValue(
+      suggestedSite({ kind: 'client_site', site_id: 5, location_id: null, label: 'Acme Depot', client: { id: 3, name: 'Acme' } }),
+    )
+    fire([{ aggregate: 'site', aggregate_id: '6' }])
+    await flushPromises()
+    expect(places.ticketPlaceSuggestion).toHaveBeenCalledTimes(2)
+    expect(card().text()).toContain('Acme Depot')
+    fire([{ aggregate: 'user', aggregate_id: 'someone-else' }])
+    await flushPromises()
+    expect(places.ticketPlaceSuggestion).toHaveBeenCalledTimes(2)
+    fire([{ aggregate: 'user', aggregate_id: 'u1' }])
+    await flushPromises()
+    expect(places.ticketPlaceSuggestion).toHaveBeenCalledTimes(3)
   })
 
   it('suggests nothing, rather than failing, when the suggestion can’t be read', async () => {
