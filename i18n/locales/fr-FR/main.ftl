@@ -14027,3 +14027,19 @@ places-timeline-standin-left-for-repair = { $original } est parti en réparation
 places-timeline-standin-became-replacement = { $standin } est devenu le remplaçant définitif de { $original }
 # P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
 # End of location 1.2, P10.
+# Lieux : les cartes. La carte sous l'adresse d'une personne, et Ma journée à côté de sa carte (location 1.2, P12) (machine, à relire par un locuteur natif).
+user-addresses-show-map = Afficher la carte
+user-addresses-hide-map = Masquer la carte
+user-addresses-not-placed = Impossible de situer cette adresse sur la carte.
+user-addresses-drop-pin = Placer un repère
+user-addresses-pin-failed = Ce repère n’a pas pu être enregistré. Réessayez.
+plan-day-show-map = Afficher la journée sur une carte
+plan-day-show-list = Afficher la journée en liste seule
+plan-day-map-label = Les tâches du jour, numérotées dans l’ordre de la journée
+plan-row-pin = Repère { $order } sur la carte
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 tâche n’a pas de repère sur la carte.
+       *[other] { $count } tâches n’ont pas de repère sur la carte.
+    }
+# End of location 1.2, P12.

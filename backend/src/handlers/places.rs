@@ -19,6 +19,14 @@
 //!   locations of the chosen ones and, with `move_assets`, moves the assets
 //!   carrying each into it (`repository::asset_places::place_from_text`).
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
+//! - `GET /api/places/pins` (`bbox=west,south,east,north`,
+//!   `layers=sites,locations,jobs`, `client`): what a map of the workspace
+//!   draws, staff only (`repository::places::pins`). Sites and jobs when
+//!   `layers` isn't given. With no `bbox`, the jobs layer answers every open
+//!   job's place, pinned or not, so lists read their towns from it.
+//! - `GET /api/places/nearby` (`lat`, `lon`, `limit`): the pinned sites and
+//!   the unnamed places with open jobs nearest a point, nearest first, staff
+//!   only.
 //! - `GET /api/places/sites/{id}/brief|timeline` and
 //!   `GET /api/places/locations/{id}/brief|timeline`: a place's brief and
 //!   timeline, staff only (`handlers::place_brief`).
@@ -56,10 +64,12 @@ use crate::extractors::{is_api_token, AuthContext, TenantConn};
 use crate::models::{Site, SiteSource, SiteStatus, MANUAL_PIN_SOURCE};
 use crate::repository::places::contacts::{self, ContactInput};
 use crate::repository::places::locations::{self, LocationEdit, LocationInput, Placed};
+use crate::repository::places::pins::{self, PinFilter, Point};
 use crate::repository::places::sites::{
     self, BoundingBox, SiteCursor, SiteEdit, SiteFilter, SiteInput,
 };
 use crate::repository::places::{suggestions, PlaceError, PlaceReader};
+use crate::repository::ticket_visibility::VisibilityContext;
 use crate::repository::{site_settings, workspace_features};
 use crate::services::location::{GeocodeNow, LocationService};
 use crate::services::places::outline::{self, OutlineError};
@@ -121,6 +131,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             "/places/location-suggestions",
             web::get().to(location_suggestions),
         )
+        .route("/places/pins", web::get().to(map_pins))
+        .route("/places/nearby", web::get().to(nearby))
         .configure(crate::handlers::place_brief::config_places);
 }
 
@@ -1075,9 +1087,116 @@ pub async fn export_sites(mut tc: TenantConn, auth: AuthContext) -> HttpResponse
         .body(body)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PinsQuery {
+    #[serde(default)]
+    pub bbox: Option<String>,
+    #[serde(default)]
+    pub layers: Option<String>,
+    /// A client's id, or `none` for the workspace's own places.
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+/// `sites,locations,jobs` as the layers a map asked for; `None` for a name
+/// that isn't one.
+fn parse_layers(s: &str) -> Option<(bool, bool, bool)> {
+    let (mut sites, mut locations, mut jobs) = (false, false, false);
+    for layer in s.split(',').map(str::trim).filter(|l| !l.is_empty()) {
+        match layer {
+            "sites" => sites = true,
+            "locations" => locations = true,
+            "jobs" => jobs = true,
+            _ => return None,
+        }
+    }
+    Some((sites, locations, jobs))
+}
+
+/// `GET /api/places/pins`: what a map of the workspace draws. Anyone but
+/// staff is answered with every layer empty, as a workspace with no places
+/// answers.
+pub async fn map_pins(
+    mut tc: TenantConn,
+    auth: AuthContext,
+    query: web::Query<PinsQuery>,
+) -> HttpResponse {
+    let query = query.into_inner();
+    let mut filter = PinFilter::default();
+    if let Some(b) = query.bbox.as_deref() {
+        match parse_bbox(b) {
+            Some(bbox) => filter.bbox = Some(bbox),
+            None => return errors::bad_request("bbox is west,south,east,north in degrees"),
+        }
+    }
+    if let Some(layers) = query.layers.as_deref() {
+        match parse_layers(layers) {
+            Some((sites, locations, jobs)) => {
+                filter.sites = sites;
+                filter.locations = locations;
+                filter.jobs = jobs;
+            }
+            None => return errors::bad_request("layers are sites, locations and jobs"),
+        }
+    }
+    match query.client.as_deref().map(str::trim) {
+        None | Some("") => {}
+        Some("none") => filter.client = Some(None),
+        Some(id) => match id.parse::<i32>() {
+            Ok(id) => filter.client = Some(Some(id)),
+            Err(_) => return errors::bad_request("client is a client's id, or none"),
+        },
+    }
+    let reader = reader(&auth);
+    let viewer = VisibilityContext::from_auth(&auth);
+    match tc.run(|conn| pins::pins(conn, &reader, &viewer, &filter)) {
+        Ok(found) => HttpResponse::Ok().json(found),
+        Err(e) => place_error(e.into()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NearbyQuery {
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// `GET /api/places/nearby`: the places nearest a point. Anyone but staff
+/// is answered with none.
+pub async fn nearby(
+    mut tc: TenantConn,
+    auth: AuthContext,
+    query: web::Query<NearbyQuery>,
+) -> HttpResponse {
+    let NearbyQuery { lat, lon, limit } = query.into_inner();
+    if let Err(e) = crate::repository::places::check_point(lat, lon) {
+        return place_error(e);
+    }
+    let reader = reader(&auth);
+    let viewer = VisibilityContext::from_auth(&auth);
+    let point = Point {
+        latitude: lat,
+        longitude: lon,
+    };
+    match tc.run(|conn| pins::nearby(conn, &reader, &viewer, point, limit)) {
+        Ok(found) => HttpResponse::Ok().json(found),
+        Err(e) => place_error(e.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_are_named_and_an_unknown_one_is_refused() {
+        assert_eq!(parse_layers("sites,jobs"), Some((true, false, true)));
+        assert_eq!(parse_layers(" locations "), Some((false, true, false)));
+        assert_eq!(parse_layers(""), Some((false, false, false)));
+        assert_eq!(parse_layers("sites,people"), None);
+    }
 
     #[test]
     fn a_bounding_box_reads_four_edges_in_range() {

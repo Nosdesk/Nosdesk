@@ -25,6 +25,7 @@ pub mod clients;
 pub mod contacts;
 pub mod erasure;
 pub mod locations;
+pub mod pins;
 pub mod placing;
 pub mod search;
 pub mod sites;
@@ -163,6 +164,12 @@ pub(crate) fn check_coordinates(latitude: f64, longitude: f64) -> Result<(), Pla
         });
     }
     Ok(())
+}
+
+/// A point a caller names: [`check_coordinates`] for code outside this
+/// module.
+pub fn check_point(latitude: f64, longitude: f64) -> Result<(), PlaceError> {
+    check_coordinates(latitude, longitude)
 }
 
 #[cfg(test)]

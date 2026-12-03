@@ -2452,10 +2452,272 @@ async fn timelines_and_briefs_name_only_what_the_reader_sees() {
     }
 }
 
-/// Exit: map pins and nearby.
-#[test]
-#[ignore = "P12 (map surfaces)"]
-fn map_pins_and_nearby_give_a_requester_nothing() {}
+/// A second open job at the typed home address of [`jobs`], with no pin of
+/// its own: the two share one place on the map.
+fn second_job_at_home(f: &Fixture) -> i32 {
+    use backend::models::{AddressParts, NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, PlaceInput, PlaceSource};
+    let mut out = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let t: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "At home again".to_string(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(f.requester),
+                ..Default::default()
+            })
+            .get_result(c)?;
+        out = Some(ticket_places::set_place(
+            c,
+            &PlaceReader::Staff,
+            t.id,
+            &PlaceInput {
+                source: PlaceSource::Typed {
+                    address: AddressParts {
+                        street: Some(JOB_HOME[0].to_uppercase()),
+                        city: Some("Richmond".into()),
+                        ..Default::default()
+                    },
+                    pin: None,
+                },
+                residential: None,
+            },
+            None,
+            Some(f.agent),
+        ));
+        Ok(())
+    })
+    .expect("a second job");
+    out.expect("ran").expect("placed").ticket_id
+}
+
+/// Exit: map pins and nearby. Both are staff's alone: Acme's requester and
+/// the outsider are answered with every layer empty, Acme's own office
+/// included, since no requester's browser draws a map. Staff get every
+/// pinned site (a home's pin too, which no sync row carries), the open jobs
+/// grouped by place (a site's jobs under the site, two jobs at one typed
+/// address as one place by its hash) and never a ticket awaiting
+/// confirmation. A token reads them only with the Places scope.
+#[actix_web::test]
+async fn map_pins_and_nearby_give_a_requester_nothing() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let jobs = jobs(&f);
+    let again = second_job_at_home(&f);
+    let pending = pending_at_acme(&f);
+    let (acme, home) = (f.site_ids[0], f.site_ids[2]);
+    let all = "/api/places/pins?layers=sites,locations,jobs";
+    let near_home = "/api/places/nearby?lat=-33.9&lon=151.1";
+
+    // Requesters: nothing, from every layer and every box.
+    for viewer in [f.requester, f.outsider] {
+        for uri in [
+            "/api/places/pins",
+            all,
+            "/api/places/pins?bbox=144,-38.5,146,-37&layers=sites,jobs",
+        ] {
+            let (status, body) = call(&f, viewer, Method::GET, uri, None).await;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).expect("json"),
+                json!({ "sites": [], "locations": [], "jobs": [], "truncated": false }),
+                "GET {uri}"
+            );
+        }
+        for uri in [
+            near_home,
+            "/api/places/nearby?lat=-37.81&lon=144.96&limit=50",
+        ] {
+            let (status, body) = call(&f, viewer, Method::GET, uri, None).await;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).expect("json"),
+                json!({ "sites": [], "jobs": [] }),
+                "GET {uri}"
+            );
+        }
+    }
+    // The repository answers the same, whatever route reaches it.
+    let requester = PlaceReader::for_person(f.requester, false);
+    let mut direct = None;
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        use backend::repository::places::pins::{self, PinFilter, Point};
+        use backend::repository::ticket_visibility::VisibilityContext;
+        let viewer = VisibilityContext::requester_only(f.requester);
+        let filter = PinFilter {
+            locations: true,
+            ..Default::default()
+        };
+        let point = Point {
+            latitude: -37.81,
+            longitude: 144.96,
+        };
+        direct = Some((
+            pins::pins(c, &requester, &viewer, &filter)?,
+            pins::nearby(c, &requester, &viewer, point, None)?,
+        ));
+        Ok(())
+    })
+    .expect("read as the requester");
+    let (pins, near) = direct.expect("ran");
+    assert!(pins.sites.is_empty() && pins.locations.is_empty() && pins.jobs.is_empty());
+    assert!(near.sites.is_empty() && near.jobs.is_empty());
+
+    // Staff: every pinned site, a home's among them.
+    let (status, body) = call(&f, f.agent, Method::GET, all, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let got: Value = serde_json::from_str(&body).expect("json");
+    let site_ids: HashSet<i64> = got["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .filter_map(|s| s["id"].as_i64())
+        .collect();
+    assert_eq!(
+        site_ids,
+        f.site_ids
+            .iter()
+            .map(|id| i64::from(*id))
+            .collect::<HashSet<_>>(),
+        "{got}"
+    );
+    let home_pin = got["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .find(|s| s["id"] == json!(home))
+        .expect("the home");
+    assert_eq!(home_pin["latitude"], -37.81, "{home_pin}");
+    assert_eq!(home_pin["residential"], true);
+    assert_eq!(home_pin["precision"], "manual");
+    assert!(body.contains("12 High St"), "{body}");
+    // Where a place is, never what staff wrote about getting in.
+    for note in ["Ask Sam", "gate code", "Dog in the yard", "alarm 9090"] {
+        assert!(!body.contains(note), "the map carries a note: {note}");
+    }
+
+    // Jobs: one place per site and per address, never the pending ticket.
+    let groups = got["jobs"].as_array().expect("jobs");
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let at_site = groups
+        .iter()
+        .find(|g| g["key"] == json!(format!("site:{acme}")))
+        .expect("Acme's jobs");
+    assert_eq!(
+        at_site["jobs"],
+        json!([{ "ticket_id": jobs.at_acme, "location_id": f.location_ids[0] }]),
+        "the pending ticket {pending} is nobody's job yet"
+    );
+    assert_eq!(at_site["latitude"], -37.81);
+    let at_address = groups
+        .iter()
+        .find(|g| g["site_id"].is_null())
+        .expect("the typed address");
+    assert!(
+        at_address["key"]
+            .as_str()
+            .expect("key")
+            .starts_with("address:v1:"),
+        "{at_address}"
+    );
+    assert_eq!(
+        at_address["jobs"],
+        json!([
+            { "ticket_id": jobs.at_home, "location_id": null },
+            { "ticket_id": again, "location_id": null },
+        ]),
+        "two jobs at one address are one place"
+    );
+    assert_eq!(at_address["latitude"], -33.9001);
+    assert_eq!(at_address["street"], JOB_HOME[0]);
+    assert_eq!(at_address["city"], "Richmond");
+    assert_eq!(at_address["precision"], "manual");
+    assert!(
+        !groups.iter().any(|g| g["jobs"]
+            .as_array()
+            .is_some_and(|j| j.iter().any(|t| t["ticket_id"] == json!(jobs.bare)))),
+        "a ticket with no place is on no map"
+    );
+
+    // A box narrows every layer to the pins inside it.
+    let (_, sydney) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/places/pins?bbox=150,-35,152,-33",
+        None,
+    )
+    .await;
+    let sydney: Value = serde_json::from_str(&sydney).expect("json");
+    assert_eq!(sydney["sites"], json!([]), "{sydney}");
+    assert_eq!(sydney["jobs"].as_array().map(Vec::len), Some(1), "{sydney}");
+    assert_eq!(sydney["jobs"][0]["key"], at_address["key"]);
+    // A client narrows sites to its own; a layer not asked for is empty.
+    let (_, acmes) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        &format!("/api/places/pins?client={}&layers=sites", f.acme),
+        None,
+    )
+    .await;
+    let acmes: Value = serde_json::from_str(&acmes).expect("json");
+    assert_eq!(acmes["sites"].as_array().map(Vec::len), Some(1), "{acmes}");
+    assert_eq!(acmes["sites"][0]["id"], acme);
+    assert_eq!(acmes["jobs"], json!([]));
+    for bad in [
+        "/api/places/pins?bbox=1,2,3",
+        "/api/places/pins?layers=sites,people",
+        "/api/places/pins?client=acme",
+        "/api/places/nearby?lat=91&lon=0",
+    ] {
+        let (status, body) = call(&f, f.agent, Method::GET, bad, None).await;
+        assert!(status.is_client_error(), "GET {bad}: {status} {body}");
+    }
+
+    // Nearby: nearest first, with how far.
+    let (status, near) = call(&f, f.agent, Method::GET, near_home, None).await;
+    assert_eq!(status, StatusCode::OK, "{near}");
+    let near: Value = serde_json::from_str(&near).expect("json");
+    assert_eq!(near["jobs"][0]["key"], at_address["key"], "{near}");
+    assert!(near["jobs"][0]["distance_m"].as_i64().expect("metres") < 500);
+    let far = near["sites"][0]["distance_m"].as_i64().expect("metres");
+    assert!(
+        (690_000..740_000).contains(&far),
+        "Sydney to Melbourne: {far}"
+    );
+    assert_eq!(near["sites"].as_array().map(Vec::len), Some(4));
+    let (_, one) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/places/nearby?lat=-37.81&lon=144.96&limit=1",
+        None,
+    )
+    .await;
+    let one: Value = serde_json::from_str(&one).expect("json");
+    assert_eq!(one["sites"].as_array().map(Vec::len), Some(1), "{one}");
+    assert_eq!(one["sites"][0]["distance_m"], 0);
+
+    // Tokens: the Places scope reads them, and names no ticket but by id.
+    let pool = db.runtime_pool(4);
+    let reader = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    for uri in [all, near_home] {
+        let (status, body) = with_token(&pool, &f.ws, &reader, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
+        for named in ["At Acme", "At home", PENDING_TITLE] {
+            assert!(!body.contains(named), "GET {uri} names {named}: {body}");
+        }
+    }
+    let tickets = mint(&pool, &f.ws, f.agent, &["tickets:read", "assets:read"]).await;
+    for uri in [all, near_home] {
+        let (status, body) = with_token(&pool, &f.ws, &tickets, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}: {body}");
+        assert_eq!(leaks(&f, &body), Vec::<&str>::new());
+        assert_eq!(home_leaks(&body), Vec::<&str>::new());
+    }
+}
 
 /// A search index built over the fixture once it is seeded: its first build
 /// is the backfill an index empty of places gets.

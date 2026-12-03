@@ -101,6 +101,8 @@ async fn places_config_routes_registered() {
             ("DELETE", "/places/locations/1"),
             ("PUT", "/places/locations/1/pin"),
             ("GET", "/places/location-suggestions"),
+            ("GET", "/places/pins"),
+            ("GET", "/places/nearby"),
             ("GET", "/places/sites/1/brief"),
             ("GET", "/places/sites/1/timeline"),
             ("GET", "/places/locations/1/brief"),
@@ -140,6 +142,7 @@ async fn ticket_places_config_routes_registered() {
             ("PUT", "/tickets/1/place"),
             ("DELETE", "/tickets/1/place"),
             ("POST", "/tickets/1/place/refresh"),
+            ("POST", "/tickets/1/place/keep"),
             ("GET", "/tickets/1/place/brief"),
         ],
     )

@@ -7,9 +7,10 @@ import { mountWithProviders } from '@/test/mountWithProviders'
 import { applyWorkspaceFeatures, resetWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 
 // A row on My day has room for a town, or a site's name. Sites answer from
-// the pool; an unnamed address is read over REST, for staff only.
+// the pool; an unnamed address comes from the map's jobs layer, one read
+// for every open job, for staff only.
 
-const places = vi.hoisted(() => ({ getTicketPlace: vi.fn() }))
+const places = vi.hoisted(() => ({ pins: vi.fn() }))
 vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/placesService')>()),
   placesService: places,
@@ -22,7 +23,7 @@ vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
 const env = vi.hoisted(() => ({ staff: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isTechnician: env.staff }) }))
 
-import { JOB_PLACE_ADDRESSES_MAX, useJobPlaceWords, type JobPlaces } from '@/composables/useJobPlaceWords'
+import { useJobPlaceWords, type JobPlaces } from '@/composables/useJobPlaceWords'
 
 const NOW = '2026-12-01T00:00:00Z'
 
@@ -60,24 +61,27 @@ function placed(ticketId: number, siteId: number | null): void {
   })
 }
 
-function copy(ticketId: number, extra: Record<string, unknown> = {}) {
+/** The jobs at one unnamed address, as the map's jobs layer groups them. */
+function group(ticketIds: number[], extra: Record<string, unknown> = {}) {
   return {
-    ticket_id: ticketId,
+    key: `address:v1:${ticketIds[0]}`,
     site_id: null,
-    location_id: null,
-    label: null,
+    address_hash: `v1:${ticketIds[0]}`,
     street: '27 Earl St',
     city: 'Windsor',
-    region: 'VIC',
-    postal_code: '3181',
-    country: 'AU',
     address: '27 Earl St, Windsor VIC 3181',
     latitude: -37.8561,
     longitude: 144.9921,
     precision: 'house',
     place_confirmed: true,
+    residential: true,
+    jobs: ticketIds.map((ticket_id) => ({ ticket_id, location_id: null })),
     ...extra,
   }
+}
+
+function layer(...groups: ReturnType<typeof group>[]) {
+  places.pins.mockResolvedValue({ sites: [], locations: [], jobs: groups, truncated: false })
 }
 
 let wrapper: VueWrapper | null = null
@@ -96,8 +100,8 @@ async function use(ids: Ref<number[]>): Promise<void> {
 
 beforeEach(() => {
   env.staff = true
-  places.getTicketPlace.mockReset()
-  places.getTicketPlace.mockImplementation((id: number) => Promise.resolve(copy(id)))
+  places.pins.mockReset()
+  layer()
   applyWorkspaceFeatures({ places: 'shown' })
 })
 
@@ -109,55 +113,75 @@ afterEach(() => {
 })
 
 describe('useJobPlaceWords', () => {
-  it('names the site in place of a town, from the pool alone', async () => {
+  it('names the site in place of a town, with its address from the pool', async () => {
     site(1, 'Head office')
     placed(506, 1)
     await use(ref([506]))
     expect(result.value.get(506)).toMatchObject({ town: 'Head office', street: '40 Moray St, Southbank VIC 3006' })
     expect(result.value.get(506)?.maps).toContain('-37.827500,144.960100')
-    expect(places.getTicketPlace).not.toHaveBeenCalled()
   })
 
-  it('reads an unnamed address over REST for its town and street', async () => {
+  it('reads an unnamed address from the jobs layer for its town and street', async () => {
     placed(412, null)
+    layer(group([412]))
     await use(ref([412]))
-    expect(places.getTicketPlace).toHaveBeenCalledWith(412)
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
     expect(result.value.get(412)).toMatchObject({ town: 'Windsor', street: '27 Earl St' })
   })
 
   it('sends the address text to the maps app for an approximate pin', async () => {
     placed(413, null)
-    places.getTicketPlace.mockResolvedValue(copy(413, { street: 'Earl St', address: 'Earl St, Windsor VIC 3181', precision: 'street' }))
+    layer(group([413], { street: 'Earl St', address: 'Earl St, Windsor VIC 3181', precision: 'street' }))
     await use(ref([413]))
     const maps = result.value.get(413)?.maps ?? ''
     expect(decodeURIComponent(maps)).toContain('Earl St, Windsor VIC 3181')
     expect(maps).not.toContain('-37.856100')
   })
 
-  it('reads a bounded number of addresses, and only for the jobs on the list', async () => {
-    const ids = Array.from({ length: JOB_PLACE_ADDRESSES_MAX + 5 }, (_, i) => i + 1)
+  it('asks once however many jobs are on the list, and gives each job at one address its words', async () => {
+    const ids = Array.from({ length: 45 }, (_, i) => i + 1)
     for (const id of ids) placed(id, null)
-    placed(900, null)
+    layer(group(ids))
     await use(ref(ids))
-    expect(places.getTicketPlace).toHaveBeenCalledTimes(JOB_PLACE_ADDRESSES_MAX)
-    expect(places.getTicketPlace).not.toHaveBeenCalledWith(900)
-    expect(result.value.size).toBe(JOB_PLACE_ADDRESSES_MAX)
+    expect(places.pins).toHaveBeenCalledTimes(1)
+    expect(result.value.size).toBe(45)
+    expect(result.value.get(45)?.town).toBe('Windsor')
   })
 
-  it('leaves out an address that could not be read, without failing the rest', async () => {
+  it('says a town with no pin yet, and sends the address to the maps app', async () => {
+    placed(414, null)
+    layer(group([414], { latitude: null, longitude: null, precision: null, place_confirmed: null }))
+    await use(ref([414]))
+    expect(result.value.get(414)?.town).toBe('Windsor')
+    expect(decodeURIComponent(result.value.get(414)?.maps ?? '')).toContain('27 Earl St, Windsor VIC 3181')
+  })
+
+  it('leaves out a job the layer does not hold, without failing the rest', async () => {
     placed(1, null)
     placed(2, null)
-    places.getTicketPlace.mockImplementation((id: number) => (id === 1 ? Promise.reject(new Error('gone')) : Promise.resolve(copy(id))))
+    layer(group([2]))
     await use(ref([1, 2]))
     expect(result.value.has(1)).toBe(false)
     expect(result.value.get(2)?.town).toBe('Windsor')
   })
 
-  it('gives a home that is a site its name and no street', async () => {
+  it('gives a home that is a site its name, and its street once the layer has it', async () => {
     site(2, 'Raman house', { residential: true, address: null, latitude: null, longitude: null, has_pin: false })
     placed(7, 2)
     await use(ref([7]))
     expect(result.value.get(7)).toEqual({ town: 'Raman house', street: null, maps: null })
+    wrapper?.unmount()
+    layer(group([7], { key: 'site:2', site_id: 2, address_hash: null, street: '9 Hill Rd', address: '9 Hill Rd, Kew VIC 3101' }))
+    pool.upsert('ticket_place', 7, { ticket_id: 7, site_id: 2, location_id: null, origin: 'site', residential: true, has_point: true, precision: 'house', updated_at: '2026-12-02T00:00:00Z' })
+    await use(ref([7]))
+    await flushPromises()
+    expect(result.value.get(7)).toMatchObject({ town: 'Raman house', street: '9 Hill Rd' })
+    expect(result.value.get(7)?.maps).toContain('-37.856100,144.992100')
+  })
+
+  it('asks the server nothing for a list with no placed job', async () => {
+    await use(ref([1, 2]))
+    expect(places.pins).not.toHaveBeenCalled()
   })
 
   it('has no entry for a job with no place', async () => {
@@ -174,7 +198,7 @@ describe('useJobPlaceWords', () => {
     placed(412, null)
     await use(ref([506, 412]))
     expect(result.value.size).toBe(0)
-    expect(places.getTicketPlace).not.toHaveBeenCalled()
+    expect(places.pins).not.toHaveBeenCalled()
   })
 
   it('gives nothing while Places is off', async () => {
@@ -184,6 +208,6 @@ describe('useJobPlaceWords', () => {
     placed(412, null)
     await use(ref([506, 412]))
     expect(result.value.size).toBe(0)
-    expect(places.getTicketPlace).not.toHaveBeenCalled()
+    expect(places.pins).not.toHaveBeenCalled()
   })
 })
