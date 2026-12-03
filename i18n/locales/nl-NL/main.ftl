@@ -2993,6 +2993,8 @@ admin-webhooks-category-assets = Apparaten
 admin-webhooks-category-projects = Projecten
 admin-webhooks-category-documentation = Documentatie
 admin-webhooks-category-users = Gebruikers
+# MT: pending native review (nl-NL)
+admin-webhooks-category-places = Plaatsen
 admin-webhooks-event-ticket-created = Ticket aangemaakt
 admin-webhooks-event-ticket-updated = Ticket bijgewerkt
 admin-webhooks-event-ticket-deleted = Ticket verwijderd
@@ -13136,6 +13138,22 @@ admin-webhooks-event-asset-record-created = Registratie aangemaakt
 admin-webhooks-event-asset-record-updated = Registratie bijgewerkt
 # MT: pending native review (nl-NL)
 admin-webhooks-event-asset-record-deleted = Registratie verwijderd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-moved = Apparaat verplaatst
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-standin-started = Vervanging gestart
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-standin-ended = Vervanging beëindigd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-created = Vestiging aangemaakt
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-updated = Vestiging bijgewerkt
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-archived = Vestiging gearchiveerd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-restored = Vestiging hersteld
+# MT: pending native review (nl-NL)
+admin-webhooks-event-ticket-place-changed = Plaats van ticket gewijzigd
 # MT: pending native review (nl-NL)
 admin-rule-editor-action-open-asset-record = Een registratie openen op de gekoppelde activa
 # MT: pending native review (nl-NL)

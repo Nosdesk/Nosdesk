@@ -229,6 +229,13 @@ pub fn json_for(site: &Site, reader: &PlaceReader) -> Value {
     }
 }
 
+/// Send a site's sync record as `event_type`. A site's own edits are
+/// `site.created`, `site.updated`, `site.archived` and `site.restored`, which
+/// a workspace's webhooks hear (`services::webhooks::places`). What changes
+/// only its pin or who sees it has its own type, since a webhook is told no
+/// pin: `site.pin_changed` (set or cleared by hand), `site.placed` (the
+/// geocoder's answer), `site.audience_changed` (sent again for each viewer
+/// to decide anew) and `site.erased`.
 // place-reader-exempt: sends the record of a site its caller already read and locked under its reader
 pub(super) fn emit_site(
     conn: &mut DbConnection,
@@ -637,7 +644,7 @@ pub fn set_pin(
             .returning(Site::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_site.
-        emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        emit_site(conn, SyncOp::Update, "site.pin_changed", &site)?;
         super::ticket_places::follow_site_pin(
             conn,
             reader,
@@ -671,7 +678,7 @@ pub fn clear_pin(
             .returning(Site::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_site.
-        emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        emit_site(conn, SyncOp::Update, "site.pin_changed", &site)?;
         super::ticket_places::follow_site_pin(
             conn,
             reader,
@@ -751,7 +758,7 @@ pub fn record_geocode(
             .returning(Site::as_returning())
             .get_result(conn)?;
         // emit::record fires inside emit_site.
-        emit_site(conn, SyncOp::Update, "site.updated", &site)?;
+        emit_site(conn, SyncOp::Update, "site.placed", &site)?;
         if site.latitude.is_some() {
             super::ticket_places::follow_site_pin(
                 conn,
@@ -865,7 +872,7 @@ pub(super) fn resend_unassigned(
         .load(conn)?;
     for site in &rows {
         // emit::record fires inside emit_site.
-        emit_site(conn, SyncOp::Update, "site.updated", site)?;
+        emit_site(conn, SyncOp::Update, "site.audience_changed", site)?;
     }
     Ok(())
 }

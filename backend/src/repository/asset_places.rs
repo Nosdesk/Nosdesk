@@ -224,6 +224,22 @@ fn move_sync_payload(mv: &AssetMove) -> serde_json::Value {
     })
 }
 
+/// Move `id` of `workspace_id`, the workspace named outright for a reader
+/// row security doesn't narrow (the webhook outbox drain). `None` once it is
+/// gone: an import's Remove or an admin's correction.
+pub fn move_in_workspace(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    id: i32,
+) -> QueryResult<Option<AssetMove>> {
+    asset_moves::table
+        .filter(asset_moves::workspace_id.eq(workspace_id))
+        .filter(asset_moves::id.eq(id))
+        .select(AssetMove::as_select())
+        .first(conn)
+        .optional()
+}
+
 /// The latest move of `asset_id` at or before `at`: where the ledger has it
 /// at that moment. Moves at the same moment order by id.
 pub fn move_at(

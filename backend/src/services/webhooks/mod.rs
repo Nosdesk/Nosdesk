@@ -3,6 +3,7 @@
 //! Provides webhook functionality for external integrations.
 
 pub mod delivery;
+pub mod places;
 pub mod service;
 pub mod signature;
 pub mod types;

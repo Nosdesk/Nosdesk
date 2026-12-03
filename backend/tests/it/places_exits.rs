@@ -2126,19 +2126,25 @@ async fn ticket_places_reach_only_who_sees_the_ticket_and_the_place() {
             .any(|t| t.name == "ticket_places")
     );
 
-    // Webhooks: none yet (P19 brings `ticket.place_changed`, ids only).
+    // Webhooks: the places people choose raise `ticket.place_changed`, which
+    // names a site by id and name and any other place by its kind alone
+    // (`webhooks_carry_no_address`); what follows a change made elsewhere
+    // raises nothing.
+    use backend::services::webhooks::WebhookEventType;
     for event in [
         ticket_places::ADDED,
         ticket_places::CHANGED,
         ticket_places::REMOVED,
-        ticket_places::PIN_FOLLOWED,
-        ticket_places::SITE_MOVED,
-        ticket_places::LOCATION_DELETED,
-        ticket_places::ERASED,
-        ticket_places::PLACED,
     ] {
+        assert_eq!(
+            WebhookEventType::from_sync_action(event),
+            Some(WebhookEventType::TicketPlaceChanged),
+            "{event}"
+        );
+    }
+    for event in ticket_places::QUIET_EVENTS {
         assert!(
-            backend::services::webhooks::WebhookEventType::from_sync_action(event).is_none(),
+            WebhookEventType::from_sync_action(event).is_none(),
             "{event}"
         );
     }
@@ -3412,12 +3418,135 @@ async fn moving_a_site_or_a_person_between_clients_moves_what_they_hold() {
     );
 }
 
-/// Exit: webhooks carry ids and names, never a copied or residential
-/// address. No place event raises one yet (checked for ticket places in
-/// `ticket_places_reach_only_who_sees_the_ticket_and_the_place`).
+/// Exit: webhooks (P19). An admin's webhook on every place event hears the
+/// sites made, the asset's moves, both stand-ins and the tickets' places,
+/// by ids and names: never an address (a business site's included), a pin,
+/// an address hash, a note, or the requester's home by name. A job at a
+/// typed home address is its kind alone.
 #[test]
-#[ignore = "P19 (place webhooks)"]
-fn webhooks_carry_no_address() {}
+fn webhooks_carry_no_address() {
+    use backend::schema::webhook_deliveries;
+    use backend::services::webhooks::WebhookService;
+    use backend::sync::session::with_actor_bypass_context;
+
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let events = [
+        "site.created",
+        "site.updated",
+        "site.archived",
+        "site.restored",
+        "asset.moved",
+        "asset.standin_started",
+        "asset.standin_ended",
+        "ticket.place_changed",
+    ];
+    let hook = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::webhooks::create_webhook(
+            c,
+            "places".to_string(),
+            "https://example.invalid/places".to_string(),
+            "whsec_test".to_string(),
+            events.iter().map(|e| e.to_string()).collect(),
+            None,
+            None,
+        )
+    })
+    .expect("a webhook")
+    .id;
+    stand_in(&f);
+    let jobs = jobs(&f);
+
+    let mut conn = f.pool.get().expect("conn");
+    loop {
+        let (_, more) = with_actor_bypass_context(
+            &mut conn,
+            &ActorContext::system(REF),
+            WebhookService::drain_batch_txn,
+        )
+        .expect("drain the outbox");
+        if !more {
+            break;
+        }
+    }
+    let got: Vec<(String, Value)> = run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        webhook_deliveries::table
+            .filter(webhook_deliveries::webhook_id.eq(hook))
+            .order(webhook_deliveries::id.asc())
+            .select((webhook_deliveries::event_type, webhook_deliveries::payload))
+            .load(c)
+    })
+    .expect("the deliveries");
+    let heard: HashSet<&str> = got.iter().map(|(e, _)| e.as_str()).collect();
+    for event in [
+        "site.created",
+        "asset.moved",
+        "asset.standin_started",
+        "ticket.place_changed",
+    ] {
+        assert!(heard.contains(event), "{event}: {heard:?}");
+    }
+
+    let text = serde_json::to_string(&got).expect("json");
+    let hashes: Vec<String> =
+        with_actor_bypass_context(&mut conn, &ActorContext::system(REF), |c| {
+            use backend::schema::{sites as site_rows, ticket_places as place_rows};
+            let mut out: Vec<Option<String>> =
+                site_rows::table.select(site_rows::address_hash).load(c)?;
+            out.extend(
+                place_rows::table
+                    .select(place_rows::address_hash)
+                    .load::<Option<String>>(c)?,
+            );
+            Ok::<_, diesel::result::Error>(out.into_iter().flatten().collect())
+        })
+        .expect("the hashes");
+    assert!(!hashes.is_empty());
+    let mut never: Vec<String> = [
+        "14 Church St",
+        "77 Quarry Rd",
+        "12 High St",
+        "5 Forge Lane",
+        "Richmond",
+        "Requester home",
+        "HOME-1",
+        "Home study",
+        "-37.81",
+        "144.96",
+        "v1:",
+    ]
+    .iter()
+    .chain(JOB_HOME.iter())
+    .chain(f.notes.iter())
+    .map(|s| s.to_string())
+    .collect();
+    never.extend(hashes);
+    for secret in &never {
+        assert!(!text.contains(secret.as_str()), "a webhook names {secret}");
+    }
+    // Business places by name.
+    for named in ["Acme Head office", "Bolt Depot", "Acme comms room"] {
+        assert!(text.contains(named), "{named}");
+    }
+    // The job at a typed home address is its kind alone.
+    let at_home: Vec<&Value> = got
+        .iter()
+        .filter(|(e, d)| e == "ticket.place_changed" && d["data"]["ticket_id"] == jobs.at_home)
+        .map(|(_, d)| &d["data"])
+        .collect();
+    assert_eq!(
+        at_home,
+        vec![&json!({ "ticket_id": jobs.at_home, "place": { "kind": "address" } })]
+    );
+    // The requester's home site goes out as its id alone.
+    let home = got
+        .iter()
+        .find(|(e, d)| e == "site.created" && d["data"]["id"] == f.site_ids[2])
+        .map(|(_, d)| &d["data"])
+        .expect("the home's site.created");
+    assert_eq!(home["name"], Value::Null);
+    assert_eq!(home["residential"], true);
+}
 
 /// Exit: the portal's Where field and the ticket's place row.
 #[test]
