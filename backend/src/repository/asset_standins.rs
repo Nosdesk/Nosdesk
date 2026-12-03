@@ -376,6 +376,21 @@ pub fn get(conn: &mut DbConnection, id: i32) -> QueryResult<Option<AssetStandin>
         .optional()
 }
 
+/// Span `id` of `workspace_id`, the workspace named outright for a reader
+/// row security doesn't narrow (the webhook outbox drain).
+pub fn get_in_workspace(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    id: i32,
+) -> QueryResult<Option<AssetStandin>> {
+    asset_standins::table
+        .filter(asset_standins::workspace_id.eq(workspace_id))
+        .filter(asset_standins::id.eq(id))
+        .select(AssetStandin::as_select())
+        .first(conn)
+        .optional()
+}
+
 /// The live span standing in for `asset_id`, if any.
 pub fn live_for_original(
     conn: &mut DbConnection,

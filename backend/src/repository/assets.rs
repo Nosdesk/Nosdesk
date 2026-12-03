@@ -1010,6 +1010,26 @@ pub fn get_device_by_id(conn: &mut DbConnection, device_id: i32) -> QueryResult<
     assets::table.find(device_id).first(conn)
 }
 
+/// The names of those of `ids` that are `workspace_id`'s assets, the
+/// workspace named outright for a reader row security doesn't narrow (the
+/// webhook outbox drain).
+pub fn names_in_workspace(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    ids: &[i32],
+) -> QueryResult<std::collections::HashMap<i32, String>> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    Ok(assets::table
+        .filter(assets::workspace_id.eq(workspace_id))
+        .filter(assets::id.eq_any(ids))
+        .select((assets::id, assets::name))
+        .load::<(i32, String)>(conn)?
+        .into_iter()
+        .collect())
+}
+
 /// The workspace that owns an asset, for the asset media route, which derives
 /// the workspace from the resource because a direct browser load carries no
 /// selection header. Call it elevated (BYPASSRLS): it reveals only a workspace

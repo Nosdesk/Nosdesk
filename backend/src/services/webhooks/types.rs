@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::repository::places::ticket_places;
+
 /// Webhook event types that map to SSE events
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WebhookEventType {
@@ -50,6 +52,17 @@ pub enum WebhookEventType {
 
     // SLA events
     TicketSlaBreached,
+
+    // Place events (location 1.2): ids and names only, never an address or
+    // a pin. Their payloads are built in `super::places`.
+    SiteCreated,
+    SiteUpdated,
+    SiteArchived,
+    SiteRestored,
+    AssetMoved,
+    AssetStandinStarted,
+    AssetStandinEnded,
+    TicketPlaceChanged,
 }
 
 impl WebhookEventType {
@@ -81,13 +94,21 @@ impl WebhookEventType {
             Self::UserUpdated => "user.updated",
             Self::UserDeleted => "user.deleted",
             Self::TicketSlaBreached => "ticket.sla_breached",
+            Self::SiteCreated => "site.created",
+            Self::SiteUpdated => "site.updated",
+            Self::SiteArchived => "site.archived",
+            Self::SiteRestored => "site.restored",
+            Self::AssetMoved => "asset.moved",
+            Self::AssetStandinStarted => "asset.standin_started",
+            Self::AssetStandinEnded => "asset.standin_ended",
+            Self::TicketPlaceChanged => "ticket.place_changed",
         }
     }
 
     /// Every event type, in the order the API lists them. `all()` and
     /// `from_str` both derive from this, so an event name can't be offered
     /// without also being accepted and delivered.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 33] = [
         Self::TicketCreated,
         Self::TicketUpdated,
         Self::TicketDeleted,
@@ -113,6 +134,14 @@ impl WebhookEventType {
         Self::UserUpdated,
         Self::UserDeleted,
         Self::TicketSlaBreached,
+        Self::SiteCreated,
+        Self::SiteUpdated,
+        Self::SiteArchived,
+        Self::SiteRestored,
+        Self::AssetMoved,
+        Self::AssetStandinStarted,
+        Self::AssetStandinEnded,
+        Self::TicketPlaceChanged,
     ];
 
     /// Parse from string
@@ -184,6 +213,24 @@ impl WebhookEventType {
             "user.created" => Self::UserCreated,
             "user.updated" => Self::UserUpdated,
             "user.deleted" => Self::UserDeleted,
+            // A site's own edits. Its pin set, cleared or placed by the
+            // geocoder, a resend when who sees it changed, and erasure carry
+            // their own event types and raise nothing: a webhook is told no
+            // pin, so it would hear the same site again.
+            "site.created" => Self::SiteCreated,
+            "site.updated" => Self::SiteUpdated,
+            "site.archived" => Self::SiteArchived,
+            "site.restored" => Self::SiteRestored,
+            "asset_move.created" => Self::AssetMoved,
+            "asset_standin.started" => Self::AssetStandinStarted,
+            "asset_standin.ended" => Self::AssetStandinEnded,
+            // The places people choose. The rest follow a change made
+            // somewhere else (a site's pin or address, a deleted location,
+            // erasure, the map's background job) and stay out, as they stay
+            // out of the ticket's history.
+            ticket_places::ADDED | ticket_places::CHANGED | ticket_places::REMOVED => {
+                Self::TicketPlaceChanged
+            }
             _ => return None,
         })
     }
@@ -231,9 +278,9 @@ mod tests {
                 | AssetDeleted | AssetLinked | AssetUnlinked | AssetRecordCreated
                 | AssetRecordUpdated | AssetRecordDeleted | ProjectAssigned | ProjectUnassigned
                 | TicketLinked | TicketUnlinked | DocumentationCreated | DocumentationUpdated
-                | UserCreated | UserUpdated | UserDeleted | TicketSlaBreached => {
-                    WebhookEventType::ALL.contains(&e)
-                }
+                | UserCreated | UserUpdated | UserDeleted | TicketSlaBreached | SiteCreated
+                | SiteUpdated | SiteArchived | SiteRestored | AssetMoved | AssetStandinStarted
+                | AssetStandinEnded | TicketPlaceChanged => WebhookEventType::ALL.contains(&e),
             }
         }
         assert!(WebhookEventType::ALL.into_iter().all(listed));
@@ -265,6 +312,9 @@ mod tests {
             "asset.record_created",
             "asset.record_updated",
             "asset.record_deleted",
+            "asset.moved",
+            "asset.standin_started",
+            "asset.standin_ended",
         ] {
             assert!(all.contains(&e), "{e}");
         }
@@ -323,6 +373,35 @@ mod tests {
             ("workflow_state.created", None),
             ("cycle.created", None),
             ("asset_lifecycle_event.created", None),
+            // Places: a site's own edits, moves, stand-ins and the places
+            // people choose for a ticket.
+            ("site.created", Some(SiteCreated)),
+            ("site.updated", Some(SiteUpdated)),
+            ("site.archived", Some(SiteArchived)),
+            ("site.restored", Some(SiteRestored)),
+            ("asset_move.created", Some(AssetMoved)),
+            ("asset_standin.started", Some(AssetStandinStarted)),
+            ("asset_standin.ended", Some(AssetStandinEnded)),
+            ("ticket_place.added", Some(TicketPlaceChanged)),
+            ("ticket_place.changed", Some(TicketPlaceChanged)),
+            ("ticket_place.removed", Some(TicketPlaceChanged)),
+            // A site's pin, the geocoder's answer, a resend and erasure
+            // change nothing a webhook is told.
+            ("site.pin_changed", None),
+            ("site.placed", None),
+            ("site.audience_changed", None),
+            ("site.erased", None),
+            // Nor what follows a change made elsewhere.
+            ("ticket_place.pin_followed", None),
+            ("ticket_place.site_moved", None),
+            ("ticket_place.location_deleted", None),
+            ("ticket_place.erased", None),
+            ("ticket_place.placed", None),
+            ("ticket_place.site_move_kept", None),
+            // Locations, contacts and clients have no webhook events.
+            ("site_location.created", None),
+            ("site_contact.added", None),
+            ("client.created", None),
         ];
         for (event_type, expected) in cases {
             assert_eq!(

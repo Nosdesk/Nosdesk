@@ -23,9 +23,12 @@
   },
   "events": [
     { "type": "site.created", "op": "I" },
-    { "type": "site.updated", "op": "U" },
+    { "type": "site.updated", "op": "U", "note": "an edit of the site itself" },
     { "type": "site.archived", "op": "U" },
     { "type": "site.restored", "op": "U" },
+    { "type": "site.pin_changed", "op": "U", "note": "its pin set or cleared by hand" },
+    { "type": "site.placed", "op": "U", "note": "the map's background job placed its address, or recorded that it can't be placed" },
+    { "type": "site.audience_changed", "op": "U", "note": "sent again, unchanged, after the workspace's first client closed unassigned sites to requesters, so each viewer's sync decides it anew" },
     { "type": "site.erased", "op": "U", "note": "purge coarsened a residential site made from the purged person's home to its suburb and postcode" },
     { "type": "site.deleted", "op": "D", "note": "never recorded: the delta and the live stream send it, naming only the id, in place of a row the viewer can no longer see (a site moved to another client)" }
   ],

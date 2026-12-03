@@ -3001,6 +3001,8 @@ admin-webhooks-category-assets = Appareils
 admin-webhooks-category-projects = Projets
 admin-webhooks-category-documentation = Documentation
 admin-webhooks-category-users = Utilisateurs
+# MT: pending native review (fr-FR)
+admin-webhooks-category-places = Lieux
 admin-webhooks-event-ticket-created = Ticket créé
 admin-webhooks-event-ticket-updated = Ticket mis à jour
 admin-webhooks-event-ticket-deleted = Ticket supprimé
@@ -13165,6 +13167,22 @@ admin-webhooks-event-asset-record-created = Intervention créée
 admin-webhooks-event-asset-record-updated = Intervention mise à jour
 # MT: pending native review (fr-FR)
 admin-webhooks-event-asset-record-deleted = Intervention supprimée
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-moved = Appareil déplacé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-standin-started = Remplacement temporaire commencé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-standin-ended = Remplacement temporaire terminé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-created = Site créé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-updated = Site mis à jour
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-archived = Site archivé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-restored = Site restauré
+# MT: pending native review (fr-FR)
+admin-webhooks-event-ticket-place-changed = Lieu du ticket modifié
 # MT: pending native review (fr-FR)
 admin-rule-editor-action-open-asset-record = Ouvrir une intervention sur les ressources liées
 # MT: pending native review (fr-FR)
