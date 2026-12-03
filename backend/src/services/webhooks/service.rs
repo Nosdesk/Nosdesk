@@ -20,13 +20,32 @@ pub struct WebhookService {
     delivery_tx: mpsc::Sender<DeliveryTask>,
 }
 
-/// A sync event's data as it leaves for a workspace's endpoints. A `user.*`
-/// row is the person's whole projection, kept whole in the event log for their
-/// own sessions; an endpoint gets what the workspace's staff see of someone
-/// else (`user_projection`), never the person's platform role or preferences.
-fn outward_data(event_type: &str, data: &serde_json::Value) -> serde_json::Value {
+/// A sync event's data as it leaves for `workspace_id`'s endpoints.
+///
+/// - A `user.*` row is the person's whole projection, kept whole in the event
+///   log for their own sessions; an endpoint gets what the workspace's staff
+///   see of someone else (`user_projection`), never the person's platform
+///   role or preferences.
+/// - A place event is built from an allow-list of ids and names
+///   ([`super::places`]): its sync record carries a business site's address
+///   and pin, and no names.
+///
+/// `sync_event_type` is the row's own type, which `webhook_type` maps from.
+/// The drain reads past row security, so a read here names `workspace_id`.
+fn outward_data(
+    conn: &mut crate::db::DbConnection,
+    workspace_id: i32,
+    webhook_type: WebhookEventType,
+    sync_event_type: &str,
+    data: &serde_json::Value,
+) -> diesel::QueryResult<serde_json::Value> {
+    if let Some(place) =
+        super::places::payload(conn, workspace_id, webhook_type, sync_event_type, data)?
+    {
+        return Ok(place);
+    }
     let mut data = data.clone();
-    if event_type.starts_with("user.") {
+    if webhook_type.as_str().starts_with("user.") {
         crate::sync::user_projection::value_for_viewer(
             &mut data,
             crate::sync::user_projection::Viewer {
@@ -35,7 +54,7 @@ fn outward_data(event_type: &str, data: &serde_json::Value) -> serde_json::Value
             },
         );
     }
-    data
+    Ok(data)
 }
 
 impl WebhookService {
@@ -223,11 +242,13 @@ impl WebhookService {
                 if subscribers.is_empty() {
                     continue;
                 }
+                // Built only for a workspace with subscribers: a place
+                // event's names are read here.
                 let payload = WebhookPayload {
                     id: Uuid::now_v7(),
                     event_type: event_type_str.to_string(),
                     timestamp: Utc::now(),
-                    data: outward_data(event_type_str, data),
+                    data: outward_data(conn, *workspace_id, webhook_type, event_type, data)?,
                 };
                 for webhook in subscribers {
                     pending.push((

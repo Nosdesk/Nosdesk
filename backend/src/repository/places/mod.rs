@@ -20,6 +20,9 @@
 //! **Erasure.** [`erasure::purge_person`] coarsens what purge must not keep
 //! of a person's home: their residential sites, and the residential ticket
 //! places tied to them.
+//!
+//! **Webhooks.** [`webhooks`] decides what a workspace's webhooks are told
+//! of a place: ids and names, and nothing of a home but its id.
 
 pub mod access;
 pub mod clients;
@@ -33,6 +36,7 @@ pub mod search;
 pub mod sites;
 pub mod suggestions;
 pub mod ticket_places;
+pub mod webhooks;
 
 pub use access::{PlaceReader, SiteSight};
 

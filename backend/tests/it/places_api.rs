@@ -975,7 +975,7 @@ async fn writes_send_no_notes_and_no_residential_address() {
     }
     let office_pinned = actions
         .iter()
-        .filter(|(e, d)| e == "site.updated" && d["id"] == office["id"])
+        .filter(|(e, d)| e == "site.pin_changed" && d["id"] == office["id"])
         .map(|(_, d)| d)
         .next()
         .expect("the office's pin");
