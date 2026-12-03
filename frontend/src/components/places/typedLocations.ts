@@ -74,6 +74,14 @@ export function typedCounts(rows: readonly TypedLocation[]): { names: number; as
   return { names: rows.length, assets: rows.reduce((n, r) => n + r.assetIds.length, 0) }
 }
 
+/** The rows a sort emptied: every asset of theirs among those it moved. A
+ *  row with an asset left behind stays listed, so the list never claims a
+ *  move the server didn't make. */
+export function rowsMoved(rows: readonly TypedLocation[], movedIds: Iterable<number>): TypedLocation[] {
+  const moved = new Set(movedIds)
+  return rows.filter((r) => r.assetIds.every((id) => moved.has(id)))
+}
+
 /** What putting strings inside a place did, in one line. */
 export function insideDoneText(made: readonly LocationFromText[], place: string, t: Translate): string {
   const moved = made.reduce((n, m) => n + m.moved_asset_ids.length, 0)

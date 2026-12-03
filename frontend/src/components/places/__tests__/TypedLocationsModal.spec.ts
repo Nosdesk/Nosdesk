@@ -122,9 +122,9 @@ beforeEach(() => {
   env.clients = false
   places.locationsFromText.mockResolvedValue([
     { text: 'Comms', created: true, asset_ids: [3], moved_asset_ids: [3] },
-    { text: 'Server room', created: true, asset_ids: [1, 2], moved_asset_ids: [1, 2] },
+    { text: 'Server room', created: true, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2, 5] },
   ])
-  places.siteFromText.mockResolvedValue({ text: 'Server room', site: { id: 9, name: 'Server room' }, asset_ids: [1, 2], moved_asset_ids: [1, 2] })
+  places.siteFromText.mockResolvedValue({ text: 'Server room', site: { id: 9, name: 'Server room' }, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2, 5] })
 })
 
 afterEach(() => {
@@ -153,6 +153,20 @@ describe('TypedLocationsModal', () => {
     expect(listed(w)).toEqual(['Head office L2'])
     expect(button(w, 'typed-done').text()).toContain('places-typed-done-inside')
     expect(places.siteFromText).not.toHaveBeenCalled()
+  })
+
+  it('keeps a string listed while one of its assets was left where it was', async () => {
+    places.locationsFromText.mockResolvedValue([
+      { text: 'Comms', created: true, asset_ids: [3], moved_asset_ids: [3] },
+      { text: 'Server room', created: true, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2] },
+    ])
+    const w = await open()
+    await tick(w, 'Comms')
+    await tick(w, 'Server room')
+    await button(w, 'typed-put-inside').trigger('click')
+    await button(w, 'picker-site').trigger('click')
+    await flushPromises()
+    expect(listed(w)).toEqual(['Head office L2', 'Server room'])
   })
 
   it('makes one string a site named from it, with an address from the picker, in one request', async () => {

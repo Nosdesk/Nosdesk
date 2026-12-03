@@ -1103,6 +1103,8 @@ async fn a_string_assets_carry_becomes_a_site_and_its_assets_move_there() {
     let f = seed(&db);
     let rack = asset(&f, "Rack 1", Some("Server room"));
     let ups = asset(&f, "UPS 1", Some(" server ROOM "));
+    // Trimmed of tabs and no-break spaces too, as the web app lists them.
+    let panel = asset(&f, "Patch panel", Some("\tServer room\u{a0}"));
     let placed = asset(&f, "Switch 1", Some("Server room"));
     staff_move(&f, to(placed, Place::site(f.workshop, None)));
     let printer = asset(&f, "Printer 1", Some("Mail room"));
@@ -1163,13 +1165,13 @@ async fn a_string_assets_carry_becomes_a_site_and_its_assets_move_there() {
     assert_eq!(made["site"]["name"], "Server room");
     assert_eq!(made["site"]["street"], "14 Church St");
     assert_eq!(made["site"]["residential"], false);
-    let mut carriers = vec![rack, ups, placed];
+    let mut carriers = vec![rack, ups, panel, placed];
     carriers.sort_unstable();
     assert_eq!(made["asset_ids"], json!(carriers));
-    let mut moved = vec![rack, ups];
+    let mut moved = vec![rack, ups, panel];
     moved.sort_unstable();
     assert_eq!(made["moved_asset_ids"], json!(moved));
-    for id in [rack, ups] {
+    for id in [rack, ups, panel] {
         let a = read(&f, id);
         assert_eq!(Place::current_of(&a), Place::site(site, None));
         assert_eq!(Place::home_of(&a), Place::site(site, None));
@@ -1195,8 +1197,8 @@ async fn a_string_assets_carry_becomes_a_site_and_its_assets_move_there() {
     });
     let count = |t: &str| emitted.iter().filter(|e| *e == t).count();
     assert_eq!(count("site.created"), 1, "{emitted:?}");
-    assert_eq!(count("asset_move.created"), 2, "{emitted:?}");
-    assert_eq!(count("asset.updated"), 2, "{emitted:?}");
+    assert_eq!(count("asset_move.created"), 3, "{emitted:?}");
+    assert_eq!(count("asset.updated"), 3, "{emitted:?}");
 
     // A name that's taken is refused, and moves nothing.
     let (status, taken) = call(

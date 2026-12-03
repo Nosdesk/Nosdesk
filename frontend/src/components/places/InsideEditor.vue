@@ -35,7 +35,7 @@ import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import { extractErrorMessage } from '@/utils/errors'
 import { LOCATION_CATALOGUE, pickedOutline, type CataloguePick } from './locationCatalogue'
 import TypedLocationList from './TypedLocationList.vue'
-import { typedLocations, type TypedAsset } from './typedLocations'
+import { rowsMoved, typedLocations, type TypedAsset } from './typedLocations'
 import {
   arrangeLocation,
   childrenByParent,
@@ -175,7 +175,8 @@ function addFromAssets(): Promise<void> {
     const rows = tickedRows.value
     const made = await placesService.locationsFromText(props.siteId, rows.map((r) => r.text), props.parentId ?? null, moveAssets.value)
     tickedKeys.value = new Set()
-    if (moveAssets.value) added.value = new Set([...added.value, ...rows.map((r) => r.key)])
+    const emptied = rowsMoved(rows, made.flatMap((m) => m.moved_asset_ids))
+    added.value = new Set([...added.value, ...emptied.map((r) => r.key)])
     const created = made.filter((m) => m.created).length
     const moved = made.reduce((n, m) => n + m.moved_asset_ids.length, 0)
     const text = addedText(created, made.length - created)

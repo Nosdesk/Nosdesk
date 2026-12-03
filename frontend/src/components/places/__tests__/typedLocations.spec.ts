@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LocationFromText, SiteFromText } from '@nosdesk/core/services/placesService'
-import { insideDoneText, siteDoneText, typedCounts, typedKey, typedLocations } from '../typedLocations'
+import { insideDoneText, rowsMoved, siteDoneText, typedCounts, typedKey, typedLocations } from '../typedLocations'
 
 // The typed locations Places offers to sort: the strings assets at no site
 // carry, folded as the server matches them, so what is listed is exactly
@@ -58,6 +58,19 @@ describe('typedLocations', () => {
     ])
     expect(typedCounts(rows)).toEqual({ names: 2, assets: 3 })
     expect(typedCounts([])).toEqual({ names: 0, assets: 0 })
+  })
+})
+
+describe('rowsMoved', () => {
+  it('counts a row sorted only once every asset of it moved', () => {
+    const rows = typedLocations([
+      { id: 1, location: 'A' },
+      { id: 2, location: 'A' },
+      { id: 3, location: 'B' },
+    ])
+    expect(rowsMoved(rows, [1, 3]).map((r) => r.text)).toEqual(['B'])
+    expect(rowsMoved(rows, [1, 2, 3]).map((r) => r.text)).toEqual(['A', 'B'])
+    expect(rowsMoved(rows, [])).toEqual([])
   })
 })
 

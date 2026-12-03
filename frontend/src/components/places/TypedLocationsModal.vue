@@ -17,8 +17,8 @@ one transaction, so a refusal moves nothing. Moved assets keep their text
 as a note, and the asset's place becomes its usual place too.
 
 Leaving a string is doing nothing with it: it stays on its assets and on
-the list. A sorted string leaves the list at once; the pool confirms it as
-the moves arrive.
+the list. A string whose assets all moved leaves the list at once; the pool
+confirms it as the moves arrive.
 -->
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
@@ -37,7 +37,7 @@ import PlacePickerHost from './picker/PlacePickerHost.vue'
 import { siteFromChoice, type PlaceChoice, type SiteChoice } from './picker/pickerModel'
 import type { Translate } from './placesModel'
 import TypedLocationList from './TypedLocationList.vue'
-import { insideDoneText, siteDoneText, type TypedLocation } from './typedLocations'
+import { insideDoneText, rowsMoved, siteDoneText, type TypedLocation } from './typedLocations'
 
 const props = defineProps<{
   show: boolean
@@ -85,8 +85,9 @@ function tick(key: string, on: boolean): void {
   ticked.value = next
 }
 
-function markSorted(rows: readonly TypedLocation[]): void {
-  sorted.value = new Set([...sorted.value, ...rows.map((r) => r.key)])
+/** Off the list: the rows whose assets all moved. */
+function markSorted(rows: readonly TypedLocation[], movedIds: Iterable<number>): void {
+  sorted.value = new Set([...sorted.value, ...rowsMoved(rows, movedIds).map((r) => r.key)])
   ticked.value = new Set()
 }
 
@@ -109,7 +110,7 @@ async function putInside(choice: PlaceChoice): Promise<void> {
       choice.locationId,
       true,
     )
-    markSorted(rows)
+    markSorted(rows, made.flatMap((m) => m.moved_asset_ids))
     done.value = insideDoneText(made, choice.label, t)
     await queryCache.invalidateQueries({ key: ['places'] })
   } catch (e) {
@@ -172,7 +173,7 @@ async function makeSite(): Promise<void> {
       pin: pinAfter,
       move_assets: true,
     })
-    markSorted([row])
+    markSorted([row], made.moved_asset_ids)
     done.value = siteDoneText(made, t)
     step.value = 'list'
     siteRow.value = null
@@ -309,7 +310,6 @@ function back(): void {
     :anchor="insideAnchor"
     accepts="site"
     placement="bottom-start"
-    :back-label="$t('places-typed-title')"
     @close="insideOpen = false"
     @choose="putInside"
   />
