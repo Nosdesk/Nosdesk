@@ -31,8 +31,9 @@ export const placesKeys = {
   siteBrief: (siteId: number) => ['places', 'site', siteId, 'brief'] as const,
   locationBrief: (locationId: number) => ['places', 'location', locationId, 'brief'] as const,
   ticketPlaceBrief: (ticketId: number) => ['places', 'ticket', ticketId, 'brief'] as const,
-  /** Where every open job is: one read for Places, My day and the lists. */
-  jobPins: ['places', 'pins', 'jobs'] as const,
+  /** What the workspace's maps draw (pinned sites, locations and where
+   *  every open job is): one read for Places, My day and the lists. */
+  mapPins: ['places', 'pins'] as const,
   siteTimeline: (siteId: number, filter?: PlaceTimelineParams) =>
     ['places', 'site', siteId, 'timeline', filter ?? {}] as const,
   locationTimeline: (locationId: number, filter?: PlaceTimelineParams) =>

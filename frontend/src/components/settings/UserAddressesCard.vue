@@ -285,9 +285,11 @@ const removePin = () => writePin((a) => clearUserAddressPin(props.uuid, a.id));
         :key="a.id"
         class="bg-surface-alt rounded-lg border border-subtle overflow-hidden"
       >
-        <div class="flex items-start gap-3 p-3">
+        <!-- The row's buttons drop under the address where the two don't
+             fit side by side, so a phone never squeezes it to a word a line. -->
+        <div class="flex flex-wrap items-start gap-3 p-3">
           <Icon name="mapPin" size="md" class="text-secondary shrink-0 mt-0.5" />
-          <div class="min-w-0 flex-1">
+          <div class="min-w-48 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-xs font-medium text-tertiary uppercase tracking-wide">
                 {{ t(`user-addresses-type-${a.address_type}`) }}
@@ -309,7 +311,7 @@ const removePin = () => writePin((a) => clearUserAddressPin(props.uuid, a.id));
               {{ t('user-addresses-not-placed') }}
             </p>
           </div>
-          <div v-if="editable && !a.source" class="flex items-center gap-2 shrink-0">
+          <div v-if="editable && !a.source" class="ml-auto flex items-center gap-2 shrink-0">
             <Button v-if="!a.is_primary" variant="secondary" size="sm" @click="setPrimary(a)">
               {{ t('user-addresses-set-primary') }}
             </Button>

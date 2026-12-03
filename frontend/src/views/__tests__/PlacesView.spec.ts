@@ -175,6 +175,24 @@ describe('Places with the map on', () => {
     expect(mapCalls.setView).toHaveBeenCalledTimes(1)
   })
 
+  it('draws a home’s pin from the pins read, since no sync row carries it', async () => {
+    pool.upsert('site', 9, {
+      id: 9, name: 'Raman house', code: null, kind: null, status: 'active', residential: true, time_zone: null,
+      has_pin: true, precision: 'house', place_confirmed: true, address: null, latitude: null, longitude: null,
+      archived_at: null, updated_at: '2026-12-01T00:00:00Z',
+    })
+    places.pins.mockResolvedValue({
+      sites: [{ id: 9, name: 'Raman house', client_id: null, latitude: -37.8561, longitude: 144.9921, precision: 'house', place_confirmed: true, address: '27 Earl St, Windsor VIC 3181', city: 'Windsor', residential: true }],
+      locations: [],
+      jobs: [],
+      truncated: false,
+    })
+    const w = await mountAt()
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
+    expect((mapProps.value!.pins as { id: string; lat: number }[]).find((p) => p.id === 'site:9')?.lat).toBe(-37.8561)
+    expect(w.find('[data-row="site:9"]').text()).toContain('Windsor')
+  })
+
   it('a location with no pin of its own is shown by its site’s', async () => {
     seedPlaces()
     await mountAt('/places?loc=13')

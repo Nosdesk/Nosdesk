@@ -6,8 +6,9 @@
  * and follow the live stream. The pool leaves out what purge must be able to
  * reach (a home's address and pin, a ticket's copied address), and a site's
  * town: those are read over REST, cached by Pinia Colada, and merged in.
- * Where the open jobs are comes from one read of the map's jobs layer
- * (`useJobPins`), which groups the jobs at one unnamed address by its hash.
+ * The pins come from one read of `GET /api/places/pins` (`useJobPins`):
+ * every pinned site and location, a home's too, and where the open jobs
+ * are, with the jobs at one unnamed address grouped by its hash.
  */
 import { computed, watch, type ComputedRef } from 'vue'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
@@ -86,7 +87,7 @@ export interface UsePlaces {
 /** `enabled` false (the Places area turned off) asks the server nothing. */
 export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
   const poolSites = useAggregate<SiteRow>('site')
-  const locations = useAggregate<SiteLocationRow>('site_location')
+  const poolLocations = useAggregate<SiteLocationRow>('site_location')
   const assets = useAggregate<PlaceAsset>('asset')
   const tickets = useAggregate<SyncTicket>('ticket')
   const ticketPlaces = useAggregate<TicketPlaceRow>('ticket_place')
@@ -102,17 +103,30 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
     if (before !== undefined && now !== before && enabled()) void listQuery.refetch()
   })
 
+  // What the maps draw, in one read: where each open job is, and the pins
+  // the pool never carries (a home's, and a location's inside a home).
+  const { byTicket: jobPlaces, sites: sitePinRows, locations: locationPinRows } = useJobPins(enabled, true)
+  const sitePinById = computed(() => new Map(sitePinRows.value.map((p) => [p.id, p])))
+  const locationPinById = computed(() => new Map(locationPinRows.value.map((p) => [p.id, p])))
+
   const sites = computed<SiteView[]>(() =>
     poolSites.value.map((row) => {
       const detail = details.value.get(row.id)
-      if (!detail) return row
+      const pin = sitePinById.value.get(row.id)
+      if (!detail && !pin) return row
       return {
         ...row,
-        city: detail.city,
-        address: row.address ?? detail.address,
-        latitude: row.latitude ?? detail.latitude,
-        longitude: row.longitude ?? detail.longitude,
+        city: detail?.city ?? pin?.city,
+        address: row.address ?? detail?.address ?? pin?.address ?? null,
+        latitude: row.latitude ?? pin?.latitude ?? detail?.latitude ?? null,
+        longitude: row.longitude ?? pin?.longitude ?? detail?.longitude ?? null,
       }
+    }),
+  )
+  const locations = computed<SiteLocationRow[]>(() =>
+    poolLocations.value.map((row) => {
+      const pin = row.latitude == null ? locationPinById.value.get(row.id) : undefined
+      return pin ? { ...row, latitude: pin.latitude, longitude: pin.longitude } : row
     }),
   )
 
@@ -122,10 +136,6 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
   )
 
   const openPlaces = computed(() => ticketPlaces.value.filter((p) => openTickets.value.has(p.ticket_id)))
-
-  // A job at an unnamed address: the pool has its ids only (A16), so where
-  // it is comes from the map's jobs layer, one read for all of them.
-  const { byTicket: jobPlaces } = useJobPins(enabled)
 
   const siteById = computed(() => new Map(sites.value.map((s) => [s.id, s])))
 

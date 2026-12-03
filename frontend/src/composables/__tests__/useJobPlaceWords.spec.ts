@@ -125,7 +125,7 @@ describe('useJobPlaceWords', () => {
     placed(412, null)
     layer(group([412]))
     await use(ref([412]))
-    expect(places.pins).toHaveBeenCalledWith({ layers: ['jobs'] })
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
     expect(result.value.get(412)).toMatchObject({ town: 'Windsor', street: '27 Earl St' })
   })
 
