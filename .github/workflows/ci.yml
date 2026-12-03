@@ -21,12 +21,11 @@ permissions:
 # Dependabot (.github/dependabot.yml) raises the bumps and rewrites the SHA.
 
 jobs:
-  # A pull request that touches nothing the Rust build reads skips the two
-  # backend jobs: they take 15 minutes or more, and a frontend change can't
-  # break them. A skipped job still satisfies the required check. Pushes to
-  # main always run everything. The paths are backend/, the i18n catalogues
-  # it compiles in (the only files it reads from outside itself), and this
-  # file.
+  # A pull request that touches nothing the Rust build reads skips the
+  # backend jobs: a frontend change can't break them, and the "Backend (Rust)"
+  # gate below passes on its own. Pushes to main always run everything. The
+  # paths are backend/, the i18n catalogues it compiles in (the only files it
+  # reads from outside itself), and this file.
   changes:
     name: Pick jobs
     runs-on: ubuntu-latest
@@ -57,14 +56,49 @@ jobs:
             echo "backend=false" >> "$GITHUB_OUTPUT"
           fi
 
-  backend:
-    name: Backend (Rust)
+  # The backend's tests, split across runners. One runner used to build and
+  # run all of them, 24 to 28 minutes of a 30-minute step in December 2026:
+  # the library and its unit-test build compiled side by side, went past the
+  # runner's 16 GB and paged for about six minutes, and tests/it ran for nine
+  # to ten. Each leg here builds only what it runs, so one large rustc runs
+  # per runner and none of them swaps, and tests/it runs in shards.
+  #
+  # - unit: rustfmt, the library's unit tests, cargo deny.
+  # - integration: every test binary but tests/it, the binaries' own test
+  #   harnesses, the doctests, and the Greenmail email tests.
+  # - it: tests/it, every IT_SHARDS-th test by name from the shard's offset.
+  #
+  # To add a shard, raise IT_SHARDS and add its matrix entry.
+  backend-tests:
+    name: Backend tests (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    # Postgres for DB-backed integration tests. Mirrors the
-    # compose.dev.yaml postgres so test_helpers' bootstrap finds
-    # the same `nosdesk_test` database it expects locally.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: unit, part: unit }
+          - { name: integration, part: integration }
+          - { name: it 1/3, part: it, shard: 1 }
+          - { name: it 2/3, part: it, shard: 2 }
+          - { name: it 3/3, part: it, shard: 3 }
+    env:
+      IT_SHARDS: 3
+      # Override backend/.cargo/config.toml's host-port URL (54329 is the
+      # compose.dev.yaml publish, irrelevant in CI where the postgres service
+      # is on the standard port).
+      TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
+      # Override backend/.cargo/config.toml's dev value (port 63799 +
+      # password); the CI redis service is open on the standard port.
+      TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      # Channels + MFA tests round-trip through utils::encryption which needs
+      # a 32-byte (64-hex) key. Deterministic test value; never write real
+      # plaintext under this key.
+      MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+    # Postgres for DB-backed tests. Mirrors the compose.dev.yaml postgres so
+    # test_helpers' bootstrap finds the same `nosdesk_test` database it
+    # expects locally.
     services:
       postgres:
         image: postgres:18-bookworm
@@ -72,9 +106,21 @@ jobs:
           POSTGRES_USER: nosdesk
           POSTGRES_PASSWORD: nosdesk_password
           POSTGRES_DB: nosdesk_test
+          # Durability off, and the data directory in memory (the --tmpfs
+          # option): nothing here outlives the job. tests/it clones a
+          # template database for each test and drops it after, which with
+          # fsync on kept the disk busy: tests/it took 554 seconds on four
+          # threads, 388 with these settings, and 285 on the eight threads
+          # it now runs with. max_connections leaves room for those eight.
+          POSTGRES_INITDB_ARGS: >-
+            -c fsync=off
+            -c synchronous_commit=off
+            -c full_page_writes=off
+            -c max_connections=500
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
@@ -83,7 +129,7 @@ jobs:
       # (tests/it/collab_ownership.rs). Mirrors compose.dev.yaml's redis,
       # minus the password: Actions service containers can't override the
       # image command to set `requirepass`, so CI runs it open and
-      # TEST_REDIS_URL below omits credentials (db 15 isolates test keys).
+      # TEST_REDIS_URL above omits credentials (db 15 isolates test keys).
       redis:
         image: redis:8-alpine
         ports:
@@ -94,14 +140,14 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       # Greenmail backs the `--ignored` IMAP/SMTP wire tests in
-      # tests/channels_email_imap_integration.rs. Same image, ports,
-      # and GREENMAIL_OPTS (single user support:hunter2) as the
-      # compose.dev.yaml `email-testing` profile. No --health-cmd: the
-      # standalone image isn't guaranteed to ship curl/nc, so the
-      # "Wait for Greenmail" step below probes its API from the runner
-      # (which has curl) instead.
+      # tests/channels_email_imap_integration.rs, on the integration leg
+      # only (an empty image starts no container). Same image, ports, and
+      # GREENMAIL_OPTS (single user support:hunter2) as the compose.dev.yaml
+      # `email-testing` profile. No --health-cmd: the standalone image isn't
+      # guaranteed to ship curl/nc, so the "Wait for Greenmail" step below
+      # probes its API from the runner (which has curl) instead.
       greenmail:
-        image: greenmail/standalone:2.1.3
+        image: ${{ matrix.part == 'integration' && 'greenmail/standalone:2.1.3' || '' }}
         env:
           # No -Dgreenmail.verbose here (unlike compose.dev.yaml): CI
           # doesn't read the wire log, and verbose dumps every IMAP/SMTP
@@ -112,24 +158,12 @@ jobs:
           - 3993:3993  # IMAPS (adapter poll)
           - 8080:8080  # API   (per-test mailbox purge + readiness probe)
     steps:
-      # Reclaim runner disk before the Rust target dir + cache fill it.
-      # cargo test has twice died linking the test binaries with
-      # "No space left on device"; clearing the preinstalled toolchains
-      # we never use frees ~25GB. large-packages off: the apt removal it
-      # does is slow and the fast reclaimers below cover the shortfall.
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
-        with:
-          large-packages: false
-
-      # cargo test compiles the backend lib and its unit-test build side by
-      # side for about three minutes. Measured on macOS, those two rustc
-      # processes peak at 8.9 and 10.3 GB footprint, and -j2 barely lowers
-      # that. On the 16 GB runner, alongside the service containers, that
-      # is likely what gets the runner "a shutdown signal" a few minutes
-      # into "Compiling backend" (exit 143) with no other error. The
-      # memory lines logged by the cargo test step are there to confirm
-      # it. Swap lets the peak page out instead of starving the runner.
+      # Each leg's compile peaks at 10 to 12 GB of the runner's 16 (December
+      # 2026) and pages nothing. Swap is there so a growing crate pages
+      # instead of getting the runner "a shutdown signal" (exit 143), which
+      # loses the log. The runners have about 70 GB of disk free and the
+      # largest leg's target directory is 13 GB, so the step that cleared
+      # preinstalled toolchains for space (two minutes a run) is gone.
       - name: Add swap
         run: |
           sudo fallocate -l 16G /ci-swapfile
@@ -137,6 +171,7 @@ jobs:
           sudo mkswap /ci-swapfile
           sudo swapon /ci-swapfile
           free -m
+          df -h /
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,41 +182,109 @@ jobs:
           toolchain: '1.100.0'
           components: rustfmt
 
+      # One dependency cache for every leg, since they build the same
+      # dependencies. The key leaves out the toolchains installed on the
+      # runner: they differ between runner images, so about half the runs
+      # missed and rebuilt every dependency. rust-toolchain.toml pins the one
+      # we use and is in the key. Saved from main only, by one leg: other
+      # pull requests can't read a pull request's cache, and those copies
+      # pushed the repository past its 10 GB cache limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          shared-key: backend-tests
+          add-rust-environment-hash-key: false
+          save-if: ${{ matrix.part == 'unit' }} # TEMP measurement
+
+      - name: Postgres settings (TEMP measurement)
+        env:
+          PG_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "SHOW fsync" -c "SHOW synchronous_commit" -c "SHOW full_page_writes" -c "SHOW max_connections"
+          docker exec "$PG_ID" df -h /var/lib/postgresql
+          docker ps --format '{{.Image}} {{.Status}}'
+
+      # ---- unit ----
 
       - name: cargo fmt
+        if: matrix.part == 'unit'
         working-directory: backend
         run: cargo fmt --all -- --check
 
-      - name: cargo test
+      # A memory line every 30 seconds while compiling, so a run that dies
+      # compiling shows how close it got.
+      - name: Build the unit tests
+        if: matrix.part == 'unit'
         working-directory: backend
-        # A green run builds in about 11 minutes and tests in about 13
-        # (run 47039698915, December 2026). A hung test
-        # has left the runner to die at around 50 minutes, taking the
-        # log with it; failing the step first keeps the log, where
-        # libtest names any test running for over 60 seconds.
-        timeout-minutes: 30
-        env:
-          # Override backend/.cargo/config.toml's host-port URL
-          # (54329 is the compose.dev.yaml publish, irrelevant in
-          # CI where the postgres service is on the standard port).
-          TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
-          # Override backend/.cargo/config.toml's dev value (port 63799 +
-          # password); the CI redis service is open on the standard port.
-          TEST_REDIS_URL: redis://127.0.0.1:6379/15
-          # Channels + MFA tests round-trip through utils::encryption
-          # which needs a 32-byte (64-hex) key. Deterministic test
-          # value; never write real plaintext under this key.
-          MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
-        # A memory line every 30 seconds, so a run that dies compiling
-        # shows how close it got.
+        timeout-minutes: 20
         run: |
           ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
           mem_log=$!
           trap 'kill $mem_log' EXIT
-          cargo test
+          cargo test --lib --no-run
+
+      # Every test step has a timeout of its own. A hung test has left the
+      # runner to die at around 50 minutes, taking the log with it; failing
+      # the step first keeps the log, where libtest names any test running
+      # for over 60 seconds.
+      - name: cargo test (unit)
+        if: matrix.part == 'unit'
+        working-directory: backend
+        timeout-minutes: 10
+        run: cargo test --lib
+
+      - name: Install cargo-deny
+        if: matrix.part == 'unit'
+        uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: cargo-deny
+
+      - name: cargo deny check
+        if: matrix.part == 'unit'
+        working-directory: backend
+        run: cargo deny check
+
+      # ---- integration ----
+
+      # Every integration test target but tests/it: the files in tests/ and
+      # the directories with a main.rs, as cargo finds them.
+      - name: List the integration targets
+        id: targets
+        if: matrix.part == 'integration'
+        working-directory: backend
+        run: |
+          targets=$(ls tests/*.rs tests/*/main.rs | sed -E 's#^tests/##; s#(/main)?\.rs$##' | grep -vx it | sed 's/^/--test=/' | tr '\n' ' ')
+          echo "$targets"
+          echo "args=$targets" >> "$GITHUB_OUTPUT"
+
+      - name: Build the integration tests
+        if: matrix.part == 'integration'
+        working-directory: backend
+        timeout-minutes: 20
+        env:
+          TARGETS: ${{ steps.targets.outputs.args }}
+        run: |
+          ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
+          mem_log=$!
+          trap 'kill $mem_log' EXIT
+          # shellcheck disable=SC2086 # one argument per target
+          cargo test --bins $TARGETS --no-run
+
+      - name: cargo test (integration)
+        if: matrix.part == 'integration'
+        working-directory: backend
+        timeout-minutes: 10
+        env:
+          TARGETS: ${{ steps.targets.outputs.args }}
+        run: |
+          # shellcheck disable=SC2086 # one argument per target
+          cargo test --bins $TARGETS --no-fail-fast
+
+      - name: cargo test (doctests)
+        if: matrix.part == 'integration'
+        working-directory: backend
+        timeout-minutes: 10
+        run: cargo test --doc
 
       # The service container is "started" before GreenMail's JVM has
       # bound its listeners. The API server (8080) is the LAST thing
@@ -189,6 +292,7 @@ jobs:
       # mail listeners (incl. IMAPS 3993) are already up. curl is
       # preinstalled on ubuntu-latest runners.
       - name: Wait for Greenmail
+        if: matrix.part == 'integration'
         run: |
           for i in $(seq 1 30); do
             if curl -fsS -o /dev/null http://127.0.0.1:8080/api/configuration; then
@@ -201,15 +305,13 @@ jobs:
           echo "Greenmail did not become ready on 127.0.0.1:8080" >&2
           exit 1
 
-      # The `#[ignore]`'d IMAP/SMTP wire tests. Skipped by the plain
-      # `cargo test` above; run explicitly here against the Greenmail
-      # service. The lib step already built the crate, so this only
-      # links the one test binary.
+      # The `#[ignore]`'d IMAP/SMTP wire tests, skipped by the step above.
+      # The binary is built already.
       - name: cargo test (Greenmail email integration)
+        if: matrix.part == 'integration'
         working-directory: backend
+        timeout-minutes: 5
         env:
-          TEST_DATABASE_URL: postgres://nosdesk:nosdesk_password@127.0.0.1:5432/nosdesk_test
-          MFA_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
           # Greenmail's published ports are on the runner's loopback.
           GREENMAIL_HOST: 127.0.0.1
           # Greenmail's IMAPS cert is self-signed. The channel's
@@ -222,14 +324,62 @@ jobs:
         # mailbox and purge it on entry, so they must run serially.
         run: cargo test --test channels_email_imap_integration -- --ignored --test-threads=1
 
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-deny
+      # ---- tests/it ----
 
-      - name: cargo deny check
+      - name: Build tests/it
+        if: matrix.part == 'it'
         working-directory: backend
-        run: cargo deny check
+        timeout-minutes: 20
+        run: |
+          ( while sleep 30; do free -m | awk '/^Mem:/ {m="mem used " $3 "M avail " $7 "M"} /^Swap:/ {print m ", swap used " $3 "M"}'; done ) &
+          mem_log=$!
+          trap 'kill $mem_log' EXIT
+          cargo test --test it --no-run
+
+      # Every IT_SHARDS-th test in name order, starting at this shard's
+      # offset, so each shard takes a share of every module. Eight threads
+      # on the four-CPU runner: tests/it waits on Postgres as much as it
+      # computes, and 16 ran slower than eight.
+      - name: cargo test (tests/it shard)
+        if: matrix.part == 'it'
+        working-directory: backend
+        timeout-minutes: 10
+        env:
+          SHARD: ${{ matrix.shard }}
+          PG_ID: ${{ job.services.postgres.id }}
+        run: |
+          mapfile -t mine < <(cargo test -q --test it -- --list --format terse \
+            | sed -n 's/: test$//p' \
+            | awk -v s="$SHARD" -v n="$IT_SHARDS" '(NR - 1) % n == s - 1')
+          echo "Shard $SHARD of $IT_SHARDS: ${#mine[@]} tests"
+          # No names would run the whole binary.
+          [ "${#mine[@]}" -gt 0 ]
+          ( peak=0; while sleep 2; do n=$(docker exec "$PG_ID" psql -U nosdesk -d nosdesk_test -Atc "select count(*) from pg_stat_activity where backend_type = 'client backend'" 2>/dev/null || echo 0); [ "$n" -gt "$peak" ] && peak=$n && echo "TEMP peak connections $peak"; done ) &
+          cargo test --test it -- --exact --test-threads 8 "${mine[@]}"
+
+  # The required check. The main ruleset requires "Backend (Rust)", once the
+  # single backend job; the legs above report under names of their own, so
+  # this gives the ruleset one result for all of them. It runs whatever
+  # happened above, because a skipped required check passes: it fails unless
+  # every leg passed, or none ran because the change touched nothing the
+  # backend reads.
+  backend:
+    name: Backend (Rust)
+    needs: [changes, backend-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the backend legs
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BACKEND: ${{ needs.changes.outputs.backend }}
+          TESTS: ${{ needs.backend-tests.result }}
+        run: |
+          echo "Pick jobs: $CHANGES (backend=$BACKEND). Backend tests: $TESTS."
+          if [ "$CHANGES" = success ] && [ "$BACKEND" != true ] && [ "$TESTS" = skipped ]; then
+            exit 0
+          fi
+          [ "$CHANGES" = success ] && [ "$TESTS" = success ]
 
   # Clippy in its own job so its check build runs beside the test build
   # instead of before it. Clippy warns but does not gate (no -D warnings);
@@ -249,9 +399,12 @@ jobs:
           toolchain: '1.100.0'
           components: clippy
 
+      # Keyed and saved as the test legs' cache is (see there).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend
+          add-rust-environment-hash-key: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo clippy
         working-directory: backend
