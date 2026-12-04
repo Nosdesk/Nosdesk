@@ -17,6 +17,7 @@ import {
   ticketPlaceBody,
   whereRows,
   type PlaceChoice,
+  fitsWorkSite,
 } from '../pickerModel'
 
 // Keys stand in for their words, with their arguments beside them.
@@ -283,5 +284,16 @@ describe('where a dropped pin starts', () => {
     expect(pinStart(null, [{ pin: { latitude: 3, longitude: 4 } }], SITES)).toEqual({ lat: 3, lon: 4, zoom: 16 })
     expect(pinStart(null, [], SITES)?.zoom).toBe(11)
     expect(pinStart(null, [], [])).toBeNull()
+  })
+})
+
+describe('fitsWorkSite', () => {
+  it('keeps the server’s rule: no home, and a client’s site only for its people or people with no client', () => {
+    expect(fitsWorkSite({ client_id: null, residential: false }, 7)).toBe(true)
+    expect(fitsWorkSite({ client_id: 7, residential: false }, 7)).toBe(true)
+    expect(fitsWorkSite({ client_id: 7, residential: false }, null)).toBe(true)
+    expect(fitsWorkSite({ client_id: 8, residential: false }, 7)).toBe(false)
+    expect(fitsWorkSite({ client_id: 7, residential: true }, 7)).toBe(false)
+    expect(fitsWorkSite({ client_id: null, residential: true }, null)).toBe(false)
   })
 })

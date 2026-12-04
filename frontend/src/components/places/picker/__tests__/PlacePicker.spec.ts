@@ -128,6 +128,16 @@ describe('the list', () => {
     expect(wrapper.text()).toContain('Van 3')
     expect(wrapper.text()).not.toContain('Old depot')
   })
+
+  it('offers only the sites a rule keeps, in the list, in Find and inside them', async () => {
+    await mountPicker({ accepts: 'site', siteFits: (s: { id: number }) => s.id !== 1 })
+    expect(wrapper.text()).toContain('Van 3')
+    expect(wrapper.text()).not.toContain('Head office')
+    await type('studio')
+    expect(rows()).toHaveLength(0)
+    await type('head')
+    expect(rows()).toHaveLength(0)
+  })
 })
 
 describe('a site with locations inside', () => {

@@ -12,6 +12,7 @@ import { DialogContent, DialogPortal, DialogRoot, DialogTitle, VisuallyHidden } 
 import Popover from '@/components/common/Popover.vue'
 import { useResponsiveSheet } from '@/composables/useResponsiveSheet'
 import PlacePicker from './PlacePicker.vue'
+import type { SiteRow } from '@nosdesk/core/types/places'
 import type { PickerAccepts, PlaceChoice, SiteChoice } from './pickerModel'
 
 const props = defineProps<{
@@ -26,6 +27,7 @@ const props = defineProps<{
   backLabel?: string
   nameable?: Exclude<PlaceChoice, SiteChoice> | null
   startAt?: 'list' | 'pin'
+  siteFits?: ((site: SiteRow) => boolean) | null
   /** Where the popover sits against its anchor. */
   placement?: 'bottom-start' | 'bottom-end'
   /** Render as the phone page whatever the width (the verify harness). */
@@ -45,6 +47,7 @@ const picker = computed(() => ({
   current: props.current,
   backLabel: props.backLabel,
   nameable: props.nameable,
+  siteFits: props.siteFits ?? null,
   startAt: props.startAt,
 }))
 

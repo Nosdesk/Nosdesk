@@ -87,6 +87,9 @@ const props = withDefaults(
     /** Open on the map (Move pin): the pin is the whole errand, and back
      *  closes. */
     startAt?: 'list' | 'pin'
+    /** Only sites this keeps are offered (and the locations inside them):
+     *  where a person works can't be a home or another client's site. */
+    siteFits?: ((site: SiteRow) => boolean) | null
   }>(),
   {
     accepts: 'any',
@@ -98,6 +101,7 @@ const props = withDefaults(
     backLabel: '',
     nameable: null,
     startAt: 'list',
+    siteFits: null,
   },
 )
 
@@ -111,8 +115,17 @@ const cache = useWorkspaceQueryCache()
 const poolSites = useAggregate<SiteRow>('site')
 const poolLocations = useAggregate<SiteLocationRow>('site_location')
 /** What the list and Find offer: no site while only an address will do. */
-const sites = computed(() => (offersSites(props.accepts) ? poolSites.value : []))
-const locations = computed(() => (offersSites(props.accepts) ? poolLocations.value : []))
+const sites = computed(() => {
+  if (!offersSites(props.accepts)) return []
+  const fits = props.siteFits
+  return fits ? poolSites.value.filter((s) => fits(s)) : poolSites.value
+})
+const locations = computed(() => {
+  if (!offersSites(props.accepts)) return []
+  if (!props.siteFits) return poolLocations.value
+  const kept = new Set(sites.value.map((s) => s.id))
+  return poolLocations.value.filter((l) => kept.has(l.site_id))
+})
 const clients = useClients()
 /** Each site's client by name, once the workspace has clients. */
 const clientName = computed(() => (clients.shown.value ? clients.nameOf : undefined))

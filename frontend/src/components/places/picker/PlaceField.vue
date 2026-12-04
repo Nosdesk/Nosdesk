@@ -12,6 +12,7 @@ import { useResponsiveSheet } from '@/composables/useResponsiveSheet'
 import Icon from '@/components/common/Icon.vue'
 import PlacePath from '../PlacePath.vue'
 import PlacePickerHost from './PlacePickerHost.vue'
+import type { SiteRow } from '@nosdesk/core/types/places'
 import type { PlaceChoice, SiteChoice } from './pickerModel'
 
 withDefaults(
@@ -31,8 +32,10 @@ withDefaults(
     client?: { id?: number; name: string; siteIds: number[] } | null
     /** The label is for screen readers only: a card's title already says it. */
     hideLabel?: boolean
+    /** Only sites this keeps are offered. */
+    siteFits?: ((site: SiteRow) => boolean) | null
   }>(),
-  { nearSiteId: null, backLabel: '', disabled: false, clearable: false, clearLabel: '', client: null, hideLabel: false },
+  { nearSiteId: null, backLabel: '', disabled: false, clearable: false, clearLabel: '', client: null, hideLabel: false, siteFits: null },
 )
 
 const model = defineModel<SiteChoice | null>({ required: true })
@@ -92,6 +95,7 @@ function onChoose(choice: PlaceChoice): void {
       placement="bottom-start"
       :near-site-id="nearSiteId"
       :client="client"
+      :site-fits="siteFits"
       :back-label="backLabel"
       @close="open = false"
       @choose="onChoose"

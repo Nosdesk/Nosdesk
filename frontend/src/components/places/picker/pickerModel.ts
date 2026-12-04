@@ -83,6 +83,17 @@ export type PlaceChoice = SiteChoice | PersonAddressChoice | CandidateChoice | T
  *  address or a pin (where a site being made is). */
 export type PickerAccepts = 'any' | 'site' | 'address'
 
+/** Whether `site` can be where a person whose client is `clientId` works:
+ *  the server's rule (`work_sites::fits`). A home fits no one; a client's
+ *  site fits that client's people and people with no client. */
+export function fitsWorkSite(
+  site: { client_id?: number | null; residential: boolean },
+  clientId: number | null | undefined,
+): boolean {
+  if (site.residential) return false
+  return site.client_id == null || clientId == null || site.client_id === clientId
+}
+
 /** Whether the picker lists the workspace's sites: not while it is asked
  *  for an address alone. */
 export function offersSites(accepts: PickerAccepts): boolean {
