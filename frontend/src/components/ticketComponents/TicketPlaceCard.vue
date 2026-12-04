@@ -433,8 +433,10 @@ const requester = computed(() =>
   props.requesterUuid ? { uuid: props.requesterUuid, name: props.requesterName?.trim() || t('ticket-place-the-requester') } : null,
 )
 
-/** Whose sites lead the picker: the ticket's client, else the
- *  requester's, once the workspace has clients. */
+/** Whose sites the picker lists: the ticket's client, else the
+ *  requester's, once the workspace has clients. They come above the
+ *  requester's own addresses when the requester belongs to a client
+ *  (02-experience 6.3): their job is likelier at a site than at home. */
 const clients = useClients()
 const ticketRow = useEntity<{ client_id?: number | null }>('ticket', () => props.ticketId)
 const requesterRow = useEntity<{ client_id?: number | null }>('user', () => props.requesterUuid ?? null)
@@ -448,6 +450,7 @@ const pickerClient = computed(() => {
     id: client.id,
     name: client.name,
     siteIds: poolSites.value.filter((s) => s.client_id === client.id).map((s) => s.id),
+    leads: requesterRow.value?.client_id != null,
   }
 })
 

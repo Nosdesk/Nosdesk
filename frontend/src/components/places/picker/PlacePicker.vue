@@ -68,8 +68,9 @@ const props = withDefaults(
     /** Whose addresses lead the list, on a ticket. */
     requester?: { uuid: string; name: string } | null
     /** The requester's client and its sites, once clients exist. A site
-     *  named here is made for it, unless changed. */
-    client?: { id?: number; name: string; siteIds: number[] } | null
+     *  named here is made for it, unless changed. `leads` puts its sites
+     *  above the requester's own addresses: the requester is its person. */
+    client?: { id?: number; name: string; siteIds: number[]; leads?: boolean } | null
     /** The site the picker opened from: it leads, so a location inside it
      *  is two taps away. */
     nearSiteId?: number | null

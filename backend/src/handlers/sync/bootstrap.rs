@@ -320,6 +320,12 @@ fn stream_bootstrap_inner(
         &crate::repository::places::PlaceReader::System,
         &roster,
     )?;
+    // Where each person works here, read the same way.
+    let work_by_uuid = crate::repository::places::work_sites::of_people(
+        conn,
+        &crate::repository::places::PlaceReader::System,
+        &roster,
+    )?;
     // Each row carries only what this viewer may see of that person
     // (`sync::user_projection`), as the delta and the live stream do.
     for user in user_rows {
@@ -337,6 +343,8 @@ fn stream_bootstrap_inner(
             "deleted_at": user.deleted_at,
             "dashboard_layout": dashboard_layout_by_uuid.get(&user.uuid),
             "client_id": client_by_uuid.get(&user.uuid),
+            "work_site_id": work_by_uuid.get(&user.uuid).and_then(|w| w.site_id),
+            "work_location_id": work_by_uuid.get(&user.uuid).and_then(|w| w.location_id),
         });
         crate::sync::visibility::project_row(
             &viewer,

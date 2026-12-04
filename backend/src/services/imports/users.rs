@@ -34,6 +34,11 @@
 //!   - role    (required for a new person: admin | technician | user |
 //!     audit_reviewer)
 //!   - pronouns (optional)
+//!   - works_at (optional): where the person works, a site by its code or
+//!     name, or a whole path ("Head office > Level 2") for a location
+//!     inside it. A home is refused, and so is another client's site for a
+//!     person with a client (`repository::places::work_sites`). A site the
+//!     workspace doesn't have skips the row. A blank cell leaves it as it is.
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,6 +51,9 @@ use crate::handlers::workspace_members::{
     can_assign, can_manage, FORBIDDEN_TIER_MESSAGE, LAST_OWNER_MESSAGE, SEAT_LIMIT_MESSAGE,
 };
 use crate::models::{NewUser, PlatformRole, User, UserUpdate, WorkspaceRole};
+use crate::repository::places::placing::{self, FindError, PlaceDirectory};
+use crate::repository::places::work_sites::{self, WorkSite};
+use crate::repository::places::{clients as place_clients, PlaceError, PlaceReader};
 use crate::repository::user_helpers::{
     create_user_with_email, primary_email_holders, CreateUserWithEmailOutcome, PrimaryEmailHolder,
 };
@@ -64,6 +72,9 @@ use super::types::{
 use super::values::Choice;
 
 const HEADERS: &[&str] = &["email", "name", "role", "pronouns"];
+
+/// The column naming where someone works.
+const WORKS_AT: &str = "works_at";
 
 /// The message of a new person with no role.
 pub const ROLE_REQUIRED: &str = "role is required";
@@ -116,6 +127,14 @@ impl Importer for UserImporter {
                 ValueType::Text,
                 false,
             ),
+            FieldSpec::fixed(
+                t,
+                WORKS_AT,
+                "Works at",
+                FieldGroup::Links,
+                ValueType::Text,
+                false,
+            ),
         ])
     }
 
@@ -163,6 +182,14 @@ impl Importer for UserImporter {
             ("surname", "last_name"),
             ("familyname", "last_name"),
             ("userrole", "role"),
+            ("worksat", WORKS_AT),
+            ("worksite", WORKS_AT),
+            ("workplace", WORKS_AT),
+            ("worklocation", WORKS_AT),
+            ("site", WORKS_AT),
+            ("office", WORKS_AT),
+            ("officelocation", WORKS_AT),
+            ("branch", WORKS_AT),
         ]
     }
 
@@ -271,6 +298,7 @@ impl Importer for UserImporter {
                 RowAction::Create {
                     platform_role,
                     workspace_role,
+                    works_at,
                 } => {
                     let new_user = NewUser {
                         uuid: Uuid::new_v4(),
@@ -306,6 +334,9 @@ impl Importer for UserImporter {
                     .map_err(seat_limit)?
                     {
                         CreateUserWithEmailOutcome::Created(user, user_email) => {
+                            if let Some(work) = works_at {
+                                set_work_site(conn, user.uuid, work, row_num)?;
+                            }
                             rows.push(identify(
                                 RowResult::planned(row_num, RowOutcome::Create)
                                     .with_record(RecordId::Uuid(user.uuid)),
@@ -340,6 +371,7 @@ impl Importer for UserImporter {
                     new_role,
                     name,
                     pronouns,
+                    works_at,
                     changes,
                 } => {
                     // A role change passed the member-role endpoint's gate in
@@ -372,24 +404,33 @@ impl Importer for UserImporter {
                             }
                         }
                     }
+                    // Where they work: its own write, which sends their row.
+                    if let Some(work) = works_at {
+                        set_work_site(conn, user_uuid, work, row_num)?;
+                    }
                     // update_user emits user.updated (carrying the new
                     // workspace role) and returns the refreshed model for
                     // indexing. Name and pronouns are set only when the
-                    // validation above allowed the change.
-                    let user = update_user(
-                        &user_uuid,
-                        UserUpdate {
-                            name,
-                            pronouns,
-                            avatar_url: None,
-                            banner_url: None,
-                            avatar_thumb: None,
-                            microsoft_uuid: None,
-                            updated_at: Some(chrono::Utc::now().naive_utc()),
-                        },
-                        conn,
-                        None,
-                    )?;
+                    // validation above allowed the change; a row that
+                    // changes only where someone works writes no user.
+                    let user = if new_role.is_some() || name.is_some() || pronouns.is_some() {
+                        update_user(
+                            &user_uuid,
+                            UserUpdate {
+                                name,
+                                pronouns,
+                                avatar_url: None,
+                                banner_url: None,
+                                avatar_thumb: None,
+                                microsoft_uuid: None,
+                                updated_at: Some(chrono::Utc::now().naive_utc()),
+                            },
+                            conn,
+                            None,
+                        )?
+                    } else {
+                        crate::repository::users::get_user_by_uuid(&user_uuid, conn)?
+                    };
                     let mut result = RowResult::planned(row_num, RowOutcome::Update)
                         .with_record(RecordId::Uuid(user.uuid));
                     result.fields_written = changes;
@@ -414,14 +455,18 @@ enum RowAction {
     Create {
         platform_role: PlatformRole,
         workspace_role: WorkspaceRole,
+        /// Where they work, when the row names it.
+        works_at: Option<WorkSite>,
     },
-    /// `new_role` / `name` / `pronouns` are `Some` only when they change;
-    /// at least one does. `changes` is each with its value before and after.
+    /// `new_role` / `name` / `pronouns` / `works_at` are `Some` only when
+    /// they change; at least one does. `changes` is each with its value
+    /// before and after.
     UpdateMember {
         user_uuid: Uuid,
         new_role: Option<WorkspaceRole>,
         name: Option<String>,
         pronouns: Option<String>,
+        works_at: Option<WorkSite>,
         changes: std::collections::BTreeMap<String, FieldChange>,
     },
     /// A member whose row changes nothing.
@@ -445,6 +490,11 @@ struct Lookup {
     actor_role: Option<WorkspaceRole>,
     /// Active owners before the import.
     owners: i64,
+    /// Every site and location, archived ones too, for the Works at column.
+    places: PlaceDirectory,
+    /// Members' clients and where they work now.
+    clients: HashMap<Uuid, i32>,
+    work: HashMap<Uuid, WorkSite>,
 }
 
 /// What the file as a whole holds and earlier rows have claimed. Cloned per
@@ -562,6 +612,19 @@ impl Lookup {
             None => None,
         };
         let owners = count_workspace_owners(conn, workspace_id)?;
+        // Only a file that names a workplace reads the places.
+        let names_work = parsed
+            .records()
+            .any(|r| !trimmed(&r.values, WORKS_AT).is_empty());
+        let (places, clients, work) = if names_work {
+            (
+                placing::directory(conn, &PlaceReader::System)?,
+                place_clients::clients_of_people(conn, &PlaceReader::System, &member_uuids)?,
+                work_sites::of_people(conn, &PlaceReader::System, &member_uuids)?,
+            )
+        } else {
+            Default::default()
+        };
         Ok(Self {
             workspace_id,
             holders,
@@ -570,6 +633,96 @@ impl Lookup {
             name_managed,
             actor_role,
             owners,
+            places,
+            clients,
+            work,
+        })
+    }
+
+    /// The work site a row's Works at cell names, for a person whose client
+    /// is `theirs`: a live site by code or name, or a whole path to a live
+    /// location inside one. `None` for a blank cell. Refused, in the
+    /// column's words: a site or location the workspace doesn't have, an
+    /// archived one, a home, and another client's site for a person with a
+    /// client.
+    fn works_at(
+        &self,
+        row: &HashMap<String, String>,
+        theirs: Option<i32>,
+    ) -> Result<Option<WorkSite>, String> {
+        let Some(cell) = opt_string(row, WORKS_AT) else {
+            return Ok(None);
+        };
+        // The cell as a site, else as a site and a path inside it.
+        let (site_text, inside) = match self.places.find_site(&cell) {
+            Err(FindError::NotFound) => match placing::path_names(&cell).as_slice() {
+                [site, inside @ ..] if !inside.is_empty() => {
+                    (site.clone(), Some(inside.join(" > ")))
+                }
+                _ => (cell.clone(), None),
+            },
+            _ => (cell.clone(), None),
+        };
+        let site = match self.places.find_site(&site_text) {
+            Ok(site) => site,
+            Err(FindError::Archived) => return Err(format!("the site '{site_text}' is archived")),
+            Err(_) => {
+                return Err(format!(
+                    "no site has the code or name '{site_text}'; add it in Places first"
+                ))
+            }
+        };
+        let location = match inside {
+            None => None,
+            Some(path) => match self.places.find_location(site.id, &path) {
+                Ok(location) => Some(location.id),
+                Err(FindError::Archived) => {
+                    return Err(format!(
+                        "the location '{path}' in {} is archived",
+                        site.name
+                    ))
+                }
+                Err(FindError::Ambiguous(paths)) => {
+                    return Err(format!(
+                        "'{path}' names more than one location in {}: {}; give its path",
+                        site.name,
+                        paths.join(", ")
+                    ))
+                }
+                Err(FindError::NotFound) => {
+                    return Err(format!("{} has no location '{path}'", site.name))
+                }
+            },
+        };
+        if site.residential {
+            return Err(format!(
+                "{} is a home, and a home can't be where someone works",
+                site.name
+            ));
+        }
+        if !work_sites::fits(site.client_id, site.residential, theirs) {
+            return Err(format!(
+                "{} is another client's site; this person can work only at their own client's sites or a site with no client",
+                site.name
+            ));
+        }
+        Ok(Some(WorkSite::at(site.id, location)))
+    }
+
+    /// A work site as the Works at column words it: the site's name and the
+    /// path inside it.
+    fn work_label(&self, work: WorkSite) -> Option<String> {
+        let site = self
+            .places
+            .sites()
+            .iter()
+            .find(|s| Some(s.id) == work.site_id)?;
+        let inside = work
+            .location_id
+            .and_then(|id| self.places.location_cell(id));
+        Some(match inside {
+            Some(path) => format!("{}{}{path}", site.name, placing::PATH_SEPARATOR),
+            None => site.name.clone(),
         })
     }
 
@@ -717,9 +870,14 @@ fn validate_row(
             {
                 return Err(vec![(Some("role".into()), AUDIT_REVIEWER_REFUSED.into())]);
             }
+            // A new person has no client yet.
+            let works_at = lookup
+                .works_at(row, None)
+                .map_err(|msg| vec![(Some(WORKS_AT.into()), msg)])?;
             Ok(RowAction::Create {
                 platform_role,
                 workspace_role,
+                works_at,
             })
         }
     }
@@ -804,6 +962,25 @@ fn validate_member(
         );
     }
 
+    // Where they work: their client decides which sites fit.
+    let current = lookup.work.get(&user.uuid).copied().unwrap_or_default();
+    let works_at = match lookup.works_at(row, lookup.clients.get(&user.uuid).copied()) {
+        Ok(work) => work.filter(|w| *w != current),
+        Err(msg) => {
+            errors.push((Some(WORKS_AT.into()), msg));
+            None
+        }
+    };
+    if let Some(new) = works_at {
+        changes.insert(
+            WORKS_AT.to_string(),
+            FieldChange {
+                before: lookup.work_label(current),
+                after: lookup.work_label(new),
+            },
+        );
+    }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -815,8 +992,43 @@ fn validate_member(
         new_role,
         name: name_change,
         pronouns: pronouns_change,
+        works_at,
         changes,
     })
+}
+
+/// Write where `person` works, as the row planned it. A refusal now (the
+/// site archived, or their client changed, since the plan) is the row's
+/// error and stops the commit.
+fn set_work_site(
+    conn: &mut DbConnection,
+    person: Uuid,
+    work: WorkSite,
+    row: usize,
+) -> Result<(), CommitError> {
+    let Some(site_id) = work.site_id else {
+        return Ok(());
+    };
+    match work_sites::set(
+        conn,
+        &PlaceReader::System,
+        person,
+        Some(site_id),
+        work.location_id,
+    ) {
+        Ok(_) => Ok(()),
+        Err(PlaceError::Db(e)) => Err(CommitError::Db(e)),
+        Err(PlaceError::Invalid { message, .. }) => Err(CommitError::Row {
+            row,
+            column: Some(WORKS_AT.into()),
+            message,
+        }),
+        Err(other) => Err(CommitError::Row {
+            row,
+            column: Some(WORKS_AT.into()),
+            message: format!("where this person works couldn't be set: {other:?}"),
+        }),
+    }
 }
 
 /// A workspace role as the import's Role column words it.

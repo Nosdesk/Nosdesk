@@ -27,8 +27,12 @@ withDefaults(
     /** Offer to empty the field again. */
     clearable?: boolean
     clearLabel?: string
+    /** Whose sites lead the picker: a person's client, where they work. */
+    client?: { id?: number; name: string; siteIds: number[] } | null
+    /** The label is for screen readers only: a card's title already says it. */
+    hideLabel?: boolean
   }>(),
-  { nearSiteId: null, backLabel: '', disabled: false, clearable: false, clearLabel: '' },
+  { nearSiteId: null, backLabel: '', disabled: false, clearable: false, clearLabel: '', client: null, hideLabel: false },
 )
 
 const model = defineModel<SiteChoice | null>({ required: true })
@@ -49,7 +53,7 @@ function onChoose(choice: PlaceChoice): void {
 
 <template>
   <div class="flex flex-col gap-1.5" data-testid="place-field">
-    <span :id="`${id}-label`" class="text-xs font-medium uppercase tracking-wide text-tertiary">{{ label }}</span>
+    <span :id="`${id}-label`" :class="hideLabel ? 'sr-only' : 'text-xs font-medium uppercase tracking-wide text-tertiary'">{{ label }}</span>
     <div class="flex items-center gap-2">
       <button
         ref="trigger"
@@ -87,6 +91,7 @@ function onChoose(choice: PlaceChoice): void {
       accepts="site"
       placement="bottom-start"
       :near-site-id="nearSiteId"
+      :client="client"
       :back-label="backLabel"
       @close="open = false"
       @choose="onChoose"

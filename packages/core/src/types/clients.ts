@@ -95,3 +95,11 @@ export interface PersonClient {
   client_id: number | null;
   client_source: ClientSource | null;
 }
+
+/** Where a person works after `PUT /api/users/{uuid}/work-site`: a site,
+ *  and a location inside it, or neither. */
+export interface PersonWorkSite {
+  user_uuid: string;
+  site_id: number | null;
+  location_id: number | null;
+}

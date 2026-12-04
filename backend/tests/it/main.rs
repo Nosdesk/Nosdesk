@@ -327,6 +327,7 @@ mod webhook_delivery_in_workspace;
 mod webhook_outbox_durability;
 mod webhook_places;
 mod webhook_retry_envelope;
+mod work_sites;
 mod workflow_state_restore;
 mod workflow_states_per_workspace;
 mod workspace_branding;

@@ -11,6 +11,8 @@
 //! - `GET /api/clients/{id}/brief`: the client at a glance, staff only.
 //! - `PUT /api/users/{uuid}/client` (`{"client_id": 3}` or `null`): a
 //!   person's client, set by hand.
+//! - `PUT /api/users/{uuid}/work-site` (`{"site_id": 4, "location_id": 9}`,
+//!   or `{"site_id": null}`): where a person works, set by hand.
 //! - `PUT /api/assets/{id}/client`: whose equipment an asset is.
 //!
 //! Every route reads through `repository::places::clients` with the caller's
@@ -28,7 +30,7 @@ use crate::errors;
 use crate::extractors::{AuthContext, TenantConn};
 use crate::models::ClientSource;
 use crate::repository::places::clients::{self, ClientEdit, ClientInput};
-use crate::repository::places::{PlaceError, PlaceReader};
+use crate::repository::places::{work_sites, PlaceError, PlaceReader};
 use crate::services::search::{indexing_tasks, SearchService};
 
 pub fn config(cfg: &mut web::ServiceConfig) {
@@ -42,6 +44,10 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/clients/{id:\\d+}/domains", web::put().to(put_domains))
         .route("/clients/{id:\\d+}/brief", web::get().to(client_brief))
         .route("/users/{uuid}/client", web::put().to(set_person_client))
+        .route(
+            "/users/{uuid}/work-site",
+            web::put().to(set_person_work_site),
+        )
         .route("/assets/{id:\\d+}/client", web::put().to(set_asset_client));
 }
 
@@ -333,6 +339,52 @@ pub async fn set_person_client(
             "client_source": now.map(|(_, source)| source),
         })),
         Err(e) => client_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetWorkSiteBody {
+    /// A live site, or `null` for none.
+    pub site_id: Option<i32>,
+    /// A live location inside the site, or `null` for the site itself.
+    #[serde(default)]
+    pub location_id: Option<i32>,
+}
+
+/// `PUT /api/users/{uuid}/work-site`: where a person works here, a site and
+/// optionally a location inside it, set by hand or cleared. Staff only, and
+/// only for someone whose contact details they may edit, as their client:
+/// an agent a requester's, an admin anyone's of the workspace. A requester
+/// is answered as a place that doesn't exist. The site must fit the person
+/// (`repository::places::work_sites::check`): no home, and only their
+/// client's sites or sites with no client.
+pub async fn set_person_work_site(
+    mut tc: TenantConn,
+    auth: AuthContext,
+    path: web::Path<Uuid>,
+    body: web::Json<SetWorkSiteBody>,
+) -> HttpResponse {
+    let person = path.into_inner();
+    if !auth.can_handle_tickets() {
+        return crate::handlers::places::not_found();
+    }
+    if let Some(refused) =
+        crate::handlers::user_contact::guard_contact_access(&auth, &mut tc, person)
+    {
+        return refused;
+    }
+    let SetWorkSiteBody {
+        site_id,
+        location_id,
+    } = body.into_inner();
+    let reader = PlaceReader::from_auth(&auth);
+    match tc.run_result(|conn| work_sites::set(conn, &reader, person, site_id, location_id)) {
+        Ok((now, _)) => HttpResponse::Ok().json(json!({
+            "user_uuid": person,
+            "site_id": now.site_id,
+            "location_id": now.location_id,
+        })),
+        Err(e) => crate::handlers::places::place_error(e),
     }
 }
 

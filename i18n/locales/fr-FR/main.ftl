@@ -14086,6 +14086,18 @@ ticket-place-marker-hint = Seule l’équipe voit cette adresse. Si les données
 ticket-place-marker-failed = Le lieu n’a pas pu être marqué. Réessayez.
 # End of location 1.2, card suggestions and home marker.
 
+# Lieux 1.2 : le lieu de travail d'une personne, sur sa page, dans la liste des personnes et dans l'import des personnes (machine, à relire par un locuteur natif).
+user-work-site-title = Travaille à
+user-work-site-placeholder = Choisir un site
+user-work-site-clear = Effacer le lieu de travail
+user-work-site-none = Non défini
+user-work-site-hint = Ses tickets proposent d’abord ce lieu.
+user-work-site-archived = Ce site est archivé. Il reste ici, et ses tickets ne le proposent plus.
+user-work-site-save-failed = Le lieu de travail n’a pas pu être enregistré. Réessayez.
+user-mgmt-column-works-at = Travaille à
+import-field-users-works-at = Travaille à
+# End of location 1.2, where someone works.
+
 # Clients : les organisations qu'un espace de travail sert, leur page et leurs domaines, et le client d'une personne, d'un site, d'un équipement et d'un ticket (location 1.2, P15) (machine, à relire par un locuteur natif).
 nav-clients = Clients
 route-title-clients = Clients

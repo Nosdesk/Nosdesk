@@ -20,7 +20,7 @@ const props = defineProps<{
   anchor: HTMLElement | null
   accepts?: PickerAccepts
   requester?: { uuid: string; name: string } | null
-  client?: { name: string; siteIds: number[] } | null
+  client?: { id?: number; name: string; siteIds: number[]; leads?: boolean } | null
   nearSiteId?: number | null
   current?: { latitude: number | null; longitude: number | null } | null
   backLabel?: string

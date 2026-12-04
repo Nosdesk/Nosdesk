@@ -21,7 +21,9 @@ import UserContactCard from "@/components/settings/UserContactCard.vue";
 import UserPhonesCard from "@/components/settings/UserPhonesCard.vue";
 import UserAddressesCard from "@/components/settings/UserAddressesCard.vue";
 import UserClientCard from "@/components/settings/UserClientCard.vue";
+import UserWorkSiteCard from "@/components/settings/UserWorkSiteCard.vue";
 import { useClients } from "@/composables/useClients";
+import { useWorkSites } from "@/composables/useWorkSites";
 import UserDevicesCard from "@/components/settings/UserDevicesCard.vue";
 import UserAssignedTickets from "@/components/UserAssignedTickets.vue";
 import BaseDropdown from "@/components/common/BaseDropdown.vue";
@@ -166,6 +168,17 @@ const canHaveAssignedTickets = computed(() => {
 const canEditContact = computed(
     () => isOwnProfile.value || !!profileQuery.bundle.value?.editable?.contact,
 );
+
+// Where they work: staff see it once the workspace has a site to choose (or
+// the person already works at one), and change it under the contact gate.
+const workSites = useWorkSites();
+const workSiteShown = computed(
+    () =>
+        authStore.isTechnician &&
+        !!userProfile.value?.uuid &&
+        (workSites.hasSites.value || !!workSites.placeOfPerson(userProfile.value.uuid)),
+);
+const canEditWorkSite = computed(() => authStore.isTechnician && canEditContact.value);
 
 // In hosted, a staff member's identity is control-plane-owned, so the product
 // hands management off to the control plane instead of exposing the in-product
@@ -701,6 +714,16 @@ watch(
                              to. Staff only, once the workspace has a client. -->
                         <div v-if="userProfile?.uuid && clients.shown.value" class="break-inside-avoid md:mb-4">
                             <UserClientCard :uuid="userProfile.uuid" />
+                        </div>
+
+                        <!-- Works at: a site, and a location inside it. Staff
+                             only, once the workspace has a site. -->
+                        <div v-if="userProfile?.uuid && workSiteShown" class="break-inside-avoid md:mb-4">
+                            <UserWorkSiteCard
+                                :uuid="userProfile.uuid"
+                                :editable="canEditWorkSite"
+                                :name="userProfile.name"
+                            />
                         </div>
 
                         <!-- Email Addresses Section -->

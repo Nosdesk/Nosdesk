@@ -1228,6 +1228,8 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
             "name",
             "pronouns",
             "uuid",
+            "work_location_id",
+            "work_site_id",
             "workspace_role"
         ],
         "every field staff see, so no platform role or dashboard layout"

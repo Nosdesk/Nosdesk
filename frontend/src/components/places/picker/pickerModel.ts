@@ -5,8 +5,10 @@
  * One picker serves a ticket's place, an asset's place, a move and a
  * stand-in. What it offers, in order: the requester's own addresses, their
  * client's sites (every site while the workspace has no clients), the places
- * this person picked recently, then Find and a dropped pin. The likeliest
- * answer is at the top and usually needs no typing.
+ * this person picked recently, then Find and a dropped pin. For a requester
+ * who belongs to a client, the client's sites come first: their job is
+ * likelier at one of those than at home. The likeliest answer is at the top
+ * and usually needs no typing.
  *
  * A ticket takes any place. An asset lives at a site (or a location inside
  * one), so there an address or a pin is named first, which makes it a site.
@@ -274,8 +276,10 @@ export interface SuggestionInput {
   requester?: { uuid: string; name: string } | null
   addresses?: readonly UserAddress[]
   /** The requester's client, once clients exist: its sites follow the
-   *  addresses under its name. Without one, the workspace's sites do. */
-  client?: { id?: number; name: string; siteIds: readonly number[] } | null
+   *  addresses under its name. Without one, the workspace's sites do.
+   *  `leads` puts its sites above the addresses, for a requester who
+   *  belongs to a client. */
+  client?: { id?: number; name: string; siteIds: readonly number[]; leads?: boolean } | null
   /** Each site's client by name, once clients exist. */
   clientName?: ClientNameOf
   sites: readonly SiteView[]
@@ -297,12 +301,14 @@ function liveSites(sites: readonly SiteView[]): SiteView[] {
 /**
  * What the picker shows before anything is typed. The requester's own
  * addresses, then their client's sites (or the workspace's), then recents,
- * then the pin. A group with nothing in it isn't drawn.
+ * then the pin; the client's sites first when the client `leads`. A group
+ * with nothing in it isn't drawn.
  */
 export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGroup[] {
   const groups: PickerGroup[] = []
   const live = liveSites(input.sites)
   const byId = new Map(live.map((s) => [s.id, s]))
+  let requesterGroup: PickerGroup | null = null
 
   if (input.requester && input.addresses?.length) {
     // The primary address first, then as the person keeps them.
@@ -322,9 +328,11 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
         },
       }))
     if (rows.length) {
-      groups.push({ key: 'requester', heading: t('place-picker-for', { name: input.requester.name }), rows })
+      requesterGroup = { key: 'requester', heading: t('place-picker-for', { name: input.requester.name }), rows }
     }
   }
+  const clientLeads = !!input.client?.leads
+  if (requesterGroup && !clientLeads) groups.push(requesterGroup)
 
   const listed = new Set<number>()
   const siteRow = (site: SiteView, underClient = false): PickerRow => {
@@ -347,6 +355,7 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
       .filter((s): s is SiteView => !!s && !listed.has(s.id))
       .map((s) => siteRow(s, true))
     if (rows.length) groups.push({ key: 'client', heading: input.client.name, rows })
+    if (requesterGroup && clientLeads) groups.push(requesterGroup)
   } else {
     const rest = live.filter((s) => !listed.has(s.id))
     const rows = rest.slice(0, SUGGESTED_SITES_MAX).map((s) => siteRow(s))
