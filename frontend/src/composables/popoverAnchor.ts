@@ -33,10 +33,24 @@ export interface PopoverAnchorPoint {
 
 export type PopoverAnchor = PopoverAnchorElement | PopoverAnchorPoint
 
+/** What floating-ui measures: a virtual element, positioned by its rect. */
+export interface FloatingReference {
+  getBoundingClientRect: () => DOMRect
+  /** The real element behind it, for scroll and resize tracking. */
+  contextElement?: Element
+}
+
 /**
  * Turn an anchor + placement into what Reka's popper wants: a floating
- * reference (the element, or a virtual element at a viewport point) and
- * a side/align pair. Shared by `Popover` and `ResponsiveMenu`.
+ * reference and a side/align pair. Shared by `Popover` and `ResponsiveMenu`.
+ *
+ * The reference is never undefined. Reka's DropdownMenuContent passes it on
+ * through MenuContent, which fixes the props it forwards when it first
+ * renders and leaves out undefined ones. A trigger that mounts after its
+ * menu (the ticket header's does while the sync pool fills) would never
+ * reach the popper, which then stays parked off-screen. So an element
+ * anchor becomes a virtual element that looks the element up each time
+ * floating-ui measures it.
  */
 export function floatingFrom(anchor: PopoverAnchor, placement: PopoverPlacement) {
   const side: 'top' | 'bottom' | 'right' = placement.startsWith('top') ? 'top' : placement.startsWith('right') ? 'right' : 'bottom'
@@ -45,12 +59,16 @@ export function floatingFrom(anchor: PopoverAnchor, placement: PopoverPlacement)
     : placement.endsWith('-end')
       ? 'end'
       : 'center'
-  const element = anchor.type === 'element' ? anchor.element() : null
-  const reference =
+  const reference: FloatingReference =
     anchor.type === 'element'
-      ? (element ?? undefined)
+      ? {
+          getBoundingClientRect: () => anchor.element()?.getBoundingClientRect() ?? new DOMRect(),
+          get contextElement() {
+            return anchor.element() ?? undefined
+          },
+        }
       : { getBoundingClientRect: () => new DOMRect(anchor.x, anchor.y, 0, 0) }
-  return { side, align, element, reference }
+  return { side, align, reference }
 }
 
 /** Anchor element for outside-dismiss filtering and focus restore. */
