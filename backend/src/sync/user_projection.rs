@@ -46,9 +46,11 @@ pub fn reach(field: &str) -> Reach {
         // the person's data.
         "editable" => Reach::Everyone,
         // What staff work with: how to reach someone, their role here, their
-        // load, who manages their account, and the client they belong to.
+        // load, who manages their account, the client they belong to and
+        // where they work.
         "email" | "workspace_role" | "created_at" | "updated_at" | "open_ticket_count"
-        | "device_count" | "managed_by" | "microsoft_uuid" | "client_id" => Reach::Staff,
+        | "device_count" | "managed_by" | "microsoft_uuid" | "client_id" | "work_site_id"
+        | "work_location_id" => Reach::Staff,
         // Platform role, preferences and anything not named above.
         _ => Reach::Owner,
     }
@@ -149,6 +151,42 @@ mod tests {
                 "workspace_role"
             ]
         );
+    }
+
+    #[test]
+    fn where_someone_works_reaches_staff_and_the_person_alone() {
+        let person = Uuid::new_v4();
+        let with_work = || {
+            let mut r = row(person);
+            r.insert("work_site_id".into(), json!(4));
+            r.insert("work_location_id".into(), json!(9));
+            r
+        };
+        let staff = Viewer {
+            uuid: Uuid::new_v4(),
+            is_staff: true,
+        };
+        let member = Viewer {
+            uuid: Uuid::new_v4(),
+            is_staff: false,
+        };
+        let mut seen = with_work();
+        for_viewer(&mut seen, staff);
+        assert_eq!(seen.get("work_site_id"), Some(&json!(4)));
+        assert_eq!(seen.get("work_location_id"), Some(&json!(9)));
+        let mut seen = with_work();
+        for_viewer(&mut seen, member);
+        assert!(!seen.contains_key("work_site_id"));
+        assert!(!seen.contains_key("work_location_id"));
+        let mut own = with_work();
+        for_viewer(
+            &mut own,
+            Viewer {
+                uuid: person,
+                is_staff: false,
+            },
+        );
+        assert_eq!(own, with_work());
     }
 
     #[test]

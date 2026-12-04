@@ -12154,6 +12154,19 @@ ticket-place-marker-hint = Only staff see this address. If the requester’s dat
 ticket-place-marker-failed = The place couldn’t be marked. Try again.
 # End of location 1.2, card suggestions and home marker.
 
+# Location 1.2: where someone works, on a person's page, in the people list
+# and in the people import.
+user-work-site-title = Works at
+user-work-site-placeholder = Choose a site
+user-work-site-clear = Clear where they work
+user-work-site-none = Not set
+user-work-site-hint = Their tickets suggest this place first.
+user-work-site-archived = This site is archived. It stays here, and their tickets no longer suggest it.
+user-work-site-save-failed = Where they work couldn't be saved. Try again.
+user-mgmt-column-works-at = Works at
+import-field-users-works-at = Works at
+# End of location 1.2, where someone works.
+
 # Clients: the organisations a workspace serves, their page and their domains, and the client on a person, a site, an asset and a ticket (location 1.2, P15).
 nav-clients = Clients
 route-title-clients = Clients

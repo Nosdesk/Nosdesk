@@ -751,7 +751,9 @@ pub fn clients_of_people(
 /// Write `person`'s client in `workspace_id`, making their profile row if
 /// they have none, and tell their sessions: `user.updated` for their row,
 /// and `user.access_changed`, since the places they may see changed. Writes
-/// nothing when the client is the same.
+/// nothing when the client is the same. A work site that no longer fits the
+/// new client is cleared in the same write
+/// ([`super::work_sites::clear_unfit`]).
 // place-reader-exempt: the one writer of a person's client, reached only through functions that check their reader
 fn write_person_client(
     conn: &mut DbConnection,
@@ -787,6 +789,10 @@ fn write_person_client(
                 user_profiles::client_source.eq(&source),
             ))
             .execute(conn)?;
+        // Where they work goes with the old client when it was that
+        // client's site, or when it doesn't fit the new one: carried by the
+        // same `user.updated`.
+        super::work_sites::clear_unfit(conn, &PlaceReader::System, person, before, client)?;
         crate::repository::users::emit_user_updated_in(conn, workspace_id, person)?;
         emit::record(
             conn,

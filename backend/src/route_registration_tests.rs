@@ -140,6 +140,10 @@ async fn clients_config_routes_registered() {
             ("PUT", "/clients/1/domains"),
             ("GET", "/clients/1/brief"),
             ("PUT", "/users/019a0000-0000-7000-8000-00000000000a/client"),
+            (
+                "PUT",
+                "/users/019a0000-0000-7000-8000-00000000000a/work-site",
+            ),
             ("PUT", "/assets/1/client"),
         ],
     )

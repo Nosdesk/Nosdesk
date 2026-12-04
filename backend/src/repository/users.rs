@@ -85,6 +85,12 @@ fn emit_user_event(
             user.uuid,
         )?
         .map(|(id, _)| id);
+        // Where they work there (staff and the person see it, as the client).
+        let work = crate::repository::places::work_sites::of(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            user.uuid,
+        )?;
         json!({
             "uuid": user.uuid,
             "name": user.name,
@@ -97,6 +103,8 @@ fn emit_user_event(
             "deleted_at": user.deleted_at,
             "dashboard_layout": dashboard_layout,
             "client_id": client_id,
+            "work_site_id": work.site_id,
+            "work_location_id": work.location_id,
         })
     };
     emit::record(

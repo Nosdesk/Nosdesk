@@ -3,6 +3,7 @@ import { defineComponent, h } from 'vue'
 import { PiniaColada } from '@pinia/colada'
 import { flushPromises, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import type { SuggestedSite, TicketPlace } from '@nosdesk/core/types/places'
+import * as pool from '@nosdesk/core/sync/pool'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import { applyWorkspaceFeatures, resetWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { brief } from '@/views/__tests__/placesTestKit'
@@ -66,7 +67,7 @@ vi.mock('@/components/location/LocationMap.vue', () => ({
   default: defineComponent({ name: 'LocationMap', props: { pins: Array, interactive: Boolean }, setup: () => () => h('div', { 'data-testid': 'map-stub' }) }),
 }))
 vi.mock('@/components/places/picker/PlacePickerHost.vue', () => ({
-  default: defineComponent({ name: 'PlacePickerHost', props: { open: Boolean, startAt: String, nameable: Object }, emits: ['choose', 'close'], setup: () => () => null }),
+  default: defineComponent({ name: 'PlacePickerHost', props: { open: Boolean, startAt: String, nameable: Object, client: Object }, emits: ['choose', 'close'], setup: () => () => null }),
 }))
 
 function place(extra: Partial<TicketPlace> = {}): TicketPlace {
@@ -336,6 +337,27 @@ describe('what is suggested, in order', () => {
     await mountCard()
     expect(card().exists()).toBe(false)
     expect(addable()).toBe(false)
+  })
+
+  it("hands the picker the client's sites to lead with when the requester is the client's, and not otherwise", async () => {
+    pool.reset()
+    pool.upsert('client', 3, { id: 3, name: 'Acme', code: null, archived_at: null, updated_at: '' })
+    pool.upsert('site', 5, { id: 5, name: 'Acme Depot', client_id: 3, archived_at: null })
+    pool.upsert('ticket', 412, { id: 412, client_id: null })
+    pool.upsert('user', 'u1', { uuid: 'u1', name: 'Priya Raman', client_id: 3 })
+    try {
+      places.getTicketPlace.mockResolvedValue(null)
+      places.ticketPlaceSuggestion.mockResolvedValue({ kind: 'none' })
+      await mountCard()
+      expect(picker().props('client')).toMatchObject({ id: 3, name: 'Acme', siteIds: [5], leads: true })
+      // The ticket names the client and the requester has none: as before.
+      pool.upsert('ticket', 412, { id: 412, client_id: 3 })
+      pool.patch('user', 'u1', { client_id: null })
+      await flushPromises()
+      expect(picker().props('client')).toMatchObject({ id: 3, leads: false })
+    } finally {
+      pool.reset()
+    }
   })
 
   it('asks again when a site, a client or the requester changes, and not for someone else', async () => {

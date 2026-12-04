@@ -65,6 +65,26 @@ describe('suggestions', () => {
     expect(groups[0].rows.map((r) => r.name)).toEqual(['Workshop'])
   })
 
+  it("lists a client's person's sites above their own addresses, and anyone else's addresses first", () => {
+    const requester = { uuid: 'u1', name: 'Priya Raman' }
+    const addresses = [address(2, { is_primary: true })]
+    const client = { id: 7, name: 'Acme Freight', siteIds: [1, 2] }
+    // The requester belongs to the client: its sites lead.
+    const theirs = suggestionGroups({ ...base, requester, addresses, client: { ...client, leads: true } }, t)
+    expect(keys(theirs)).toEqual(['client', 'requester', 'actions'])
+    expect(theirs[0].rows.map((r) => r.name)).toEqual(['Head office', 'Workshop'])
+    expect(theirs[1].rows.map((r) => r.name)).toEqual(['place-picker-address-home'])
+    // The ticket names a client the requester doesn't belong to: as before.
+    const ticketOnly = suggestionGroups({ ...base, requester, addresses, client }, t)
+    expect(keys(ticketOnly)).toEqual(['requester', 'client', 'actions'])
+    // No client at all: the addresses, then the workspace's sites.
+    const none = suggestionGroups({ ...base, requester, addresses }, t)
+    expect(keys(none)).toEqual(['requester', 'sites', 'actions'])
+    // A client with no live site leaves the addresses where they were.
+    const empty = suggestionGroups({ ...base, requester, addresses, client: { id: 7, name: 'Acme Freight', siteIds: [3], leads: true } }, t)
+    expect(keys(empty)).toEqual(['requester', 'actions'])
+  })
+
   it("names no client under the client's own heading, and every other site's", () => {
     const owned = [site(1, 'Head office', { client_id: 7 }), site(2, 'Workshop', { client_id: 7 })]
     const clientName = (id: number | null | undefined) => (id === 7 ? 'Acme Freight' : null)

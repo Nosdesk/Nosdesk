@@ -1,4 +1,5 @@
-// Clients over REST (`/api/clients`), a person's client and an asset's.
+// Clients over REST (`/api/clients`), a person's client and an asset's, and
+// where a person works.
 // Clients also reach the sync pool by name; these routes carry what the pool
 // leaves out (notes, domains, counts) and the writes, which are staff's.
 import apiClient from '../apiClient';
@@ -9,6 +10,7 @@ import type {
   ClientName,
   DomainChange,
   PersonClient,
+  PersonWorkSite,
 } from '../types/clients';
 
 /** Pinia Colada cache keys. Invalidate on any `client` action. */
@@ -90,6 +92,21 @@ export const clientsService = {
   async setPersonClient(userUuid: string, clientId: number | null): Promise<PersonClient> {
     const { data } = await apiClient.put<PersonClient>(`/users/${userUuid}/client`, {
       client_id: clientId,
+    });
+    return data;
+  },
+
+  /** Where a person works: a site of their client or one with no client,
+   *  never a home, and optionally a location inside it. `null` clears it.
+   *  Staff set it, for someone whose contact details they may edit. */
+  async setPersonWorkSite(
+    userUuid: string,
+    siteId: number | null,
+    locationId: number | null,
+  ): Promise<PersonWorkSite> {
+    const { data } = await apiClient.put<PersonWorkSite>(`/users/${userUuid}/work-site`, {
+      site_id: siteId,
+      location_id: siteId == null ? null : locationId,
     });
     return data;
   },

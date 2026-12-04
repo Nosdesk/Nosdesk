@@ -24,6 +24,9 @@
 //!
 //! **Webhooks.** [`webhooks`] decides what a workspace's webhooks are told
 //! of a place: ids and names, and nothing of a home but its id.
+//!
+//! **Where someone works.** [`work_sites`] sets the site on a person's
+//! profile and decides which sites may be one.
 
 pub mod access;
 pub mod clients;
@@ -39,6 +42,7 @@ pub mod suggestions;
 pub mod ticket_places;
 pub mod ticket_suggestion;
 pub mod webhooks;
+pub mod work_sites;
 
 pub use access::{PlaceReader, SiteSight};
 

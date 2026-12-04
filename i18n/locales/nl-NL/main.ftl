@@ -14077,6 +14077,18 @@ ticket-place-marker-hint = Alleen medewerkers zien dit adres. Als de gegevens va
 ticket-place-marker-failed = De plaats kon niet worden gemarkeerd. Probeer het opnieuw.
 # End of location 1.2, card suggestions and home marker.
 
+# Plaatsen 1.2: waar iemand werkt, op de pagina van een persoon, in de lijst met personen en bij het importeren van personen (machine, nog na te kijken door moedertaalspreker).
+user-work-site-title = Werkt bij
+user-work-site-placeholder = Kies een vestiging
+user-work-site-clear = Wissen waar deze persoon werkt
+user-work-site-none = Niet ingesteld
+user-work-site-hint = Hun tickets stellen deze plaats als eerste voor.
+user-work-site-archived = Deze vestiging is gearchiveerd. Ze blijft hier staan, en hun tickets stellen haar niet meer voor.
+user-work-site-save-failed = Waar deze persoon werkt kon niet worden opgeslagen. Probeer het opnieuw.
+user-mgmt-column-works-at = Werkt bij
+import-field-users-works-at = Werkt bij
+# End of location 1.2, where someone works.
+
 # Klanten: de organisaties die een werkruimte bedient, hun pagina en domeinen, en de klant van een persoon, vestiging, asset en ticket (location 1.2, P15) (machine, nog na te kijken door moedertaalspreker).
 nav-clients = Klanten
 route-title-clients = Klanten
