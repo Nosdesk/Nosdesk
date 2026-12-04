@@ -225,3 +225,30 @@ describe('an asset’s place is a site', () => {
     expect(chosen()[0]).toMatchObject({ kind: 'site', siteId: 9, locationId: null })
   })
 })
+
+describe('only an address', () => {
+  it('lists no site, finds none by name, and answers with the address itself', async () => {
+    api.search.mockResolvedValue(FOUND)
+    await mountPicker({ accepts: 'address' })
+    expect(wrapper.text()).not.toContain('Head office')
+    expect(wrapper.find('[data-testid="place-picker-pin"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="place-picker-find"]').attributes('placeholder')).toBe('place-picker-find-address')
+    await type('studio')
+    expect(rows()).toHaveLength(0)
+    await type('3/12 raleigh st windsor', true)
+    await row('3/12 Raleigh St').trigger('click')
+    // No name step: the host makes the site, in its own request.
+    expect(step()).toBe('list')
+    expect(api.createSite).not.toHaveBeenCalled()
+    expect(chosen()[0]).toMatchObject({ kind: 'candidate' })
+  })
+
+  it('with the map off keeps the address as typed', async () => {
+    env.map.value = false
+    await mountPicker({ accepts: 'address' })
+    expect(wrapper.text()).toContain('place-picker-empty-address')
+    await type('12 high st')
+    await wrapper.find('[data-testid="place-picker-typed"]').trigger('click')
+    expect(chosen()[0]).toMatchObject({ kind: 'typed', text: '12 high st' })
+  })
+})

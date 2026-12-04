@@ -9,6 +9,11 @@ at the foot, where a quiet control belongs; neither gets a row of its own
 unless it has something to offer. Until the workspace has a client, the
 foot also holds the one way in to make the first, so no other client
 control shows before there is one.
+
+While assets carry typed locations that no place holds yet, the list says
+so: in the empty state, as the way in that fits an upgraded workspace,
+and otherwise as one quiet line at the foot, in either segment. Once
+nothing is left to sort, neither shows.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -42,6 +47,9 @@ const props = defineProps<{
   summary?: string
   /** Offer "Add a client" at the foot: staff, and no client yet. */
   clientsLink?: boolean
+  /** Typed locations waiting for a place, for staff: how many strings, and
+   *  how many assets carry them. Null or none to sort says nothing. */
+  typed?: { names: number; assets: number } | null
 }>()
 
 const query = defineModel<string>('query', { required: true })
@@ -54,6 +62,8 @@ const emit = defineEmits<{
   toggle: [id: string]
   hover: [id: string | null]
   add: []
+  /** Sort the typed locations into places. */
+  sort: []
   /** Find took focus: a phone sheet rises to make room for the keyboard. */
   'find-focus': []
 }>()
@@ -61,6 +71,7 @@ const emit = defineEmits<{
 const findWrap = ref<HTMLElement | null>(null)
 
 const empty = computed(() => !props.hasSites && !props.hasJobs)
+const toSort = computed(() => (props.typed && props.typed.names > 0 ? props.typed : null))
 const both = computed(() => props.hasSites && props.hasJobs)
 /** The segment on screen: the chosen one, or the only one with rows. */
 const shown = computed<PlacesSegment>(() => (both.value ? segment.value : props.hasJobs ? 'jobs' : 'sites'))
@@ -88,8 +99,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
   <div class="flex min-h-0 flex-1 flex-col" data-testid="places-list">
     <!-- Nothing placed yet: one line and one action, no illustration. -->
     <div v-if="empty" class="flex flex-col items-start gap-3 p-4" data-testid="places-empty">
-      <p class="max-w-prose text-secondary" :class="touch ? 'text-base' : 'text-sm'">{{ $t('places-empty') }}</p>
-      <Button v-if="canEdit" variant="secondary" size="sm" icon="add" @click="emit('add')">{{ $t('places-add-place') }}</Button>
+      <!-- An upgraded workspace: its assets already say where they are. -->
+      <template v-if="toSort">
+        <p class="max-w-prose text-secondary" :class="touch ? 'text-base' : 'text-sm'" data-testid="places-empty-typed">
+          {{ $t('places-empty-typed', { assets: toSort.assets, names: toSort.names }) }}
+        </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" data-testid="places-sort-typed" @click="emit('sort')">{{ $t('places-typed-sort') }}</Button>
+          <Button v-if="canEdit" variant="ghost" size="sm" icon="add" @click="emit('add')">{{ $t('places-add-place') }}</Button>
+        </div>
+      </template>
+      <template v-else>
+        <p class="max-w-prose text-secondary" :class="touch ? 'text-base' : 'text-sm'">{{ $t('places-empty') }}</p>
+        <Button v-if="canEdit" variant="secondary" size="sm" icon="add" @click="emit('add')">{{ $t('places-add-place') }}</Button>
+      </template>
     </div>
 
     <template v-else>
@@ -150,22 +173,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
           </template>
         </div>
 
-        <!-- The foot: one quiet filter for the segment on screen. -->
+        <!-- The foot: one quiet filter for the segment on screen, and what
+             is left to sort. -->
         <div
-          v-if="shown === 'jobs' && mapOn"
-          class="flex shrink-0 items-center border-t border-default px-4 py-2.5"
-        >
-          <ToggleSwitch v-model="onlyOnMap" :label="$t('places-only-on-map')" size="sm" />
-        </div>
-        <div
-          v-else-if="shown === 'sites' && (archivedCount > 0 || clientsLink)"
+          v-if="(shown === 'jobs' && mapOn) || (shown === 'sites' && (archivedCount > 0 || clientsLink)) || toSort"
           class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-default px-4 py-2.5"
           :class="touch ? 'text-base' : 'text-sm'"
+          data-testid="places-foot"
         >
-          <button v-if="archivedCount > 0" type="button" :class="TEXT_ACTION" :aria-pressed="showArchived" data-testid="places-archived-toggle" @click="showArchived = !showArchived">
+          <ToggleSwitch v-if="shown === 'jobs' && mapOn" v-model="onlyOnMap" :label="$t('places-only-on-map')" size="sm" />
+          <button v-if="shown === 'sites' && archivedCount > 0" type="button" :class="TEXT_ACTION" :aria-pressed="showArchived" data-testid="places-archived-toggle" @click="showArchived = !showArchived">
             {{ showArchived ? $t('places-hide-archived') : $t('places-show-archived', { count: archivedCount }) }}
           </button>
-          <RouterLink v-if="clientsLink" :to="{ path: '/clients', query: { add: '1' } }" class="ml-auto" :class="TEXT_ACTION" data-testid="places-add-client">
+          <button v-if="toSort" type="button" :class="TEXT_ACTION" data-testid="places-sort-typed" @click="emit('sort')">
+            {{ $t('places-typed-foot', { count: toSort.names }) }}
+          </button>
+          <RouterLink v-if="shown === 'sites' && clientsLink" :to="{ path: '/clients', query: { add: '1' } }" class="ml-auto" :class="TEXT_ACTION" data-testid="places-add-client">
             {{ $t('places-add-client') }}
           </RouterLink>
         </div>

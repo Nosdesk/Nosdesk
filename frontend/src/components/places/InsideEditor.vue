@@ -5,8 +5,9 @@ Three ways to add, none of them a setup step:
 - type names, one per line, indented to nest;
 - pick from a catalogue of common layouts, tick what applies and rename
   freely (nothing is seeded into a workspace);
-- take the names assets already carry in their location text, with how many
-  assets say each, and optionally move those assets in.
+- take the names assets at no site still carry in their location text, with
+  how many say each, and optionally move those assets in. The same strings,
+  read the same way, as Places' typed locations (`typedLocations`).
 
 Arranging is a row's own buttons: up and down among its siblings, in under
 the row above, out beside its parent, rename, delete. Deleting a location
@@ -19,6 +20,7 @@ each write, so a row moves the moment the server has it.
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
+import { useAggregate } from '@nosdesk/core/sync/composables'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import type { SiteLocation } from '@nosdesk/core/types/places'
 import Modal from '@/components/Modal.vue'
@@ -32,6 +34,8 @@ import SegmentedControl from '@/components/common/SegmentedControl.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import { extractErrorMessage } from '@/utils/errors'
 import { LOCATION_CATALOGUE, pickedOutline, type CataloguePick } from './locationCatalogue'
+import TypedLocationList from './TypedLocationList.vue'
+import { rowsMoved, typedLocations, type TypedAsset } from './typedLocations'
 import {
   arrangeLocation,
   childrenByParent,
@@ -84,7 +88,8 @@ watch(
     done.value = null
     outline.value = ''
     layoutId.value = null
-    tickedTexts.value = new Set()
+    tickedKeys.value = new Set()
+    added.value = new Set()
   },
   { immediate: true },
 )
@@ -151,28 +156,27 @@ const picked = computed(() => pickedOutline(picks.value))
 
 // ---- From assets ------------------------------------------------------------
 
-const suggestionsQuery = useWorkspaceQuery({
-  key: placesKeys.suggestions,
-  query: () => placesService.locationSuggestions(),
-  enabled: () => props.show && tab.value === 'assets',
-})
-const suggestions = computed(() =>
-  Array.isArray(suggestionsQuery.data.value) ? suggestionsQuery.data.value : [],
-)
-const tickedTexts = ref<Set<string>>(new Set())
+const assets = useAggregate<TypedAsset>('asset')
+/** Strings added with their assets moved in: off the list before the pool
+ *  catches up. */
+const added = ref<Set<string>>(new Set())
+const suggestions = computed(() => typedLocations(assets.value).filter((r) => !added.value.has(r.key)))
+const tickedKeys = ref<Set<string>>(new Set())
+const tickedRows = computed(() => suggestions.value.filter((r) => tickedKeys.value.has(r.key)))
 const moveAssets = ref(true)
-function tickText(text: string, on: boolean): void {
-  const next = new Set(tickedTexts.value)
-  if (on) next.add(text)
-  else next.delete(text)
-  tickedTexts.value = next
+function tickText(key: string, on: boolean): void {
+  const next = new Set(tickedKeys.value)
+  if (on) next.add(key)
+  else next.delete(key)
+  tickedKeys.value = next
 }
 function addFromAssets(): Promise<void> {
   return run(async () => {
-    const texts = [...tickedTexts.value]
-    const made = await placesService.locationsFromText(props.siteId, texts, props.parentId ?? null, moveAssets.value)
-    tickedTexts.value = new Set()
-    await suggestionsQuery.refetch()
+    const rows = tickedRows.value
+    const made = await placesService.locationsFromText(props.siteId, rows.map((r) => r.text), props.parentId ?? null, moveAssets.value)
+    tickedKeys.value = new Set()
+    const emptied = rowsMoved(rows, made.flatMap((m) => m.moved_asset_ids))
+    added.value = new Set([...added.value, ...emptied.map((r) => r.key)])
     const created = made.filter((m) => m.created).length
     const moved = made.reduce((n, m) => n + m.moved_asset_ids.length, 0)
     const text = addedText(created, made.length - created)
@@ -343,20 +347,14 @@ function confirmDelete(): Promise<void> {
       <!-- From what assets already say -->
       <div v-else class="flex flex-col gap-3">
         <p class="text-sm text-secondary">{{ $t('places-inside-assets-hint', { name: into }) }}</p>
-        <p v-if="suggestionsQuery.data.value !== undefined && suggestions.length === 0" class="text-sm text-secondary">
+        <p v-if="suggestions.length === 0" class="text-sm text-secondary">
           {{ $t('places-inside-assets-none') }}
         </p>
-        <template v-else-if="suggestions.length">
-          <ul class="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-default" data-testid="inside-suggestions">
-            <li v-for="s in suggestions" :key="s.text" class="flex min-h-10 items-center gap-3 border-b border-default px-3 py-1.5 last:border-b-0">
-              <Checkbox :model-value="tickedTexts.has(s.text)" :aria-label="s.text" @update:model-value="tickText(s.text, $event)" />
-              <span class="min-w-0 flex-1 truncate text-sm text-primary">{{ s.text }}</span>
-              <span class="shrink-0 text-xs tabular-nums text-secondary">{{ $t('places-count-assets', { count: s.asset_count }) }}</span>
-            </li>
-          </ul>
+        <template v-else>
+          <TypedLocationList :rows="suggestions" :ticked="tickedKeys" :disabled="busy" data-testid="inside-suggestions" @tick="tickText" />
           <ToggleSwitch v-model="moveAssets" :label="$t('places-inside-assets-move')" :description="$t('places-inside-assets-move-hint')" size="sm" />
-          <Button class="self-start" :loading="busy" :disabled="tickedTexts.size === 0" data-testid="inside-add-assets" @click="addFromAssets">
-            {{ $t('places-inside-add-count', { count: tickedTexts.size }) }}
+          <Button class="self-start" :loading="busy" :disabled="tickedRows.length === 0" data-testid="inside-add-assets" @click="addFromAssets">
+            {{ $t('places-inside-add-count', { count: tickedRows.length }) }}
           </Button>
         </template>
       </div>

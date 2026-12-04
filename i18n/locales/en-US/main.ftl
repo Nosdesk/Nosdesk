@@ -11885,8 +11885,8 @@ places-inside-moved-assets = { $count ->
     }
 places-inside-catalogue-hint = Pick a layout, tick what this place has, and rename anything. Only what you tick is added.
 places-inside-catalogue-name = Name for { $name }
-places-inside-assets-hint = Location text that assets already carry. Tick the ones that are inside { $name }.
-places-inside-assets-none = No asset carries a location in words.
+places-inside-assets-hint = Locations typed on assets that aren’t at a site yet. Tick the ones inside { $name }.
+places-inside-assets-none = Every asset with a typed location is at a site already.
 places-inside-assets-move = Move those assets here too
 places-inside-assets-move-hint = Only assets that aren’t at a site yet. The text stays on each asset as a note.
 places-inside-move-up = Move { $name } up
@@ -12427,3 +12427,56 @@ admin-places-map-off-title = Turn the map off?
 admin-places-map-off-message = Maps and address search stop for this workspace. Pins already placed are kept, and hidden.
 admin-places-map-off-confirm = Turn off
 # End of location 1.2, P21.
+
+# Location 1.2: the typed locations assets carried before places, sorted into
+# sites and locations from Places, and the sites export beside the import.
+places-empty-typed = Your assets already say where they are, in words: { $names ->
+        [one] 1 location
+       *[other] { $names } locations
+    } across { $assets ->
+        [one] 1 asset
+       *[other] { $assets } assets
+    }. Sort them into sites and locations, and they show here.
+places-typed-sort = Sort typed locations
+places-typed-foot = { $count ->
+        [one] 1 typed location to sort
+       *[other] { $count } typed locations to sort
+    }
+places-typed-title = Typed locations
+places-typed-hint = Assets that aren’t at a site yet, by the location typed on them. Put names inside a site, or make one a site of its own. The assets move there, and the typed text stays on each asset as a note.
+places-typed-none = Everything is sorted. Each asset with a typed location is at a site.
+places-typed-put-inside = Put inside a site
+places-typed-put-inside-count = { $count ->
+        [one] Put 1 inside a site
+       *[other] Put { $count } inside a site
+    }
+places-typed-make-site = Make it a site
+places-typed-leave-hint = Tick one name to make it a site. Anything you leave keeps its typed text and stays on this list.
+places-typed-site-title = Make “{ $text }” a site
+places-typed-site-hint = { $count ->
+        [one] 1 asset says “{ $text }”. It moves to the new site, which becomes its usual place.
+       *[other] { $count } assets say “{ $text }”. They move to the new site, which becomes their usual place.
+    }
+places-typed-address-add = Add an address (optional)
+places-typed-address-clear = Remove the address
+places-typed-address-hint = Leave it empty for a place with no fixed address. You can add one later.
+places-typed-name-taken = Another site already has that name. Give this one another, or go back and put it inside that site.
+places-typed-back = Back
+places-typed-make-site-save = Make site
+places-typed-done-inside = { $count ->
+        [0] Added to { $place }. No asset needed moving.
+        [one] Added to { $place }, and moved 1 asset there.
+       *[other] Added to { $place }, and moved { $count } assets there.
+    }
+places-typed-done-site = { $count ->
+        [0] Made { $site } a site. No asset needed moving.
+        [one] Made { $site } a site, and moved 1 asset there.
+       *[other] Made { $site } a site, and moved { $count } assets there.
+    }
+place-picker-find-address = Search for an address
+place-picker-type-address = Type the address
+place-picker-empty-address = Type the address to keep it as written.
+import-export-sites = Export sites
+import-export-sites-help = Or start from the sites you have: Export sites saves them in these columns, to edit and import back.
+import-export-sites-failed = The sites couldn’t be exported. Try again.
+# End of location 1.2, typed locations and the sites export.
