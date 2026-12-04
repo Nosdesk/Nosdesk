@@ -526,16 +526,17 @@ pub fn move_assets(
     })
 }
 
-/// Move each of `asset_ids` that is at no site yet into `location_id` of
-/// `site_id`, the location made from the text it carries, which becomes its
-/// usual place too (reason `from_text`). An asset already placed keeps its
-/// place: the ledger, not the old text, says where it is. Answers the assets
-/// moved. Locks in id order, as [`move_assets`].
+/// Move each of `asset_ids` that is at no site yet to the place made from
+/// the text it carries: `location_id` of `site_id`, or the site itself when
+/// the site was made from the text. That place becomes its usual place too
+/// (reason `from_text`). An asset already placed keeps its place: the
+/// ledger, not the old text, says where it is. Answers the assets moved.
+/// Locks in id order, as [`move_assets`].
 pub fn place_from_text(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_id: i32,
-    location_id: i32,
+    location_id: Option<i32>,
     asset_ids: &[i32],
     recorded_by: Option<Uuid>,
 ) -> Result<Vec<i32>, MoveError> {
@@ -545,7 +546,7 @@ pub fn place_from_text(
     placing::require_placer(reader)?;
     conn.transaction(|conn| {
         let now = db_now(conn)?;
-        let target = placing::target(conn, reader, site_id, Some(location_id))?;
+        let target = placing::target(conn, reader, site_id, location_id)?;
         let mut moved = Vec::new();
         for id in ids {
             let asset = match asset_lifecycle::lock(conn, id) {
@@ -560,11 +561,7 @@ pub fn place_from_text(
             let input = MoveInput {
                 sets_home: true,
                 recorded_by,
-                ..MoveInput::new(
-                    id,
-                    Place::site(site_id, Some(location_id)),
-                    MoveReason::FromText,
-                )
+                ..MoveInput::new(id, Place::site(site_id, location_id), MoveReason::FromText)
             };
             if write_move(conn, reader, asset, input, Some(target.clone()), now)?
                 .written

@@ -99,6 +99,7 @@ async fn places_config_routes_registered() {
             ("GET", "/places/sites"),
             ("POST", "/places/sites"),
             ("GET", "/places/sites/export"),
+            ("POST", "/places/sites/from-text"),
             ("GET", "/places/sites/1"),
             ("PATCH", "/places/sites/1"),
             ("POST", "/places/sites/1/archive"),

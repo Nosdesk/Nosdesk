@@ -13803,8 +13803,8 @@ places-inside-moved-assets = { $count ->
     }
 places-inside-catalogue-hint = Kies een indeling, vink aan wat deze plaats heeft en hernoem wat je wilt. Alleen wat je aanvinkt wordt toegevoegd.
 places-inside-catalogue-name = Naam voor { $name }
-places-inside-assets-hint = Locatietekst die assets al hebben. Vink aan wat binnen { $name } ligt.
-places-inside-assets-none = Geen enkele asset heeft een locatie in woorden.
+places-inside-assets-hint = Locaties die getypt staan op assets die nog niet bij een vestiging staan. Vink aan wat binnen { $name } ligt.
+places-inside-assets-none = Elke asset met een getypte locatie staat al bij een vestiging.
 places-inside-assets-move = Die assets ook hierheen verplaatsen
 places-inside-assets-move-hint = Alleen assets die nog niet bij een vestiging staan. De tekst blijft als notitie op elke asset.
 places-inside-move-up = { $name } omhoog
@@ -14361,3 +14361,55 @@ admin-places-map-off-title = De kaart uitzetten?
 admin-places-map-off-message = Kaarten en zoeken op adres stoppen voor deze werkruimte. Al geplaatste spelden blijven bewaard, en verborgen.
 admin-places-map-off-confirm = Uitzetten
 # End of location 1.2, P21.
+
+# Plaatsen 1.2: de locaties die op assets getypt stonden voor er plaatsen waren, ingedeeld bij vestigingen en locaties vanuit Plaatsen, en de export van vestigingen naast de import (machine, nog na te kijken door moedertaalspreker).
+places-empty-typed = Je assets zeggen al waar ze staan, in tekst: { $names ->
+        [one] 1 locatie
+       *[other] { $names } locaties
+    } bij { $assets ->
+        [one] 1 asset
+       *[other] { $assets } assets
+    }. Deel ze in bij vestigingen en locaties, dan verschijnen ze hier.
+places-typed-sort = Getypte locaties indelen
+places-typed-foot = { $count ->
+        [one] 1 getypte locatie om in te delen
+       *[other] { $count } getypte locaties om in te delen
+    }
+places-typed-title = Getypte locaties
+places-typed-hint = Assets die nog niet bij een vestiging staan, op de locatie die erop getypt is. Zet namen binnen een vestiging, of maak er een eigen vestiging van. De assets gaan daarheen, en de getypte tekst blijft als notitie op elke asset.
+places-typed-none = Alles is ingedeeld. Elke asset met een getypte locatie staat bij een vestiging.
+places-typed-put-inside = Binnen een vestiging zetten
+places-typed-put-inside-count = { $count ->
+        [one] 1 binnen een vestiging zetten
+       *[other] { $count } binnen een vestiging zetten
+    }
+places-typed-make-site = Er een vestiging van maken
+places-typed-leave-hint = Vink één naam aan om er een vestiging van te maken. Wat je laat staan houdt zijn getypte tekst en blijft op deze lijst.
+places-typed-site-title = Van “{ $text }” een vestiging maken
+places-typed-site-hint = { $count ->
+        [one] 1 asset zegt “{ $text }”. Die gaat naar de nieuwe vestiging, die zijn vaste plaats wordt.
+       *[other] { $count } assets zeggen “{ $text }”. Ze gaan naar de nieuwe vestiging, die hun vaste plaats wordt.
+    }
+places-typed-address-add = Een adres toevoegen (optioneel)
+places-typed-address-clear = Het adres weghalen
+places-typed-address-hint = Laat het leeg voor een plaats zonder vast adres. Je kunt er later een toevoegen.
+places-typed-name-taken = Een andere vestiging heeft die naam al. Geef deze een andere naam, of ga terug en zet hem binnen die vestiging.
+places-typed-back = Terug
+places-typed-make-site-save = Vestiging maken
+places-typed-done-inside = { $count ->
+        [0] Toegevoegd aan { $place }. Geen asset hoefde te verhuizen.
+        [one] Toegevoegd aan { $place }, en 1 asset daarheen verplaatst.
+       *[other] Toegevoegd aan { $place }, en { $count } assets daarheen verplaatst.
+    }
+places-typed-done-site = { $count ->
+        [0] { $site } is nu een vestiging. Geen asset hoefde te verhuizen.
+        [one] { $site } is nu een vestiging, en 1 asset is daarheen verplaatst.
+       *[other] { $site } is nu een vestiging, en { $count } assets zijn daarheen verplaatst.
+    }
+place-picker-find-address = Een adres zoeken
+place-picker-type-address = Het adres typen
+place-picker-empty-address = Typ het adres om het te bewaren zoals geschreven.
+import-export-sites = Vestigingen exporteren
+import-export-sites-help = Of begin bij de vestigingen die je hebt: Vestigingen exporteren bewaart ze in deze kolommen, om te bewerken en weer te importeren.
+import-export-sites-failed = De vestigingen konden niet worden geëxporteerd. Probeer het opnieuw.
+# End of location 1.2, typed locations and the sites export.

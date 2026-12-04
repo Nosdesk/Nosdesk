@@ -42,7 +42,9 @@ import {
   countryName,
   declinedView,
   findGroups,
+  keepsTyped,
   needsName,
+  offersSites,
   pinRow,
   pinStart,
   siteChoice,
@@ -60,7 +62,8 @@ import { readRecentPlaces, readSearchCountry, rememberPlace, rememberSearchCount
 
 const props = withDefaults(
   defineProps<{
-    /** Any place (a ticket), or only a site or a location inside one. */
+    /** Any place (a ticket), only a site or a location inside one, or
+     *  only an address or a pin. */
     accepts?: PickerAccepts
     /** Whose addresses lead the list, on a ticket. */
     requester?: { uuid: string; name: string } | null
@@ -104,8 +107,11 @@ const t = $t as Translate
 const { mapOn, tileSource } = usePlacesMap()
 const cache = useWorkspaceQueryCache()
 
-const sites = useAggregate<SiteRow>('site')
-const locations = useAggregate<SiteLocationRow>('site_location')
+const poolSites = useAggregate<SiteRow>('site')
+const poolLocations = useAggregate<SiteLocationRow>('site_location')
+/** What the list and Find offer: no site while only an address will do. */
+const sites = computed(() => (offersSites(props.accepts) ? poolSites.value : []))
+const locations = computed(() => (offersSites(props.accepts) ? poolLocations.value : []))
 const clients = useClients()
 /** Each site's client by name, once the workspace has clients. */
 const clientName = computed(() => (clients.shown.value ? clients.nameOf : undefined))
@@ -151,7 +157,7 @@ const groups = computed<PickerGroup[]>(() => {
     if (rows.length) out.push({ key: 'candidates', heading: t('place-picker-addresses'), rows })
     const actions: PickerRow[] = []
     // An address the packs don't hold can still be kept, as text.
-    if (!rows.length && props.accepts === 'any' && searched.value.result.reason !== 'postal_address') {
+    if (!rows.length && keepsTyped(props.accepts) && searched.value.result.reason !== 'postal_address') {
       actions.push({
         key: 'typed',
         name: t('place-picker-use-typed', { query: searched.value.text }),
@@ -171,7 +177,7 @@ const groups = computed<PickerGroup[]>(() => {
         locations: locations.value,
         canSearch: mapOn.value,
         canPin: mapOn.value,
-        canType: props.accepts === 'any',
+        canType: keepsTyped(props.accepts),
         clientName: clientName.value,
       },
       t,
@@ -186,13 +192,19 @@ const groups = computed<PickerGroup[]>(() => {
       clientName: clientName.value,
       sites: sites.value,
       locations: locations.value,
-      recents: recents.value,
+      recents: offersSites(props.accepts) ? recents.value : [],
       nearSiteId: props.nearSiteId,
       canPin: mapOn.value,
       nameable: props.nameable !== null,
     },
     t,
   )
+})
+
+/** What Find says it finds. */
+const findLabel = computed(() => {
+  if (props.accepts === 'address') return mapOn.value ? t('place-picker-find-address') : t('place-picker-type-address')
+  return mapOn.value ? t('place-picker-find') : t('place-picker-find-names')
 })
 
 /** Nothing to pick from and nothing typed: say how places come to be. */
@@ -229,7 +241,7 @@ const where = computed(() =>
 // ---- A dropped pin ----------------------------------------------------------
 
 const map = ref<InstanceType<typeof LocationMap> | null>(null)
-const start = computed(() => pinStart(props.current, addresses.value, sites.value))
+const start = computed(() => pinStart(props.current, addresses.value, poolSites.value))
 const point = ref<LatLon | null>(start.value)
 /** Offered on a phone that can say where it is. The position goes nowhere
  *  but the map: it isn't kept, and it's sent only as the pin the person
@@ -538,8 +550,8 @@ watch(step, async () => {
       <FormInput
         v-model="query"
         type="search"
-        :placeholder="mapOn ? $t('place-picker-find') : $t('place-picker-find-names')"
-        :aria-label="mapOn ? $t('place-picker-find') : $t('place-picker-find-names')"
+        :placeholder="findLabel"
+        :aria-label="findLabel"
         :size="phone ? 'md' : 'sm'"
         enterkeyhint="search"
         autocomplete="off"
@@ -569,7 +581,7 @@ watch(step, async () => {
       </div>
 
       <p v-if="empty" class="pt-2 text-secondary" :class="phone ? 'text-base' : 'text-sm'">
-        {{ accepts === 'site' ? $t('place-picker-empty-sites') : $t('place-picker-empty') }}
+        {{ accepts === 'site' ? $t('place-picker-empty-sites') : accepts === 'address' ? $t('place-picker-empty-address') : $t('place-picker-empty') }}
       </p>
 
       <div

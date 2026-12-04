@@ -963,6 +963,12 @@ pub fn list_asset_locations(
     .load(conn)
 }
 
+/// The whitespace a typed location is trimmed of before it is matched, as
+/// `str::trim` trims the strings asked for and the web app the strings it
+/// lists: spaces, tabs, line breaks and no-break spaces. `btrim` alone takes
+/// spaces only, so "Server room<tab>" would be listed and never moved.
+const LOCATION_TEXT_TRIM: &str = "lower(btrim(location, E' \\t\\n\\r\\f\\u000b\\u00a0'))";
+
 /// The assets whose location text, trimmed, is one of `texts` in any case,
 /// as (their text trimmed, asset id), by id.
 pub fn ids_by_location_text(
@@ -975,7 +981,7 @@ pub fn ids_by_location_text(
     let lowered: Vec<String> = texts.iter().map(|t| t.trim().to_lowercase()).collect();
     let rows: Vec<(Option<String>, i32)> = assets::table
         .filter(
-            diesel::dsl::sql::<diesel::sql_types::Bool>("lower(btrim(location)) = ANY(")
+            diesel::dsl::sql::<diesel::sql_types::Bool>(&format!("{LOCATION_TEXT_TRIM} = ANY("))
                 .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(lowered)
                 .sql(")"),
         )

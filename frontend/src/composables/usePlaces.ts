@@ -39,6 +39,8 @@ export interface PlaceAsset {
   status?: string | null
   site_id?: number | null
   location_id?: number | null
+  /** The location typed in words, kept as a note once the asset is placed. */
+  location?: string | null
 }
 
 /** Every site over REST, for what the pool leaves out. */

@@ -24,6 +24,11 @@ its sites, with the workspace's own under "Our places"; choosing a client
 shows its summary and fits the map to its sites. Before then nothing here
 mentions clients but one quiet link at the foot, the way in to make the
 first.
+
+While assets at no site carry a typed location (the 1.1 free text), the
+list offers to sort them into places (`TypedLocationsModal`), read from the
+pool like the rest of the page. On a phone, an empty page with strings to
+sort opens its sheet at half, so the way in is in view.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
@@ -44,6 +49,8 @@ import PlacesList, { type PlacesSegment } from '@/components/places/PlacesList.v
 import PlacesOff from '@/components/places/PlacesOff.vue'
 import PlacesSheet, { type SheetDetent } from '@/components/places/PlacesSheet.vue'
 import SiteFormModal from '@/components/places/SiteFormModal.vue'
+import TypedLocationsModal from '@/components/places/TypedLocationsModal.vue'
+import { typedCounts, typedLocations } from '@/components/places/typedLocations'
 import {
   clientKey,
   countsText,
@@ -83,12 +90,18 @@ const { isOff } = useWorkspaceFeatures()
 const off = computed(() => isOff('places'))
 const { mapOn, tileSource } = usePlacesMap()
 const { isMobile: phone } = useMobileDetection('md')
-const { sites, locations, counts, jobs, jobPins, jobPinIds, archivedCount } = usePlaces(() => !off.value)
+const { sites, locations, assets, counts, jobs, jobPins, jobPinIds, archivedCount } = usePlaces(() => !off.value)
 const clients = useClients()
 /** The clients the tree draws as a level: none until the workspace has one. */
 const treeClients = computed(() => (clients.shown.value ? clients.all.value : []))
 
 const canEdit = computed(() => auth.isTechnician)
+
+// ---- Typed locations to sort ------------------------------------------------
+
+const typed = computed(() => (canEdit.value ? typedLocations(assets.value) : []))
+const typedSummary = computed(() => (typed.value.length ? typedCounts(typed.value) : null))
+const sortOpen = ref(false)
 
 // ---- What is chosen, from the address ---------------------------------------
 
@@ -434,6 +447,15 @@ watch(
 // ---- The phone sheet --------------------------------------------------------
 
 const detent = ref<SheetDetent>(selected.value ? 'half' : 'peek')
+// An empty page whose assets say where they are: the way to sort them is
+// the page's content, so it isn't left under a peek.
+watch(
+  () => !hasSites.value && !hasJobs.value && typed.value.length > 0,
+  (emptyWithTyped) => {
+    if (emptyWithTyped && detent.value === 'peek') detent.value = 'half'
+  },
+  { immediate: true },
+)
 const sheetHeight = ref(0)
 watch(selected, (key, before) => {
   if (key && key !== before) detent.value = 'half'
@@ -554,8 +576,10 @@ async function removePin(): Promise<void> {
           :peek="detent === 'peek'"
           :summary="countLine"
           :clients-link="canEdit && !clients.shown.value"
+          :typed="typedSummary"
           map-on
           touch
+          @sort="sortOpen = true"
           @select="select"
           @toggle="toggle"
           @add="formOpen = true"
@@ -603,6 +627,8 @@ async function removePin(): Promise<void> {
           :map-on="mapOn"
           :touch="phone"
           :clients-link="canEdit && !clients.shown.value"
+          :typed="typedSummary"
+          @sort="sortOpen = true"
           @select="select"
           @toggle="toggle"
           @hover="highlighted = $event"
@@ -636,6 +662,7 @@ async function removePin(): Promise<void> {
     </div>
 
     <SiteFormModal :show="formOpen" @close="formOpen = false" @saved="onSaved" />
+    <TypedLocationsModal v-if="canEdit" :show="sortOpen" :rows="typed" @close="sortOpen = false" />
     <MovePinModal
       v-if="mapOn && tileSource && summary"
       :show="pinOpen"

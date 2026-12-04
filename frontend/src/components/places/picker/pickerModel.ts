@@ -78,9 +78,22 @@ export interface PinChoice {
 
 export type PlaceChoice = SiteChoice | PersonAddressChoice | CandidateChoice | TypedChoice | PinChoice
 
-/** What the host can store: any place (a ticket), or only a site or a
- *  location inside one (an asset, a move, where a repair goes). */
-export type PickerAccepts = 'any' | 'site'
+/** What the host can store: any place (a ticket), only a site or a
+ *  location inside one (an asset, a move, where a repair goes), or only an
+ *  address or a pin (where a site being made is). */
+export type PickerAccepts = 'any' | 'site' | 'address'
+
+/** Whether the picker lists the workspace's sites: not while it is asked
+ *  for an address alone. */
+export function offersSites(accepts: PickerAccepts): boolean {
+  return accepts !== 'address'
+}
+
+/** Whether an address may be kept as typed, with no pin: anywhere but an
+ *  asset's place, which has to be a site. */
+export function keepsTyped(accepts: PickerAccepts): boolean {
+  return accepts !== 'site'
+}
 
 /** Whether a choice needs a name before the host can take it: an asset's
  *  place is a site, so an address or a pin becomes one first. */
