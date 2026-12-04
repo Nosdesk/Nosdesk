@@ -1246,6 +1246,141 @@ async fn a_string_assets_carry_becomes_a_site_and_its_assets_move_there() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// A string that already names a site moves its assets to that site itself
+/// in one call, where making a site of it is refused as a taken name: the
+/// assets at no site go there as their usual place (reason `from_text`,
+/// no location), one already placed stays, and the text stays as each
+/// asset's note. A requester moves nothing and reads it as a missing site;
+/// an archived site and an empty string are refused and move nothing.
+#[actix_web::test]
+async fn a_string_that_names_a_site_moves_its_assets_to_that_site() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let desk = asset(&f, "Desk phone", Some("Head office"));
+    let printer = asset(&f, "Printer 2", Some(" head OFFICE\t"));
+    let placed = asset(&f, "Switch 2", Some("Head office"));
+    staff_move(&f, to(placed, Place::site(f.workshop, None)));
+    let other = asset(&f, "Camera 9", Some("Gallery"));
+    let uri = format!("/api/places/sites/{}/from-text", f.hq);
+
+    // Making a site of it is refused: the name is taken.
+    let (status, taken) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        "/api/places/sites/from-text",
+        Some(json!({ "text": "Head office", "move_assets": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["code"], "NAME_TAKEN", "{taken}");
+
+    // A requester moves nothing, and reads the site as missing.
+    let (status, missing) = call(
+        &f,
+        f.requester,
+        Method::POST,
+        &uri,
+        Some(json!({ "text": "Head office" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert_eq!(read(&f, desk).site_id, None);
+
+    // An archived site is refused, and nothing moves.
+    let (status, refused) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &format!("/api/places/sites/{}/from-text", f.closed),
+        Some(json!({ "text": "Head office" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(read(&f, desk).site_id, None);
+
+    let before: i64 = in_ws(&f, |c| {
+        sync_actions::table
+            .select(diesel::dsl::max(sync_actions::sync_id))
+            .first::<Option<i64>>(c)
+    })
+    .unwrap_or(0);
+    let (status, moved) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &uri,
+        Some(json!({ "text": " Head office " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["text"], "Head office");
+    assert_eq!(moved["site"]["id"], f.hq);
+    let mut carriers = vec![desk, printer, placed];
+    carriers.sort_unstable();
+    assert_eq!(moved["asset_ids"], json!(carriers));
+    let mut went = vec![desk, printer];
+    went.sort_unstable();
+    assert_eq!(moved["moved_asset_ids"], json!(went));
+    for id in [desk, printer] {
+        let a = read(&f, id);
+        assert_eq!(Place::current_of(&a), Place::site(f.hq, None));
+        assert_eq!(Place::home_of(&a), Place::site(f.hq, None));
+        assert!(a.location.is_some(), "the text stays as a note");
+        let moves = moves_of(&f, id);
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].reason, "from_text");
+        assert_eq!(moves[0].to_location_id, None);
+    }
+    assert_eq!(
+        read(&f, placed).site_id,
+        Some(f.workshop),
+        "a placed asset stays"
+    );
+    assert_eq!(read(&f, other).site_id, None, "another string's asset");
+
+    // Each move and each asset's new place went out to sync; no site was
+    // made or changed.
+    let emitted: Vec<String> = in_ws(&f, |c| {
+        sync_actions::table
+            .filter(sync_actions::sync_id.gt(before))
+            .order(sync_actions::sync_id.asc())
+            .select(sync_actions::event_type)
+            .load(c)
+    });
+    let count = |t: &str| emitted.iter().filter(|e| *e == t).count();
+    assert_eq!(count("asset_move.created"), 2, "{emitted:?}");
+    assert_eq!(count("asset.updated"), 2, "{emitted:?}");
+    assert_eq!(
+        emitted.iter().filter(|e| e.starts_with("site.")).count(),
+        0,
+        "{emitted:?}"
+    );
+
+    // Again, nothing is left to move.
+    let (status, again) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &uri,
+        Some(json!({ "text": "Head office" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["moved_asset_ids"], json!([]));
+
+    // An empty string names nothing.
+    let (status, _) = call(
+        &f,
+        f.agent,
+        Method::POST,
+        &uri,
+        Some(json!({ "text": " " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 // --- Import and export ------------------------------------------------------
 
 fn parse(body: &str) -> backend::services::imports::csv_parser::ParsedCsv {

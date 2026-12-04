@@ -662,7 +662,7 @@ async function removePin(): Promise<void> {
     </div>
 
     <SiteFormModal :show="formOpen" @close="formOpen = false" @saved="onSaved" />
-    <TypedLocationsModal v-if="canEdit" :show="sortOpen" :rows="typed" @close="sortOpen = false" />
+    <TypedLocationsModal v-if="canEdit" :show="sortOpen" :rows="typed" :sites="sites" @close="sortOpen = false" />
     <MovePinModal
       v-if="mapOn && tileSource && summary"
       :show="pinOpen"

@@ -6,8 +6,8 @@ first for their tickets.
 Staff set it for someone whose contact details they may edit, as they set
 the person's client: an agent a requester's, an admin anyone's of the
 workspace. The server refuses a home, and a site of another client than
-the person's (`repository::places::work_sites`); their client's sites
-lead the picker.
+the person's (`repository::places::work_sites`), so the picker offers
+neither; their client's sites lead it.
 
 Read from the person's row in the sync pool, where staff get
 `work_site_id` and `work_location_id`, so it paints with the page. An
@@ -24,7 +24,7 @@ import AlertMessage from '@/components/common/AlertMessage.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import PlacePath from '@/components/places/PlacePath.vue'
 import PlaceField from '@/components/places/picker/PlaceField.vue'
-import type { SiteChoice } from '@/components/places/picker/pickerModel'
+import { fitsWorkSite, type SiteChoice } from '@/components/places/picker/pickerModel'
 import { useClients } from '@/composables/useClients'
 import { useWorkSites, type WorkSiteFields } from '@/composables/useWorkSites'
 import { extractErrorMessage } from '@/utils/errors'
@@ -62,6 +62,9 @@ const client = computed(() => {
   if (!found) return null
   return { id: found.id, name: found.name, siteIds: sites.value.filter((s) => s.client_id === found.id).map((s) => s.id) }
 })
+
+/** Only what the server would take: no home, no other client's site. */
+const fits = (site: SiteRow): boolean => fitsWorkSite(site, row.value?.client_id ?? null)
 
 const saving = ref(false)
 const error = ref<string | null>(null)
@@ -107,6 +110,7 @@ async function change(next: SiteChoice | null): Promise<void> {
         clearable
         :clear-label="$t('user-work-site-clear')"
         :client="client"
+        :site-fits="fits"
         :disabled="saving"
         :back-label="name"
       />

@@ -11,8 +11,11 @@ strings, then:
   editor's "From assets" does (`locations/from-text`);
 - or make the one ticked a site of its own, named from it, with an address
   from the place picker if one is wanted, and its assets moved there
-  (`sites/from-text`).
-Either is one request: the server makes the place and moves the assets in
+  (`sites/from-text`);
+- or, for a string that already names a site (which can't be made a site
+  again under that name), move its assets to that site itself, from the
+  row's own "Move to" (`sites/{id}/from-text`).
+Each is one request: the server makes the place and moves the assets in
 one transaction, so a refusal moves nothing. Moved assets keep their text
 as a note, and the asset's place becomes its usual place too.
 
@@ -36,21 +39,35 @@ import { errorCode, extractErrorMessage } from '@/utils/errors'
 import PlacePickerHost from './picker/PlacePickerHost.vue'
 import { siteFromChoice, type PlaceChoice, type SiteChoice } from './picker/pickerModel'
 import type { Translate } from './placesModel'
-import TypedLocationList from './TypedLocationList.vue'
-import { insideDoneText, rowsMoved, siteDoneText, type TypedLocation } from './typedLocations'
+import TypedLocationList, { type TypedRowAction } from './TypedLocationList.vue'
+import {
+  insideDoneText,
+  moveDoneText,
+  rowsMoved,
+  siteDoneText,
+  sitesNamed,
+  type NamedSite,
+  type TypedLocation,
+} from './typedLocations'
 
-const props = defineProps<{
-  show: boolean
-  /** The strings waiting for a place (`typedLocations`). */
-  rows: readonly TypedLocation[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    show: boolean
+    /** The strings waiting for a place (`typedLocations`). */
+    rows: readonly TypedLocation[]
+    /** The workspace's sites: a string that already names one moves its
+     *  assets there instead of becoming a site. */
+    sites?: readonly NamedSite[]
+  }>(),
+  { sites: () => [] },
+)
 
 const emit = defineEmits<{ close: [] }>()
 
 const { $t } = useFluent()
 const t = $t as Translate
 const queryCache = useWorkspaceQueryCache()
-const { shown: clientsShown } = useClients()
+const { shown: clientsShown, nameOf: clientNameOf } = useClients()
 const id = useId()
 
 type Step = 'list' | 'site'
@@ -112,6 +129,41 @@ async function putInside(choice: PlaceChoice): Promise<void> {
     )
     markSorted(rows, made.flatMap((m) => m.moved_asset_ids))
     done.value = insideDoneText(made, choice.label, t)
+    await queryCache.invalidateQueries({ key: ['places'] })
+  } catch (e) {
+    error.value = extractErrorMessage(e, t('places-save-failed'))
+  } finally {
+    busy.value = false
+  }
+}
+
+// ---- To a site that has its name ---------------------------------------------
+
+/** A site's name, its client first once the workspace has clients, so two
+ *  clients' "Head office" read apart. */
+function siteLabel(site: NamedSite): string {
+  const client = clientsShown.value ? clientNameOf(site.client_id) : null
+  return client ? `${client} › ${site.name}` : site.name
+}
+
+/** "Move to Head office", once for each live site the string names. */
+function rowActions(row: TypedLocation): TypedRowAction[] {
+  return sitesNamed(row, props.sites).map((site) => ({
+    key: `move-${site.id}`,
+    label: t('places-typed-move-to', { site: siteLabel(site) }),
+  }))
+}
+
+async function moveToSite(row: TypedLocation, action: string): Promise<void> {
+  const site = sitesNamed(row, props.sites).find((s) => `move-${s.id}` === action)
+  if (!site || busy.value) return
+  busy.value = true
+  error.value = null
+  done.value = null
+  try {
+    const moved = await placesService.textToSite(site.id, row.text)
+    markSorted([row], moved.moved_asset_ids)
+    done.value = moveDoneText(moved, siteLabel(site), t)
     await queryCache.invalidateQueries({ key: ['places'] })
   } catch (e) {
     error.value = extractErrorMessage(e, t('places-save-failed'))
@@ -207,7 +259,7 @@ function back(): void {
 
       <p v-if="waiting.length === 0" class="text-sm text-secondary max-md:text-base" data-testid="typed-none">{{ $t('places-typed-none') }}</p>
       <template v-else>
-        <TypedLocationList :rows="waiting" :ticked="ticked" :disabled="busy" @tick="tick" />
+        <TypedLocationList :rows="waiting" :ticked="ticked" :disabled="busy" :actions="rowActions" @tick="tick" @act="moveToSite" />
         <div class="flex flex-col gap-2">
           <div class="flex flex-wrap items-center gap-2">
             <div ref="insideAnchor" class="inline-flex">

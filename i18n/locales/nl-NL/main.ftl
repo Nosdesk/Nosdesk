@@ -13906,6 +13906,7 @@ place-picker-for = Voor { $name }
 place-picker-address-home = Thuis
 place-picker-address-work = Werk
 place-picker-address-other = Ander adres
+place-picker-works-at = Werkt bij
 place-picker-sites = Vestigingen
 place-picker-more-sites = { $count ->
     [one] Nog 1 vestiging. Typ om die te vinden.
@@ -14393,7 +14394,7 @@ places-typed-site-hint = { $count ->
 places-typed-address-add = Een adres toevoegen (optioneel)
 places-typed-address-clear = Het adres weghalen
 places-typed-address-hint = Laat het leeg voor een plaats zonder vast adres. Je kunt er later een toevoegen.
-places-typed-name-taken = Een andere vestiging heeft die naam al. Geef deze een andere naam, of ga terug en zet hem binnen die vestiging.
+places-typed-name-taken = Een andere vestiging heeft die naam al. Geef deze een andere naam, of ga terug en verplaats de assets naar die vestiging.
 places-typed-back = Terug
 places-typed-make-site-save = Vestiging maken
 places-typed-done-inside = { $count ->
@@ -14405,6 +14406,12 @@ places-typed-done-site = { $count ->
         [0] { $site } is nu een vestiging. Geen asset hoefde te verhuizen.
         [one] { $site } is nu een vestiging, en 1 asset is daarheen verplaatst.
        *[other] { $site } is nu een vestiging, en { $count } assets zijn daarheen verplaatst.
+    }
+places-typed-move-to = Verplaatsen naar { $site }
+places-typed-done-move = { $count ->
+        [0] Geen asset hoefde naar { $site } te verhuizen.
+        [one] 1 asset naar { $site } verplaatst.
+       *[other] { $count } assets naar { $site } verplaatst.
     }
 place-picker-find-address = Een adres zoeken
 place-picker-type-address = Het adres typen

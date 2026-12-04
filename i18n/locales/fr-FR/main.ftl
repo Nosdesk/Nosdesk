@@ -13915,6 +13915,7 @@ place-picker-for = Pour { $name }
 place-picker-address-home = Domicile
 place-picker-address-work = Travail
 place-picker-address-other = Autre adresse
+place-picker-works-at = Travaille à
 place-picker-sites = Sites
 place-picker-more-sites = { $count ->
     [one] 1 autre site. Saisissez son nom pour le trouver.
@@ -14402,7 +14403,7 @@ places-typed-site-hint = { $count ->
 places-typed-address-add = Ajouter une adresse (facultatif)
 places-typed-address-clear = Retirer l’adresse
 places-typed-address-hint = Laissez vide pour un lieu sans adresse fixe. Vous pourrez en ajouter une plus tard.
-places-typed-name-taken = Un autre site porte déjà ce nom. Donnez-en un autre à celui-ci, ou revenez en arrière pour le placer dans ce site.
+places-typed-name-taken = Un autre site porte déjà ce nom. Donnez-en un autre à celui-ci, ou revenez en arrière pour déplacer ses équipements vers ce site.
 places-typed-back = Retour
 places-typed-make-site-save = Créer le site
 places-typed-done-inside = { $count ->
@@ -14414,6 +14415,12 @@ places-typed-done-site = { $count ->
         [0] { $site } est maintenant un site. Aucun équipement à déplacer.
         [one] { $site } est maintenant un site, et 1 équipement y a été déplacé.
        *[other] { $site } est maintenant un site, et { $count } équipements y ont été déplacés.
+    }
+places-typed-move-to = Déplacer vers { $site }
+places-typed-done-move = { $count ->
+        [0] Aucun équipement à déplacer vers { $site }.
+        [one] 1 équipement déplacé vers { $site }.
+       *[other] { $count } équipements déplacés vers { $site }.
     }
 place-picker-find-address = Rechercher une adresse
 place-picker-type-address = Saisir l’adresse

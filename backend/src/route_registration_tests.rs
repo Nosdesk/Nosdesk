@@ -102,6 +102,7 @@ async fn places_config_routes_registered() {
             ("POST", "/places/sites/from-text"),
             ("GET", "/places/sites/1"),
             ("PATCH", "/places/sites/1"),
+            ("POST", "/places/sites/1/from-text"),
             ("POST", "/places/sites/1/archive"),
             ("POST", "/places/sites/1/restore"),
             ("PUT", "/places/sites/1/pin"),

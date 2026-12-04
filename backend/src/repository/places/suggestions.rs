@@ -1,7 +1,8 @@
 //! Places from what assets already say: the free-text location strings
 //! assets carry, with how many carry each, and making locations of a site
 //! ([`from_text`]), or a site of its own ([`site_from_text`]), from the ones
-//! someone picks.
+//! someone picks, or sending a string's assets to a site that already has
+//! its name ([`to_site`]).
 //!
 //! The text stays on each asset as its note. Moving those assets into the new
 //! place is the asset move ledger's (`asset_places::place_from_text`); both
@@ -147,6 +148,36 @@ pub fn site_from_text(
     let mut site = sites::create(conn, reader, input)?;
     if let Some((latitude, longitude)) = pin {
         site = sites::set_pin(conn, reader, site.id, latitude, longitude)?;
+    }
+    let asset_ids = crate::repository::assets::ids_by_location_text(conn, &[text.to_string()])?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect();
+    Ok(SiteFromText {
+        text: text.to_string(),
+        site,
+        asset_ids,
+    })
+}
+
+/// The site `site_id`, for the assets carrying `text` to move to the site
+/// itself: a string that already names a site, which [`site_from_text`]
+/// refuses as a taken name. Answers the site with the assets whose location
+/// text is that string in any case; moving them is the caller's
+/// (`asset_places::place_from_text`, with no location). Staff only: anyone
+/// else, and a site the reader can't see, read as a site that doesn't
+/// exist.
+pub fn to_site(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site_id: i32,
+    text: &str,
+) -> Result<SiteFromText, PlaceError> {
+    access::require_writer(reader)?;
+    let site = sites::get(conn, reader, site_id)?.ok_or(PlaceError::NotFound)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(PlaceError::Required("text"));
     }
     let asset_ids = crate::repository::assets::ids_by_location_text(conn, &[text.to_string()])?
         .into_iter()

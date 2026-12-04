@@ -550,8 +550,11 @@ pub fn create(
 /// old address, and asks each open ticket at the site whether to follow
 /// (`ticket_places::site_moved`); nothing on a ticket changes until someone
 /// answers. Turning a site residential, or back, sends its locations' own
-/// pins again with or without their coordinates. An edit that changes
-/// nothing writes nothing.
+/// pins again with or without their coordinates. A new client, or turning
+/// it into a home, clears where anyone works who no longer fits the site
+/// (`work_sites::clear_unfit_at`), in the same transaction: this is the one
+/// writer of a site's client and marker. An edit that changes nothing
+/// writes nothing.
 pub fn update(
     conn: &mut DbConnection,
     reader: &PlaceReader,
@@ -582,6 +585,9 @@ pub fn update(
             // viewer who now sees it gets them and one who no longer does
             // drops them. A home's pins stay out of the pool either way.
             super::locations::resend(conn, reader, id, site.residential)?;
+            // Who may work here changed too: no one works at a home, and a
+            // client's site only its own people and those with no client.
+            super::work_sites::clear_unfit_at(conn, reader, &site)?;
         }
         if moved {
             super::ticket_places::site_moved(conn, reader, &site)?;

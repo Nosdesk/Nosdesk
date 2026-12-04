@@ -21,7 +21,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isTechnician: true }) }
 vi.mock('@/components/places/picker/PlacePickerHost.vue', () => ({
   default: defineComponent({
     name: 'PlacePickerHost',
-    props: { open: Boolean, accepts: String, client: Object },
+    props: { open: Boolean, accepts: String, client: Object, siteFits: Function },
     emits: ['choose', 'close'],
     setup: () => () => null,
   }),
@@ -100,6 +100,16 @@ describe('where someone works', () => {
     pool.patch('user', UUID, { client_id: 7 })
     await mountCard()
     expect(host().props('client')).toMatchObject({ id: 7, name: 'Acme Freight', siteIds: [2] })
+  })
+
+  it('offers no home and no other client’s site, as the server would refuse them', async () => {
+    pool.patch('user', UUID, { client_id: 7 })
+    await mountCard()
+    const fits = host().props('siteFits') as (site: Record<string, unknown>) => boolean
+    expect(fits({ id: 1, client_id: null, residential: false })).toBe(true)
+    expect(fits({ id: 2, client_id: 7, residential: false })).toBe(true)
+    expect(fits({ id: 3, client_id: 8, residential: false })).toBe(false)
+    expect(fits({ id: 4, client_id: 7, residential: true })).toBe(false)
   })
 
   it('reads as text for someone who may not change it, and says an archived site is kept', async () => {

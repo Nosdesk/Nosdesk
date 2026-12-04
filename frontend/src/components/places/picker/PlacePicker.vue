@@ -17,7 +17,7 @@ Each step past the list has one filled button and a way back.
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
-import { useAggregate } from '@nosdesk/core/sync/composables'
+import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
 import { locationService, type LocationSearchResult } from '@nosdesk/core/services/locationService'
 import { placesService } from '@nosdesk/core/services/placesService'
 import { listUserAddresses, type UserAddress } from '@nosdesk/core/services/userContactService'
@@ -65,7 +65,8 @@ const props = withDefaults(
     /** Any place (a ticket), only a site or a location inside one, or
      *  only an address or a pin. */
     accepts?: PickerAccepts
-    /** Whose addresses lead the list, on a ticket. */
+    /** Whose group leads the list, on a ticket: where they work, then
+     *  their addresses. */
     requester?: { uuid: string; name: string } | null
     /** The requester's client and its sites, once clients exist. A site
      *  named here is made for it, unless changed. `leads` puts its sites
@@ -86,6 +87,9 @@ const props = withDefaults(
     /** Open on the map (Move pin): the pin is the whole errand, and back
      *  closes. */
     startAt?: 'list' | 'pin'
+    /** Only sites this keeps are offered (and the locations inside them):
+     *  where a person works can't be a home or another client's site. */
+    siteFits?: ((site: SiteRow) => boolean) | null
   }>(),
   {
     accepts: 'any',
@@ -97,6 +101,7 @@ const props = withDefaults(
     backLabel: '',
     nameable: null,
     startAt: 'list',
+    siteFits: null,
   },
 )
 
@@ -110,8 +115,17 @@ const cache = useWorkspaceQueryCache()
 const poolSites = useAggregate<SiteRow>('site')
 const poolLocations = useAggregate<SiteLocationRow>('site_location')
 /** What the list and Find offer: no site while only an address will do. */
-const sites = computed(() => (offersSites(props.accepts) ? poolSites.value : []))
-const locations = computed(() => (offersSites(props.accepts) ? poolLocations.value : []))
+const sites = computed(() => {
+  if (!offersSites(props.accepts)) return []
+  const fits = props.siteFits
+  return fits ? poolSites.value.filter((s) => fits(s)) : poolSites.value
+})
+const locations = computed(() => {
+  if (!offersSites(props.accepts)) return []
+  if (!props.siteFits) return poolLocations.value
+  const kept = new Set(sites.value.map((s) => s.id))
+  return poolLocations.value.filter((l) => kept.has(l.site_id))
+})
 const clients = useClients()
 /** Each site's client by name, once the workspace has clients. */
 const clientName = computed(() => (clients.shown.value ? clients.nameOf : undefined))
@@ -126,6 +140,17 @@ const addressesQuery = useWorkspaceQuery({
 const addresses = computed<UserAddress[]>(() =>
   Array.isArray(addressesQuery.data.value) ? addressesQuery.data.value : [],
 )
+
+/** Where the requester works, from their row in the pool: staff are sent
+ *  it, so it leads the requester's group with no request of its own. */
+const requesterRow = useEntity<{ work_site_id?: number | null; work_location_id?: number | null }>(
+  'user',
+  () => props.requester?.uuid ?? null,
+)
+const workSite = computed(() => {
+  const siteId = requesterRow.value?.work_site_id
+  return siteId == null ? null : { siteId, locationId: requesterRow.value?.work_location_id ?? null }
+})
 
 type Step = 'list' | 'where' | 'pin' | 'name'
 const step = ref<Step>(props.startAt)
@@ -188,6 +213,7 @@ const groups = computed<PickerGroup[]>(() => {
       accepts: props.accepts,
       requester: props.requester,
       addresses: addresses.value,
+      workSite: workSite.value,
       client: props.client,
       clientName: clientName.value,
       sites: sites.value,

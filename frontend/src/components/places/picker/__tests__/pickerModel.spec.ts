@@ -17,6 +17,7 @@ import {
   ticketPlaceBody,
   whereRows,
   type PlaceChoice,
+  fitsWorkSite,
 } from '../pickerModel'
 
 // Keys stand in for their words, with their arguments beside them.
@@ -83,6 +84,50 @@ describe('suggestions', () => {
     // A client with no live site leaves the addresses where they were.
     const empty = suggestionGroups({ ...base, requester, addresses, client: { id: 7, name: 'Acme Freight', siteIds: [3], leads: true } }, t)
     expect(keys(empty)).toEqual(['requester', 'actions'])
+  })
+
+  it("leads the requester's group with where they work, above their addresses and apart from a Work address", () => {
+    const requester = { uuid: 'u1', name: 'Priya Raman' }
+    const addresses = [address(1, { address_type: 'work' }), address(2, { is_primary: true })]
+    const owned = [site(1, 'Head office', { client_id: 7 }), site(2, 'Workshop', { client_id: 7 })]
+    const clientName = (id: number | null | undefined) => (id === 7 ? 'Acme' : null)
+    const groups = suggestionGroups({ ...base, sites: owned, clientName, requester, addresses, workSite: { siteId: 1, locationId: 14 } }, t)
+    expect(keys(groups)).toEqual(['requester', 'sites', 'actions'])
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['place-picker-works-at', 'place-picker-address-home', 'place-picker-address-work'])
+    expect(groups[0].rows[0]).toMatchObject({
+      key: 'works-at:1:14',
+      detail: 'Acme › Head office › Level 2',
+      choice: { kind: 'site', siteId: 1, locationId: 14, label: 'Head office › Level 2' },
+    })
+    // With no client, the path alone; at the site itself, the site alone.
+    const plain = suggestionGroups({ ...base, requester, addresses, workSite: { siteId: 2, locationId: null } }, t)
+    expect(plain[0].rows[0]).toMatchObject({ name: 'place-picker-works-at', detail: 'Workshop', choice: { kind: 'site', siteId: 2, locationId: null } })
+  })
+
+  it('puts the group with where they work above their client’s sites, even with no address of theirs', () => {
+    const requester = { uuid: 'u1', name: 'Priya Raman' }
+    const client = { id: 7, name: 'Acme Freight', siteIds: [1, 2], leads: true }
+    const groups = suggestionGroups({ ...base, requester, addresses: [address(2)], client, workSite: { siteId: 1, locationId: null } }, t)
+    expect(keys(groups)).toEqual(['requester', 'client', 'actions'])
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['place-picker-works-at', 'place-picker-address-home'])
+    // The client's list stays whole: the site is in both.
+    expect(groups[1].rows.map((r) => r.name)).toEqual(['Head office', 'Workshop'])
+    const alone = suggestionGroups({ ...base, requester, addresses: [], client, workSite: { siteId: 1, locationId: null } }, t)
+    expect(keys(alone)).toEqual(['requester', 'client', 'actions'])
+    // With no work site, the client's sites still lead (W9).
+    const none = suggestionGroups({ ...base, requester, addresses: [address(2)], client }, t)
+    expect(keys(none)).toEqual(['client', 'requester', 'actions'])
+  })
+
+  it('leaves where they work out for an archived site or an address-only picker, and an archived location falls back to the site', () => {
+    const requester = { uuid: 'u1', name: 'Priya Raman' }
+    const archived = suggestionGroups({ ...base, requester, workSite: { siteId: 3, locationId: null } }, t)
+    expect(keys(archived)).toEqual(['sites', 'actions'])
+    const addressOnly = suggestionGroups({ ...base, accepts: 'address', requester, workSite: { siteId: 1, locationId: null } }, t)
+    expect(addressOnly.find((g) => g.key === 'requester')).toBeUndefined()
+    const gone = [loc(10, 1, null, 'Level 1'), { ...loc(14, 1, null, 'Level 2'), archived_at: 'x' }]
+    const fallback = suggestionGroups({ ...base, locations: gone, requester, workSite: { siteId: 1, locationId: 14 } }, t)
+    expect(fallback[0].rows[0]).toMatchObject({ key: 'works-at:1:0', detail: 'Head office', choice: { siteId: 1, locationId: null } })
   })
 
   it("names no client under the client's own heading, and every other site's", () => {
@@ -239,5 +284,16 @@ describe('where a dropped pin starts', () => {
     expect(pinStart(null, [{ pin: { latitude: 3, longitude: 4 } }], SITES)).toEqual({ lat: 3, lon: 4, zoom: 16 })
     expect(pinStart(null, [], SITES)?.zoom).toBe(11)
     expect(pinStart(null, [], [])).toBeNull()
+  })
+})
+
+describe('fitsWorkSite', () => {
+  it('keeps the server’s rule: no home, and a client’s site only for its people or people with no client', () => {
+    expect(fitsWorkSite({ client_id: null, residential: false }, 7)).toBe(true)
+    expect(fitsWorkSite({ client_id: 7, residential: false }, 7)).toBe(true)
+    expect(fitsWorkSite({ client_id: 7, residential: false }, null)).toBe(true)
+    expect(fitsWorkSite({ client_id: 8, residential: false }, 7)).toBe(false)
+    expect(fitsWorkSite({ client_id: 7, residential: true }, 7)).toBe(false)
+    expect(fitsWorkSite({ client_id: null, residential: true }, null)).toBe(false)
   })
 })

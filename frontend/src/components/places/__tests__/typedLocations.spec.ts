@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LocationFromText, SiteFromText } from '@nosdesk/core/services/placesService'
-import { insideDoneText, rowsMoved, siteDoneText, typedCounts, typedKey, typedLocations } from '../typedLocations'
+import { insideDoneText, moveDoneText, rowsMoved, siteDoneText, sitesNamed, typedCounts, typedKey, typedLocations } from '../typedLocations'
 
 // The typed locations Places offers to sort: the strings assets at no site
 // carry, folded as the server matches them, so what is listed is exactly
@@ -88,5 +88,28 @@ describe('what a sort says it did', () => {
   it('names the site a string became, and how many assets moved there', () => {
     const made = { site: { name: 'Server room' }, moved_asset_ids: [4, 5] } as unknown as SiteFromText
     expect(siteDoneText(made, t)).toBe('places-typed-done-site {"count":2,"site":"Server room"}')
+  })
+
+  it('names the site a string’s assets moved to, and how many', () => {
+    const made = { site: { name: 'Head office' }, moved_asset_ids: [6] } as unknown as SiteFromText
+    expect(moveDoneText(made, 'Acme › Head office', t)).toBe('places-typed-done-move {"count":1,"site":"Acme › Head office"}')
+  })
+})
+
+describe('sitesNamed', () => {
+  const [row] = typedLocations([{ id: 1, location: ' Head Office ', site_id: null }])
+
+  it('finds the live sites a string names, in any case and trimmed, one per client', () => {
+    const sites = [
+      { id: 4, name: 'head office', client_id: 2 },
+      { id: 3, name: 'Head office ', client_id: null },
+      { id: 5, name: 'Head office', client_id: 1, archived_at: '2026-12-01T00:00:00Z' },
+      { id: 6, name: 'Head office annex', client_id: null },
+    ]
+    expect(sitesNamed(row, sites).map((s) => s.id)).toEqual([3, 4])
+  })
+
+  it('finds none when no live site has the name', () => {
+    expect(sitesNamed(row, [{ id: 1, name: 'Workshop' }])).toEqual([])
   })
 })

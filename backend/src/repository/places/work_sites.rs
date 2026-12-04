@@ -17,6 +17,12 @@
 //! (`clients::write_person_client`), which calls [`clear_unfit`] in the same
 //! transaction: a work site that no longer fits the new client is cleared
 //! there, whatever changed the client (staff, a domain, an import).
+//!
+//! A site's client and home marker are written in one place too
+//! (`sites::update`), which calls [`clear_unfit_at`] in the same
+//! transaction: when the site moves to another client, or becomes a home,
+//! the people who no longer fit it stop working there. So [`fits`] holds
+//! for every person after any write, to the person or to the site.
 
 use std::collections::HashMap;
 
@@ -192,7 +198,13 @@ pub fn set(
         return Err(PlaceError::UnknownPerson);
     }
     conn.transaction(|conn| {
-        if site_id.is_some() {
+        if let Some(site_id) = site_id {
+            // The site before the person, as its writer takes them
+            // (`sites::update`): a change to its client or marker at the
+            // same moment either commits first, and is checked here, or
+            // waits for this write and then clears the person if they no
+            // longer fit.
+            hold_site(conn, site_id)?;
             ensure_profile(conn, person)?;
         }
         let Some((client, current)) = locked_profile(conn, person)? else {
@@ -206,6 +218,19 @@ pub fn set(
         let changed = write(conn, workspace_id, person, current, next)?;
         Ok((next, changed))
     })
+}
+
+/// Hold the site `site_id` still until the transaction ends, so its client
+/// and marker can't change while someone is set to work there. Nothing
+/// when there is no such site; [`target`] refuses it after.
+fn hold_site(conn: &mut DbConnection, site_id: i32) -> QueryResult<()> {
+    site_rows::table
+        .find(site_id)
+        .for_share()
+        .select(site_rows::id)
+        .first::<i32>(conn)
+        .optional()?;
+    Ok(())
 }
 
 /// Make `person`'s profile row here when they have none, as the client
@@ -329,6 +354,53 @@ pub(super) fn clear_unfit(
         ))
         .execute(conn)?;
     Ok(true)
+}
+
+/// After `site`'s client or home marker changed, as saved: clear where
+/// anyone works there who no longer [fits](fits) it, and send each one's
+/// row again (`user.updated`). Runs in the site writer's transaction
+/// (`sites::update`), with the site locked; each person's row is locked
+/// before it is read, so a client changing at the same moment is read as
+/// it commits. Staff and the system only. Answers the people cleared.
+// sync-audit-only: each person cleared goes out through users::emit_user_updated_in, which records their user.updated
+pub(super) fn clear_unfit_at(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    site: &Site,
+) -> QueryResult<Vec<Uuid>> {
+    if !reader.sees_everything() {
+        return Ok(Vec::new());
+    }
+    let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? else {
+        return Ok(Vec::new());
+    };
+    let people: Vec<(Uuid, Option<i32>)> = user_profiles::table
+        .filter(user_profiles::site_id.eq(site.id))
+        .for_no_key_update()
+        .select((user_profiles::user_uuid, user_profiles::client_id))
+        .load(conn)?;
+    let unfit: Vec<Uuid> = people
+        .into_iter()
+        .filter(|(_, theirs)| !fits(site.client_id, site.residential, *theirs))
+        .map(|(person, _)| person)
+        .collect();
+    if unfit.is_empty() {
+        return Ok(unfit);
+    }
+    diesel::update(
+        user_profiles::table
+            .filter(user_profiles::user_uuid.eq_any(&unfit))
+            .filter(user_profiles::site_id.eq(site.id)),
+    )
+    .set((
+        user_profiles::site_id.eq(None::<i32>),
+        user_profiles::location_id.eq(None::<i32>),
+    ))
+    .execute(conn)?;
+    for person in &unfit {
+        crate::repository::users::emit_user_updated_in(conn, workspace_id, *person)?;
+    }
+    Ok(unfit)
 }
 
 #[cfg(test)]

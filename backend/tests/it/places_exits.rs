@@ -433,6 +433,11 @@ fn write_routes(site: i32, room: i32) -> Vec<(Method, String, Option<Value>)> {
             Some(json!({ "text": "New site", "move_assets": true })),
         ),
         (
+            Method::POST,
+            format!("/api/places/sites/{site}/from-text"),
+            Some(json!({ "text": "New room" })),
+        ),
+        (
             Method::PUT,
             format!("/api/places/sites/{site}/contacts"),
             Some(json!({ "contacts": [] })),
@@ -1188,6 +1193,34 @@ async fn a_token_reaches_places_only_with_the_places_scope() {
         StatusCode::FORBIDDEN,
         "a read token makes no site: {body}"
     );
+
+    // Sending a string's assets to a site that has its name always moves
+    // them: the places scope alone can't, nor can a read token, and a token
+    // that may also move assets can.
+    let uri = format!("/api/places/sites/{site}/from-text");
+    for token in [&writer, &reader] {
+        let (status, body) = with_token(
+            &pool,
+            &f.ws,
+            token,
+            Method::POST,
+            &uri,
+            Some(json!({ "text": "Token room" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let mover = mint(&pool, &f.ws, f.agent, &["places:write", "assets:write"]).await;
+    let (status, body) = with_token(
+        &pool,
+        &f.ws,
+        &mover,
+        Method::POST,
+        &uri,
+        Some(json!({ "text": "Token room" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 // The exits that arrive with later PRs. Each fills its test in with the

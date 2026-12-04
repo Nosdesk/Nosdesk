@@ -100,10 +100,43 @@ describe('the list', () => {
     expect(rows().length).toBeGreaterThan(0)
   })
 
+  it('leads the requester\'s group with where they work, which links the site and location on the tap', async () => {
+    pool.upsert('user', 'u1', { uuid: 'u1', name: 'Priya Raman', work_site_id: 1, work_location_id: 14 })
+    await mountPicker({ requester: { uuid: 'u1', name: 'Priya Raman' } })
+    const texts = rows().map((r) => r.text())
+    expect(texts.findIndex((x) => x.includes('place-picker-works-at'))).toBeLessThan(texts.findIndex((x) => x.includes('27 Earl St')))
+    const works = row('place-picker-works-at')
+    expect(works.text()).toContain('Head office › Level 2')
+    await works.trigger('click')
+    expect(chosen()[0]).toMatchObject({ kind: 'site', siteId: 1, locationId: 14, label: 'Head office › Level 2' })
+    expect(readRecentPlaces()).toEqual([{ siteId: 1, locationId: 14 }])
+  })
+
+  it('asks where at their site when they work at the site itself, and shows it with no address of theirs', async () => {
+    api.listUserAddresses.mockResolvedValue([])
+    pool.upsert('user', 'u1', { uuid: 'u1', name: 'Priya Raman', work_site_id: 1, work_location_id: null })
+    await mountPicker({ requester: { uuid: 'u1', name: 'Priya Raman' } })
+    expect(wrapper.text()).toContain('place-picker-for')
+    await row('place-picker-works-at').trigger('click')
+    expect(step()).toBe('where')
+    await wrapper.find('[data-testid="place-picker-confirm"]').trigger('click')
+    expect(chosen()[0]).toMatchObject({ kind: 'site', siteId: 1, locationId: null })
+  })
+
   it('leaves out archived sites', async () => {
     await mountPicker()
     expect(wrapper.text()).toContain('Van 3')
     expect(wrapper.text()).not.toContain('Old depot')
+  })
+
+  it('offers only the sites a rule keeps, in the list, in Find and inside them', async () => {
+    await mountPicker({ accepts: 'site', siteFits: (s: { id: number }) => s.id !== 1 })
+    expect(wrapper.text()).toContain('Van 3')
+    expect(wrapper.text()).not.toContain('Head office')
+    await type('studio')
+    expect(rows()).toHaveLength(0)
+    await type('head')
+    expect(rows()).toHaveLength(0)
   })
 })
 
