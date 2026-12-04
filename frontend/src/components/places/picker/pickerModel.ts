@@ -3,12 +3,12 @@
  * component stays a renderer.
  *
  * One picker serves a ticket's place, an asset's place, a move and a
- * stand-in. What it offers, in order: the requester's own addresses, their
- * client's sites (every site while the workspace has no clients), the places
- * this person picked recently, then Find and a dropped pin. For a requester
- * who belongs to a client, the client's sites come first: their job is
- * likelier at one of those than at home. The likeliest answer is at the top
- * and usually needs no typing.
+ * stand-in. What it offers, in order: the requester's own group (where they
+ * work, then their addresses), their client's sites (every site while the
+ * workspace has no clients), the places this person picked recently, then
+ * Find and a dropped pin. For a requester who belongs to a client, the
+ * client's sites come first: their job is likelier at one of those than at
+ * home. The likeliest answer is at the top and usually needs no typing.
  *
  * A ticket takes any place. An asset lives at a site (or a location inside
  * one), so there an address or a pin is named first, which makes it a site.
@@ -275,6 +275,10 @@ export interface SuggestionInput {
   /** Whose addresses lead the list, on a ticket. */
   requester?: { uuid: string; name: string } | null
   addresses?: readonly UserAddress[]
+  /** Where the requester works (their row's `work_site_id` and
+   *  `work_location_id`): a "Works at" row leads their group, above their
+   *  own addresses. */
+  workSite?: { siteId: number; locationId: number | null } | null
   /** The requester's client, once clients exist: its sites follow the
    *  addresses under its name. Without one, the workspace's sites do.
    *  `leads` puts its sites above the addresses, for a requester who
@@ -299,10 +303,32 @@ function liveSites(sites: readonly SiteView[]): SiteView[] {
 }
 
 /**
- * What the picker shows before anything is typed. The requester's own
- * addresses, then their client's sites (or the workspace's), then recents,
- * then the pin; the client's sites first when the client `leads`. A group
- * with nothing in it isn't drawn.
+ * "Works at  Acme › Head office": where the requester works, as a row of
+ * their own group. Its name isn't "Work", so it can't be taken for an
+ * address typed as Work. Choosing it links the site and location, as
+ * choosing them anywhere in the picker does. Null for an archived site or
+ * one the list doesn't hold; a location archived or gone leaves the site.
+ */
+function worksAtRow(input: SuggestionInput, byId: ReadonlyMap<number, SiteView>, t: Translate): PickerRow | null {
+  const work = input.workSite
+  const site = work ? byId.get(work.siteId) : undefined
+  if (!work || !site) return null
+  const path = locationPath(work.locationId, input.locations)
+  const inside = path.length > 0 && path[0].site_id === site.id && path.every((l) => !l.archived_at) ? path : []
+  const locationId = inside.length ? work.locationId : null
+  return {
+    key: `works-at:${site.id}:${locationId ?? 0}`,
+    name: t('place-picker-works-at'),
+    detail: pathDetail(site, inside, input.clientName),
+    choice: siteChoice(site, locationId, input.locations),
+  }
+}
+
+/**
+ * What the picker shows before anything is typed. The requester's own group
+ * (where they work, then their addresses), then their client's sites (or
+ * the workspace's), then recents, then the pin; the client's sites first
+ * when the client `leads`. A group with nothing in it isn't drawn.
  */
 export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGroup[] {
   const groups: PickerGroup[] = []
@@ -310,10 +336,12 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
   const byId = new Map(live.map((s) => [s.id, s]))
   let requesterGroup: PickerGroup | null = null
 
-  if (input.requester && input.addresses?.length) {
-    // The primary address first, then as the person keeps them.
-    const ordered = [...input.addresses].sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.id - b.id)
-    const rows = ordered
+  if (input.requester) {
+    // Where they work leads; then their addresses, the primary first and
+    // the rest as the person keeps them.
+    const work = offersSites(input.accepts) ? worksAtRow(input, byId, t) : null
+    const ordered = [...(input.addresses ?? [])].sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.id - b.id)
+    const addressRows = ordered
       .filter((a) => addressLine(a))
       .map<PickerRow>((a) => ({
         key: `address:${a.id}`,
@@ -327,6 +355,7 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
           address: a,
         },
       }))
+    const rows = work ? [work, ...addressRows] : addressRows
     if (rows.length) {
       requesterGroup = { key: 'requester', heading: t('place-picker-for', { name: input.requester.name }), rows }
     }

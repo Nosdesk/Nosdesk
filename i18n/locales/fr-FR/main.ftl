@@ -13915,6 +13915,7 @@ place-picker-for = Pour { $name }
 place-picker-address-home = Domicile
 place-picker-address-work = Travail
 place-picker-address-other = Autre adresse
+place-picker-works-at = Travaille à
 place-picker-sites = Sites
 place-picker-more-sites = { $count ->
     [one] 1 autre site. Saisissez son nom pour le trouver.

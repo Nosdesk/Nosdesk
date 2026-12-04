@@ -11984,6 +11984,7 @@ place-picker-for = For { $name }
 place-picker-address-home = Home
 place-picker-address-work = Work
 place-picker-address-other = Other address
+place-picker-works-at = Works at
 place-picker-sites = Sites
 place-picker-more-sites = { $count ->
     [one] 1 more site. Type to find it.

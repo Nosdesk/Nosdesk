@@ -13906,6 +13906,7 @@ place-picker-for = Voor { $name }
 place-picker-address-home = Thuis
 place-picker-address-work = Werk
 place-picker-address-other = Ander adres
+place-picker-works-at = Werkt bij
 place-picker-sites = Vestigingen
 place-picker-more-sites = { $count ->
     [one] Nog 1 vestiging. Typ om die te vinden.
