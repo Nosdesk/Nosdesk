@@ -20,7 +20,8 @@
 //!   carrying each into it (`repository::asset_places::place_from_text`);
 //!   `POST /api/places/sites/from-text` makes a site of one, named from it,
 //!   and with `move_assets` moves its assets to the site, in one
-//!   transaction.
+//!   transaction; `POST /api/places/sites/{id}/from-text` moves one's
+//!   assets to a site that exists already, as a string that names it.
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
 //! - `GET /api/places/pins` (`bbox=west,south,east,north`,
 //!   `layers=sites,locations,jobs`, `client`): what a map of the workspace
@@ -86,6 +87,10 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/places/sites/from-text", web::post().to(site_from_text))
         .route("/places/sites/{id:\\d+}", web::get().to(get_site))
         .route("/places/sites/{id:\\d+}", web::patch().to(update_site))
+        .route(
+            "/places/sites/{id:\\d+}/from-text",
+            web::post().to(text_to_site),
+        )
         .route(
             "/places/sites/{id:\\d+}/archive",
             web::post().to(archive_site),
@@ -997,6 +1002,57 @@ pub async fn site_from_text(
                 "moved_asset_ids": moved,
             }))
         }
+        Err(FromTextRefusal::Place(e)) => place_error(e),
+        Err(FromTextRefusal::Move(e)) => crate::handlers::asset_places::move_error(e),
+    }
+}
+
+/// A string assets carry, whose assets go to a site that exists already.
+#[derive(Debug, Deserialize)]
+pub struct TextToSiteBody {
+    pub text: String,
+}
+
+/// `POST /api/places/sites/{id}/from-text`: the assets at no site that
+/// carry the string move to the site itself, as their usual place (reason
+/// `from_text`), as they would to a site made from it. For a string that
+/// already names a site, which `sites/from-text` refuses as a taken name.
+/// 200 with the site, the assets that carry the string and the ones moved.
+/// It always moves, so it needs a credential that may move assets; a
+/// requester reads it as a site that doesn't exist.
+pub async fn text_to_site(
+    req: HttpRequest,
+    mut tc: TenantConn,
+    auth: AuthContext,
+    path: web::Path<i32>,
+    body: web::Json<TextToSiteBody>,
+) -> HttpResponse {
+    if !moves_assets(&req) {
+        return errors::forbidden("This credential can't move assets");
+    }
+    let site_id = path.into_inner();
+    let text = body.into_inner().text;
+    let reader = reader(&auth);
+    let recorded_by = Some(auth.user_uuid);
+    match tc.run_result(|conn| -> Result<_, FromTextRefusal> {
+        let found = suggestions::to_site(conn, &reader, site_id, &text)?;
+        let moved = crate::repository::asset_places::place_from_text(
+            conn,
+            &reader,
+            site_id,
+            None,
+            &found.asset_ids,
+            recorded_by,
+        )
+        .map_err(FromTextRefusal::Move)?;
+        Ok((found, moved))
+    }) {
+        Ok((found, moved)) => HttpResponse::Ok().json(json!({
+            "text": found.text,
+            "site": sites::rest_json(&found.site),
+            "asset_ids": found.asset_ids,
+            "moved_asset_ids": moved,
+        })),
         Err(FromTextRefusal::Place(e)) => place_error(e),
         Err(FromTextRefusal::Move(e)) => crate::handlers::asset_places::move_error(e),
     }

@@ -371,6 +371,15 @@ export const placesService = {
     return data;
   },
 
+  /** Move the assets at no site carrying `text` to the site `siteId`
+   *  itself, as their usual place: a string that already names a site,
+   *  which `siteFromText` refuses as a taken name. Always moves, so it
+   *  needs a credential that may move assets. */
+  async textToSite(siteId: number, text: string): Promise<SiteFromText> {
+    const { data } = await apiClient.post<SiteFromText>(`/places/sites/${siteId}/from-text`, { text });
+    return data;
+  },
+
   /** A ticket's place; null when it has none. */
   async getTicketPlace(ticketId: number): Promise<TicketPlace | null> {
     try {

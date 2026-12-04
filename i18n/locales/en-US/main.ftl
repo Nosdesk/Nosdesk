@@ -12473,7 +12473,7 @@ places-typed-site-hint = { $count ->
 places-typed-address-add = Add an address (optional)
 places-typed-address-clear = Remove the address
 places-typed-address-hint = Leave it empty for a place with no fixed address. You can add one later.
-places-typed-name-taken = Another site already has that name. Give this one another, or go back and put it inside that site.
+places-typed-name-taken = Another site already has that name. Give this one another, or go back and move its assets to that site.
 places-typed-back = Back
 places-typed-make-site-save = Make site
 places-typed-done-inside = { $count ->
@@ -12485,6 +12485,12 @@ places-typed-done-site = { $count ->
         [0] Made { $site } a site. No asset needed moving.
         [one] Made { $site } a site, and moved 1 asset there.
        *[other] Made { $site } a site, and moved { $count } assets there.
+    }
+places-typed-move-to = Move to { $site }
+places-typed-done-move = { $count ->
+        [0] No asset needed moving to { $site }.
+        [one] Moved 1 asset to { $site }.
+       *[other] Moved { $count } assets to { $site }.
     }
 place-picker-find-address = Search for an address
 place-picker-type-address = Type the address

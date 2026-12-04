@@ -11,10 +11,11 @@ import { typedLocations } from '../typedLocations'
 
 // Sorting typed locations from Places: ticked strings go inside a site the
 // picker names, or one becomes a site of its own with an address the picker
-// finds. Each is one request that moves the assets too, and a sorted string
-// leaves the list at once.
+// finds, or a string that already names a site moves its assets there. Each
+// is one request that moves the assets too, and a sorted string leaves the
+// list at once.
 
-const places = vi.hoisted(() => ({ locationsFromText: vi.fn(), siteFromText: vi.fn() }))
+const places = vi.hoisted(() => ({ locationsFromText: vi.fn(), siteFromText: vi.fn(), textToSite: vi.fn() }))
 vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@nosdesk/core/services/placesService')>()),
   placesService: places,
@@ -22,7 +23,10 @@ vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
 const env = vi.hoisted(() => ({ clients: false }))
 vi.mock('@/composables/useClients', async () => {
   const { computed } = await import('vue')
-  return { useClients: () => ({ shown: computed(() => env.clients) }) }
+  const names: Record<number, string> = { 5: 'Acme', 6: 'Bolt' }
+  return {
+    useClients: () => ({ shown: computed(() => env.clients), nameOf: (id: number | null | undefined) => (id == null ? null : (names[id] ?? null)) }),
+  }
 })
 vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/activeWorkspace')>()),
@@ -96,9 +100,11 @@ const stubs = {
 
 let wrapper: VueWrapper | null = null
 
-async function open(rows = ROWS): Promise<VueWrapper> {
+type Site = { id: number; name: string; client_id?: number | null; archived_at?: string | null }
+
+async function open(rows = ROWS, sites: Site[] = []): Promise<VueWrapper> {
   wrapper = mount(TypedLocationsModal, {
-    props: { show: true, rows },
+    props: { show: true, rows, sites },
     global: {
       plugins: [
         createFluentVue({ bundles: [new FluentBundle('en-US', { useIsolating: false })] }),
@@ -125,6 +131,7 @@ beforeEach(() => {
     { text: 'Server room', created: true, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2, 5] },
   ])
   places.siteFromText.mockResolvedValue({ text: 'Server room', site: { id: 9, name: 'Server room' }, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2, 5] })
+  places.textToSite.mockResolvedValue({ text: 'Server room', site: { id: 7, name: 'Server room' }, asset_ids: [1, 2, 5], moved_asset_ids: [1, 2, 5] })
 })
 
 afterEach(() => {
@@ -239,6 +246,45 @@ describe('TypedLocationsModal', () => {
     await flushPromises()
     expect(places.siteFromText).not.toHaveBeenCalled()
     expect(w.get('[data-testid="name-error"]').text()).toBe('places-site-name-required')
+  })
+
+  it('offers a string that already names a site the move to that site, in one request', async () => {
+    const w = await open(ROWS, [
+      { id: 7, name: 'server ROOM ' },
+      { id: 8, name: 'Comms', archived_at: '2026-12-01T00:00:00Z' },
+      { id: 9, name: 'Workshop' },
+    ])
+    // Only the live site with the string's name, in any case.
+    expect(w.findAll('[data-testid^="typed-action-"]').map((b) => b.attributes('data-testid'))).toEqual(['typed-action-move-7'])
+    const row = w.get('li[data-key="server room"]')
+    expect(row.get('[data-testid="typed-action-move-7"]').text()).toBe('places-typed-move-to')
+
+    await button(w, 'typed-action-move-7').trigger('click')
+    await flushPromises()
+    expect(places.textToSite).toHaveBeenCalledWith(7, 'Server room')
+    expect(places.siteFromText).not.toHaveBeenCalled()
+    expect(places.locationsFromText).not.toHaveBeenCalled()
+    expect(listed(w)).toEqual(['Comms', 'Head office L2'])
+    expect(button(w, 'typed-done').text()).toBe('places-typed-done-move')
+  })
+
+  it('offers each client’s site of that name, and keeps the string listed when the move is refused', async () => {
+    env.clients = true
+    places.textToSite.mockRejectedValue({ response: { status: 422, data: { error: 'the site is archived' } } })
+    const w = await open(ROWS, [
+      { id: 11, name: 'Comms', client_id: 6 },
+      { id: 10, name: 'Comms', client_id: 5 },
+    ])
+    const comms = w.get('li[data-key="comms"]')
+    expect(comms.findAll('[data-testid^="typed-action-"]').map((b) => b.attributes('data-testid'))).toEqual([
+      'typed-action-move-10',
+      'typed-action-move-11',
+    ])
+    await button(w, 'typed-action-move-11').trigger('click')
+    await flushPromises()
+    expect(places.textToSite).toHaveBeenCalledWith(11, 'Comms')
+    expect(listed(w)).toContain('Comms')
+    expect(w.find('[data-testid="typed-done"]').exists()).toBe(false)
   })
 
   it('says so once nothing is left to sort', async () => {

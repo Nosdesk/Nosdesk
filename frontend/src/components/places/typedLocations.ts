@@ -82,6 +82,23 @@ export function rowsMoved(rows: readonly TypedLocation[], movedIds: Iterable<num
   return rows.filter((r) => r.assetIds.every((id) => moved.has(id)))
 }
 
+/** A site as far as matching a string's name reads it. */
+export interface NamedSite {
+  id: number
+  name: string
+  client_id?: number | null
+  archived_at?: string | null
+}
+
+/** The live sites a string already names, as the server compares names
+ *  (trimmed, any case). Making a site of it is refused as a taken name for
+ *  each one's client, so its row offers to move its assets to the site
+ *  itself instead. Names are unique per client, so two clients can each
+ *  have one; oldest first. */
+export function sitesNamed<S extends NamedSite>(row: TypedLocation, sites: readonly S[]): S[] {
+  return sites.filter((s) => !s.archived_at && typedKey(s.name) === row.key).sort((a, b) => a.id - b.id)
+}
+
 /** What putting strings inside a place did, in one line. */
 export function insideDoneText(made: readonly LocationFromText[], place: string, t: Translate): string {
   const moved = made.reduce((n, m) => n + m.moved_asset_ids.length, 0)
@@ -91,4 +108,10 @@ export function insideDoneText(made: readonly LocationFromText[], place: string,
 /** What making a site of a string did, in one line. */
 export function siteDoneText(made: SiteFromText, t: Translate): string {
   return t('places-typed-done-site', { count: made.moved_asset_ids.length, site: made.site.name })
+}
+
+/** What moving a string's assets to a site that has its name did, in one
+ *  line. */
+export function moveDoneText(made: SiteFromText, place: string, t: Translate): string {
+  return t('places-typed-done-move', { count: made.moved_asset_ids.length, site: place })
 }
