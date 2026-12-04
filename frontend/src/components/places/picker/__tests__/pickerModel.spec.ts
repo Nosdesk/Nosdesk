@@ -103,14 +103,19 @@ describe('suggestions', () => {
     expect(plain[0].rows[0]).toMatchObject({ name: 'place-picker-works-at', detail: 'Workshop', choice: { kind: 'site', siteId: 2, locationId: null } })
   })
 
-  it('keeps where they work in their group under a client that leads, and with no address of theirs', () => {
+  it('puts the group with where they work above their client’s sites, even with no address of theirs', () => {
     const requester = { uuid: 'u1', name: 'Priya Raman' }
     const client = { id: 7, name: 'Acme Freight', siteIds: [1, 2], leads: true }
-    const groups = suggestionGroups({ ...base, requester, addresses: [], client, workSite: { siteId: 1, locationId: null } }, t)
-    expect(keys(groups)).toEqual(['client', 'requester', 'actions'])
-    expect(groups[1].rows.map((r) => r.name)).toEqual(['place-picker-works-at'])
+    const groups = suggestionGroups({ ...base, requester, addresses: [address(2)], client, workSite: { siteId: 1, locationId: null } }, t)
+    expect(keys(groups)).toEqual(['requester', 'client', 'actions'])
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['place-picker-works-at', 'place-picker-address-home'])
     // The client's list stays whole: the site is in both.
-    expect(groups[0].rows.map((r) => r.name)).toEqual(['Head office', 'Workshop'])
+    expect(groups[1].rows.map((r) => r.name)).toEqual(['Head office', 'Workshop'])
+    const alone = suggestionGroups({ ...base, requester, addresses: [], client, workSite: { siteId: 1, locationId: null } }, t)
+    expect(keys(alone)).toEqual(['requester', 'client', 'actions'])
+    // With no work site, the client's sites still lead (W9).
+    const none = suggestionGroups({ ...base, requester, addresses: [address(2)], client }, t)
+    expect(keys(none)).toEqual(['client', 'requester', 'actions'])
   })
 
   it('leaves where they work out for an archived site or an address-only picker, and an archived location falls back to the site', () => {

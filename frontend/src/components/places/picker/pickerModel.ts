@@ -328,13 +328,15 @@ function worksAtRow(input: SuggestionInput, byId: ReadonlyMap<number, SiteView>,
  * What the picker shows before anything is typed. The requester's own group
  * (where they work, then their addresses), then their client's sites (or
  * the workspace's), then recents, then the pin; the client's sites first
- * when the client `leads`. A group with nothing in it isn't drawn.
+ * when the client `leads`, unless the requester's group has where they
+ * work, which then leads. A group with nothing in it isn't drawn.
  */
 export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGroup[] {
   const groups: PickerGroup[] = []
   const live = liveSites(input.sites)
   const byId = new Map(live.map((s) => [s.id, s]))
   let requesterGroup: PickerGroup | null = null
+  let worksAt = false
 
   if (input.requester) {
     // Where they work leads; then their addresses, the primary first and
@@ -356,11 +358,14 @@ export function suggestionGroups(input: SuggestionInput, t: Translate): PickerGr
         },
       }))
     const rows = work ? [work, ...addressRows] : addressRows
+    worksAt = !!work
     if (rows.length) {
       requesterGroup = { key: 'requester', heading: t('place-picker-for', { name: input.requester.name }), rows }
     }
   }
-  const clientLeads = !!input.client?.leads
+  // Where they work is the likeliest answer of all (the card suggests it
+  // first), so a group that has it leads, above even their client's sites.
+  const clientLeads = !!input.client?.leads && !worksAt
   if (requesterGroup && !clientLeads) groups.push(requesterGroup)
 
   const listed = new Set<number>()
