@@ -7,7 +7,9 @@
 //! a workplace, a person with a client works only at that client's sites or
 //! sites with no client, and the location must be inside the site. When a
 //! person's client changes, by hand or by a domain, a work site that no
-//! longer fits goes in the same write; archiving the site keeps it.
+//! longer fits goes in the same write; archiving the site keeps it. When the
+//! site moves to another client or becomes a home, the people who no longer
+//! fit it go in that write too.
 
 use actix_web::dev::Service;
 use actix_web::http::{Method, StatusCode};
@@ -24,7 +26,7 @@ use backend::models::{Claims, ClientSource};
 use backend::repository::addresses::{self, Trust};
 use backend::repository::places::clients::{self, ClientInput};
 use backend::repository::places::locations::{self, LocationInput};
-use backend::repository::places::sites::{self, SiteInput};
+use backend::repository::places::sites::{self, SiteEdit, SiteInput};
 use backend::repository::places::work_sites::{self, WorkSite};
 use backend::repository::places::PlaceReader;
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
@@ -431,4 +433,168 @@ async fn a_client_change_clears_a_work_site_that_no_longer_fits() {
     set(f.requester, ours, None);
     ok(&f, |c| sites::archive(c, &PlaceReader::Staff, ours));
     assert_eq!(work_of(&f, f.requester), WorkSite::at(ours, None));
+}
+
+/// How many `user.updated` rows have been recorded for `person`.
+fn user_updates(f: &Fixture, person: Uuid) -> i64 {
+    use backend::schema::sync_actions;
+    ok(f, |c| {
+        sync_actions::table
+            .filter(sync_actions::aggregate_id.eq(person.to_string()))
+            .filter(sync_actions::event_type.eq("user.updated"))
+            .count()
+            .get_result::<i64>(c)
+    })
+}
+
+fn edit_site(f: &Fixture, site: i32, edit: SiteEdit) {
+    ok(f, |c| sites::update(c, &PlaceReader::Staff, site, edit));
+}
+
+/// A site's client or home marker changing keeps the rule for the people
+/// who work there, in the same write: moved to another client, its old
+/// client's people stop working there and anyone with no client stays;
+/// turned into a home, everyone stops, their location with them. Each
+/// person cleared is sent again with no work site; a person kept is sent
+/// nothing. A site with no client keeps everyone through an edit, and a
+/// client's site that loses its client keeps everyone too.
+#[actix_web::test]
+async fn a_site_changing_client_or_becoming_a_home_clears_who_no_longer_fits() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let acme = make_client(&f, "Acme Freight");
+    let bolt = make_client(&f, "Bolt Electrical");
+    let ours = make_site(&f, "Our workshop", None, false);
+    let depot = make_site(&f, "Acme depot", Some(acme), false);
+    let dock = make_location(&f, ours, "Dock");
+    let ivy = common::insert_contact(
+        &mut f.pool.get().expect("conn"),
+        f.ws.workspace_id,
+        "Ivy Stone",
+        Some("ivy@acme.test"),
+    );
+    set_client(&f, ivy, Some(acme));
+    let tom = f.requester;
+    let set = |person: Uuid, site: i32, location: Option<i32>| {
+        ok(&f, |c| {
+            work_sites::set(c, &PlaceReader::Staff, person, Some(site), location)
+        });
+    };
+
+    // A site with no client: an edit that touches neither its client nor
+    // its marker keeps everyone, and sends no one.
+    set(ivy, ours, None);
+    set(tom, ours, Some(dock));
+    let (ivy_sent, tom_sent) = (user_updates(&f, ivy), user_updates(&f, tom));
+    edit_site(
+        &f,
+        ours,
+        SiteEdit {
+            notes: Some(Some("Ring the bell".into())),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, ivy), WorkSite::at(ours, None));
+    assert_eq!(work_of(&f, tom), WorkSite::at(ours, Some(dock)));
+    assert_eq!(user_updates(&f, ivy), ivy_sent);
+    assert_eq!(user_updates(&f, tom), tom_sent);
+
+    // Given to Bolt: Acme's Ivy no longer fits and goes, in that write and
+    // with her row sent again; Tom, with no client, stays and is sent
+    // nothing.
+    edit_site(
+        &f,
+        ours,
+        SiteEdit {
+            client_id: Some(Some(bolt)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, ivy), WorkSite::default());
+    assert_eq!(user_updates(&f, ivy), ivy_sent + 1);
+    let row = last_user_update(&f, ivy);
+    assert_eq!(row["work_site_id"], Value::Null, "{row}");
+    assert_eq!(row["work_location_id"], Value::Null, "{row}");
+    assert_eq!(work_of(&f, tom), WorkSite::at(ours, Some(dock)));
+    assert_eq!(user_updates(&f, tom), tom_sent);
+
+    // Acme's own site moved to Bolt: its Acme people go, the rest stay.
+    set(ivy, depot, None);
+    let sam = common::insert_contact(
+        &mut f.pool.get().expect("conn"),
+        f.ws.workspace_id,
+        "Sam Hill",
+        Some("sam@example.test"),
+    );
+    set(sam, depot, None);
+    let sam_sent = user_updates(&f, sam);
+    edit_site(
+        &f,
+        depot,
+        SiteEdit {
+            client_id: Some(Some(bolt)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, ivy), WorkSite::default());
+    assert_eq!(work_of(&f, sam), WorkSite::at(depot, None));
+    assert_eq!(user_updates(&f, sam), sam_sent);
+
+    // A client's site that loses its client fits everyone: Bolt's people
+    // and those with no client stay.
+    let bea = common::insert_contact(
+        &mut f.pool.get().expect("conn"),
+        f.ws.workspace_id,
+        "Bea Volt",
+        Some("bea@bolt.test"),
+    );
+    set_client(&f, bea, Some(bolt));
+    set(bea, depot, None);
+    edit_site(
+        &f,
+        depot,
+        SiteEdit {
+            client_id: Some(None),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, bea), WorkSite::at(depot, None));
+    assert_eq!(work_of(&f, sam), WorkSite::at(depot, None));
+
+    // Turned into a home: no one works at a home, whatever their client,
+    // and the location goes with the site.
+    let (bea_sent, sam_sent) = (user_updates(&f, bea), user_updates(&f, sam));
+    edit_site(
+        &f,
+        ours,
+        SiteEdit {
+            residential: Some(true),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, tom), WorkSite::default());
+    assert_eq!(last_user_update(&f, tom)["work_site_id"], Value::Null);
+    edit_site(
+        &f,
+        depot,
+        SiteEdit {
+            residential: Some(true),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, bea), WorkSite::default());
+    assert_eq!(work_of(&f, sam), WorkSite::default());
+    assert_eq!(user_updates(&f, bea), bea_sent + 1);
+    assert_eq!(user_updates(&f, sam), sam_sent + 1);
+
+    // Back from a home, nobody returns: the write cleared them.
+    edit_site(
+        &f,
+        depot,
+        SiteEdit {
+            residential: Some(false),
+            ..Default::default()
+        },
+    );
+    assert_eq!(work_of(&f, sam), WorkSite::default());
 }
