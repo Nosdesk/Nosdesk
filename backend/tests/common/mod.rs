@@ -312,6 +312,9 @@ pub struct TestDb {
 impl TestDb {
     pub fn new() -> Self {
         ensure_template_ready();
+        // JWT_SECRET (the erasure ledger key) and the MFA keyring, which a
+        // test of any repository may reach.
+        ensure_test_keyring();
 
         // 24 hex chars from a v4 UUID. v7's first 48 bits are a
         // timestamp, so tests starting in the same millisecond

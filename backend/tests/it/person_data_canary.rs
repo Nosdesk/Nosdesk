@@ -817,7 +817,8 @@ async fn canary(path: Paths) {
         )
         .expect("erase")
         .expect("the contact can be erased");
-        backend::services::person_erasure::finish(&erased, storage.clone(), Some(&search)).await;
+        backend::services::person_erasure::finish(&pool, &erased, storage.clone(), Some(&search))
+            .await;
     }
 
     // The sweep.

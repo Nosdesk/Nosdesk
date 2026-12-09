@@ -1230,8 +1230,13 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
             Ok(Removal::Held | Removal::AlreadyErased) => held += 1,
             Ok(Removal::Erased(done)) => {
                 erased += 1;
-                crate::services::person_erasure::finish(&done, storage.clone(), Some(&search))
-                    .await;
+                crate::services::person_erasure::finish(
+                    &pool,
+                    &done,
+                    storage.clone(),
+                    Some(&search),
+                )
+                .await;
                 info!(user_uuid = %user.uuid, "scheduler:user_purge: erased");
             }
             Ok(Removal::Purged(_)) => {
@@ -1283,6 +1288,21 @@ pub async fn expire_erasure_ledger_keys(pool: Pool) -> Result<()> {
     .context("expire erasure ledger keys")?;
     if cleared > 0 {
         info!(cleared, "scheduler: erasure ledger keys expired");
+    }
+    Ok(())
+}
+
+/// Finish the cleanup of every erasure whose own finish didn't record it
+/// done (a storage or search failure after commit): the person's files and
+/// search documents, and those of tickets deleted with them.
+pub async fn retry_erasure_cleanups(pool: Pool, search: Arc<SearchService>) -> Result<()> {
+    let storage = crate::utils::storage::process_storage();
+    let done = crate::services::person_erasure::retry_cleanups(&pool, storage, Some(&search))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("retry erasure cleanups")?;
+    if done > 0 {
+        info!(done, "scheduler: erasure cleanups finished");
     }
     Ok(())
 }

@@ -158,6 +158,22 @@ CREATE TRIGGER tr_audit_person_holds AFTER INSERT OR DELETE OR UPDATE
     ON public.person_holds
     FOR EACH ROW EXECUTE FUNCTION public.audit_log_trigger('user_uuid');
 
+-- A tombstone arriving whole (a workspace import) gets no preferences row:
+-- it has no preferences, and the guard above refuses one.
+CREATE OR REPLACE FUNCTION public.auto_create_user_preferences() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.erased_at IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+    INSERT INTO user_preferences (user_uuid)
+    VALUES (NEW.uuid)
+    ON CONFLICT (user_uuid) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+
 -- ============ The ledger ============
 -- One row per erasure: who (the uuid, while it is needed to replay the
 -- erasure after a restore or to recognise the person in an import), keyed
@@ -177,13 +193,22 @@ CREATE TABLE public.erasure_ledger (
     erased_at      timestamptz NOT NULL DEFAULT now(),
     engine_version integer     NOT NULL,
     address_hashes text[],
+    -- Which ledger key made the hashes, so a later key can sit beside it.
+    key_id         text        NOT NULL CHECK (key_id ~ '^v[0-9]+$'),
     certificate    jsonb       NOT NULL,
-    keys_expire_at timestamptz NOT NULL
+    keys_expire_at timestamptz NOT NULL,
+    -- What is left to do after the erasure commits: the files and search
+    -- documents to delete. Cleared, with `cleaned_at` set, once done; a
+    -- scheduled job retries any row still holding it.
+    cleanup        jsonb,
+    cleaned_at     timestamptz
 );
 ALTER TABLE public.erasure_ledger OWNER TO nosdesk_admin;
 CREATE INDEX erasure_ledger_workspace_erased_at ON public.erasure_ledger (workspace_id, erased_at DESC);
 CREATE INDEX erasure_ledger_keys_expire_at ON public.erasure_ledger (keys_expire_at)
     WHERE person_uuid IS NOT NULL OR address_hashes IS NOT NULL;
+CREATE INDEX erasure_ledger_cleanup_pending ON public.erasure_ledger (erased_at)
+    WHERE cleaned_at IS NULL;
 ALTER TABLE public.erasure_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.erasure_ledger FORCE ROW LEVEL SECURITY;
 CREATE POLICY erasure_ledger_workspace_isolation ON public.erasure_ledger
@@ -200,6 +225,8 @@ INSERT INTO public.data_class_column_entries (table_name, column_name, class) VA
     ('erasure_ledger', 'basis', 'content'),
     ('erasure_ledger', 'address_hashes', 'identity'),
     ('erasure_ledger', 'certificate', 'content'),
+    ('erasure_ledger', 'key_id', 'content'),
+    ('erasure_ledger', 'cleanup', 'content'),
     ('person_holds', 'reason', 'content');
 
 -- The new user columns keep a contact home, like every other.

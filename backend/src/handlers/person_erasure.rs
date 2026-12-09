@@ -171,6 +171,7 @@ pub async fn erase(
         Err(refusal) => return Ok(refused(refusal)),
     };
     crate::services::person_erasure::finish(
+        pool.get_ref(),
         &erased,
         storage.get_ref().clone(),
         Some(search.get_ref().as_ref()),

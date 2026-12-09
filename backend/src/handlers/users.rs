@@ -1716,6 +1716,7 @@ pub async fn purge_user_now(
     match result {
         Ok(Removal::Erased(erased)) => {
             crate::services::person_erasure::finish(
+                pool.get_ref(),
                 &erased,
                 storage,
                 Some(search_service.get_ref().as_ref()),

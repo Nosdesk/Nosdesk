@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::repository::person_erasure::Erased;
+use crate::repository::person_erasure::{Cleanup, Erased};
 use crate::services::search::SearchService;
 use crate::utils::storage::Storage;
 
@@ -23,53 +23,147 @@ fn legacy_photo_keys(person: Uuid) -> [String; 3] {
 
 /// Delete `person`'s photo files: their prefix, the keys from before it, and
 /// `named` (the keys their photo columns held). A failure is logged and the
-/// rest still go.
-pub async fn delete_person_files(storage: &dyn Storage, person: Uuid, named: &[String]) -> usize {
+/// rest still go. Returns how many went and whether every step worked.
+async fn delete_person_files_checked(
+    storage: &dyn Storage,
+    person: Uuid,
+    named: &[String],
+) -> (usize, bool) {
     let mut removed = 0;
+    let mut ok = true;
     match storage
         .delete_prefix(&crate::utils::image::person_storage_prefix(person))
         .await
     {
         Ok(n) => removed += n,
         Err(e) => {
+            ok = false;
             tracing::warn!(user_uuid = %person, error = ?e, "erasure: photo prefix not deleted")
         }
     }
     for key in legacy_photo_keys(person).iter().chain(named) {
-        match storage.file_exists(key).await {
-            Ok(true) => match storage.delete_file(key).await {
-                Ok(()) => removed += 1,
-                Err(e) => {
-                    tracing::warn!(user_uuid = %person, error = ?e, "erasure: photo not deleted")
-                }
-            },
+        match delete_if_present(storage, key).await {
+            Ok(true) => removed += 1,
             Ok(false) => {}
-            Err(e) => tracing::warn!(user_uuid = %person, error = ?e, "erasure: photo not checked"),
+            Err(()) => ok = false,
         }
     }
-    removed
+    (removed, ok)
 }
 
-/// Finish `erased` after commit: files and search documents.
-pub async fn finish(erased: &Erased, storage: Arc<dyn Storage>, search: Option<&SearchService>) {
-    delete_person_files(storage.as_ref(), erased.person, &erased.photo_keys).await;
-    for path in &erased.deleted_ticket_files {
-        if let Err(e) = storage.delete_file(path).await {
-            tracing::warn!(error = ?e, "erasure: a deleted ticket's file not deleted");
-        }
-    }
-    if let Some(search) = search {
-        // The tombstone has no documents: replacing the person's with none
-        // removes every one, in every workspace.
-        if let Err(e) = search.reindex_user(erased.person) {
-            tracing::warn!(user_uuid = %erased.person, error = %e, "erasure: search documents not removed");
-        }
-        for id in &erased.deleted_tickets {
-            if let Err(e) = search.delete_ticket(*id) {
-                tracing::warn!(ticket_id = id, error = %e, "erasure: deleted ticket left in search");
+/// Delete `key` if it is there: `Ok(true)` when it went, `Ok(false)` when it
+/// was already gone, `Err` (logged) when storage failed.
+async fn delete_if_present(storage: &dyn Storage, key: &str) -> Result<bool, ()> {
+    match storage.file_exists(key).await {
+        Ok(true) => match storage.delete_file(key).await {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                tracing::warn!(error = ?e, "erasure: a file not deleted");
+                Err(())
             }
+        },
+        Ok(false) => Ok(false),
+        Err(e) => {
+            tracing::warn!(error = ?e, "erasure: a file not checked");
+            Err(())
         }
     }
+}
+
+/// Delete `person`'s photo files, as [`delete_person_files_checked`] does;
+/// for the account purge, which keeps no ledger row to retry from.
+pub async fn delete_person_files(storage: &dyn Storage, person: Uuid, named: &[String]) -> usize {
+    delete_person_files_checked(storage, person, named).await.0
+}
+
+/// Do an erasure's cleanup: the person's files and search documents, and the
+/// files and search documents of any tickets deleted with them. Every step
+/// runs whatever an earlier one did; `true` when all of them worked, so the
+/// ledger row can record it done.
+pub async fn run_cleanup(
+    cleanup: &Cleanup,
+    storage: &dyn Storage,
+    search: Option<&SearchService>,
+) -> bool {
+    let (_, mut ok) =
+        delete_person_files_checked(storage, cleanup.person, &cleanup.photo_keys).await;
+    for path in &cleanup.ticket_files {
+        ok &= delete_if_present(storage, path).await.is_ok();
+    }
+    let Some(search) = search else {
+        // Nothing to say the search index is clean: a retry with it does.
+        return false;
+    };
+    // The tombstone has no documents: replacing the person's with none
+    // removes every one, in every workspace.
+    if let Err(e) = search.reindex_user(cleanup.person) {
+        ok = false;
+        tracing::warn!(user_uuid = %cleanup.person, error = %e, "erasure: search documents not removed");
+    }
+    for id in &cleanup.tickets {
+        if let Err(e) = search.delete_ticket(*id) {
+            ok = false;
+            tracing::warn!(ticket_id = id, error = %e, "erasure: deleted ticket left in search");
+        }
+    }
+    for id in &cleanup.comments {
+        if let Err(e) = search.delete_comment(*id) {
+            ok = false;
+            tracing::warn!(comment_id = id, error = %e, "erasure: deleted comment left in search");
+        }
+    }
+    ok
+}
+
+/// Finish `erased` after commit: run its cleanup and, when every step
+/// worked, record it done on the ledger row. Otherwise the row keeps its
+/// list and [`retry_cleanups`] picks it up.
+pub async fn finish(
+    pool: &crate::db::Pool,
+    erased: &Erased,
+    storage: Arc<dyn Storage>,
+    search: Option<&SearchService>,
+) {
+    if run_cleanup(&erased.cleanup, storage.as_ref(), search).await {
+        record_cleaned(pool, erased.workspace_id, erased.ledger_id);
+    }
+}
+
+fn record_cleaned(pool: &crate::db::Pool, workspace_id: i32, ledger_id: i64) {
+    if let Err(e) = crate::sync::session::run_in_workspace(
+        pool,
+        "background:erasure_cleanup",
+        workspace_id,
+        |conn| crate::repository::person_erasure::mark_cleaned(conn, ledger_id),
+    ) {
+        tracing::warn!(ledger_id, error = ?e, "erasure: cleanup not recorded (will retry)");
+    }
+}
+
+/// How long an erasure's own finish has before the retry job takes over.
+const CLEANUP_GRACE_MINUTES: i64 = 15;
+
+/// Run the cleanup of every erasure that hasn't recorded it done, erased at
+/// least [`CLEANUP_GRACE_MINUTES`] ago. Returns how many were finished.
+pub async fn retry_cleanups(
+    pool: &crate::db::Pool,
+    storage: Arc<dyn Storage>,
+    search: Option<&SearchService>,
+) -> Result<usize, crate::sync::session::BackgroundRunError> {
+    let before = chrono::Utc::now() - chrono::Duration::minutes(CLEANUP_GRACE_MINUTES);
+    // cross-tenant: the scan reads every workspace's unfinished erasures; each is recorded done pinned to its own workspace.
+    let pending =
+        crate::sync::session::background_run(pool, "scheduler:erasure_cleanup", |conn| {
+            crate::repository::person_erasure::pending_cleanups(conn, before, 200)
+        })?;
+    let mut done = 0;
+    for row in pending {
+        if run_cleanup(&row.cleanup, storage.as_ref(), search).await {
+            record_cleaned(pool, row.workspace_id, row.id);
+            done += 1;
+        }
+    }
+    Ok(done)
 }
 
 /// What the retention purge or a platform admin's permanent delete did to a

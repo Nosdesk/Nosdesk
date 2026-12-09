@@ -284,6 +284,16 @@ pub fn scheduled_jobs(
         move || jobs::expire_erasure_ledger_keys(p.clone()),
     ));
 
+    // Hourly: finish any erasure whose files or search documents weren't
+    // all deleted when it ran; the ledger row keeps the list until they are.
+    let p = pool.clone();
+    let s = search_service.clone();
+    registry.push(ScheduledJob::new(
+        "erasure_ledger.retry_cleanup",
+        Duration::from_secs(60 * 60),
+        move || jobs::retry_erasure_cleanups(p.clone(), s.clone()),
+    ));
+
     // Daily: hard-delete workspaces whose archive grace window
     // (default 30 days, `WORKSPACE_HARD_DELETE_GRACE_DAYS` to
     // override) has elapsed. Mirrors purge_soft_deleted_users;

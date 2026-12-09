@@ -985,8 +985,11 @@ diesel::table! {
         erased_at -> Timestamptz,
         engine_version -> Int4,
         address_hashes -> Nullable<Array<Nullable<Text>>>,
+        key_id -> Text,
         certificate -> Jsonb,
         keys_expire_at -> Timestamptz,
+        cleanup -> Nullable<Jsonb>,
+        cleaned_at -> Nullable<Timestamptz>,
     }
 }
 

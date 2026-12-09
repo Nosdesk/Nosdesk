@@ -333,13 +333,27 @@ pub struct Erased {
     pub person: Uuid,
     pub workspace_id: i32,
     pub certificate: Certificate,
-    /// Tickets deleted with the person (the workspace's setting): their ids
-    /// and the stored files they leave.
+    /// Tickets deleted with the person (the workspace's setting).
     pub deleted_tickets: Vec<i32>,
-    pub deleted_ticket_files: Vec<String>,
-    /// The storage keys the person's photo columns named, where they name
-    /// the person's own files.
+    /// The files and search documents left to delete after commit, as the
+    /// ledger row also keeps them until they are gone.
+    pub cleanup: Cleanup,
+}
+
+/// What an erasure leaves to do once it commits: storage and the search
+/// index sit outside the transaction. Kept on the ledger row until done, so
+/// a failure is retried (`services::person_erasure::retry_cleanups`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleanup {
+    pub person: Uuid,
+    /// Storage keys the person's photo columns named, where they name the
+    /// person's own files; their prefix goes too.
     pub photo_keys: Vec<String>,
+    /// Stored files of the tickets deleted with the person.
+    pub ticket_files: Vec<String>,
+    /// The deleted tickets and their comments, for the search index.
+    pub tickets: Vec<i32>,
+    pub comments: Vec<i32>,
 }
 
 /// The storage key a photo column names, when it is one of `person`'s own
@@ -352,32 +366,35 @@ fn own_photo_key(url: &str, person: Uuid) -> Option<String> {
     (key.starts_with("users/") && key.contains(&person.to_string())).then(|| key.to_string())
 }
 
-/// A keyed hash of an address, as the ledger keeps it: HMAC-SHA256 under a
-/// key derived from `JWT_SECRET` with its own label, of the address trimmed
-/// and lowercased. Without `JWT_SECRET` (a test binary) the key is random for
-/// the process. Changing `JWT_SECRET` orphans the hashes already kept.
-pub fn address_hash(address: &str) -> String {
+/// The id of the key [`address_hash`] uses, stored on each ledger row so a
+/// later key can sit beside it.
+pub const LEDGER_KEY_ID: &str = "v1";
+
+/// The ledger key: HMAC-SHA256 under a key derived from `JWT_SECRET` with its
+/// own label. `None` without `JWT_SECRET`, and then nothing is erased: a key
+/// made up for one process would leave hashes nothing can match later.
+/// Changing `JWT_SECRET` orphans the hashes already kept under this id.
+fn ledger_key() -> Option<&'static ring::hmac::Key> {
     use ring::hmac;
     static KEY: std::sync::OnceLock<hmac::Key> = std::sync::OnceLock::new();
-    let key = KEY.get_or_init(|| {
-        let secret = std::env::var("JWT_SECRET")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map(String::into_bytes)
-            .unwrap_or_else(|| {
-                let mut bytes = [0u8; 32];
-                // A failure leaves zeros: the hashes then match nothing kept
-                // by another process, which only weakens a later import check.
-                let _ =
-                    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes);
-                bytes.to_vec()
-            });
-        let root = hmac::Key::new(hmac::HMAC_SHA256, &secret);
+    if let Some(key) = KEY.get() {
+        return Some(key);
+    }
+    let secret = std::env::var("JWT_SECRET").ok().filter(|s| !s.is_empty())?;
+    Some(KEY.get_or_init(|| {
+        let root = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
         let derived = hmac::sign(&root, b"nosdesk erasure ledger v1");
         hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())
-    });
-    let tag = hmac::sign(key, address.trim().to_lowercase().as_bytes());
-    tag.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    }))
+}
+
+/// A keyed hash of an address, as the ledger keeps it, of the address trimmed
+/// and lowercased, under the key [`LEDGER_KEY_ID`] names. `None` without the
+/// key.
+pub fn address_hash(address: &str) -> Option<String> {
+    let key = ledger_key()?;
+    let tag = ring::hmac::sign(key, address.trim().to_lowercase().as_bytes());
+    Some(tag.as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[derive(QueryableByName)]
@@ -499,8 +516,10 @@ struct NewLedgerEntry {
     erased_at: DateTime<Utc>,
     engine_version: i32,
     address_hashes: Option<Vec<Option<String>>>,
+    key_id: String,
     certificate: serde_json::Value,
     keys_expire_at: DateTime<Utc>,
+    cleanup: Option<serde_json::Value>,
 }
 
 /// Erase `person` in place in `workspace_id`, which the connection must be
@@ -517,6 +536,11 @@ pub fn erase_in_place(
     basis: Basis,
 ) -> QueryResult<Result<Erased, Refusal>> {
     conn.transaction(|conn| {
+        if ledger_key().is_none() {
+            return Err(diesel::result::Error::QueryBuilderError(
+                "erasure needs JWT_SECRET for the ledger key; nothing was erased".into(),
+            ));
+        }
         let pinned = crate::sync::session::current_workspace_id(conn)?;
         if pinned != Some(workspace_id) {
             return Err(diesel::result::Error::QueryBuilderError(
@@ -529,7 +553,7 @@ pub fn erase_in_place(
         };
         let before = preview_counts(conn, person)?;
         let addresses = crate::repository::addresses::every_address_of(conn, person)?;
-        let hashes: Vec<Option<String>> = addresses.iter().map(|a| Some(address_hash(a))).collect();
+        let hashes: Vec<Option<String>> = addresses.iter().map(|a| address_hash(a)).collect();
         let photo_urls = [&user.avatar_url, &user.banner_url, &user.avatar_thumb];
         let photos = photo_urls.iter().filter(|u| u.is_some()).count() as i64;
         let photo_keys: Vec<String> = photo_urls
@@ -540,10 +564,16 @@ pub fn erase_in_place(
         // The tickets they requested, if the workspace deletes them.
         let mut deleted_tickets = Vec::new();
         let mut deleted_ticket_files = Vec::new();
+        let mut deleted_comments = Vec::new();
         if before.requested_tickets == RequestedTickets::Delete {
             let ids: Vec<i32> = tickets::table
                 .filter(tickets::requester_uuid.eq(person))
                 .select(tickets::id)
+                .load(conn)?;
+            // Their comments' search documents go with them.
+            deleted_comments = comments::table
+                .filter(comments::ticket_id.eq_any(&ids))
+                .select(comments::id)
                 .load(conn)?;
             for id in ids {
                 let deleted = crate::repository::tickets::delete_ticket_with_cleanup(conn, id)?;
@@ -619,6 +649,13 @@ pub fn erase_in_place(
             kept,
             not_reached: NOT_REACHED.iter().map(|s| s.to_string()).collect(),
         };
+        let cleanup = Cleanup {
+            person,
+            photo_keys,
+            ticket_files: deleted_ticket_files,
+            tickets: deleted_tickets.clone(),
+            comments: deleted_comments,
+        };
         let ledger_id: i64 = diesel::insert_into(erasure_ledger::table)
             .values(NewLedgerEntry {
                 person_uuid: Some(person),
@@ -628,9 +665,14 @@ pub fn erase_in_place(
                 erased_at,
                 engine_version: ENGINE_VERSION,
                 address_hashes: Some(hashes),
+                key_id: LEDGER_KEY_ID.to_string(),
                 certificate: serde_json::to_value(&certificate)
                     .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?,
                 keys_expire_at: erased_at + chrono::Duration::days(KEYS_KEPT_DAYS),
+                cleanup: Some(
+                    serde_json::to_value(&cleanup)
+                        .map_err(|e| diesel::result::Error::SerializationError(Box::new(e)))?,
+                ),
             })
             .returning(erasure_ledger::id)
             .get_result(conn)?;
@@ -650,8 +692,7 @@ pub fn erase_in_place(
             workspace_id,
             certificate,
             deleted_tickets,
-            deleted_ticket_files,
-            photo_keys,
+            cleanup,
         }))
     })
 }
@@ -684,6 +725,58 @@ pub fn list_erasures(conn: &mut DbConnection) -> QueryResult<Vec<ErasureRecord>>
             erasure_ledger::certificate,
         ))
         .load(conn)
+}
+
+// sync-audit-only: marks the ledger row's cleanup done; no synced row changes
+/// Record that ledger row `id`'s cleanup is done: the list goes, the time
+/// stays.
+pub fn mark_cleaned(conn: &mut DbConnection, id: i64) -> QueryResult<usize> {
+    diesel::update(erasure_ledger::table.find(id))
+        .set((
+            erasure_ledger::cleanup.eq(None::<serde_json::Value>),
+            erasure_ledger::cleaned_at.eq(Some(Utc::now())),
+        ))
+        .execute(conn)
+}
+
+/// A ledger row whose cleanup hasn't been recorded done.
+#[derive(Debug, Clone)]
+pub struct PendingCleanup {
+    pub id: i64,
+    pub workspace_id: i32,
+    pub cleanup: Cleanup,
+}
+
+// sync-audit-only: read-only scan of unfinished cleanups
+/// Every ledger row, in every workspace the connection can read, whose
+/// cleanup is still to do and which was erased before `before`, oldest
+/// first. A row whose list doesn't read is skipped.
+pub fn pending_cleanups(
+    conn: &mut DbConnection,
+    before: DateTime<Utc>,
+    limit: i64,
+) -> QueryResult<Vec<PendingCleanup>> {
+    let rows: Vec<(i64, i32, Option<serde_json::Value>)> = erasure_ledger::table
+        .filter(erasure_ledger::cleaned_at.is_null())
+        .filter(erasure_ledger::erased_at.lt(before))
+        .order(erasure_ledger::erased_at.asc())
+        .limit(limit)
+        .select((
+            erasure_ledger::id,
+            erasure_ledger::workspace_id,
+            erasure_ledger::cleanup,
+        ))
+        .load(conn)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, workspace_id, cleanup)| PendingCleanup {
+            id,
+            workspace_id,
+            cleanup: cleanup
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        })
+        .collect())
 }
 
 // sync-audit-only: clears ledger keys past their date; no synced row changes
@@ -786,6 +879,9 @@ mod tests {
 
     #[test]
     fn an_address_hashes_the_same_however_it_is_written() {
+        if std::env::var("JWT_SECRET").is_err() {
+            std::env::set_var("JWT_SECRET", "test-secret-key-for-testing-only");
+        }
         assert_eq!(
             address_hash("Sam@Example.test "),
             address_hash("sam@example.test")
@@ -794,7 +890,7 @@ mod tests {
             address_hash("sam@example.test"),
             address_hash("sal@example.test")
         );
-        assert_eq!(address_hash("sam@example.test").len(), 64);
+        assert_eq!(address_hash("sam@example.test").map(|h| h.len()), Some(64));
     }
 
     #[test]

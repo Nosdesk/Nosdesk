@@ -1,4 +1,14 @@
 DROP FUNCTION public.person_erase_withheld_rows(uuid);
+CREATE OR REPLACE FUNCTION public.auto_create_user_preferences() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO user_preferences (user_uuid)
+    VALUES (NEW.uuid)
+    ON CONFLICT (user_uuid) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
 DROP TABLE public.erasure_ledger;
 DROP TABLE public.person_holds;
 DELETE FROM public.data_class_table_entries WHERE table_name IN ('erasure_ledger', 'person_holds');

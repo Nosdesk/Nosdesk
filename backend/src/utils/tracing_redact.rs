@@ -218,6 +218,7 @@ const ALLOWED_FIELDS: &[&str] = &[
     // Person erasure and its sweeps: the ledger row id and counts only.
     "ledger_id",
     "deleted_tickets",
+    "done",
     "cleared",
     "erased",
     "held",
