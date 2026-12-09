@@ -17,6 +17,20 @@
 -- `audit_log` is updated: no audited table is written, so no audit trigger
 -- fires, and `occurred_at` is untouched, so no row moves between partitions.
 
+-- Two classes change with it:
+--   users.platform_role is a fixed vocabulary that names no one, and its
+--     value is the only record of who was granted a platform role, so it is
+--     content and the audit trail keeps it. The erasure engine still resets
+--     it on a tombstone.
+--   webhook_deliveries.payload holds the person's name and address when a
+--     `user.*` event is delivered, and the table is audited, so it is
+--     identity (as notifications.title is), and the audit trail records only
+--     that it changed.
+UPDATE public.data_class_column_entries SET class = 'content'
+WHERE table_name = 'users' AND column_name = 'platform_role';
+UPDATE public.data_class_column_entries SET class = 'identity'
+WHERE table_name = 'webhook_deliveries' AND column_name = 'payload';
+
 -- The identity columns of `tbl`, for the trigger. SECURITY DEFINER so every
 -- role that writes an audited table can read the registry.
 CREATE FUNCTION public.audit_identity_columns(tbl text) RETURNS text[]

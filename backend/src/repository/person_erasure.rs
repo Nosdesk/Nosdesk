@@ -487,6 +487,9 @@ fn tombstone(conn: &mut DbConnection, person: Uuid) -> QueryResult<User> {
         .collect();
     sets.extend(
         [
+            // Content in the registry (a fixed vocabulary the audit trail
+            // keeps by value), but a tombstone holds no role.
+            "platform_role = DEFAULT",
             "mfa_enabled = false",
             "mfa_secret_kek_id = NULL",
             "password_changed_at = NULL",

@@ -104,3 +104,8 @@ $_$;
 ALTER FUNCTION public.audit_log_trigger() OWNER TO nosdesk_admin;
 
 DROP FUNCTION public.audit_identity_columns(text);
+
+UPDATE public.data_class_column_entries SET class = 'identity'
+WHERE table_name = 'users' AND column_name = 'platform_role';
+UPDATE public.data_class_column_entries SET class = 'content'
+WHERE table_name = 'webhook_deliveries' AND column_name = 'payload';

@@ -78,7 +78,11 @@ fn audit_trigger_redacts_pii_and_credentials() {
         after.get("mfa_enabled").is_some(),
         "columns that name no one must still be captured by value"
     );
-    for identity in ["pronouns", "username", "avatar_url", "platform_role"] {
+    assert!(
+        after.get("platform_role").is_some(),
+        "the platform role a person holds is recorded by value"
+    );
+    for identity in ["pronouns", "username", "avatar_url"] {
         assert!(
             after.get(identity).is_none(),
             "identity column `{identity}` (data class registry) must not land in the audit diff"

@@ -224,13 +224,16 @@ const NOT_SEEDED: &[(&str, &str)] = &[
         "a layout, names no one",
     ),
     ("users.feature_flag_overrides", "flags, name no one"),
-    ("users.platform_role", "a fixed vocabulary"),
     ("users.claim_reason", "a fixed vocabulary"),
     (
         "erasure_ledger.address_hashes",
         "keyed hashes the engine writes, never a canary",
     ),
     ("workspace_members.role", "a fixed vocabulary"),
+    (
+        "webhook_deliveries.payload",
+        "written by webhook delivery; copies are slice 4's",
+    ),
 ];
 
 /// The canaries of one run: `cnry_<label>_<run>`, lowercase so a normalised
