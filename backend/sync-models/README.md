@@ -15,12 +15,20 @@ engine (`sync_actions` table). Single source of truth for:
   TypeScript types from these manifests. `fields` is the row a pool
   holds; `event_fields` are the keys only some events add (`created_via`,
   `previous_*`, a rule's name).
-- Each field's data class, the same classes as the database's
-  `data_class_tables()`: `key` (a person's uuid), `identity` (who a person
-  is or how to reach them) or `content`. A field that holds an object may
+- Each field's data class, the same classes as the database registry's
+  columns: `key` (a person's uuid), `identity` (who a person is or how to
+  reach them) or `content`. A field that holds an object may
   classify its own keys under `fields`. Identity belongs on the `user`
   aggregate only; the exceptions today are listed, with the audit finding
   that covers each, in `tests/it/sync_model_registry.rs`.
+
+The database registry classes tables and columns the same way, in
+`data_class_table_entries` and `data_class_column_entries`. A migration
+that adds a table or a text, json or loose uuid column inserts one row for
+it, for example
+`INSERT INTO public.data_class_column_entries VALUES ('widgets', 'label', 'content');`,
+and one that drops or renames it deletes or updates the row;
+`tests/it/data_class_registry.rs` fails otherwise.
 
 Debug and test builds check every payload `sync::emit::record` writes:
 a top-level key the aggregate's manifest declares in neither `fields` nor

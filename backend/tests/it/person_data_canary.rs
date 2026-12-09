@@ -139,11 +139,11 @@ const KNOWN_LEAKS: &[(&str, &[&str], &str)] = &[
     ("search_query_log.query_raw", &["users_name"], "F10"),
     ("search_query_log.query_norm", &["users_name"], "F10"),
     // A cached 2xx response that names the person, kept 24 hours by the
-    // idempotency prune. No finding covers it; slice 4 purges copies by key.
+    // idempotency prune (F30).
     (
         "idempotency_keys.response_body",
         &["user_emails_email", "users_name"],
-        "none",
+        "F30",
     ),
     // Search keeps comment documents of purged comments (F19).
     ("search.comment", &["document"], "F19"),
