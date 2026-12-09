@@ -1,6 +1,7 @@
 //! A mention keeps the person's key; every path that carries it out of the
-//! app names the person as they are now, and someone erased or purged as
-//! "Erased person". No customer reads a bare "@" or a "?" chip.
+//! app names the person as they are now, and someone erased or purged, or
+//! who isn't one of the workspace's people, as "Erased person". No customer
+//! reads a bare "@" or a "?" chip.
 //!
 //! Each mention below was written with a name that has since changed
 //! ("Stale Name"), and one names a person with no row left. The paths:
@@ -214,6 +215,12 @@ async fn reply_mail_and_the_quoted_message_name_mentions_as_they_are_now() {
     email(&h, a.member_uuid, "requester@example.com");
     let agent = member(&h, a, "Sam Agent", "agent");
     let gone = Uuid::new_v4();
+    // Someone only in B: a key to them in A's mail names no one.
+    let elsewhere = h.seeded.b.member_uuid;
+    diesel::update(users::table.find(elsewhere))
+        .set(users::name.eq("Bea Elsewhere"))
+        .execute(&mut h.db.conn())
+        .expect("name B's member");
     let ticket = h.ticket(a, "Printer offline");
 
     // The customer's message, by mail, mentioning both (as a reply quoting
@@ -274,9 +281,10 @@ async fn reply_mail_and_the_quoted_message_name_mentions_as_they_are_now() {
             c,
             NewComment {
                 content: format!(
-                    "<p>Ask {} or {}.</p>",
+                    "<p>Ask {} or {}, not {}.</p>",
                     span(agent, "Stale Name"),
-                    span(gone, "Stale Name")
+                    span(gone, "Stale Name"),
+                    span(elsewhere, "Stale Name")
                 ),
                 ticket_id: ticket,
                 user_uuid: agent,
@@ -288,6 +296,7 @@ async fn reply_mail_and_the_quoted_message_name_mentions_as_they_are_now() {
     });
     assert_named_html(&reply.html, &["Sam Agent", ERASED]);
     assert_named_text(&reply.text, &["Sam Agent", ERASED]);
+    assert!(!reply.html.contains("Bea Elsewhere"), "{}", reply.html);
 }
 
 /// The portal thread names staff a requester's app can't load: each
@@ -306,6 +315,12 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
         .set(users::name.eq("Ada Current"))
         .execute(&mut pool.get().expect("conn"))
         .expect("name the agent");
+    // Someone only in B: a key to them in A's thread names no one.
+    let elsewhere = ws.b.member_uuid;
+    diesel::update(users::table.find(elsewhere))
+        .set(users::name.eq("Bea Elsewhere"))
+        .execute(&mut pool.get().expect("conn"))
+        .expect("name B's member");
     let erased = common::insert_contact(
         &mut pool.get().expect("conn"),
         a.workspace_id,
@@ -346,9 +361,10 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
                 c,
                 NewComment {
                     content: format!(
-                        "<p>{} will call; {} left.</p>",
+                        "<p>{} will call; {} left; {} too.</p>",
                         span(staff, "Stale Name"),
-                        span(erased, "Stale Name")
+                        span(erased, "Stale Name"),
+                        span(elsewhere, "Stale Name")
                     ),
                     ticket_id: ticket.id,
                     user_uuid: staff,
@@ -411,4 +427,5 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
         .expect("the reply");
     assert_named_html(content, &["Ada Current", ERASED]);
     assert!(!content.contains("Eve Gone"), "{content}");
+    assert!(!content.contains("Bea Elsewhere"), "{content}");
 }

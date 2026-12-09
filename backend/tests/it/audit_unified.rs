@@ -229,8 +229,9 @@ fn keyset_pagination_is_gap_free() {
 }
 
 /// A `user` event keeps the person's key; the feed (and its export, which
-/// reads the same list) names them as they are now, and someone with no row
-/// left as "Erased person", never a bare key.
+/// reads the same list) names one of the workspace's people as they are now,
+/// and anyone else, someone with no row left included, as "Erased person",
+/// never a bare key.
 #[test]
 fn user_entries_name_the_person() {
     let db = TestDb::new();
@@ -239,6 +240,13 @@ fn user_entries_name_the_person() {
 
     with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |conn| {
         let person = insert_user(conn, "Grace Current");
+        // One of the workspace's people.
+        diesel::sql_query(
+            "INSERT INTO workspace_members (workspace_id, user_uuid, role) \
+             VALUES (NULLIF(current_setting('app.workspace_id', true), '')::int, $1, 'member')",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(person.uuid)
+        .execute(conn)?;
         let gone = uuid::Uuid::now_v7();
         for who in [person.uuid, gone] {
             backend::sync::emit::record(

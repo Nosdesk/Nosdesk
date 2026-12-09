@@ -1029,8 +1029,12 @@ pub fn get_user_map_by_uuids_with_persona(
 
 /// How each of `people` is named to someone reading about them now: their
 /// name in the pinned workspace (its persona, when they have one), and
-/// "Erased person" for a tombstone or someone with no row left. Every uuid
-/// given is in the map, so a caller never shows a bare key or an empty name.
+/// "Erased person" for a tombstone, someone with no row left, or anyone who
+/// isn't one of the pinned workspace's people (`users` has no row security,
+/// and a key in written content is whatever its writer typed, so a name
+/// reaches a workspace only for its own people). With no workspace pinned no
+/// one is named. Every uuid given is in the map, so a caller never shows a
+/// bare key or an empty name.
 pub fn display_names(
     conn: &mut DbConnection,
     people: &[Uuid],
@@ -1043,7 +1047,15 @@ pub fn display_names(
             .unwrap_or_default(),
         "person-erased",
     );
-    let found = get_user_map_by_uuids_with_persona(people, conn)?;
+    let ours: Vec<Uuid> = match crate::sync::session::current_workspace_id(conn)? {
+        Some(workspace_id) => {
+            crate::repository::directory::people_among(conn, workspace_id, people)?
+                .into_iter()
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    let found = get_user_map_by_uuids_with_persona(&ours, conn)?;
     Ok(people
         .iter()
         .map(|person| {
