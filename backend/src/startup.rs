@@ -881,6 +881,12 @@ pub fn configure_app(
             .route("/uploads/users/avatars/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/banners/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/thumbs/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
+            // A person's own photos, one prefix each (`users/{uuid}/`). The
+            // uuid pattern keeps it off the three folders above.
+            .route(
+                "/uploads/users/{person:[0-9a-fA-F-]{36}}/{filename}",
+                web::get().to(crate::handlers::serve_person_photo),
+            )
             // Workspace-scoped branding first. The legacy route below is
             // single-segment (not `{filename:.*}`) so it cannot swallow this
             // two-segment path, which a greedy tail pattern would.
@@ -1319,6 +1325,9 @@ pub fn configure_app(
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)
                     .configure(crate::handlers::asset_settings::config)
+                    // Erasing a person: preview, erase, holds, the Erasures
+                    // list and the requested-tickets setting (workspace admins).
+                    .configure(crate::handlers::person_erasure::config)
                     .configure(crate::handlers::approvals::config)
                     .configure(crate::handlers::widget::config)
                     .configure(crate::handlers::teams::config)

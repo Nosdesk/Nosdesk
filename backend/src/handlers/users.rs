@@ -1626,6 +1626,11 @@ pub async fn restore_user(
     if target.deleted_at.is_none() {
         return Err(ApiError::Conflict("User is not soft-deleted".into()));
     }
+    if target.erased_at.is_some() {
+        return Err(ApiError::Conflict(
+            "This person was erased and can't be restored".into(),
+        ));
+    }
     let actor = helpers::actor_for(&req, "users_admin");
     // In hosted, re-activating a control-plane-owned staff seat (in any
     // workspace) locally would diverge from the projection; hand off.
@@ -1695,30 +1700,46 @@ pub async fn purge_user_now(
         return Ok(errors::externally_managed());
     }
 
-    // Purge cascades across every workspace the user belongs to
-    // (workspace_members is many-to-many). A workspace-pinned
-    // actor would only match the admin's current workspace and
-    // leave orphans elsewhere, breaking the next purge with an
-    // FK violation. with_actor_bypass_context (nosdesk_admin,
-    // BYPASSRLS) is the correct shape — same as the scheduler-
-    // driven purge_soft_deleted_users path.
-    // cross-tenant: purging a user reaches every workspace they belong to.
-    let result = crate::sync::session::with_actor_bypass_context::<_, diesel::result::Error>(
+    // A contact is erased in place in their home workspace; anyone else is
+    // purged across every workspace they belong to, on the bypass role
+    // (`services::person_erasure::erase_or_purge`), the same as the
+    // scheduler's sweep.
+    let storage = crate::utils::storage::process_storage();
+    let result = crate::services::person_erasure::erase_or_purge(
         &mut conn,
         &actor,
-        |conn| {
-            repository::users::purge_user(&user_uuid_parsed, conn, Some(search_service.get_ref()))
-        },
+        &target,
+        crate::repository::person_erasure::Basis::WorkspaceAction,
+        Some(search_service.get_ref()),
     );
+    use crate::services::person_erasure::Removal;
     match result {
-        Ok(count) if count > 0 => {
+        Ok(Removal::Erased(erased)) => {
+            crate::services::person_erasure::finish(
+                &erased,
+                storage,
+                Some(search_service.get_ref().as_ref()),
+            )
+            .await;
+            info!(user_uuid = %target.uuid, "Contact erased by admin (skipped retention window)");
+            Ok(HttpResponse::NoContent().finish())
+        }
+        Ok(Removal::Purged(count)) if count > 0 => {
+            crate::services::person_erasure::delete_person_files(
+                storage.as_ref(),
+                target.uuid,
+                &[],
+            )
+            .await;
             info!(
-                user = %target.name,
                 user_uuid = %target.uuid,
                 "User permanently deleted by admin (skipped retention window)"
             );
             Ok(HttpResponse::NoContent().finish())
         }
+        Ok(Removal::Held) => Err(ApiError::Conflict(
+            "This person is on hold in their workspace. Release the hold first.".into(),
+        )),
         Ok(_) => Err(ApiError::NotFoundMsg("User not found".into())),
         Err(e) => {
             error!(user_uuid = %user_uuid_parsed, error = ?e, "Failed to permanently delete user");
