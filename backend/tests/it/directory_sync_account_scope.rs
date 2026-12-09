@@ -1145,8 +1145,9 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
     })
     .expect("rename");
 
-    // The event log keeps the person's whole row, for their own sessions.
-    let recorded: Value = fx.read(|c| {
+    // The event log keeps the person's key; readers send their whole row,
+    // for their own sessions.
+    let mut recorded: Value = fx.read(|c| {
         sync_actions::table
             .filter(sync_actions::aggregate_id.eq(person.uuid.to_string()))
             .filter(sync_actions::event_type.eq("user.updated"))
@@ -1155,6 +1156,19 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
             .select(sync_actions::data)
             .first(c)
     });
+    assert_eq!(recorded, serde_json::json!({ "uuid": person.uuid }));
+    run_in_workspace(&fx.pool, REF, a, |c| {
+        backend::sync::user_rows::hydrate(
+            c,
+            vec![backend::sync::user_rows::Stored {
+                workspace_id: a,
+                aggregate: SyncAggregate::User,
+                event_type: "user.updated",
+                data: &mut recorded,
+            }],
+        )
+    })
+    .expect("hydrate");
     assert!(recorded.get("platform_role").is_some(), "{recorded}");
     assert!(recorded.get("dashboard_layout").is_some(), "{recorded}");
 

@@ -481,6 +481,22 @@ fn every_action(f: &Fixture) -> Vec<Value> {
                 sync_actions::xid8,
             ))
             .load::<ActionRow>(c)
+            .and_then(|mut rows| {
+                // As the outbox drain reads them: a stored `user.*` event
+                // names the person by key and goes out as their row.
+                backend::sync::user_rows::hydrate(
+                    c,
+                    rows.iter_mut()
+                        .map(|r| backend::sync::user_rows::Stored {
+                            workspace_id: f.ws.workspace_id,
+                            aggregate: r.aggregate,
+                            event_type: &r.event_type,
+                            data: &mut r.data,
+                        })
+                        .collect(),
+                )?;
+                Ok(rows)
+            })
     })
     .expect("load actions");
     let mut rows: Vec<Value> = rows

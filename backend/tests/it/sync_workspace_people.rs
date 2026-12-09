@@ -307,10 +307,40 @@ fn a_user_rows(f: &Fixture) -> Vec<UserRow> {
             .filter(s::workspace_id.eq(a))
             .filter(s::aggregate.eq(SyncAggregate::User))
             .order(s::sync_id.asc())
-            .select((s::aggregate, s::op, s::aggregate_id, s::data))
-            .load(c)
+            .select((s::aggregate, s::op, s::aggregate_id, s::event_type, s::data))
+            .load::<StoredRow>(c)
+            .and_then(|rows| as_sent(c, a, rows))
     })
     .expect("A's user rows")
+}
+
+type StoredRow = (SyncAggregate, SyncOp, String, String, serde_json::Value);
+
+/// Stored rows as a reader sends them: a `user.*` event stores the person's
+/// key, and the delta, the live stream and webhooks put their current row in
+/// its place (`sync::user_rows`).
+fn as_sent(
+    c: &mut backend::db::DbConnection,
+    workspace_id: i32,
+    mut rows: Vec<StoredRow>,
+) -> diesel::QueryResult<Vec<UserRow>> {
+    backend::sync::user_rows::hydrate(
+        c,
+        rows.iter_mut()
+            .map(
+                |(agg, _, _, event_type, data)| backend::sync::user_rows::Stored {
+                    workspace_id,
+                    aggregate: *agg,
+                    event_type,
+                    data,
+                },
+            )
+            .collect(),
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|(agg, op, id, _, data)| (agg, op, id, data))
+        .collect())
 }
 
 /// The rows `viewer`'s sessions in A receive, through the read-side filter
@@ -861,8 +891,9 @@ fn updates_about_in(f: &Fixture, workspace: i32, who: Uuid) -> Vec<UserRow> {
             .filter(s::event_type.eq("user.updated"))
             .filter(s::aggregate_id.eq(who.to_string()))
             .order(s::sync_id.asc())
-            .select((s::aggregate, s::op, s::aggregate_id, s::data))
-            .load(c)
+            .select((s::aggregate, s::op, s::aggregate_id, s::event_type, s::data))
+            .load::<StoredRow>(c)
+            .and_then(|rows| as_sent(c, workspace, rows))
     })
     .expect("user.updated rows")
 }

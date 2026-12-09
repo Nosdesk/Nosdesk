@@ -434,7 +434,21 @@ fn the_workspace_still_holds_the_tombstone_with_erased_at() {
             .get_result(c)
         })
         .expect("the user.erased action");
-    let data: serde_json::Value = serde_json::from_str(&sent.data).expect("json");
+    // History holds the key; readers send the tombstone row in its place.
+    let mut data: serde_json::Value = serde_json::from_str(&sent.data).expect("json");
+    assert_eq!(data, serde_json::json!({ "uuid": person }));
+    f.as_admin(|c| {
+        backend::sync::user_rows::hydrate(
+            c,
+            vec![backend::sync::user_rows::Stored {
+                workspace_id: ws,
+                aggregate: backend::models::SyncAggregate::User,
+                event_type: "user.erased",
+                data: &mut data,
+            }],
+        )
+    })
+    .expect("hydrate");
     assert!(data["erased_at"].is_string(), "{data}");
     assert_eq!(data["name"], "", "{data}");
 }
