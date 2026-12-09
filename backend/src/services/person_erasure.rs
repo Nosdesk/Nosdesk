@@ -55,7 +55,7 @@ pub async fn finish(erased: &Erased, storage: Arc<dyn Storage>, search: Option<&
     delete_person_files(storage.as_ref(), erased.person, &erased.photo_keys).await;
     for path in &erased.deleted_ticket_files {
         if let Err(e) = storage.delete_file(path).await {
-            tracing::warn!(path, error = ?e, "erasure: a deleted ticket's file not deleted");
+            tracing::warn!(error = ?e, "erasure: a deleted ticket's file not deleted");
         }
     }
     if let Some(search) = search {

@@ -215,6 +215,12 @@ const ALLOWED_FIELDS: &[&str] = &[
     "request_host",
     "failed",
     "processed",
+    // Person erasure and its sweeps: the ledger row id and counts only.
+    "ledger_id",
+    "deleted_tickets",
+    "cleared",
+    "erased",
+    "held",
     // SLA breach sweep: people notified, notices refused, breaches with no
     // assignee or watcher, and admins told about those. Counts only.
     "notified",

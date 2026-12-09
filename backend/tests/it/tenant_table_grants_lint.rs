@@ -41,6 +41,10 @@ const APPEND_ONLY_ALLOWLIST: &[&str] = &[
     // address_claim logs the rest as the gate role; entries are never edited.
     // A user purge removes them through the FK cascade, which runs as owner.
     "address_claim_log",
+    // Erasure ledger: one row per erasure, kept as the record of it; the key
+    // expiry clears its hashes by UPDATE. Workspace and person FK actions run
+    // as the owner.
+    "erasure_ledger",
     // Nosdesk support's access log: written before each support call and
     // never edited or deleted; a trigger refuses both for every role but the
     // workspace's own cascade.

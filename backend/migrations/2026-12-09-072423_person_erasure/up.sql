@@ -131,7 +131,8 @@ ALTER TABLE public.site_settings
     CONSTRAINT site_settings_erasure_requested_tickets_check
     CHECK (erasure_requested_tickets IN ('keep', 'delete'));
 INSERT INTO public.data_class_column_entries (table_name, column_name, class) VALUES
-    ('site_settings', 'erasure_requested_tickets', 'content');
+    ('site_settings', 'erasure_requested_tickets', 'content'),
+    ('data_class_table_entries', 'subject', 'content');
 
 -- ============ Holds ============
 -- A workspace keeps a person it must not erase yet (a dispute, a legal
@@ -203,3 +204,43 @@ INSERT INTO public.data_class_column_entries (table_name, column_name, class) VA
 
 -- The new user columns keep a contact home, like every other.
 SELECT public.address_install_contact_guards();
+
+-- ============ Rows the app may not delete ============
+-- A few subject tables are append-only for the app role (the address claim
+-- log). The engine deletes a contact's rows there through this function, as
+-- the owner, and only for a contact of the workspace the connection is
+-- pinned to: the engine has already refused anyone else.
+CREATE FUNCTION public.person_erase_withheld_rows(p_person uuid)
+    RETURNS TABLE (class text, deleted bigint)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = pg_catalog, public
+    AS $$
+DECLARE
+    s record;
+    n bigint;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.users u
+        WHERE u.uuid = p_person AND u.claimed_at IS NULL
+          AND u.home_workspace_id = nullif(current_setting('app.workspace_id', true), '')::int
+    ) THEN
+        RAISE EXCEPTION 'only a contact of the pinned workspace is erased here'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    FOR s IN
+        SELECT d.table_name, d.column_name, d.class AS cls
+        FROM public.data_class_subjects() d
+        WHERE NOT has_table_privilege('nosdesk_app', 'public.' || quote_ident(d.table_name), 'DELETE')
+    LOOP
+        EXECUTE format('DELETE FROM public.%I WHERE %I = $1', s.table_name, s.column_name)
+            USING p_person;
+        GET DIAGNOSTICS n = ROW_COUNT;
+        class := s.cls;
+        deleted := n;
+        RETURN NEXT;
+    END LOOP;
+END
+$$;
+ALTER FUNCTION public.person_erase_withheld_rows(uuid) OWNER TO nosdesk_admin;
+REVOKE ALL ON FUNCTION public.person_erase_withheld_rows(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.person_erase_withheld_rows(uuid) TO nosdesk_app;

@@ -396,8 +396,11 @@ fn delete_subject_rows(
     conn: &mut DbConnection,
     person: Uuid,
 ) -> QueryResult<BTreeMap<String, i64>> {
+    // Tables the app role may delete from here; the append-only rest go
+    // through `person_erase_withheld_rows`, as their owner.
     let subjects: Vec<Subject> = diesel::sql_query(
-        "SELECT table_name, column_name, class FROM public.data_class_subjects()",
+        "SELECT table_name, column_name, class FROM public.data_class_subjects() \
+         WHERE has_table_privilege('nosdesk_app', 'public.' || quote_ident(table_name), 'DELETE')",
     )
     .load(conn)?;
     let mut deleted: BTreeMap<String, i64> = BTreeMap::new();
@@ -410,6 +413,20 @@ fn delete_subject_rows(
         .bind::<diesel::sql_types::Uuid, _>(person)
         .execute(conn)?;
         *deleted.entry(s.class).or_default() += n as i64;
+    }
+    #[derive(QueryableByName)]
+    struct Withheld {
+        #[diesel(sql_type = Text)]
+        class: String,
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        deleted: i64,
+    }
+    let withheld: Vec<Withheld> =
+        diesel::sql_query("SELECT class, deleted FROM public.person_erase_withheld_rows($1)")
+            .bind::<diesel::sql_types::Uuid, _>(person)
+            .load(conn)?;
+    for w in withheld {
+        *deleted.entry(w.class).or_default() += w.deleted;
     }
     Ok(deleted)
 }
@@ -491,6 +508,7 @@ struct NewLedgerEntry {
 /// to the workspace). `actor` is who actioned it, if a person did. Refuses
 /// anyone [`preview`] refuses. Idempotent in effect: a second call refuses
 /// with [`Refusal::AlreadyErased`].
+// sync-audit-only: user.erased is emitted through users::emit_user_erased in the same transaction
 pub fn erase_in_place(
     conn: &mut DbConnection,
     workspace_id: i32,

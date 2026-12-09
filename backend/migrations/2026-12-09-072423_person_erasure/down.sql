@@ -1,8 +1,10 @@
+DROP FUNCTION public.person_erase_withheld_rows(uuid);
 DROP TABLE public.erasure_ledger;
 DROP TABLE public.person_holds;
 DELETE FROM public.data_class_table_entries WHERE table_name IN ('erasure_ledger', 'person_holds');
 DELETE FROM public.data_class_column_entries
-WHERE table_name = 'site_settings' AND column_name = 'erasure_requested_tickets';
+WHERE (table_name, column_name) IN (('site_settings', 'erasure_requested_tickets'),
+                                    ('data_class_table_entries', 'subject'));
 ALTER TABLE public.site_settings DROP COLUMN erasure_requested_tickets;
 DO $$
 DECLARE
