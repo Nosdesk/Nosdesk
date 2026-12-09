@@ -36,4 +36,12 @@ describe('enhanceMentions', () => {
     enhanceMentions(container)
     expect(container.querySelector('.mention-name')?.textContent).toBe('Alex Now')
   })
+
+  it('reads the name the server filled in when the pool lacks the person (the portal)', () => {
+    const container = document.createElement('div')
+    container.innerHTML = `<p><span data-mention="true" data-uuid="${UUID}" class="mention-chip">@Ada Current</span> hi</p>`
+    enhanceMentions(container)
+    expect(container.querySelector('.mention-name')?.textContent).toBe('Ada Current')
+    expect(container.querySelector('.mention-avatar')?.textContent).not.toBe('?')
+  })
 })
