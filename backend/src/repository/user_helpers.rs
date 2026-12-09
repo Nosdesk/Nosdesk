@@ -304,12 +304,7 @@ pub fn create_user_with_email(
                 addresses::Added::Added | addresses::Added::Already => {}
                 _ => return Err(addresses::held_in_workspace_error()),
             }
-            addresses::emit_person_created(
-                conn,
-                &user,
-                Some(&email),
-                Some(workspace_role.as_str()),
-            )?;
+            addresses::emit_person_created(conn, &user)?;
             return Ok((user, email.clone()));
         }
 
@@ -344,7 +339,7 @@ pub fn create_user_with_email(
                 authority,
             )?;
         }
-        addresses::emit_person_created(conn, &user, Some(&email), Some(workspace_role.as_str()))?;
+        addresses::emit_person_created(conn, &user)?;
         Ok((user, email.clone()))
     })?;
 
@@ -385,7 +380,7 @@ pub fn create_contact_with_email(
         crate::repository::user_contact::set_display_name_if_unset(
             conn, user.uuid, &user.name, None,
         )?;
-        addresses::emit_person_created(conn, &user, Some(&email), None)?;
+        addresses::emit_person_created(conn, &user)?;
         Ok(user)
     })
 }

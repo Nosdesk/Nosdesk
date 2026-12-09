@@ -1387,14 +1387,10 @@ pub fn create_contact(
     })
 }
 
-/// The projection `user.created` carries for a new person of the pinned
-/// workspace, with their mail address there.
-pub fn emit_person_created(
-    conn: &mut DbConnection,
-    user: &User,
-    email: Option<&str>,
-    workspace_role: Option<&str>,
-) -> QueryResult<()> {
+/// Send `user.created` for a new person of the pinned workspace. The event
+/// names them by key; readers send their row as it is then
+/// (`sync::user_rows`), with their mail address and role there.
+pub fn emit_person_created(conn: &mut DbConnection, user: &User) -> QueryResult<()> {
     use crate::models::{SyncAggregate, SyncOp};
     use crate::sync::emit::{self, SyncEmit};
     emit::record(
@@ -1404,21 +1400,12 @@ pub fn emit_person_created(
             aggregate_id: user.uuid.to_string(),
             op: SyncOp::Insert,
             event_type: "user.created",
-            data: serde_json::json!({
-                "uuid": user.uuid,
-                "name": user.name,
-                "email": email.unwrap_or_default(),
-                "platform_role": user.platform_role,
-                "workspace_role": workspace_role,
-                "pronouns": user.pronouns,
-                "avatar_url": user.avatar_url,
-                "avatar_thumb": user.avatar_thumb,
-            }),
+            data: serde_json::json!({ "uuid": user.uuid }),
             groups: crate::sync::groups::workspace(),
             causation_id: None,
         },
-    )
-    .map(|_| ())
+    )?;
+    Ok(())
 }
 
 /// What [`ensure_contact`] found or made.
@@ -1479,7 +1466,7 @@ pub fn ensure_contact(
             true,
         )?;
         crate::sync::session::with_workspace_pinned(conn, workspace_id, |conn| {
-            emit_person_created(conn, &user, Some(email.trim()), Some("member"))
+            emit_person_created(conn, &user)
         })?;
         Ok::<_, DieselError>(user)
     });
@@ -1574,7 +1561,7 @@ pub fn prove_here(
             }
         }
         crate::sync::session::with_workspace_pinned(conn, workspace_id, |conn| {
-            emit_person_created(conn, &contact, Some(&row.email), Some("member"))?;
+            emit_person_created(conn, &contact)?;
             crate::repository::users::emit_user_updated_in(conn, workspace_id, user.uuid)
         })?;
         Ok::<_, DieselError>(contact)

@@ -1119,8 +1119,6 @@ async fn a_ticket_staff_cant_see_is_not_linked() {
                 },
                 TicketCreationAnnotation {
                     source: Some("guest_portal".into()),
-                    from_email: Some("guest@example.com".into()),
-                    from_name: Some("Guest".into()),
                     subject: Some("Camera won't focus".into()),
                 },
                 None,

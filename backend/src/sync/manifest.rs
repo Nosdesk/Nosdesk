@@ -6,7 +6,9 @@
 //! `content`; see the manifests' README). Debug and test builds check every
 //! payload [`crate::sync::emit::record`] writes against them and panic on a
 //! key neither declares, so a new field can't reach `sync_actions`
-//! unclassified. Release builds leave the check out.
+//! unclassified, and on a key classed `identity` with a value, so history
+//! holds keys and content, never identity. Release builds leave the checks
+//! out.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
@@ -104,6 +106,80 @@ const MANIFESTS: &[(&str, &str)] = &[
         include_str!("../../sync-models/workflow_state.json"),
     ),
 ];
+
+/// Aggregates whose payloads still carry identity values, each with the audit
+/// finding that covers it: a notification's rendered title and body and its
+/// actor's name and avatar, which are copies kept with the notification
+/// (F2, F12; mail and notification copies are their own slice).
+const IDENTITY_STILL_STORED: &[SyncAggregate] = &[SyncAggregate::Notification];
+
+/// Each manifest's field classes: `field` -> class, with an object field's
+/// own keys as `field.key`.
+fn classes() -> &'static HashMap<&'static str, HashMap<String, String>> {
+    static CLASSES: OnceLock<HashMap<&'static str, HashMap<String, String>>> = OnceLock::new();
+    CLASSES.get_or_init(|| {
+        MANIFESTS
+            .iter()
+            .map(|(name, raw)| {
+                let manifest: Value = serde_json::from_str(raw)
+                    .unwrap_or_else(|e| panic!("sync-models/{name}.json is malformed: {e}"));
+                let mut classes = HashMap::new();
+                for section in ["fields", "event_fields"] {
+                    let Some(fields) = manifest.get(section).and_then(Value::as_object) else {
+                        continue;
+                    };
+                    for (field, entry) in fields {
+                        if let Some(class) = entry.get("class").and_then(Value::as_str) {
+                            classes.insert(field.clone(), class.to_string());
+                        }
+                        let nested = entry.get("fields").and_then(Value::as_object);
+                        for (key, entry) in nested.into_iter().flatten() {
+                            if let Some(class) = entry.get("class").and_then(Value::as_str) {
+                                classes.insert(format!("{field}.{key}"), class.to_string());
+                            }
+                        }
+                    }
+                }
+                (*name, classes)
+            })
+            .collect()
+    })
+}
+
+/// The keys of `data` (an object field's own keys as `field.key`) that
+/// `aggregate`'s manifest classes `identity` and that hold a value. History
+/// holds keys and content, never identity: a person is named by uuid and
+/// readers hydrate them (`sync::user_rows`). Empty for the aggregates in
+/// [`IDENTITY_STILL_STORED`].
+pub fn stored_identity(aggregate: SyncAggregate, data: &Value) -> Vec<String> {
+    if IDENTITY_STILL_STORED.contains(&aggregate) {
+        return Vec::new();
+    }
+    let Some(object) = data.as_object() else {
+        return Vec::new();
+    };
+    let Some(classes) = classes().get(aggregate.as_str()) else {
+        return Vec::new();
+    };
+    let identity = |name: &str| classes.get(name).is_some_and(|c| c == "identity");
+    let mut found = Vec::new();
+    for (key, value) in object {
+        if value.is_null() {
+            continue;
+        }
+        if identity(key) {
+            found.push(key.clone());
+        } else if let Some(nested) = value.as_object() {
+            found.extend(
+                nested
+                    .iter()
+                    .filter(|(k, v)| !v.is_null() && identity(&format!("{key}.{k}")))
+                    .map(|(k, _)| format!("{key}.{k}")),
+            );
+        }
+    }
+    found
+}
 
 fn declared() -> &'static HashMap<&'static str, BTreeSet<String>> {
     static DECLARED: OnceLock<HashMap<&'static str, BTreeSet<String>>> = OnceLock::new();

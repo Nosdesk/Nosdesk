@@ -292,37 +292,16 @@ fn stream_bootstrap_inner(
     };
     roster.insert(user.uuid);
     let roster: Vec<uuid::Uuid> = roster.into_iter().collect();
-    let user_rows: Vec<User> = crate::repository::users::get_users_by_uuids(&roster, conn)?;
-    // Email lives in `user_emails` (canonical address; the
-    // `users.email` column is gone); load the primary-email lookup
-    // once rather than joining per-row.
-    let primary_email_by_uuid = crate::repository::addresses::mail_addresses_here(conn, &roster)?;
-    // Personal dashboard layout lives in `user_preferences`; batch-load
-    // it so each user's own sessions warm-start + live-sync the
-    // arrangement from the pool (one query, not N+1).
-    let dashboard_layout_by_uuid: std::collections::HashMap<uuid::Uuid, serde_json::Value> =
-        crate::repository::user_preferences::get_many(conn, &roster)
-            .unwrap_or_default()
+    // The same row a `user.*` event is hydrated to (`sync::user_rows`), so
+    // a snapshot and a replayed event can't disagree. Each row carries only
+    // what this viewer may see of that person (`sync::user_projection`), as
+    // the delta and the live stream do.
+    let mut user_rows: Vec<(uuid::Uuid, serde_json::Value)> =
+        crate::repository::users::sync_rows(conn, &roster)?
             .into_iter()
-            .filter_map(|p| p.dashboard_layout.map(|dl| (p.user_uuid, dl)))
             .collect();
-    // Each row carries only what this viewer may see of that person
-    // (`sync::user_projection`), as the delta and the live stream do.
-    for user in user_rows {
-        let workspace_role = crate::repository::user_helpers::workspace_role(conn, user.uuid)
-            .map(|r| r.as_str().to_string());
-        let mut row = json!({
-            "uuid": user.uuid,
-            "name": user.name,
-            "email": primary_email_by_uuid.get(&user.uuid).cloned().unwrap_or_default(),
-            "platform_role": user.platform_role,
-            "workspace_role": workspace_role,
-            "pronouns": user.pronouns,
-            "avatar_url": user.avatar_url,
-            "avatar_thumb": user.avatar_thumb,
-            "deleted_at": user.deleted_at,
-            "dashboard_layout": dashboard_layout_by_uuid.get(&user.uuid),
-        });
+    user_rows.sort_by_key(|(uuid, _)| *uuid);
+    for (_, mut row) in user_rows {
         crate::sync::visibility::project_row(
             &viewer,
             Some(crate::models::SyncAggregate::User),

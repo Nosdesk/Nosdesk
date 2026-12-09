@@ -94,8 +94,30 @@ impl WebhookDeliveryWorker {
 
     /// Deliver a single webhook
     async fn deliver(&self, task: DeliveryTask) -> Result<(), String> {
+        let mut conn = self.pool.get().map_err(|e| format!("DB error: {e}"))?;
+
+        // Every read and audited write (webhook_deliveries + webhooks) runs
+        // pinned to the webhook's workspace, which row security and the audit
+        // trigger both need. The worker runs outside any request, so the
+        // actor is a workspace-scoped system actor.
+        let actor = ActorContext::system("webhook_delivery").with_workspace(task.workspace_id);
+
+        // The stored envelope names a person by key; this attempt sends
+        // them as they are now. A failed read sends the key alone rather than
+        // leaving the delivery unattempted.
+        let sent = with_actor_context(&mut conn, &actor, |c| {
+            super::service::as_sent(c, task.workspace_id, &task.payload)
+        })
+        .unwrap_or_else(|e| {
+            tracing::warn!(
+                webhook_id = task.webhook_id,
+                error = %e,
+                "webhook person row unavailable; sending the key alone"
+            );
+            task.payload.clone()
+        });
         let payload_json =
-            request_body(&task.payload).map_err(|e| format!("Failed to serialize payload: {e}"))?;
+            request_body(&sent).map_err(|e| format!("Failed to serialize payload: {e}"))?;
 
         // Generate signature
         let signature = sign_payload(&payload_json, &task.webhook_secret);
@@ -122,15 +144,6 @@ impl WebhookDeliveryWorker {
 
         // Record start time
         let start = std::time::Instant::now();
-
-        // Create delivery record
-        let mut conn = self.pool.get().map_err(|e| format!("DB error: {e}"))?;
-
-        // Every read and audited write (webhook_deliveries + webhooks) runs
-        // pinned to the webhook's workspace, which row security and the audit
-        // trigger both need. The worker runs outside any request, so the
-        // actor is a workspace-scoped system actor.
-        let actor = ActorContext::system("webhook_delivery").with_workspace(task.workspace_id);
 
         // First attempt inserts a delivery row; a retry reuses the existing
         // one (bumping its attempt counter) so a failing endpoint doesn't

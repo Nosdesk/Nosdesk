@@ -454,9 +454,6 @@ const FIELD_CLASSES: [&str; 3] = ["key", "identity", "content"];
 /// covers it. History keeps these values for ever; the slice that strips one
 /// from the payload deletes its line.
 const IDENTITY_OUTSIDE_USER: &[(&str, &str)] = &[
-    // `created_via.from_email` and `from_name` (F2).
-    ("comment.created_via", "F2"),
-    ("ticket.created_via", "F2"),
     // Rendered text and the actor's name and avatar (F2, F12).
     ("notification.title", "F2"),
     ("notification.body", "F2"),

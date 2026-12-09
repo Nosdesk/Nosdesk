@@ -244,8 +244,9 @@ mod tests {
         assert_eq!(mine.workspace_id, Some(1));
     }
 
-    /// A regenerated thumb that changes the column goes out as `user.updated`
-    /// carrying it, so open clients stop showing the old one. Run unpinned on
+    /// A regenerated thumb that changes the column goes out as `user.updated`,
+    /// hydrated to the row carrying it, so open clients stop showing the old
+    /// one. Run unpinned on
     /// the runtime role, as the scheduler runs it.
     #[test]
     fn persisting_a_thumb_sends_it_to_open_clients() {
@@ -267,14 +268,14 @@ mod tests {
 
         #[derive(QueryableByName)]
         struct Sent {
-            #[diesel(sql_type = Nullable<Text>)]
-            avatar_thumb: Option<String>,
+            #[diesel(sql_type = Text)]
+            data: String,
         }
         diesel::sql_query("SELECT set_config('app.workspace_id', '1', true)")
             .execute(&mut conn)
             .expect("pin workspace 1 to read its feed");
         let sent: Vec<Sent> = diesel::sql_query(
-            "SELECT data->>'avatar_thumb' AS avatar_thumb FROM sync_actions \
+            "SELECT data::text AS data FROM sync_actions \
              WHERE event_type = 'user.updated' AND aggregate_id = $1 \
                AND 'workspace:1' = ANY(groups)",
         )
@@ -282,6 +283,10 @@ mod tests {
         .load(&mut conn)
         .expect("read user.updated");
         assert_eq!(sent.len(), 1, "one user.updated in the user's workspace");
-        assert_eq!(sent[0].avatar_thumb.as_deref(), Some(thumb.as_str()));
+        // History holds the key; readers send the row as it is now.
+        let stored: serde_json::Value = serde_json::from_str(&sent[0].data).expect("json");
+        assert_eq!(stored, serde_json::json!({ "uuid": user.uuid }));
+        let rows = crate::repository::users::sync_rows(&mut conn, &[user.uuid]).expect("row");
+        assert_eq!(rows[&user.uuid]["avatar_thumb"], serde_json::json!(thumb));
     }
 }

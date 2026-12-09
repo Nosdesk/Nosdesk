@@ -158,14 +158,12 @@ interface PhraseContext {
  * Channel-or-portal annotation attached to `ticket.created` events
  * by the backend (`repository::tickets::TicketCreationAnnotation`).
  * Drives both the actor display and the trailing phrase so the
- * activity entry reads as e.g. "alice@example.com opened this
+ * activity entry reads as e.g. "Alice opened this
  * ticket via email" rather than the generic "System created this
  * ticket".
  */
 interface CreatedVia {
   source: string | null
-  from_email: string | null
-  from_name: string | null
   subject: string | null
 }
 
@@ -191,10 +189,18 @@ function readCreatedVia(ev: TicketActivityEvent): CreatedVia | null {
   if (!source) return null
   return {
     source,
-    from_email: typeof obj.from_email === 'string' ? obj.from_email : null,
-    from_name: typeof obj.from_name === 'string' ? obj.from_name : null,
     subject: typeof obj.subject === 'string' ? obj.subject : null,
   }
+}
+
+/**
+ * The person who sent a channel or portal event, by key: a comment's
+ * author, or a new ticket's requester. History holds no address or name;
+ * the directory names them as they are now.
+ */
+function senderOf(ev: TicketActivityEvent): string | null {
+  const key = ev.event_type === 'comment.created' ? ev.data?.user_uuid : ev.data?.requester_uuid
+  return typeof key === 'string' && key ? key : null
 }
 
 /**
@@ -444,10 +450,10 @@ function isInternalNoteEvent(ev: TicketActivityEvent): boolean {
  * fallback chain that prefers the most-meaningful identity
  * available:
  *
- *   1. Channel/portal annotation (`from_name`/`from_email`) — the
- *      ticket's *sender*, surfaced in place of the system actor so
- *      the agent doesn't have to open the comment thread to see
- *      who reported the issue.
+ *   1. Channel/portal annotation: the *sender* (the comment's author
+ *      or the ticket's requester, by key, named by the directory),
+ *      surfaced in place of the system actor so the agent doesn't
+ *      have to open the comment thread to see who reported the issue.
  *   2. The signed-in user who triggered the event
  *      (`actor_uuid`) — resolves via the directory.
  *   3. The bare actor_kind label — the original "System" fallback.
@@ -478,23 +484,17 @@ function nonPersonActorName(kind: string): string {
 
 function actorFor(ev: TicketActivityEvent): ActorDisplay {
   const cv = readCreatedVia(ev)
-  if (cv && (cv.from_name || cv.from_email)) {
-    const name = cv.from_name?.trim() || cv.from_email || t('ticket-activity-actor-sender')
-    let title: string
-    if (cv.from_name && cv.from_email) {
-      title = cv.subject
-        ? t('ticket-activity-actor-title-named-subject', { name: cv.from_name, email: cv.from_email, subject: cv.subject })
-        : t('ticket-activity-actor-title-named', { name: cv.from_name, email: cv.from_email })
-    } else {
-      title = cv.subject
-        ? t('ticket-activity-actor-title-subject', { name, subject: cv.subject })
-        : name
-    }
+  const sender = cv ? senderOf(ev) : null
+  if (cv && sender) {
+    const name = getUserHandle(sender).user.value?.name || t('ticket-activity-actor-sender')
+    const title = cv.subject
+      ? t('ticket-activity-actor-title-subject', { name, subject: cv.subject })
+      : name
     return {
       name,
       title,
       kind: cv.source === 'guest_portal' ? 'portal' : 'email',
-      userUuid: null,
+      userUuid: sender,
     }
   }
   if (ev.actor_uuid) {

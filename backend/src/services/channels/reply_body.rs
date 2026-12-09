@@ -59,7 +59,8 @@ impl ReplyBody {
 
     /// Seed both forms from a comment about to go out by email. As
     /// [`Self::from_comment`], with links to other tickets reading as their
-    /// numbers, which the email has no card to show. HTML from someone who
+    /// numbers, which the email has no card to show, and mentions as the
+    /// person's name. HTML from someone who
     /// isn't staff (a participant on the request) goes through the mail
     /// sanitiser, as the API stores comment HTML as sent.
     pub fn for_email(conn: &mut crate::db::DbConnection, comment: &Comment) -> Self {
@@ -68,10 +69,14 @@ impl ReplyBody {
                 let staff =
                     crate::repository::user_helpers::workspace_role(conn, comment.user_uuid)
                         .is_some_and(|r| r.is_staff());
+                // A mention stores the person's key; the mail names them
+                // (before the sanitiser, which keeps no data attributes).
+                let content =
+                    crate::services::notifications::mentions::named(conn, &comment.content);
                 let content = if staff {
-                    comment.content.clone()
+                    content
                 } else {
-                    super::email_sanitise::sanitise_for_mail(&comment.content)
+                    super::email_sanitise::sanitise_for_mail(&content)
                 };
                 let html =
                     super::ticket_links::with_ticket_numbers(conn, comment.workspace_id, &content);

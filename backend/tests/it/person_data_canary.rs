@@ -3,8 +3,9 @@
 //! One person is seeded with a unique canary string in every identity column
 //! the data class registry lists that a value can be written to, and reaches
 //! every path that copies identity today: their tickets and inbound mail,
-//! replies quoting them, mail sent to them, staff notifications, searches for
-//! them, the audit trail and sync history, the search index and their files.
+//! replies quoting and mentioning them, mail sent to them, staff notifications, searches for
+//! them, the audit trail and sync history, webhook deliveries, the search
+//! index and their files.
 //! The sweep runs twice: for an account, soft deleted and then purged as the
 //! scheduled job purges one (`purge_user`), and for a contact of the
 //! workspace, erased in place by the engine (`repository::person_erasure`)
@@ -38,54 +39,11 @@ use crate::common::{self, TestPooledConn};
 
 const REF: &str = "test:person_data_canary";
 
-/// The identity values the person store holds and the audit trigger
-/// snapshots on every write to them.
-const AUDITED: &[&str] = &[
-    "addr_postcode",
-    "user_addresses_city",
-    "user_addresses_country",
-    "user_addresses_label",
-    "user_addresses_region",
-    "user_addresses_street",
-    "user_phone_numbers_label",
-    "user_phone_numbers_phone",
-    "user_profiles_avatar_url",
-    "user_profiles_custom_fields",
-    "user_profiles_department",
-    "user_profiles_display_name",
-    "user_profiles_job_title",
-    "user_profiles_organization",
-    "users_avatar_thumb",
-    "users_avatar_url",
-    "users_banner_url",
-    "users_pronouns",
-    "users_uname",
-];
-
 /// Leaks today's erasure leaves: where (`table.column`, `search.<kind>` or
 /// `storage.<prefix>`), which canaries, and the audit finding that covers
 /// them. The slice that closes one deletes its line, or the canaries it no
 /// longer leaks.
 const KNOWN_LEAKS: &[(&str, &[&str], &str, Paths)] = &[
-    // History keeps identity values (F2): `user.*` payloads carry the name,
-    // address, pronouns and avatar, and `comment.created`/`ticket.created`
-    // carry `created_via.from_email`/`from_name`.
-    (
-        "sync_actions.data",
-        &[
-            "users_name",
-            "user_emails_email",
-            "users_pronouns",
-            "users_avatar_url",
-            "users_avatar_thumb",
-        ],
-        "F2",
-        Both,
-    ),
-    // The audit trigger snapshots profiles, phones, addresses and the user
-    // row but its name, and the purge's own deletes add more (F2).
-    ("audit_log.before_jsonb", AUDITED, "F2", Both),
-    ("audit_log.after_jsonb", AUDITED, "F2", Both),
     // What the person wrote, and replies quoting it, are content: the
     // redaction review reaches them, not the erasure (F2, content).
     ("sync_actions.data", &["sig_name", "sig_phone"], "F2", Both),
@@ -244,21 +202,7 @@ const NOT_SEEDED: &[(&str, &str)] = &[
         "address_migration_review.row_data",
         "written by migrations only",
     ),
-    ("notification_preferences.channel", "a fixed vocabulary"),
-    ("notification_preferences.frequency", "a fixed vocabulary"),
     ("passkey_credentials.transports", "a fixed vocabulary"),
-    ("person_addresses.holder", "a fixed vocabulary"),
-    ("person_addresses.kind", "a fixed vocabulary"),
-    ("person_addresses.trust", "a fixed vocabulary"),
-    ("person_addresses.source", "a fixed vocabulary"),
-    ("user_addresses.address_type", "a fixed vocabulary"),
-    ("user_addresses.source", "a fixed vocabulary"),
-    ("user_auth_identities.provider_type", "a fixed vocabulary"),
-    ("user_emails.email_type", "a fixed vocabulary"),
-    ("user_emails.source", "a fixed vocabulary"),
-    ("user_emails.standing", "a fixed vocabulary"),
-    ("user_phone_numbers.phone_type", "a fixed vocabulary"),
-    ("user_phone_numbers.source", "a fixed vocabulary"),
     ("user_preferences.theme", "a fixed vocabulary"),
     ("user_preferences.locale", "a fixed vocabulary"),
     ("user_preferences.timezone", "a fixed vocabulary"),
@@ -267,13 +211,10 @@ const NOT_SEEDED: &[(&str, &str)] = &[
         "a layout, names no one",
     ),
     ("users.feature_flag_overrides", "flags, name no one"),
-    ("users.platform_role", "a fixed vocabulary"),
-    ("users.claim_reason", "a fixed vocabulary"),
     (
         "erasure_ledger.address_hashes",
         "keyed hashes the engine writes, never a canary",
     ),
-    ("workspace_members.role", "a fixed vocabulary"),
 ];
 
 /// The canaries of one run: `cnry_<label>_<run>`, lowercase so a normalised
@@ -434,6 +375,21 @@ async fn canary(path: Paths) {
         common::insert_contact(&mut conn, ws, "Canary Person", Some(&email))
     };
     let actor = ActorContext::system(REF);
+    // An endpoint hears about people, so their changes are delivered (and
+    // the delivery rows swept).
+    with_actor_bypass_context(&mut conn, &actor, |conn| {
+        pin_workspace(conn, ws)?;
+        backend::repository::webhooks::create_webhook(
+            conn,
+            "People".to_string(),
+            "https://example.invalid/people".to_string(),
+            "whsec_canary".to_string(),
+            vec!["user.created".to_string(), "user.updated".to_string()],
+            None,
+            None,
+        )
+    })
+    .expect("a people webhook");
     with_actor_bypass_context(&mut conn, &actor, |conn| {
         pin_workspace(conn, ws)?;
         backend::repository::users::update_user(
@@ -635,8 +591,6 @@ async fn canary(path: Paths) {
             },
             TicketCreationAnnotation {
                 source: Some("channel:email_imap".to_string()),
-                from_email: Some(email.clone()),
-                from_name: Some(name.clone()),
                 subject: Some("Printer jammed".to_string()),
             },
             None,
@@ -654,17 +608,20 @@ async fn canary(path: Paths) {
             },
             CommentCreationAnnotation {
                 source: Some("channel:email_imap".to_string()),
-                from_email: Some(email.clone()),
-                from_name: Some(name.clone()),
                 imported: false,
             },
             None,
         )?;
+        // The reply mentions them, as the composer writes a mention: the
+        // stored comment keeps their key alone.
+        let mention = format!(
+            r#"<span data-mention="true" data-uuid="{person}" data-name="{name}" class="mention-chip">@{name}</span>"#
+        );
         create_comment_with_annotation(
             conn,
             NewComment {
-                content: format!("Sorted.\n\n> {signature}"),
-                new_content: Some("Sorted.".to_string()),
+                content: format!("{mention} Sorted.\n\n> {signature}"),
+                new_content: Some(format!("{mention} Sorted.")),
                 quoted_content: Some(format!("> {signature}")),
                 ticket_id: ticket.id,
                 user_uuid: staff,
@@ -738,6 +695,26 @@ async fn canary(path: Paths) {
         Ok::<_, diesel::result::Error>(())
     })
     .expect("seed the copies");
+
+    // The webhook outbox drains into delivery rows.
+    loop {
+        let (_, more) = with_actor_bypass_context(
+            &mut conn,
+            &actor,
+            backend::services::webhooks::WebhookService::drain_batch_txn,
+        )
+        .expect("drain the webhook outbox");
+        if !more {
+            break;
+        }
+    }
+    let deliveries: i64 = with_actor_bypass_context(&mut conn, &actor, |conn| {
+        backend::schema::webhook_deliveries::table
+            .count()
+            .get_result(conn)
+    })
+    .expect("delivery count");
+    assert!(deliveries > 0, "the person's changes were delivered");
 
     // The search index, built from the database as at startup.
     let search_dir = tempfile::tempdir().expect("search dir");

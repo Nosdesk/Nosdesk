@@ -37,8 +37,6 @@ fn open(pool: &common::TestPool, ws: i32, title: &str, pending_for: Option<uuid:
             },
             TicketCreationAnnotation {
                 source: Some("guest_portal".into()),
-                from_email: Some("guest@example.com".into()),
-                from_name: Some("Guest".into()),
                 subject: Some(title.to_string()),
             },
             None,

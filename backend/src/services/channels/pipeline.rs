@@ -1062,10 +1062,10 @@ fn open_ticket_from_message(
     };
 
     // Surface channel context on the `ticket.created` activity row
-    // so the agent sees "Created from email by Alice <alice@…>"
-    // instead of a bare "System created this ticket". The display
-    // name is filtered for emptiness to avoid rendering `<unknown>`-
-    // style artifacts when the From header had no quoted-name part.
+    // so the agent sees "Created from email by <requester>" instead
+    // of a bare "System created this ticket". The sender is the
+    // ticket's requester key; history keeps no address or name. The
+    // subject is filtered for emptiness.
     fn non_empty(s: &str) -> Option<String> {
         let trimmed = s.trim();
         if trimmed.is_empty() {
@@ -1076,8 +1076,6 @@ fn open_ticket_from_message(
     }
     let annotation = tickets_repo::TicketCreationAnnotation {
         source: Some(format!("channel:{}", channel.provider)),
-        from_email: msg.from.known_email.clone(),
-        from_name: non_empty(&msg.from.display_name),
         subject: msg.subject.as_deref().and_then(non_empty),
     };
 
@@ -1235,22 +1233,12 @@ fn insert_inbound_comment(
         .map(|s| s as &dyn crate::repository::comments::CommentCreatedObserver);
 
     // Carry the channel context onto the `comment.created` activity
-    // row so inbound replies render as
-    // "alice@example.com replied via email" instead of the generic
-    // "System commented on this ticket". Same shape and source tags
-    // as the `ticket.created` annotation upstream.
-    fn non_empty(s: &str) -> Option<String> {
-        let t = s.trim();
-        if t.is_empty() {
-            None
-        } else {
-            Some(t.to_string())
-        }
-    }
+    // row so inbound replies render as "<author> replied via email"
+    // instead of the generic "System commented on this ticket". The
+    // author is the comment's key. Same shape and source tags as the
+    // `ticket.created` annotation upstream.
     let annotation = crate::repository::comments::CommentCreationAnnotation {
         source: Some(format!("channel:{}", msg.from.provider)),
-        from_email: msg.from.known_email.clone(),
-        from_name: non_empty(&msg.from.display_name),
         imported: before_connection,
     };
 

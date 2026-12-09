@@ -81,7 +81,9 @@ pub enum Intent {
         requester: Option<Uuid>,
         assignee: Option<Uuid>,
         mentions: Vec<Uuid>,
-        preview: String,
+        /// The comment as stored. Its preview is made when the
+        /// notification is, with mentions named as the people are then.
+        content: String,
     },
     /// A request waits for these approvers.
     ApprovalRequested {
@@ -177,7 +179,7 @@ pub fn derive(row: &SyncActionRow) -> Vec<Intent> {
             requester: uuid_at(data, "ticket_requester_uuid"),
             assignee: uuid_at(data, "ticket_assignee_uuid"),
             mentions,
-            preview: truncate_preview(&strip_html_for_preview(content), 100),
+            content: content.to_string(),
         });
         return intents;
     }
@@ -772,8 +774,13 @@ fn resolve_for_anyone(
             requester,
             assignee,
             mut mentions,
-            preview,
+            content,
         } => {
+            // A mention stores the person's key; the preview names them.
+            let preview = truncate_preview(
+                &strip_html_for_preview(&super::mentions::named(conn, &content)),
+                100,
+            );
             // Recipients, in the order the handler built them: requester,
             // assignee, then watchers; never the commenter, never someone
             // already being mentioned.
@@ -994,7 +1001,7 @@ mod tests {
                 requester: Some(requester.uuid),
                 assignee: Some(former.uuid),
                 mentions: Vec::new(),
-                preview: "Fixed".into(),
+                content: "Fixed".into(),
             },
         )
         .unwrap();
@@ -1261,7 +1268,7 @@ mod tests {
             is_internal,
             requester,
             assignee,
-            ref preview,
+            ref content,
             ..
         } = intents[0]
         else {
@@ -1271,7 +1278,10 @@ mod tests {
         assert!(is_internal);
         assert_eq!(requester, Some(u(B)));
         assert_eq!(assignee, Some(u(A)));
-        assert_eq!(preview, "@Alex and @Bo and @Me");
+        assert_eq!(
+            truncate_preview(&strip_html_for_preview(content), 100),
+            "@Alex and @Bo and @Me"
+        );
     }
 
     #[test]

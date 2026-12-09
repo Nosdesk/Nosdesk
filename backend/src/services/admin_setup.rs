@@ -166,18 +166,7 @@ pub fn create_initial_admin(
                 aggregate_id: user.uuid.to_string(),
                 op: crate::models::SyncOp::Insert,
                 event_type: "user.created",
-                data: json!({
-                    "uuid": user.uuid,
-                    "name": user.name,
-                    "email": user_email.email,
-                    // Bootstrap admin: platform super-user and owner of
-                    // the bootstrap workspace (the membership above).
-                    "platform_role": "platform_admin",
-                    "workspace_role": "owner",
-                    "pronouns": user.pronouns,
-                    "avatar_url": user.avatar_url,
-                    "avatar_thumb": user.avatar_thumb,
-                }),
+                data: json!({ "uuid": user.uuid }),
                 groups: crate::sync::groups::workspace(),
                 causation_id: None,
             },

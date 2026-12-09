@@ -280,11 +280,11 @@ export function insertMention(
 ): void {
   replaceActiveTrigger(
     view,
-    mentionNodeType.create({
-      uuid: user.uuid,
-      name: user.name,
-      avatarUrl: user.avatar_thumb || user.avatar_url || null,
-    })
+    // The key alone: the chip names the person from the pool when shown,
+    // so neither a comment nor a document stores who they are. `name` is
+    // set empty, not left out: an older client's schema requires it and
+    // would drop a node it can't build from a shared document.
+    mentionNodeType.create({ uuid: user.uuid, name: '' })
   );
 }
 

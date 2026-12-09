@@ -78,7 +78,8 @@ struct InsertedRow {
 /// could ever be stored.
 ///
 /// Debug and test builds panic on a payload key the aggregate's manifest
-/// doesn't declare ([`crate::sync::manifest`]).
+/// doesn't declare, and on one it classes `identity` that holds a value
+/// ([`crate::sync::manifest`]).
 pub fn record(conn: &mut DbConnection, e: SyncEmit<'_>) -> QueryResult<i64> {
     #[cfg(debug_assertions)]
     {
@@ -89,6 +90,13 @@ pub fn record(conn: &mut DbConnection, e: SyncEmit<'_>) -> QueryResult<i64> {
              add each to its `fields` or `event_fields` with a data class",
             e.event_type,
             e.aggregate.as_str()
+        );
+        let identity = crate::sync::manifest::stored_identity(e.aggregate, &e.data);
+        assert!(
+            identity.is_empty(),
+            "{} payload carries identity values in {identity:?}: history holds keys, never \
+             identity. Name the person by uuid; readers hydrate them (sync::user_rows)",
+            e.event_type
         );
     }
     let schema_version = registry::schema_version_for(e.aggregate);

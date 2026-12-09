@@ -280,14 +280,18 @@ fn copy_body(
         .and_then(|m| m.get("redacted_html"))
         .and_then(serde_json::Value::as_str);
     match rule_render {
-        Some(html) => super::signature::append_signature_for_user(
-            conn,
-            comment.user_uuid,
-            super::reply_body::ReplyBody {
-                text: crate::utils::content::html_to_plaintext(html),
-                html: html.to_string(),
-            },
-        ),
+        Some(html) => {
+            // Its mentions name the person as they are now.
+            let html = crate::services::notifications::mentions::named(conn, html);
+            super::signature::append_signature_for_user(
+                conn,
+                comment.user_uuid,
+                super::reply_body::ReplyBody {
+                    text: crate::utils::content::html_to_plaintext(&html),
+                    html,
+                },
+            )
+        }
         None => base.clone(),
     }
 }

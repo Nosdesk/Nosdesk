@@ -1,6 +1,6 @@
 {
   "name": "ticket",
-  "schema_version": 2,
+  "schema_version": 3,
   "audience": "ticket",
   "fields": {
     "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
@@ -40,11 +40,9 @@
   },
   "event_fields": {
     "created_via": {
-      "class": "identity",
+      "class": "content",
       "fields": {
         "source": { "class": "content" },
-        "from_email": { "class": "identity" },
-        "from_name": { "class": "identity" },
         "subject": { "class": "content" },
         "imported": { "class": "content" },
         "acknowledge": { "class": "content" }

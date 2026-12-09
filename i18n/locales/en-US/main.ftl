@@ -6051,8 +6051,6 @@ ticket-activity-channel-slack = Slack
 ticket-activity-channel-teams = Microsoft Teams
 ticket-activity-channel-discord = Discord
 ticket-activity-actor-title-subject = { $name } — Subject: { $subject }
-ticket-activity-actor-title-named = { $name } <{ $email }>
-ticket-activity-actor-title-named-subject = { $name } <{ $email }> — Subject: { $subject }
 ticket-activity-to-assignee = to { $name }
 ticket-activity-made-changes = made { $count } { $count ->
     [one] change

@@ -14,6 +14,8 @@ export interface AuditDiffEntry {
 export interface AuditTargetRef {
   kind: string;
   id: string;
+  /** For a person, how they are named now; the event keeps only their key. */
+  name?: string | null;
 }
 
 export interface AuditEntry {
