@@ -24,6 +24,9 @@ interface Props {
   showName?: boolean
   /** Avatar size */
   size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  /** Text classes for the name, in place of the size's own: for a row
+   *  whose other text the name should match. */
+  nameClass?: string
   /** Whether clicking navigates to the user profile. Only
    *  meaningful when uuid is set. */
   clickable?: boolean
@@ -127,6 +130,7 @@ const sizeClasses = computed(() => {
 })
 
 const nameTextClasses = computed(() => {
+  if (props.nameClass) return `truncate ${props.nameClass}`
   const base = 'text-primary truncate'
   switch (props.size) {
     case 'xs': return `${base} text-3xs`

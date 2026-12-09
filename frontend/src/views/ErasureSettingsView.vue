@@ -71,6 +71,20 @@ function lineText(line: CertificateLine): string {
   const item = t(`erasures-item-${line.item.replaceAll('_', '-')}`, { count: line.count })
   return line.reason ? `${item}: ${t(`erasures-reason-${line.reason.replaceAll('_', '-')}`)}` : item
 }
+/** Lines worth showing: a count of nothing says nothing. */
+function shown(lines: CertificateLine[]): CertificateLine[] {
+  return lines.filter((l) => l.count > 0 || l.reason === 'not_yet_reached')
+}
+/** What a later version of erasure removes: kept for now, not for good. */
+function notYet(record: ErasureRecord): CertificateLine[] {
+  return record.certificate.kept.filter((l) => l.reason === 'not_yet_reached')
+}
+function kept(record: ErasureRecord): CertificateLine[] {
+  return shown(record.certificate.kept.filter((l) => l.reason !== 'not_yet_reached'))
+}
+function itemText(line: CertificateLine): string {
+  return t(`erasures-item-${line.item.replaceAll('_', '-')}`, { count: line.count })
+}
 function notReachedText(item: string): string {
   return t(`erasures-not-reached-${item.replaceAll('_', '-')}`)
 }
@@ -95,6 +109,7 @@ function notReachedText(item: string): string {
           <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('erasures-settings-tickets-label') }}</span>
           <SegmentedControl
             v-model="requestedTickets"
+            class="self-start"
             :options="ticketOptions"
             :aria-label="t('erasures-settings-tickets-label')"
           />
@@ -112,7 +127,7 @@ function notReachedText(item: string): string {
         <p v-if="erasures.data.value && erasures.data.value.length === 0" class="text-sm text-secondary">
           {{ t('erasures-list-empty') }}
         </p>
-        <ul v-else class="flex flex-col bg-surface border border-default rounded-xl divide-y divide-default">
+        <ul v-else class="flex flex-col bg-surface border border-default rounded-xl divide-y divide-default overflow-hidden">
           <li v-for="record in erasures.data.value ?? []" :key="record.id" class="flex flex-col">
             <button
               type="button"
@@ -122,22 +137,35 @@ function notReachedText(item: string): string {
             >
               <span class="text-sm text-primary">{{ formatDateTime(record.erased_at) }}</span>
               <span class="flex items-center gap-2 text-sm text-secondary min-w-0">
-                <UserAvatar v-if="record.actor_uuid" :uuid="record.actor_uuid" size="xs" :clickable="false" />
+                <UserAvatar
+                  v-if="record.actor_uuid"
+                  :uuid="record.actor_uuid"
+                  size="xs"
+                  :clickable="false"
+                  name-class="text-sm text-secondary"
+                />
                 <span v-else>{{ t('erasures-actor-retention') }}</span>
               </span>
-              <span class="ml-auto text-xs text-tertiary">{{ t('erasures-certificate') }}</span>
+              <span class="ml-auto text-sm text-tertiary">{{ t('erasures-certificate') }}</span>
             </button>
-            <div v-if="open === record.id" class="flex flex-col gap-3 px-4 pb-4 text-sm">
+            <div v-if="open === record.id" class="flex flex-col gap-3 px-4 pt-3 pb-4 text-sm">
               <div class="flex flex-col gap-1">
                 <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('erasures-certificate-erased') }}</span>
                 <ul class="list-disc list-inside text-secondary">
-                  <li v-for="line in record.certificate.erased" :key="line.item">{{ lineText(line) }}</li>
+                  <li v-for="line in shown(record.certificate.erased)" :key="line.item">{{ lineText(line) }}</li>
                 </ul>
               </div>
-              <div class="flex flex-col gap-1">
+              <div v-if="kept(record).length" class="flex flex-col gap-1">
                 <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('erasures-certificate-kept') }}</span>
                 <ul class="list-disc list-inside text-secondary">
-                  <li v-for="line in record.certificate.kept" :key="line.item">{{ lineText(line) }}</li>
+                  <li v-for="line in kept(record)" :key="line.item">{{ lineText(line) }}</li>
+                </ul>
+              </div>
+              <div v-if="notYet(record).length" class="flex flex-col gap-1">
+                <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('erasures-certificate-not-yet') }}</span>
+                <p class="text-secondary">{{ t('erasures-certificate-not-yet-hint') }}</p>
+                <ul class="list-disc list-inside text-secondary">
+                  <li v-for="line in notYet(record)" :key="line.item">{{ itemText(line) }}</li>
                 </ul>
               </div>
               <div class="flex flex-col gap-1">
