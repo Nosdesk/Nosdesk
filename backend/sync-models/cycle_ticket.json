@@ -3,10 +3,10 @@
   "schema_version": 1,
   "audience": "ticket",
   "fields": {
-    "cycle_id": { "rust": "i32", "ts": "number", "primary": true },
-    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
-    "added_at": { "rust": "DateTime<Utc>", "ts": "string" },
-    "added_by": { "rust": "Option<Uuid>", "ts": "string | null" }
+    "cycle_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "added_at": { "rust": "DateTime<Utc>", "ts": "string", "class": "content" },
+    "added_by": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key" }
   },
   "events": [
     { "type": "cycle_ticket.added", "op": "I" },

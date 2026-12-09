@@ -787,6 +787,21 @@ diesel::table! {
 }
 
 diesel::table! {
+    data_class_column_entries (table_name, column_name) {
+        table_name -> Text,
+        column_name -> Text,
+        class -> Text,
+    }
+}
+
+diesel::table! {
+    data_class_table_entries (table_name) {
+        table_name -> Text,
+        class -> Text,
+    }
+}
+
+diesel::table! {
     documentation_collection_pages (collection_id, page_id) {
         collection_id -> Int4,
         page_id -> Int4,
@@ -2779,6 +2794,7 @@ diesel::joinable!(cycle_tickets -> users (added_by));
 diesel::joinable!(cycle_tickets -> workspaces (workspace_id));
 diesel::joinable!(cycles -> users (created_by));
 diesel::joinable!(cycles -> workspaces (workspace_id));
+diesel::joinable!(data_class_column_entries -> data_class_table_entries (table_name));
 diesel::joinable!(documentation_collection_pages -> users (created_by));
 diesel::joinable!(documentation_collection_pages -> workspaces (workspace_id));
 diesel::joinable!(documentation_collection_visibility -> workspaces (workspace_id));
@@ -2953,6 +2969,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     csp_reports,
     cycle_tickets,
     cycles,
+    data_class_column_entries,
+    data_class_table_entries,
     documentation_collection_pages,
     documentation_collection_visibility,
     documentation_collections,

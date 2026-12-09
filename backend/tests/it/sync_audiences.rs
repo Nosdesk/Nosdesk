@@ -310,7 +310,7 @@ fn seed(db: &common::TestDb) -> Fixture {
                 aggregate_id: ws.plugin_uuid.to_string(),
                 op: SyncOp::Update,
                 event_type: "plugin.updated",
-                data: json!({ "id": ws.plugin_id, "name": ws.plugin_name, "state": "disabled" }),
+                data: json!({ "uuid": ws.plugin_uuid, "name": ws.plugin_name }),
                 groups: backend::sync::groups::workspace(),
                 causation_id: None,
             },

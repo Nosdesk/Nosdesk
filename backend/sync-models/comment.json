@@ -3,14 +3,33 @@
   "schema_version": 1,
   "audience": "ticket",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "ticket_id": { "rust": "i32", "ts": "number" },
-    "user_uuid": { "rust": "Uuid", "ts": "string" },
-    "content": { "rust": "String", "ts": "string" },
-    "is_internal": { "rust": "bool", "ts": "boolean" },
-    "content_format": { "rust": "ContentFormat", "ts": "ContentFormat" },
-    "render_kind": { "rust": "Option<String>", "ts": "'text' | 'simple' | 'rich' | null" },
-    "created_at": { "rust": "NaiveDateTime", "ts": "string" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content" },
+    "user_uuid": { "rust": "Uuid", "ts": "string", "class": "key" },
+    "content": { "rust": "String", "ts": "string", "class": "content" },
+    "is_internal": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "content_format": { "rust": "ContentFormat", "ts": "ContentFormat", "class": "content" },
+    "render_kind": { "rust": "Option<String>", "ts": "'text' | 'simple' | 'rich' | null", "class": "content" },
+    "created_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" }
+  },
+  "event_fields": {
+    "new_content": { "class": "content" },
+    "quoted_content": { "class": "content" },
+    "created_via": {
+      "class": "identity",
+      "fields": {
+        "source": { "class": "content" },
+        "from_email": { "class": "identity" },
+        "from_name": { "class": "identity" },
+        "subject": { "class": "content" },
+        "imported": { "class": "content" },
+        "acknowledge": { "class": "content" }
+      }
+    },
+    "kind": { "class": "content" },
+    "ticket_title": { "class": "content" },
+    "ticket_requester_uuid": { "class": "key" },
+    "ticket_assignee_uuid": { "class": "key" }
   },
   "events": [
     { "type": "comment.created", "op": "I" },

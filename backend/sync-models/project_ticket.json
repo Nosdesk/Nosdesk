@@ -3,9 +3,12 @@
   "schema_version": 1,
   "audience": "ticket",
   "fields": {
-    "project_id": { "rust": "i32", "ts": "number", "primary": true },
-    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
-    "display_order": { "rust": "i32", "ts": "number" }
+    "project_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "display_order": { "rust": "i32", "ts": "number", "class": "content" }
+  },
+  "event_fields": {
+    "orders": { "class": "content" }
   },
   "events": [
     { "type": "project_ticket.added", "op": "I" },

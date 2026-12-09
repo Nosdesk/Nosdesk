@@ -76,7 +76,21 @@ struct InsertedRow {
 /// An unpinned transaction leaves the placeholder unresolved, but the
 /// insert fails on the column's NOT NULL default before that row
 /// could ever be stored.
+///
+/// Debug and test builds panic on a payload key the aggregate's manifest
+/// doesn't declare ([`crate::sync::manifest`]).
 pub fn record(conn: &mut DbConnection, e: SyncEmit<'_>) -> QueryResult<i64> {
+    #[cfg(debug_assertions)]
+    {
+        let undeclared = crate::sync::manifest::undeclared_keys(e.aggregate, &e.data);
+        assert!(
+            undeclared.is_empty(),
+            "{} payload carries {undeclared:?}, which sync-models/{}.json doesn't declare: \
+             add each to its `fields` or `event_fields` with a data class",
+            e.event_type,
+            e.aggregate.as_str()
+        );
+    }
     let schema_version = registry::schema_version_for(e.aggregate);
     let aggregate_str = e.aggregate.as_str();
     let op_str = e.op.as_str();
