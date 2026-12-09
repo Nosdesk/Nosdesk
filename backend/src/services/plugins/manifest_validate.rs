@@ -64,7 +64,8 @@ pub(crate) const KNOWN_CONTEXTS: &[&str] = &[
 /// Host events plugins can subscribe to (`subscriptions`). Canonical
 /// taxonomy mirrored from `packages/core/src/types/plugin.ts::PLUGIN_EVENTS`.
 /// Reserved: a plugin's own events (`events`) never take these names, nor
-/// any other under their `ticket:`, `document:` and `asset:` prefixes.
+/// any other under their `ticket:`, `document:`, `asset:` and `person:`
+/// prefixes.
 ///
 /// Subscribing to an event whose dispatch site doesn't yet exist
 /// is a silent no-op (handler never fires), the same pub/sub
@@ -82,10 +83,11 @@ pub(crate) const KNOWN_EVENTS: &[&str] = &[
     "document:updated",
     "asset:created",
     "asset:updated",
+    "person:erased",
 ];
 
 /// The host's own event prefixes, which no plugin event may use.
-const RESERVED_EVENT_PREFIXES: &[&str] = &["ticket:", "document:", "asset:"];
+const RESERVED_EVENT_PREFIXES: &[&str] = &["ticket:", "document:", "asset:", "person:"];
 
 /// The longest event name a plugin may declare or emit (the emit endpoint's
 /// limit, and `sync_actions.event_type`'s width).
