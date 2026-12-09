@@ -173,7 +173,10 @@ async fn needs_regeneration(row: &AvatarRow) -> bool {
 }
 
 async fn thumb_file_exists(uuid: &str) -> bool {
-    let path = format!("users/thumbs/{uuid}_thumb.webp");
+    let path = format!(
+        "{}/thumb.webp",
+        crate::utils::image::person_storage_prefix(uuid)
+    );
     process_storage().file_exists(&path).await.unwrap_or(false)
 }
 

@@ -49,12 +49,18 @@ fn url_to_storage_path(reference: &str) -> String {
         .to_string()
 }
 
+/// The storage prefix every photo of `person` lives under (`users/{uuid}`),
+/// so an erasure deletes them by prefix.
+pub fn person_storage_prefix(person: impl std::fmt::Display) -> String {
+    format!("users/{person}")
+}
+
 /// Process and resize an uploaded avatar image to a square lossless WebP.
 ///
 /// Storage-backend agnostic: the processed bytes are written through the
 /// process-wide [`process_storage`] handle, so the same code path works
 /// for local disk and S3/Tigris. The key is deterministic
-/// (`users/avatars/{uuid}_avatar.webp`) so a re-upload overwrites in
+/// (`users/{uuid}/avatar.webp`) so a re-upload overwrites in
 /// place — no directory-scan cleanup, which object stores can't do.
 pub async fn process_avatar_image(
     image_bytes: &[u8],
@@ -84,7 +90,7 @@ pub async fn process_avatar_image(
         }
     };
 
-    let path = format!("users/avatars/{user_uuid}_avatar.webp");
+    let path = format!("{}/avatar.webp", person_storage_prefix(user_uuid));
     match process_storage()
         .put_file(&webp_bytes, &path, "image/webp")
         .await
@@ -129,7 +135,7 @@ pub async fn generate_asset_media_thumbnail(image_bytes: &[u8], size: u32) -> Op
 /// `image_ref` is the avatar's public URL or storage path; the source
 /// bytes are read back through the storage backend (works for local and
 /// S3) and the thumbnail is written to the deterministic
-/// `users/thumbs/{uuid}_thumb.webp` key.
+/// `users/{uuid}/thumb.webp` key.
 pub async fn generate_user_avatar_thumbnail(
     image_ref: &str,
     user_uuid: &str,
@@ -165,7 +171,7 @@ pub async fn generate_user_avatar_thumbnail(
         }
     };
 
-    let path = format!("users/thumbs/{user_uuid}_thumb.webp");
+    let path = format!("{}/thumb.webp", person_storage_prefix(user_uuid));
     match storage.put_file(&webp_bytes, &path, "image/webp").await {
         Ok(stored) => {
             debug!(user_uuid = %user_uuid, url = %stored.url, "Stored thumbnail via storage backend");
@@ -181,7 +187,7 @@ pub async fn generate_user_avatar_thumbnail(
 /// Process and resize an uploaded banner image to a lossless WebP at
 /// banner dimensions. Storage-backend agnostic (see
 /// [`process_avatar_image`]); the deterministic
-/// `users/banners/{uuid}_banner.webp` key overwrites any previous banner
+/// `users/{uuid}/banner.webp` key overwrites any previous banner
 /// in place.
 pub async fn process_banner_image(
     image_bytes: &[u8],
@@ -211,7 +217,7 @@ pub async fn process_banner_image(
         }
     };
 
-    let path = format!("users/banners/{user_uuid}_banner.webp");
+    let path = format!("{}/banner.webp", person_storage_prefix(user_uuid));
     match process_storage()
         .put_file(&webp_bytes, &path, "image/webp")
         .await

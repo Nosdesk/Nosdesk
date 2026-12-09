@@ -1242,7 +1242,7 @@ async fn a_workspace_exported_imported_and_exported_again_comes_back_the_same() 
     .expect("the created account has an avatar");
     assert_eq!(
         avatar_url,
-        format!("/uploads/users/avatars/{}_avatar.png", admin.target_uuid)
+        format!("/uploads/users/{}/avatar.png", admin.target_uuid)
     );
     assert_eq!(
         test_storage()
