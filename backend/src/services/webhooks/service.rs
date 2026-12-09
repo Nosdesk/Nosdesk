@@ -21,8 +21,8 @@ pub struct WebhookService {
 }
 
 /// A sync event's data as it leaves for a workspace's endpoints. A `user.*`
-/// row is the person's whole projection, kept whole in the event log for their
-/// own sessions; an endpoint gets what the workspace's staff see of someone
+/// row arrives hydrated to the person's current row (the event log keeps only
+/// their key); an endpoint gets what the workspace's staff see of someone
 /// else (`user_projection`), never the person's platform role or preferences.
 ///
 /// An erasure (`user.erased`, sent as `person.erased`) carries the uuid
@@ -181,7 +181,7 @@ impl WebhookService {
             // workspace_id is load-bearing: this drain runs BYPASSRLS, so
             // subscribers must be scoped to the event's own workspace by hand
             // (RLS gives no cover here).
-            let rows: Vec<(i64, i32, String, serde_json::Value, Vec<Option<String>>)> =
+            let mut rows: Vec<(i64, i32, String, serde_json::Value, Vec<Option<String>>)> =
                 sync_actions::table
                     .filter(sync_actions::sync_id.eq_any(&claimed))
                     // In event order, so a batch's deliveries follow it.
@@ -194,6 +194,23 @@ impl WebhookService {
                         sync_actions::groups,
                     ))
                     .load(conn)?;
+            // A stored `user.*` event names the person by key: the endpoint
+            // gets the person as they are at delivery, and nothing of someone
+            // erased since (`sync::user_rows`).
+            crate::sync::user_rows::hydrate(
+                conn,
+                rows.iter_mut()
+                    .filter(|(_, _, event_type, _, _)| event_type.starts_with("user."))
+                    .map(
+                        |(_, workspace_id, event_type, data, _)| crate::sync::user_rows::Stored {
+                            workspace_id: *workspace_id,
+                            aggregate: crate::models::SyncAggregate::User,
+                            event_type,
+                            data,
+                        },
+                    )
+                    .collect(),
+            )?;
 
             // Cache the subscriber lookup per (workspace, event type) so a batch
             // of N same-type rows in a workspace is one query, not N. Build

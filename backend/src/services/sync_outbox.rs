@@ -320,6 +320,23 @@ async fn drain_since(
                             sync_actions::xid8,
                         ))
                         .load::<ActionRow>(conn)
+                        .and_then(|mut rows| {
+                            // Stored `user.*` events name the person by key;
+                            // the stream sends their row now, in the terms of
+                            // each row's workspace (`sync::user_rows`).
+                            crate::sync::user_rows::hydrate(
+                                conn,
+                                rows.iter_mut()
+                                    .map(|r| crate::sync::user_rows::Stored {
+                                        workspace_id: r.workspace_id,
+                                        aggregate: r.aggregate,
+                                        event_type: &r.event_type,
+                                        data: &mut r.data,
+                                    })
+                                    .collect(),
+                            )?;
+                            Ok(rows)
+                        })
                 },
             )?;
             Ok(rows)

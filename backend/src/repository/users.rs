@@ -33,64 +33,18 @@ pub fn purge_grace_window() -> chrono::Duration {
     chrono::Duration::days(days)
 }
 
-/// Emit a `user.*` sync_action carrying the projection the frontend's
-/// `useReference('user', uuid)` consumes (a delete carries only the uuid).
-/// Called from inside the same transaction as the SQL write so the event
-/// row appears atomically with the changed row. Pulls the primary email
-/// from `user_emails` since the canonical address lives outside the
-/// `users` table.
+/// Emit a `user.*` sync_action. History holds keys, never identity: the
+/// payload names the person by uuid alone, and every reader that sends it on
+/// (the delta, the live stream, webhooks) puts the person's current row in
+/// its place first ([`crate::sync::user_rows`]). Called from inside the same
+/// transaction as the SQL write so the event row appears atomically with the
+/// changed row.
 fn emit_user_event(
     conn: &mut DbConnection,
     user: &User,
     op: SyncOp,
     event_type: &'static str,
 ) -> QueryResult<()> {
-    // A delete names only the row, like a ticket prune: it must reach every
-    // session that may hold the row, and by then the person is gone from every
-    // record that made them one of the workspace's people, so nothing else
-    // about them may ride along.
-    let data = if matches!(op, SyncOp::Delete) {
-        json!({ "uuid": user.uuid })
-    } else {
-        let email = crate::repository::addresses::mail_address_here(conn, user.uuid)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        // The role in the workspace the event is recorded in, named by the pin
-        // rather than left to row security, so an elevated writer that pins
-        // each workspace in turn sends each one its own role.
-        let workspace_role = workspace_members::table
-            .filter(
-                workspace_members::workspace_id
-                    .nullable()
-                    .eq(crate::repository::pinned_workspace().nullable()),
-            )
-            .filter(workspace_members::user_uuid.eq(user.uuid))
-            .filter(workspace_members::removed_at.is_null())
-            .select(workspace_members::role)
-            .first::<String>(conn)
-            .optional()?
-            .map(|r| WorkspaceRole::from_db(&r).as_str().to_string());
-        // Personal dashboard layout lives in `user_preferences`; carry it
-        // so a user's own sessions sync the arrangement live through the
-        // pool.
-        let dashboard_layout = crate::repository::user_preferences::get(conn, user.uuid)
-            .ok()
-            .and_then(|p| p.dashboard_layout);
-        json!({
-            "uuid": user.uuid,
-            "name": user.name,
-            "email": email,
-            "platform_role": user.platform_role,
-            "workspace_role": workspace_role,
-            "pronouns": user.pronouns,
-            "avatar_url": user.avatar_url,
-            "avatar_thumb": user.avatar_thumb,
-            "deleted_at": user.deleted_at,
-            "erased_at": user.erased_at,
-            "dashboard_layout": dashboard_layout,
-        })
-    };
     emit::record(
         conn,
         SyncEmit {
@@ -98,12 +52,66 @@ fn emit_user_event(
             aggregate_id: user.uuid.to_string(),
             op,
             event_type,
-            data,
+            data: json!({ "uuid": user.uuid }),
             groups: groups::workspace(),
             causation_id: None,
         },
     )?;
     Ok(())
+}
+
+/// The `user` sync row of each of `people` in the pinned workspace, as the
+/// person is now: what bootstrap sends and what a stored `user.*` event is
+/// hydrated to. The email is the person's mail address in that workspace and
+/// the role their role there (none once they have left). A person with no row
+/// is absent from the map.
+pub fn sync_rows(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> QueryResult<std::collections::HashMap<Uuid, serde_json::Value>> {
+    use std::collections::HashMap;
+    if people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<User> = get_users_by_uuids(people, conn)?;
+    let emails = crate::repository::addresses::mail_addresses_here(conn, people)?;
+    let roles: HashMap<Uuid, String> = workspace_members::table
+        .filter(
+            workspace_members::workspace_id
+                .nullable()
+                .eq(crate::repository::pinned_workspace().nullable()),
+        )
+        .filter(workspace_members::user_uuid.eq_any(people))
+        .filter(workspace_members::removed_at.is_null())
+        .select((workspace_members::user_uuid, workspace_members::role))
+        .load::<(Uuid, String)>(conn)?
+        .into_iter()
+        .map(|(u, r)| (u, WorkspaceRole::from_db(&r).as_str().to_string()))
+        .collect();
+    let layouts: HashMap<Uuid, serde_json::Value> =
+        crate::repository::user_preferences::get_many(conn, people)?
+            .into_iter()
+            .filter_map(|p| p.dashboard_layout.map(|dl| (p.user_uuid, dl)))
+            .collect();
+    Ok(rows
+        .into_iter()
+        .map(|user| {
+            let row = json!({
+                "uuid": user.uuid,
+                "name": user.name,
+                "email": emails.get(&user.uuid).cloned().unwrap_or_default(),
+                "platform_role": user.platform_role,
+                "workspace_role": roles.get(&user.uuid),
+                "pronouns": user.pronouns,
+                "avatar_url": user.avatar_url,
+                "avatar_thumb": user.avatar_thumb,
+                "deleted_at": user.deleted_at,
+                "erased_at": user.erased_at,
+                "dashboard_layout": layouts.get(&user.uuid),
+            });
+            (user.uuid, row)
+        })
+        .collect())
 }
 
 /// The workspaces a change to `user_uuid`'s row must reach: every one whose
