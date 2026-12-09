@@ -238,7 +238,7 @@ const commentNodes: {[key: string]: NodeSpec} = {
       uuid: {},
       // Mentions written before keys-only also stored a name and photo; new
       // ones store the key alone and are named from the pool when shown.
-      name: { default: null },
+      name: { default: '' },
       avatarUrl: { default: null }
     },
     group: 'inline',

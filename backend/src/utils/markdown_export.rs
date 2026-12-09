@@ -826,7 +826,8 @@ impl<T: ReadTxn> Writer<'_, '_, T> {
             }),
             "mention" => items.push(Item::Mention {
                 uuid: attr("uuid").unwrap_or_default(),
-                name: attr("name").unwrap_or_else(|| "unknown".to_string()),
+                // Empty for a mention that stores the key alone.
+                name: attr("name").unwrap_or_default(),
                 avatar_url: attr("avatarUrl"),
             }),
             "ticket_link" => {
@@ -1055,10 +1056,12 @@ impl InlineWriter {
                 } => {
                     w.close_all();
                     let mut span = format!(
-                        "<span data-mention=\"true\" data-uuid=\"{}\" data-name=\"{}\"",
-                        escape_html(uuid),
-                        escape_html(name)
+                        "<span data-mention=\"true\" data-uuid=\"{}\"",
+                        escape_html(uuid)
                     );
+                    if !name.is_empty() {
+                        span.push_str(&format!(" data-name=\"{}\"", escape_html(name)));
+                    }
                     if let Some(url) = avatar_url {
                         span.push_str(&format!(" data-avatar-url=\"{}\"", escape_html(url)));
                     }
@@ -1401,10 +1404,12 @@ fn html_inline(items: &[Item]) -> String {
                 avatar_url,
             } => {
                 out.push_str(&format!(
-                    "<span data-mention=\"true\" data-uuid=\"{}\" data-name=\"{}\"",
-                    escape_html(uuid),
-                    escape_html(name)
+                    "<span data-mention=\"true\" data-uuid=\"{}\"",
+                    escape_html(uuid)
                 ));
+                if !name.is_empty() {
+                    out.push_str(&format!(" data-name=\"{}\"", escape_html(name)));
+                }
                 if let Some(url) = avatar_url {
                     out.push_str(&format!(" data-avatar-url=\"{}\"", escape_html(url)));
                 }

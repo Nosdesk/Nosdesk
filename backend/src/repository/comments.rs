@@ -421,6 +421,12 @@ pub fn import_comment(
             return Err(crate::repository::tickets::TicketWriteError::Merged.into());
         }
         crate::repository::tickets::ensure_requester(conn, parent.workspace_id, row.user_uuid)?;
+        // Mentions keep the person's key alone, as a live reply's do.
+        let mut row = row;
+        if row.content_format == ContentFormat::Html {
+            use crate::services::notifications::mentions::key_only;
+            row.content = key_only(&row.content).into_owned();
+        }
         let comment: Comment = diesel::insert_into(comments::table)
             .values(&row)
             .get_result(conn)?;

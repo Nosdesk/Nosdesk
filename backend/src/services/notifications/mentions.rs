@@ -66,19 +66,28 @@ pub fn parse_mentions(content: &str) -> Vec<Uuid> {
     mentions
 }
 
-/// `content` with every mention span reduced to the person's key: the
-/// `data-name` and `data-avatar-url` attributes and the span's text go, so
-/// the stored comment names no one. A span without a uuid is left alone.
+/// `content` with every mention reduced to the person's key: a span loses
+/// its `data-name` and `data-avatar-url` attributes and its text, and the
+/// plain-text form `@[Name](uuid)` becomes the same span, so the stored
+/// comment names no one. A span without a uuid is left alone.
 pub fn key_only(content: &str) -> std::borrow::Cow<'_, str> {
-    SPAN_ELEMENT_RE.replace_all(content, |caps: &regex::Captures| {
+    let spans = SPAN_ELEMENT_RE.replace_all(content, |caps: &regex::Captures| {
         match SPAN_UUID_RE.captures(&caps[0]).and_then(|c| c.get(1)) {
-            Some(uuid) => format!(
-                r#"<span data-mention="true" data-uuid="{}" class="mention-chip" contenteditable="false"></span>"#,
-                uuid.as_str()
-            ),
+            Some(uuid) => key_only_span(uuid.as_str()),
             None => caps[0].to_string(),
         }
-    })
+    });
+    // The plain-text form (`@[Name](uuid)`) becomes the same span.
+    match MARKDOWN_UUID_RE.replace_all(&spans, |caps: &regex::Captures| key_only_span(&caps[1])) {
+        std::borrow::Cow::Borrowed(_) => spans,
+        std::borrow::Cow::Owned(out) => std::borrow::Cow::Owned(out),
+    }
+}
+
+fn key_only_span(uuid: &str) -> String {
+    format!(
+        r#"<span data-mention="true" data-uuid="{uuid}" class="mention-chip" contenteditable="false"></span>"#
+    )
 }
 
 /// `content` with each mention span that shows no name filled with
@@ -283,6 +292,9 @@ mod tests {
         assert!(!out.contains("/a.png"), "{out}");
         assert_eq!(parse_mentions(&out), vec![Uuid::parse_str(A).unwrap()]);
         assert!(out.ends_with("</span> look</p>"), "{out}");
+        let plain = key_only(&format!("hi @[Alex Example]({A})")).into_owned();
+        assert!(!plain.contains("Alex"), "{plain}");
+        assert_eq!(parse_mentions(&plain), vec![Uuid::parse_str(A).unwrap()]);
     }
 
     #[test]
