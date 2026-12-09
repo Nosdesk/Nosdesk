@@ -195,7 +195,11 @@ pub fn set_state(
                         .filter(workspace_features::workspace_id.eq(workspace_id))
                         .filter(workspace_features::feature.eq(feature.key())),
                 )
-                .set(workspace_features::on_since.eq(Some(row.updated_at)))
+                // The database clock, the one `tickets.created_at` reads, so a
+                // ticket created just after SLA turns on is never older than it.
+                .set(workspace_features::on_since.eq(diesel::dsl::sql::<
+                    diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>,
+                >("now()")))
                 .execute(conn)?;
             }
             // elevated-in-workspace: back on the owner role for this workspace's own `workspaces` row
