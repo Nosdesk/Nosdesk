@@ -278,6 +278,7 @@ mod sync_model_registry;
 mod sync_snapshot_contract;
 mod sync_snapshot_max_age;
 mod sync_ticket_group_auth;
+mod sync_user_rows_per_viewer;
 mod sync_visibility;
 mod sync_workspace_people;
 mod table_owner_write_lint;
