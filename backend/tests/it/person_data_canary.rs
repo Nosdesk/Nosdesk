@@ -4,7 +4,8 @@
 //! the data class registry lists that a value can be written to, and reaches
 //! every path that copies identity today: their tickets and inbound mail,
 //! replies quoting and mentioning them, mail sent to them, staff notifications, searches for
-//! them, the audit trail and sync history, the search index and their files.
+//! them, the audit trail and sync history, webhook deliveries, the search
+//! index and their files.
 //! The sweep runs twice: for an account, soft deleted and then purged as the
 //! scheduled job purges one (`purge_user`), and for a contact of the
 //! workspace, erased in place by the engine (`repository::person_erasure`)
@@ -201,21 +202,7 @@ const NOT_SEEDED: &[(&str, &str)] = &[
         "address_migration_review.row_data",
         "written by migrations only",
     ),
-    ("notification_preferences.channel", "a fixed vocabulary"),
-    ("notification_preferences.frequency", "a fixed vocabulary"),
     ("passkey_credentials.transports", "a fixed vocabulary"),
-    ("person_addresses.holder", "a fixed vocabulary"),
-    ("person_addresses.kind", "a fixed vocabulary"),
-    ("person_addresses.trust", "a fixed vocabulary"),
-    ("person_addresses.source", "a fixed vocabulary"),
-    ("user_addresses.address_type", "a fixed vocabulary"),
-    ("user_addresses.source", "a fixed vocabulary"),
-    ("user_auth_identities.provider_type", "a fixed vocabulary"),
-    ("user_emails.email_type", "a fixed vocabulary"),
-    ("user_emails.source", "a fixed vocabulary"),
-    ("user_emails.standing", "a fixed vocabulary"),
-    ("user_phone_numbers.phone_type", "a fixed vocabulary"),
-    ("user_phone_numbers.source", "a fixed vocabulary"),
     ("user_preferences.theme", "a fixed vocabulary"),
     ("user_preferences.locale", "a fixed vocabulary"),
     ("user_preferences.timezone", "a fixed vocabulary"),
@@ -224,15 +211,9 @@ const NOT_SEEDED: &[(&str, &str)] = &[
         "a layout, names no one",
     ),
     ("users.feature_flag_overrides", "flags, name no one"),
-    ("users.claim_reason", "a fixed vocabulary"),
     (
         "erasure_ledger.address_hashes",
         "keyed hashes the engine writes, never a canary",
-    ),
-    ("workspace_members.role", "a fixed vocabulary"),
-    (
-        "webhook_deliveries.payload",
-        "written by webhook delivery; copies are slice 4's",
     ),
 ];
 
@@ -394,6 +375,21 @@ async fn canary(path: Paths) {
         common::insert_contact(&mut conn, ws, "Canary Person", Some(&email))
     };
     let actor = ActorContext::system(REF);
+    // An endpoint hears about people, so their changes are delivered (and
+    // the delivery rows swept).
+    with_actor_bypass_context(&mut conn, &actor, |conn| {
+        pin_workspace(conn, ws)?;
+        backend::repository::webhooks::create_webhook(
+            conn,
+            "People".to_string(),
+            "https://example.invalid/people".to_string(),
+            "whsec_canary".to_string(),
+            vec!["user.created".to_string(), "user.updated".to_string()],
+            None,
+            None,
+        )
+    })
+    .expect("a people webhook");
     with_actor_bypass_context(&mut conn, &actor, |conn| {
         pin_workspace(conn, ws)?;
         backend::repository::users::update_user(
@@ -699,6 +695,26 @@ async fn canary(path: Paths) {
         Ok::<_, diesel::result::Error>(())
     })
     .expect("seed the copies");
+
+    // The webhook outbox drains into delivery rows.
+    loop {
+        let (_, more) = with_actor_bypass_context(
+            &mut conn,
+            &actor,
+            backend::services::webhooks::WebhookService::drain_batch_txn,
+        )
+        .expect("drain the webhook outbox");
+        if !more {
+            break;
+        }
+    }
+    let deliveries: i64 = with_actor_bypass_context(&mut conn, &actor, |conn| {
+        backend::schema::webhook_deliveries::table
+            .count()
+            .get_result(conn)
+    })
+    .expect("delivery count");
+    assert!(deliveries > 0, "the person's changes were delivered");
 
     // The search index, built from the database as at startup.
     let search_dir = tempfile::tempdir().expect("search dir");

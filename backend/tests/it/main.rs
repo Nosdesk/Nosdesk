@@ -315,6 +315,7 @@ mod webhook_audit_redaction;
 mod webhook_delivery_in_workspace;
 mod webhook_outbox_durability;
 mod webhook_retry_envelope;
+mod webhook_user_by_key;
 mod workflow_state_restore;
 mod workflow_states_per_workspace;
 mod workspace_branding;

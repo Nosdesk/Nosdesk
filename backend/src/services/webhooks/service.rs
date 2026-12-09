@@ -21,9 +21,9 @@ pub struct WebhookService {
 }
 
 /// A sync event's data as it leaves for a workspace's endpoints. A `user.*`
-/// row arrives hydrated to the person's current row (the event log keeps only
-/// their key); an endpoint gets what the workspace's staff see of someone
-/// else (`user_projection`), never the person's platform role or preferences.
+/// row is the person's current row by the time it gets here ([`as_sent`]);
+/// an endpoint gets what the workspace's staff see of someone else
+/// (`user_projection`), never the person's platform role or preferences.
 ///
 /// An erasure (`user.erased`, sent as `person.erased`) carries the uuid
 /// alone: the receiver needs only the key to delete its own copies.
@@ -42,6 +42,34 @@ fn outward_data(event_type: &str, data: &serde_json::Value) -> serde_json::Value
         );
     }
     data
+}
+
+/// The envelope as it goes out: `payload` with a `user.*` person's current
+/// row in place of the key the delivery row keeps. The delivery row stores
+/// the envelope as the event log has it, so it holds no one's name or
+/// address, and each attempt (a retry too) sends the person as they are
+/// then: an erased person as their tombstone, a purged one as their key.
+/// Reads in `workspace_id`'s terms, pinning it inside the caller's
+/// transaction.
+pub fn as_sent(
+    conn: &mut crate::db::DbConnection,
+    workspace_id: i32,
+    payload: &WebhookPayload,
+) -> diesel::QueryResult<WebhookPayload> {
+    let mut sent = payload.clone();
+    if crate::sync::user_rows::hydrates(crate::models::SyncAggregate::User, &payload.event_type) {
+        crate::sync::user_rows::hydrate(
+            conn,
+            vec![crate::sync::user_rows::Stored {
+                workspace_id,
+                aggregate: crate::models::SyncAggregate::User,
+                event_type: &payload.event_type,
+                data: &mut sent.data,
+            }],
+        )?;
+        sent.data = outward_data(&payload.event_type, &sent.data);
+    }
+    Ok(sent)
 }
 
 impl WebhookService {
@@ -181,7 +209,7 @@ impl WebhookService {
             // workspace_id is load-bearing: this drain runs BYPASSRLS, so
             // subscribers must be scoped to the event's own workspace by hand
             // (RLS gives no cover here).
-            let mut rows: Vec<(i64, i32, String, serde_json::Value, Vec<Option<String>>)> =
+            let rows: Vec<(i64, i32, String, serde_json::Value, Vec<Option<String>>)> =
                 sync_actions::table
                     .filter(sync_actions::sync_id.eq_any(&claimed))
                     // In event order, so a batch's deliveries follow it.
@@ -194,24 +222,6 @@ impl WebhookService {
                         sync_actions::groups,
                     ))
                     .load(conn)?;
-            // A stored `user.*` event names the person by key: the endpoint
-            // gets the person as they are at delivery, and nothing of someone
-            // erased since (`sync::user_rows`).
-            crate::sync::user_rows::hydrate(
-                conn,
-                rows.iter_mut()
-                    .filter(|(_, _, event_type, _, _)| event_type.starts_with("user."))
-                    .map(
-                        |(_, workspace_id, event_type, data, _)| crate::sync::user_rows::Stored {
-                            workspace_id: *workspace_id,
-                            aggregate: crate::models::SyncAggregate::User,
-                            event_type,
-                            data,
-                        },
-                    )
-                    .collect(),
-            )?;
-
             // Cache the subscriber lookup per (workspace, event type) so a batch
             // of N same-type rows in a workspace is one query, not N. Build
             // (workspace_id, task) pairs; the workspace pins each durable insert.
@@ -365,8 +375,9 @@ impl WebhookService {
     }
 
     /// The deliveries due a retry, each as a task that sends its stored
-    /// envelope again unchanged: the same id, event, timestamp and data, so
-    /// a consumer can tell a retry from a new event. Split out so tests can
+    /// envelope again: the same id, event, timestamp and data, so a consumer
+    /// can tell a retry from a new event. A `user.*` person is sent as they
+    /// are at the retry ([`as_sent`]). Split out so tests can
     /// drive it; assumes a bypass context, as `background_run` provides.
     pub fn retry_tasks(
         conn: &mut crate::db::DbConnection,

@@ -1216,11 +1216,21 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
             .load(c)
     })
     .expect("deliveries");
-    let data = payloads
+    // The delivery row keeps the key alone; each attempt sends the person's
+    // current row.
+    let stored = payloads
         .iter()
-        .map(|p| &p["data"])
-        .find(|d| d["uuid"] == json!(person.uuid) && d["name"] == "Renamed Person")
+        .find(|p| p["data"]["uuid"] == json!(person.uuid))
         .expect("the rename reached the webhook");
+    assert_eq!(stored["data"], json!({ "uuid": person.uuid }));
+    let envelope: backend::services::webhooks::types::WebhookPayload =
+        serde_json::from_value(stored.clone()).expect("an envelope");
+    let sent = run_in_workspace(&fx.pool, REF, a, |c| {
+        backend::services::webhooks::service::as_sent(c, a, &envelope)
+    })
+    .expect("as sent");
+    let data = &sent.data;
+    assert_eq!(data["name"], "Renamed Person");
     let keys: Vec<&str> = {
         let mut k: Vec<&str> = data
             .as_object()
