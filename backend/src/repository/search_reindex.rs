@@ -171,6 +171,7 @@ pub fn users_for_index(conn: &mut DbConnection, uuids: &[Uuid]) -> QueryResult<V
     let found: Vec<models::User> = users::table
         .filter(users::uuid.eq_any(uuids))
         .filter(users::deleted_at.is_null())
+        .filter(users::erased_at.is_null())
         .load(conn)?;
     let found_uuids: Vec<Uuid> = found.iter().map(|u| u.uuid).collect();
 

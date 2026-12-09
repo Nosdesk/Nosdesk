@@ -50,6 +50,7 @@ pub mod linked_tickets;
 pub mod manufacturers;
 pub mod outbound_emails;
 pub mod passkey_credentials;
+pub mod person_erasure;
 pub mod projects;
 pub mod push_devices;
 pub mod requester_identities;

@@ -241,7 +241,7 @@ fn add_person(
 /// Give `uuid` an uploaded avatar.
 async fn give_avatar(pool: &TestPool, uuid: Uuid, shade: u8) -> (String, Vec<u8>) {
     let bytes = png(shade);
-    let key = format!("users/avatars/{uuid}_avatar.png");
+    let key = format!("users/{uuid}/avatar.png");
     test_storage()
         .put_file(&bytes, &key, "image/png")
         .await
@@ -1242,7 +1242,7 @@ async fn a_workspace_exported_imported_and_exported_again_comes_back_the_same() 
     .expect("the created account has an avatar");
     assert_eq!(
         avatar_url,
-        format!("/uploads/users/avatars/{}_avatar.png", admin.target_uuid)
+        format!("/uploads/users/{}/avatar.png", admin.target_uuid)
     );
     assert_eq!(
         test_storage()

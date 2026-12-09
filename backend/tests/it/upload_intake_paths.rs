@@ -445,7 +445,7 @@ async fn a_profile_image_is_held_to_its_own_cap_and_types() {
     assert_eq!(status, 200, "{json}");
     let url = json["url"].as_str().expect("an avatar url");
     assert!(
-        url.ends_with(&format!("users/avatars/{}_avatar.webp", fx.admin.uuid)),
+        url.ends_with(&format!("users/{}/avatar.webp", fx.admin.uuid)),
         "{url}"
     );
     assert_eq!(json["user"]["avatar_url"], url);

@@ -194,6 +194,7 @@ mod tests {
             claim_reason: None,
             absorbed_into: None,
             is_shared: false,
+            erased_at: None,
         }
     }
 

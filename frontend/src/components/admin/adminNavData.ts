@@ -226,6 +226,13 @@ export const adminNavGroups: AdminNavGroup[] = [
         route: '/admin/audit',
         keywords: ['audit', 'log', 'history', 'forensic', 'compliance', 'changes', 'who', 'when', 'events', 'auth'],
         auditReviewerAllowed: true
+      },
+      {
+        titleKey: 'admin-nav-erasures-title',
+        descriptionKey: 'admin-nav-erasures-description',
+        icon: 'eraser',
+        route: '/admin/erasures',
+        keywords: ['erase', 'erasure', 'privacy', 'personal data', 'delete', 'forget', 'requester', 'contact', 'certificate', 'gdpr']
       }
     ]
   },

@@ -778,3 +778,37 @@ pub fn stale_helpdesk_jobs_everywhere(
         .select((j::workspace_id, j::id))
         .load(conn)
 }
+
+/// Forget the saved import answers that name `person`: those they gave keep
+/// the answer and lose who gave it, and those whose value in the file is one
+/// of their `addresses`, or whose answer is the person, go. For a purge or an
+/// erasure, run elevated.
+// sync-audit-only: saved import matches are no sync aggregate
+pub fn forget_person_answers(
+    conn: &mut DbConnection,
+    person: Uuid,
+    addresses: &[String],
+) -> QueryResult<()> {
+    use crate::schema::import_value_answers;
+    diesel::update(
+        import_value_answers::table.filter(import_value_answers::answered_by.eq(person)),
+    )
+    .set(import_value_answers::answered_by.eq::<Option<Uuid>>(None))
+    .execute(conn)?;
+    let values: Vec<String> = addresses
+        .iter()
+        .map(|e| crate::services::imports::values::normalize_value(e))
+        .collect();
+    diesel::delete(
+        import_value_answers::table.filter(
+            import_value_answers::normalized_value
+                .eq_any(&values)
+                .or(
+                    diesel::dsl::sql::<diesel::sql_types::Bool>("answer->>'target' = ")
+                        .bind::<diesel::sql_types::Text, _>(person.to_string()),
+                ),
+        ),
+    )
+    .execute(conn)?;
+    Ok(())
+}

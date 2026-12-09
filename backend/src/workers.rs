@@ -259,19 +259,39 @@ pub fn scheduled_jobs(
         move || jobs::prune_sync_actions_partitions(p.clone()),
     ));
 
-    // Daily: hard-delete soft-deleted users past the retention
-    // window. The cascade in repository::users::purge_user is
-    // destructive (comments / tickets get NULLed or reassigned)
-    // so the grace window (default 30 days, set via
-    // NOSDESK_USER_PURGE_GRACE_DAYS) is the operator-facing
-    // safety net. The worker re-tries failed rows on the next
-    // tick rather than aborting the sweep.
+    // Daily: finish soft-deleted users past the retention window. A
+    // contact is erased in place (services::person_erasure); an account
+    // goes through repository::users::purge_user, which is destructive
+    // (comments / tickets get NULLed or reassigned), so the grace window
+    // (default 30 days, set via NOSDESK_USER_PURGE_GRACE_DAYS) is the
+    // operator-facing safety net. The worker re-tries failed rows on the
+    // next tick rather than aborting the sweep.
     let p = pool.clone();
     let s = search_service.clone();
     registry.push(ScheduledJob::new(
         "users.purge_soft_deleted",
         Duration::from_secs(24 * 60 * 60),
         move || jobs::purge_soft_deleted_users(p.clone(), s.clone()),
+    ));
+
+    // Daily: the erasure ledger lets go of each erased person's uuid and
+    // address hashes once they have been kept long enough to replay the
+    // erasure after a restore.
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "erasure_ledger.expire_keys",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::expire_erasure_ledger_keys(p.clone()),
+    ));
+
+    // Hourly: finish any erasure whose files or search documents weren't
+    // all deleted when it ran; the ledger row keeps the list until they are.
+    let p = pool.clone();
+    let s = search_service.clone();
+    registry.push(ScheduledJob::new(
+        "erasure_ledger.retry_cleanup",
+        Duration::from_secs(60 * 60),
+        move || jobs::retry_erasure_cleanups(p.clone(), s.clone()),
     ));
 
     // Daily: hard-delete workspaces whose archive grace window

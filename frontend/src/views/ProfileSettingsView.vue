@@ -40,6 +40,7 @@ import type { Group } from '@nosdesk/core/types/group';
 import { workspaceSlugOf } from '@/router/workspaceRouting';
 import apiClient from '@nosdesk/core/apiClient';
 import ConfirmIdentity from '@/components/auth/ConfirmIdentity.vue';
+import PersonErasureSection from '@/components/settings/PersonErasureSection.vue';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -869,6 +870,15 @@ const cancelDelete = () => {
             <p v-else-if="!isAdminMode && !identityManaged" class="text-sm text-secondary">
               {{ t('user-settings-delete-self-hint') }}
             </p>
+
+            <!-- Erase: a contact of this workspace, for its admins. The
+                 section asks the server and shows nothing for anyone else. -->
+            <PersonErasureSection
+              v-if="isManagingOtherUser && authStore.isAdmin && targetUser"
+              :uuid="targetUser.uuid"
+              :name="targetUser.name"
+              @erased="router.push({ path: '/users', query: { population: 'requesters' } })"
+            />
           </div>
           </template>
         </div>

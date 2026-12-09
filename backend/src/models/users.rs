@@ -189,6 +189,9 @@ pub struct User {
     pub absorbed_into: Option<Uuid>,
     /// A contact that stands for a team or household mailbox.
     pub is_shared: bool,
+    /// When the person was erased: the row is a tombstone, kept so every key
+    /// naming them resolves, with no identity left (`repository::person_erasure`).
+    pub erased_at: Option<NaiveDateTime>,
 }
 
 impl User {
@@ -351,6 +354,10 @@ pub struct UserResponse {
     /// view of the People list reads it for the badge, purge date and Restore.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<chrono::NaiveDateTime>,
+    /// When the person was erased; absent otherwise. An erased person's row
+    /// is a tombstone the app shows as "Erased person".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased_at: Option<chrono::NaiveDateTime>,
 }
 
 // ============================================================================
@@ -513,6 +520,7 @@ impl From<User> for UserResponse {
             effective_timezone: None,
             managed_by: None,
             deleted_at: user.deleted_at,
+            erased_at: user.erased_at,
         }
     }
 }

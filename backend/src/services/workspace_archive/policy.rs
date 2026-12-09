@@ -301,6 +301,9 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("backup_jobs", Never),
     t("bug_reports", Never),
     t("csp_reports", Never),
+    // A hold names a person the import maps anew, and is the source
+    // workspace's own legal matter; the moved workspace places it again.
+    t("person_holds", Never),
     // Not workspace content.
     t("audit_log", Excluded),
     // Nosdesk support's access log: the platform's security record of who
@@ -308,6 +311,10 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     // loads nor clears it, a reset keeps it, and the untouched check doesn't
     // count it. A workspace hard delete still removes it (cascade).
     t("support_access_log", Excluded),
+    // The record of each erasure, kept to replay it after a restore. Not
+    // content: an export doesn't carry it, an import neither loads nor
+    // clears it, and a reset keeps it.
+    t("erasure_ledger", Excluded),
     t("sync_actions", Excluded),
     t("workspace_export_jobs", Excluded),
     t("workspace_import_jobs", Excluded),
@@ -367,7 +374,9 @@ pub const INSTANCE_TABLES: &[InstanceTable] = &[
 /// `password_changed_at`, `microsoft_uuid`. `avatar_url` stays only when the
 /// archive carries the avatar file. `is_shared` says a contact stands for a
 /// team's or household's mailbox (design 3.10); the kind itself is the
-/// plan's to set, never the archive's.
+/// plan's to set, never the archive's. `erased_at` keeps an erased person a
+/// tombstone in the target, so what they wrote still points at someone and
+/// shows as "Erased person".
 pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "uuid",
     "name",
@@ -375,6 +384,7 @@ pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "username",
     "created_at",
     "deleted_at",
+    "erased_at",
     "avatar_url",
     "is_shared",
 ];

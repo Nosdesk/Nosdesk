@@ -156,10 +156,12 @@ pub fn people_among(
         .collect())
 }
 
-/// The workspace's people as user rows, by name.
+/// The workspace's people as user rows, by name. An erased person is not
+/// listed; their tombstone still resolves by uuid.
 pub fn list_people(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<Vec<User>> {
     users::table
         .filter(listed_people(workspace_id))
+        .filter(users::erased_at.is_null())
         .order((users::name.asc(), users::uuid.asc()))
         .load::<User>(conn)
 }

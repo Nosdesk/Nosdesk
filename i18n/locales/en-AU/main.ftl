@@ -1660,6 +1660,7 @@ admin-webhooks-event-documentation-updated = Documentation updated
 admin-webhooks-event-user-created = User created
 admin-webhooks-event-user-updated = User updated
 admin-webhooks-event-user-deleted = User deleted
+admin-webhooks-event-person-erased = Person erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA breached
 admin-webhooks-event-asset-created = Asset created
 admin-webhooks-event-asset-deleted = Asset deleted
@@ -3220,6 +3221,7 @@ ticket-detail-print-qr-label = Scan to open
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Add a new comment... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Note for the team... (@ to mention, # for a ticket)
@@ -3245,7 +3247,6 @@ ticket-comments-action-delete-comment = Delete comment
 ticket-comments-action-delete-voice = Delete voice message
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Voice Message
-ticket-comments-print-unknown-author = Unknown
 ticket-comments-show-quoted-thread = Show quoted thread
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Show quoted reply ({ $lines } line)

@@ -24,7 +24,13 @@ pub struct WebhookService {
 /// row is the person's whole projection, kept whole in the event log for their
 /// own sessions; an endpoint gets what the workspace's staff see of someone
 /// else (`user_projection`), never the person's platform role or preferences.
+///
+/// An erasure (`user.erased`, sent as `person.erased`) carries the uuid
+/// alone: the receiver needs only the key to delete its own copies.
 fn outward_data(event_type: &str, data: &serde_json::Value) -> serde_json::Value {
+    if event_type == "user.erased" {
+        return serde_json::json!({ "uuid": data.get("uuid").cloned().unwrap_or_default() });
+    }
     let mut data = data.clone();
     if event_type.starts_with("user.") {
         crate::sync::user_projection::value_for_viewer(

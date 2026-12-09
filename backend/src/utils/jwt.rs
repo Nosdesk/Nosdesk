@@ -877,6 +877,7 @@ mod tests {
             claim_reason: None,
             absorbed_into: None,
             is_shared: false,
+            erased_at: None,
         };
 
         let sid = uuid::Uuid::new_v4();
@@ -923,6 +924,7 @@ mod tests {
             claim_reason: None,
             absorbed_into: None,
             is_shared: false,
+            erased_at: None,
         };
 
         let sid = uuid::Uuid::new_v4();

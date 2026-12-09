@@ -41,7 +41,7 @@ pub fn reach(field: &str) -> Reach {
     match field {
         // Who someone is, as every ticket and comment shows them.
         "uuid" | "name" | "pronouns" | "avatar_url" | "avatar_thumb" | "banner_url"
-        | "deleted_at" => Reach::Everyone,
+        | "deleted_at" | "erased_at" => Reach::Everyone,
         // The caller's own rights over the row (`GET /users/{uuid}`), not
         // the person's data.
         "editable" => Reach::Everyone,

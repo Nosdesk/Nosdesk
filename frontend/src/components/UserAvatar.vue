@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { erasedPersonLabel, isErased } from '@nosdesk/core/utils/personName'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useReference } from '@nosdesk/core/sync/composables'
@@ -23,6 +24,9 @@ interface Props {
   showName?: boolean
   /** Avatar size */
   size?: 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  /** Text classes for the name, in place of the size's own: for a row
+   *  whose other text the name should match. */
+  nameClass?: string
   /** Whether clicking navigates to the user profile. Only
    *  meaningful when uuid is set. */
   clickable?: boolean
@@ -41,8 +45,10 @@ const router = useRouter()
 // lazy fetch when a referenced uuid isn't already in the pool.
 const liveUser = useReference<User>('user', () => props.uuid ?? null)
 
-const displayName = computed<string>(
-  () => liveUser.value?.name ?? props.fallbackName ?? '',
+const displayName = computed<string>(() =>
+  isErased(liveUser.value)
+    ? erasedPersonLabel()
+    : (liveUser.value?.name ?? props.fallbackName ?? ''),
 )
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200
@@ -124,6 +130,7 @@ const sizeClasses = computed(() => {
 })
 
 const nameTextClasses = computed(() => {
+  if (props.nameClass) return `truncate ${props.nameClass}`
   const base = 'text-primary truncate'
   switch (props.size) {
     case 'xs': return `${base} text-3xs`

@@ -2883,6 +2883,7 @@ admin-webhooks-event-documentation-updated = Documentation Updated
 admin-webhooks-event-user-created = User Created
 admin-webhooks-event-user-updated = User Updated
 admin-webhooks-event-user-deleted = User Deleted
+admin-webhooks-event-person-erased = Person Erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA Breached
 admin-webhooks-event-asset-created = Asset Created
 admin-webhooks-event-asset-deleted = Asset Deleted
@@ -5932,6 +5933,7 @@ ticket-detail-print-asset-fallback = Unnamed asset
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Visible to staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Reply to the requester... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Add an internal note... (@ to mention, # for a ticket)
@@ -6020,7 +6022,6 @@ ticket-comments-action-delete-comment = Delete comment
 ticket-comments-action-delete-voice = Delete voice message
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Voice Message
-ticket-comments-print-unknown-author = Unknown
 ticket-comments-show-quoted-thread = Show quoted thread
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Show quoted reply ({ $lines } line)
@@ -11589,3 +11590,100 @@ asset-records-empty-description = Records are the work done on your assets: repa
 asset-records-no-match-title = No records match
 asset-records-no-match-description = Nothing fits this search and these filters.
 asset-records-clear-filters = Clear filters
+
+## Erasing a person: a workspace's contact, erased by its admins. Copy says
+## "unlinked", never "anonymised": what they wrote stays, with no name on it.
+person-erased = Erased person
+person-erasure-action-title = Erase { $name }
+person-erasure-action-description = Their name, addresses, photo, sign-ins and settings go now, with no grace period and no undo. Their comments and attachments stay, unlinked from them.
+person-erasure-button = Erase
+person-erasure-refused-held = This person is on hold. Release the hold to erase them.
+person-erasure-refused-account = This person has a Nosdesk account beyond this workspace, so they can't be erased here yet.
+person-erasure-refused-named-elsewhere = Another workspace's records name this person, so they can't be erased here yet.
+person-erasure-refused-absorbed = This contact was merged into an account.
+person-erasure-refused-already-erased = This person was erased already.
+person-erasure-hold-off = No hold. A hold stops anyone erasing this person, for a dispute or a legal matter.
+person-erasure-hold-on = On hold: { $reason }
+person-erasure-hold-place = Place hold
+person-erasure-hold-release = Release hold
+person-erasure-hold-reason = Why they're held
+person-erasure-hold-failed = The hold couldn't be changed
+person-erasure-done = Person erased
+person-erasure-failed = The person couldn't be erased
+person-erasure-modal-title = Erase this person?
+person-erasure-modal-warning = { $name } is erased as soon as you confirm. This can't be undone.
+person-erasure-modal-removes = This removes:
+person-erasure-modal-keeps = This keeps, unlinked from them and shown as "Erased person":
+person-erasure-item-identity = Their name, photo, settings and { $addresses ->
+    [one] { $addresses } address
+   *[other] { $addresses } addresses
+}
+person-erasure-item-sessions = Their sign-ins ({ $sessions ->
+    [one] { $sessions } session
+   *[other] { $sessions } sessions
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } ticket they requested
+   *[other] { $count } tickets they requested
+} (this workspace deletes them)
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } comment
+   *[other] { $comments } comments
+} and { $attachments ->
+    [one] { $attachments } attachment
+   *[other] { $attachments } attachments
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } ticket they requested
+   *[other] { $count } tickets they requested
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } ticket they requested is still open. It stays open with "Erased person" as the requester, and can't be answered by email.
+   *[other] { $count } tickets they requested are still open. They stay open with "Erased person" as the requester, and can't be answered by email.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } ticket they requested is still open. It is deleted with the others.
+   *[other] { $count } tickets they requested are still open. They are deleted with the others.
+}
+person-erasure-cancel = Cancel
+person-erasure-confirm = Erase now
+
+admin-nav-erasures-title = Erasures
+admin-nav-erasures-description = People erased from this workspace, each with a certificate, and what an erasure does with their tickets
+route-title-admin-erasures = Erasures
+erasures-title = Erasures
+erasures-description = Each erasure keeps a certificate of what was removed and what stays unlinked. Certificates hold counts, not names.
+erasures-settings-tickets-label = Tickets the person requested
+erasures-settings-tickets-keep = Keep, unlinked
+erasures-settings-tickets-delete = Delete
+erasures-settings-tickets-keep-hint = The tickets stay, with "Erased person" as their requester.
+erasures-settings-tickets-delete-hint = The tickets are deleted with their comments and files, open ones included.
+erasures-settings-save = Save
+erasures-settings-saved = Erasure settings saved
+erasures-settings-save-failed = Erasure settings couldn't be saved
+erasures-list-title = Erased people
+erasures-list-empty = Nobody has been erased from this workspace.
+erasures-actor-retention = Retention purge
+erasures-certificate = Certificate
+erasures-certificate-erased = Erased
+erasures-certificate-kept = Kept
+erasures-certificate-not-yet = Not erased yet
+erasures-certificate-not-yet-hint = A later update to erasure removes these.
+erasures-certificate-not-reached = Out of reach
+erasures-item-person-record = Person record
+erasures-item-addresses = Addresses ({ $count })
+erasures-item-identity-records = Identity records ({ $count })
+erasures-item-activity-records = Activity records ({ $count })
+erasures-item-sessions = Sessions ({ $count })
+erasures-item-photos = Photos ({ $count })
+erasures-item-requested-tickets = Requested tickets ({ $count })
+erasures-item-comments = Comments ({ $count })
+erasures-item-attachments = Attachments ({ $count })
+erasures-item-change-history = Change history
+erasures-item-mail-copies = Mail copies
+erasures-reason-content-unlinked = what they wrote stays, unlinked
+erasures-reason-workspace-setting = kept, as the workspace's setting says
+erasures-not-reached-mail-already-delivered = Mail already delivered to other people
+erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
+erasures-not-reached-downloaded-exports = Exports someone already downloaded
+erasures-not-reached-backups = Backups, until they age out

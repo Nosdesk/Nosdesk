@@ -24,6 +24,7 @@ use tracing::{info, warn};
 
 use crate::db::{DbConnection, Pool};
 use crate::repository::{active_sessions, refresh_tokens};
+use crate::services::person_erasure::Removal;
 use crate::services::search::SearchService;
 
 // Advisory-lock keys for scheduler jobs that must run on a single machine
@@ -1183,21 +1184,22 @@ pub async fn reverify_dkim_domains(pool: Pool) -> Result<()> {
     Ok(())
 }
 
-/// Hard-delete soft-deleted users whose grace window has elapsed.
+/// Remove soft-deleted users whose grace window has elapsed.
 /// The single + bulk delete handlers stamp `users.deleted_at`; this
-/// worker is the only path that runs the destructive cascade for
-/// those rows after the configurable retention window
-/// (`NOSDESK_USER_PURGE_GRACE_DAYS`, default 30).
+/// worker is the only path that finishes the job for those rows after the
+/// configurable retention window (`NOSDESK_USER_PURGE_GRACE_DAYS`, default
+/// 30): a contact is erased in place in their home workspace (the row stays
+/// as a tombstone, their comments stay unlinked), anyone else is purged
+/// (`purge_user`), as `services::person_erasure::erase_or_purge` decides.
 ///
-/// Each purge gets its own transaction so an FK violation on one user
+/// Each removal gets its own transaction so an FK violation on one user
 /// doesn't abort the whole sweep. The "scheduler:user_purge" system
 /// actor lands in the audit_log, in the user's home workspace, for
-/// every purged row so the eventual hard-delete is traceable.
+/// every removed row so it is traceable.
 ///
-/// Search-index removal flows through the same
-/// `UserDeletedObserver` the admin-initiated purge uses, so a row
-/// purged by the worker disappears from search at the same moment
-/// it disappears from the table.
+/// Search-index removal flows through the same observer the admin-initiated
+/// purge uses (an erasure through `person_erasure::finish`), and the
+/// person's photo files go too.
 pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) -> Result<()> {
     let mut conn = pool.get().context("db pool")?;
     let grace = crate::repository::users::purge_grace_window();
@@ -1208,28 +1210,45 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
         return Ok(());
     }
 
-    // Purge is conceptually cross-tenant: a user typically spans
-    // multiple workspaces (workspace_members), and purge_user runs
-    // ~30 UPDATE/DELETE statements against tickets / comments /
-    // projects / attachments / assets / documentation_pages /
-    // article_contents / sync_history / etc., all RLS-enabled.
-    // A workspace-pinned actor matches only its workspace's rows
-    // and leaves orphans in every other workspace, causing the
-    // next purge to fail the FK check. with_actor_bypass_context
-    // (nosdesk_admin role, BYPASSRLS) is the correct shape.
+    let storage = crate::utils::storage::process_storage();
     let actor = crate::sync::actor::ActorContext::system("scheduler:user_purge");
     let mut purged = 0usize;
+    let mut erased = 0usize;
+    let mut held = 0usize;
     let mut failed = 0usize;
     let mut homeless = 0usize;
     for user in pending {
-        let result = purge_account_in_home_workspace(&mut conn, &actor, &user.uuid, Some(&search));
+        let result = crate::services::person_erasure::erase_or_purge(
+            &mut conn,
+            &actor,
+            &user,
+            crate::repository::person_erasure::Basis::Retention,
+            Some(&search),
+        );
         match result {
-            Ok(None) => homeless += 1,
-            Ok(Some(_)) => {
+            Ok(Removal::Homeless) => homeless += 1,
+            Ok(Removal::Held | Removal::AlreadyErased) => held += 1,
+            Ok(Removal::Erased(done)) => {
+                erased += 1;
+                crate::services::person_erasure::finish(
+                    &pool,
+                    &done,
+                    storage.clone(),
+                    Some(&search),
+                )
+                .await;
+                info!(user_uuid = %user.uuid, "scheduler:user_purge: erased");
+            }
+            Ok(Removal::Purged(_)) => {
                 purged += 1;
+                crate::services::person_erasure::delete_person_files(
+                    storage.as_ref(),
+                    user.uuid,
+                    &[],
+                )
+                .await;
                 info!(
                     user_uuid = %user.uuid,
-                    name = %user.name,
                     deleted_at = ?user.deleted_at,
                     "scheduler:user_purge: purged"
                 );
@@ -1247,10 +1266,44 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
     warn_homeless_accounts("scheduler:user_purge", homeless);
     info!(
         purged,
+        erased,
+        held,
         failed,
         grace_days = grace.num_days(),
         "scheduler: soft-deleted users sweep complete"
     );
+    Ok(())
+}
+
+/// Clear the uuid and address hashes of every erasure ledger row past its
+/// `keys_expire_at` (`repository::person_erasure::KEYS_KEPT_DAYS` after the
+/// erasure). The date, scope, counts and certificate stay.
+pub async fn expire_erasure_ledger_keys(pool: Pool) -> Result<()> {
+    // cross-tenant: one statement over every workspace's ledger rows.
+    let cleared = crate::sync::session::background_run(
+        &pool,
+        "scheduler:erasure_ledger_expire_keys",
+        |conn| crate::repository::person_erasure::expire_keys(conn, chrono::Utc::now()),
+    )
+    .context("expire erasure ledger keys")?;
+    if cleared > 0 {
+        info!(cleared, "scheduler: erasure ledger keys expired");
+    }
+    Ok(())
+}
+
+/// Finish the cleanup of every erasure whose own finish didn't record it
+/// done (a storage or search failure after commit): the person's files and
+/// search documents, and those of tickets deleted with them.
+pub async fn retry_erasure_cleanups(pool: Pool, search: Arc<SearchService>) -> Result<()> {
+    let storage = crate::utils::storage::process_storage();
+    let done = crate::services::person_erasure::retry_cleanups(&pool, storage, Some(&search))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("retry erasure cleanups")?;
+    if done > 0 {
+        info!(done, "scheduler: erasure cleanups finished");
+    }
     Ok(())
 }
 
@@ -1261,10 +1314,6 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
 /// writes, and a background connection starts with none. `Ok(None)` when the
 /// account is in no workspace; it is left in place (see
 /// [`warn_homeless_accounts`]).
-///
-/// For an account in several workspaces, the audit rows for what the purge
-/// touches in the others are recorded in the home workspace too; the sync
-/// events go to each row's own workspace.
 fn purge_account_in_home_workspace(
     conn: &mut DbConnection,
     actor: &crate::sync::actor::ActorContext,

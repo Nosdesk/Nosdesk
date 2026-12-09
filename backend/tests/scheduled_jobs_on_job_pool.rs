@@ -52,6 +52,8 @@ const SEEDED: &[&str] = &[
     "webhook_deliveries.prune",
     "audit_log.drop_old_partitions",
     "users.purge_soft_deleted",
+    "erasure_ledger.expire_keys",
+    "erasure_ledger.retry_cleanup",
     "workspaces.purge_archived",
     "workspaces.purge_files",
     "sla.detect_breaches",
@@ -194,6 +196,21 @@ fn seed(conn: &mut Conn) -> Seeded {
         conn,
         "INSERT INTO idempotency_keys (key, response_body, response_status, created_at) \
          VALUES ('old-key', '{}'::jsonb, 200, now() - interval '3 days')",
+    );
+    // An erasure whose keys have been kept their 90 days, and whose files
+    // and search documents were never recorded gone.
+    exec(
+        conn,
+        &format!(
+            "INSERT INTO erasure_ledger (workspace_id, person_uuid, scope, basis, engine_version, \
+                                         address_hashes, key_id, certificate, keys_expire_at, \
+                                         erased_at, cleanup) \
+             VALUES ({a}, NULL, 'workspace', 'workspace_action', 1, ARRAY['hash'], 'v1', \
+                     '{{}}'::jsonb, now() - interval '1 day', now() - interval '91 days', \
+                     jsonb_build_object('person', gen_random_uuid(), 'photo_keys', '[]'::jsonb, \
+                                        'ticket_files', '[]'::jsonb, 'tickets', '[]'::jsonb, \
+                                        'comments', '[]'::jsonb))"
+        ),
     );
     exec(
         conn,
@@ -627,6 +644,16 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
         &mut conn,
         "expired refresh token pruned",
         "SELECT count(*) AS n FROM refresh_tokens WHERE expires_at < now()".into(),
+    );
+    gone(
+        &mut conn,
+        "expired erasure ledger keys cleared",
+        "SELECT count(*) AS n FROM erasure_ledger WHERE address_hashes IS NOT NULL".into(),
+    );
+    gone(
+        &mut conn,
+        "unfinished erasure cleanup retried",
+        "SELECT count(*) AS n FROM erasure_ledger WHERE cleaned_at IS NULL".into(),
     );
     gone(
         &mut conn,
