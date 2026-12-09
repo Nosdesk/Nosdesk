@@ -92,12 +92,6 @@ pub struct CommentCreationAnnotation {
     ///   * `"guest_portal"` for the initial portal-form comment.
     /// Other values fall through to a generic "commented" line.
     pub source: Option<String>,
-    /// Sender's email — surfaces in the actor slot of the activity
-    /// entry so an inbound reply renders as "alice@example.com
-    /// replied via email" rather than "System commented".
-    pub from_email: Option<String>,
-    /// Display name for the sender, when present.
-    pub from_name: Option<String>,
     /// Old mail a newly connected mailbox brought in: it reopens nothing,
     /// notifies nobody and runs no reply rules. Carried on `created_via` as
     /// `imported: true` for the notification deriver and the rules engine.
@@ -263,11 +257,10 @@ pub fn create_comment_with_annotation(
         // Mirrors the `ticket.created` annotation shape so the
         // frontend reads `data.created_via` the same way regardless
         // of event aggregate. Always emitted (even with all fields
-        // None) for shape stability.
+        // None) for shape stability. The sender is the comment's
+        // `user_uuid`, never their address or name: history holds keys.
         let mut created_via = json!({
             "source": annotation.source,
-            "from_email": annotation.from_email,
-            "from_name": annotation.from_name,
         });
         if annotation.imported {
             created_via["imported"] = json!(true);
@@ -442,8 +435,6 @@ pub fn import_comment(
                     "created_at": comment.created_at,
                     "created_via": {
                         "source": format!("import:{source}"),
-                        "from_email": serde_json::Value::Null,
-                        "from_name": serde_json::Value::Null,
                         "imported": true,
                     },
                     "ticket_title": parent.title,

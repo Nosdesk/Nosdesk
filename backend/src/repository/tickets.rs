@@ -188,12 +188,6 @@ pub struct TicketCreationAnnotation {
     ///   * `"api"` — programmatic create via an API token.
     /// Unknown values fall through to a generic "Created" line.
     pub source: Option<String>,
-    /// Sender's email (channel-derived). Surfaces in the activity
-    /// entry's actor slot so the agent sees who reported the issue
-    /// before opening the comment thread.
-    pub from_email: Option<String>,
-    /// Display name attached to the sender's address, when present.
-    pub from_name: Option<String>,
     /// Subject line for email-sourced tickets. Useful in the rare
     /// case the original sender's address differs from the
     /// ticket's requester record (forwarded messages, list-bots).
@@ -464,11 +458,11 @@ pub fn create_ticket_acknowledged(
         // working; the activity renderer reads `created_via.source`
         // and friends when present. Always emitted (even when all
         // annotation fields are None) so the renderer can rely on a
-        // stable shape rather than probing for missing keys.
+        // stable shape rather than probing for missing keys. The sender
+        // is the ticket's `requester_uuid`, never their address or name:
+        // history holds keys.
         let mut created_via = json!({
             "source": annotation.source,
-            "from_email": annotation.from_email,
-            "from_name": annotation.from_name,
             "subject": annotation.subject,
         });
         if !acknowledge {
@@ -584,8 +578,6 @@ pub fn import_ticket(
         let groups = groups::for_ticket(conn, &ticket)?;
         let created_via = json!({
             "source": format!("import:{source}"),
-            "from_email": serde_json::Value::Null,
-            "from_name": serde_json::Value::Null,
             "subject": serde_json::Value::Null,
             "imported": true,
         });
@@ -694,9 +686,8 @@ fn release_pending_tickets(
             })
             .collect::<QueryResult<Vec<Ticket>>>()?;
         for ticket in &released {
-            let created_via = held_created_via(conn, ticket.id)?.unwrap_or_else(|| {
-                json!({ "source": "guest_portal", "from_email": null, "from_name": null, "subject": ticket.title })
-            });
+            let created_via = held_created_via(conn, ticket.id)?
+                .unwrap_or_else(|| json!({ "source": "guest_portal", "subject": ticket.title }));
             let data = ticket_created_data(conn, ticket, created_via)?;
             let groups = groups::for_ticket(conn, ticket)?;
             emit::record(

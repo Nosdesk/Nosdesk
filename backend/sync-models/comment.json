@@ -1,6 +1,6 @@
 {
   "name": "comment",
-  "schema_version": 1,
+  "schema_version": 2,
   "audience": "ticket",
   "fields": {
     "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
@@ -16,11 +16,9 @@
     "new_content": { "class": "content" },
     "quoted_content": { "class": "content" },
     "created_via": {
-      "class": "identity",
+      "class": "content",
       "fields": {
         "source": { "class": "content" },
-        "from_email": { "class": "identity" },
-        "from_name": { "class": "identity" },
         "subject": { "class": "content" },
         "imported": { "class": "content" },
         "acknowledge": { "class": "content" }

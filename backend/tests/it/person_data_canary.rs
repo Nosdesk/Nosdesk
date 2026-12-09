@@ -38,54 +38,11 @@ use crate::common::{self, TestPooledConn};
 
 const REF: &str = "test:person_data_canary";
 
-/// The identity values the person store holds and the audit trigger
-/// snapshots on every write to them.
-const AUDITED: &[&str] = &[
-    "addr_postcode",
-    "user_addresses_city",
-    "user_addresses_country",
-    "user_addresses_label",
-    "user_addresses_region",
-    "user_addresses_street",
-    "user_phone_numbers_label",
-    "user_phone_numbers_phone",
-    "user_profiles_avatar_url",
-    "user_profiles_custom_fields",
-    "user_profiles_department",
-    "user_profiles_display_name",
-    "user_profiles_job_title",
-    "user_profiles_organization",
-    "users_avatar_thumb",
-    "users_avatar_url",
-    "users_banner_url",
-    "users_pronouns",
-    "users_uname",
-];
-
 /// Leaks today's erasure leaves: where (`table.column`, `search.<kind>` or
 /// `storage.<prefix>`), which canaries, and the audit finding that covers
 /// them. The slice that closes one deletes its line, or the canaries it no
 /// longer leaks.
 const KNOWN_LEAKS: &[(&str, &[&str], &str, Paths)] = &[
-    // History keeps identity values (F2): `user.*` payloads carry the name,
-    // address, pronouns and avatar, and `comment.created`/`ticket.created`
-    // carry `created_via.from_email`/`from_name`.
-    (
-        "sync_actions.data",
-        &[
-            "users_name",
-            "user_emails_email",
-            "users_pronouns",
-            "users_avatar_url",
-            "users_avatar_thumb",
-        ],
-        "F2",
-        Both,
-    ),
-    // The audit trigger snapshots profiles, phones, addresses and the user
-    // row but its name, and the purge's own deletes add more (F2).
-    ("audit_log.before_jsonb", AUDITED, "F2", Both),
-    ("audit_log.after_jsonb", AUDITED, "F2", Both),
     // What the person wrote, and replies quoting it, are content: the
     // redaction review reaches them, not the erasure (F2, content).
     ("sync_actions.data", &["sig_name", "sig_phone"], "F2", Both),
@@ -635,8 +592,6 @@ async fn canary(path: Paths) {
             },
             TicketCreationAnnotation {
                 source: Some("channel:email_imap".to_string()),
-                from_email: Some(email.clone()),
-                from_name: Some(name.clone()),
                 subject: Some("Printer jammed".to_string()),
             },
             None,
@@ -654,8 +609,6 @@ async fn canary(path: Paths) {
             },
             CommentCreationAnnotation {
                 source: Some("channel:email_imap".to_string()),
-                from_email: Some(email.clone()),
-                from_name: Some(name.clone()),
                 imported: false,
             },
             None,
