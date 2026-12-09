@@ -87,6 +87,7 @@ fn emit_user_event(
             "avatar_url": user.avatar_url,
             "avatar_thumb": user.avatar_thumb,
             "deleted_at": user.deleted_at,
+            "erased_at": user.erased_at,
             "dashboard_layout": dashboard_layout,
         })
     };
@@ -165,6 +166,23 @@ pub fn emit_user_updated_everywhere(conn: &mut DbConnection, user_uuid: Uuid) ->
         let workspaces = workspaces_holding_user(conn, user_uuid)?;
         emit_user_event_in_each(conn, &workspaces, &user, SyncOp::Update, "user.updated")
     })
+}
+
+/// Send `user.erased` in `workspace_id` alone, carrying the tombstone row: the
+/// person was erased in place there (`repository::person_erasure`), and every
+/// pool replaces their row with it, so what names them shows an erased person.
+pub fn emit_user_erased(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    tombstone: &User,
+) -> QueryResult<()> {
+    emit_user_event_in_each(
+        conn,
+        &[workspace_id],
+        tombstone,
+        SyncOp::Update,
+        "user.erased",
+    )
 }
 
 /// Observer fired after a user's row is updated. Mirrors
@@ -437,8 +455,11 @@ pub fn get_paginated_users(
     let primary_email_sql = crate::repository::addresses::mail_address_sql(workspace_id);
 
     // Count query with filters
+    // An erased person is a tombstone that keeps their work resolving, not
+    // one of the people listed.
     let mut count_query = users::table
         .filter(crate::repository::directory::listed_people(workspace_id))
+        .filter(users::erased_at.is_null())
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         count_query = count_query.filter(users::uuid.eq_any(uuids.clone()));
@@ -462,6 +483,7 @@ pub fn get_paginated_users(
     // Data query with same filters + sort + pagination
     let mut query = users::table
         .filter(crate::repository::directory::listed_people(workspace_id))
+        .filter(users::erased_at.is_null())
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         query = query.filter(users::uuid.eq_any(uuids.clone()));
@@ -692,6 +714,7 @@ pub fn list_users_pending_purge(
     users::table
         .filter(users::deleted_at.is_not_null())
         .filter(users::deleted_at.lt(before))
+        .filter(users::erased_at.is_null())
         .order(users::deleted_at.asc())
         .load::<User>(conn)
 }
@@ -796,8 +819,7 @@ pub fn purge_user(
     observer: Option<&dyn UserDeletedObserver>,
 ) -> Result<usize, Error> {
     use crate::schema::{
-        article_contents, attachments, import_value_answers, projects, sync_history,
-        user_auth_identities,
+        article_contents, attachments, projects, sync_history, user_auth_identities,
     };
 
     // Start a transaction to ensure all-or-nothing deletion
@@ -890,26 +912,8 @@ pub fn purge_user(
         // 2l. Saved import matches keep the answer, not who gave it, and
         // forget any that name the person: their email as the value in the
         // file, or the person as the answer.
-        diesel::update(
-            import_value_answers::table.filter(import_value_answers::answered_by.eq(user_uuid)),
-        )
-        .set(import_value_answers::answered_by.eq::<Option<Uuid>>(None))
-        .execute(conn)?;
-        let emails: Vec<String> = crate::repository::addresses::every_address_of(conn, *user_uuid)?
-            .iter()
-            .map(|e| crate::services::imports::values::normalize_value(e))
-            .collect();
-        diesel::delete(
-            import_value_answers::table.filter(
-                import_value_answers::normalized_value
-                    .eq_any(&emails)
-                    .or(
-                        diesel::dsl::sql::<diesel::sql_types::Bool>("answer->>'target' = ")
-                            .bind::<diesel::sql_types::Text, _>(user_uuid.to_string()),
-                    ),
-            ),
-        )
-        .execute(conn)?;
+        let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
+        crate::repository::imports::forget_person_answers(conn, *user_uuid, &addresses)?;
 
         // 2n. A helpdesk import's mappings to the account go, so a rerun
         // brings the person across again instead of finding nothing.

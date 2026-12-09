@@ -12,15 +12,17 @@
     "avatar_url": { "rust": "Option<String>", "ts": "string | null", "class": "identity" },
     "avatar_thumb": { "rust": "Option<String>", "ts": "string | null", "class": "identity" },
     "deleted_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null", "class": "identity" },
+    "erased_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null", "class": "identity" },
     "dashboard_layout": { "rust": "Option<serde_json::Value>", "ts": "DashboardLayout | null | undefined", "class": "identity" }
   },
-  "notes": "Fields a viewer may not see are left out (sync::user_projection): of someone else, everyone gets the name, pronouns and avatar, staff also the email and workspace role, and only the person their platform role and dashboard layout.",
+  "notes": "Fields a viewer may not see are left out (sync::user_projection): of someone else, everyone gets the name, pronouns and avatar, staff also the email and workspace role, and only the person their platform role and dashboard layout. `user.erased` carries the tombstone: `erased_at` set, `name` empty and the rest null, so every pool shows an erased person where the uuid is named.",
   "events": [
     { "type": "user.created", "op": "I" },
     { "type": "user.updated", "op": "U" },
     { "type": "user.deleted", "op": "D" },
     { "type": "user.soft_deleted", "op": "U" },
-    { "type": "user.restored", "op": "U" }
+    { "type": "user.restored", "op": "U" },
+    { "type": "user.erased", "op": "U" }
   ],
   "groups": [
     "workspace:1"

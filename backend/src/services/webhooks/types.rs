@@ -47,6 +47,9 @@ pub enum WebhookEventType {
     UserCreated,
     UserUpdated,
     UserDeleted,
+    /// A person was erased: the uuid only, so a receiver can delete its own
+    /// copies of them.
+    PersonErased,
 
     // SLA events
     TicketSlaBreached,
@@ -80,6 +83,7 @@ impl WebhookEventType {
             Self::UserCreated => "user.created",
             Self::UserUpdated => "user.updated",
             Self::UserDeleted => "user.deleted",
+            Self::PersonErased => "person.erased",
             Self::TicketSlaBreached => "ticket.sla_breached",
         }
     }
@@ -87,7 +91,7 @@ impl WebhookEventType {
     /// Every event type, in the order the API lists them. `all()` and
     /// `from_str` both derive from this, so an event name can't be offered
     /// without also being accepted and delivered.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::TicketCreated,
         Self::TicketUpdated,
         Self::TicketDeleted,
@@ -112,6 +116,7 @@ impl WebhookEventType {
         Self::UserCreated,
         Self::UserUpdated,
         Self::UserDeleted,
+        Self::PersonErased,
         Self::TicketSlaBreached,
     ];
 
@@ -184,6 +189,7 @@ impl WebhookEventType {
             "user.created" => Self::UserCreated,
             "user.updated" => Self::UserUpdated,
             "user.deleted" => Self::UserDeleted,
+            "user.erased" => Self::PersonErased,
             _ => return None,
         })
     }
@@ -231,7 +237,7 @@ mod tests {
                 | AssetDeleted | AssetLinked | AssetUnlinked | AssetRecordCreated
                 | AssetRecordUpdated | AssetRecordDeleted | ProjectAssigned | ProjectUnassigned
                 | TicketLinked | TicketUnlinked | DocumentationCreated | DocumentationUpdated
-                | UserCreated | UserUpdated | UserDeleted | TicketSlaBreached => {
+                | UserCreated | UserUpdated | UserDeleted | PersonErased | TicketSlaBreached => {
                     WebhookEventType::ALL.contains(&e)
                 }
             }
@@ -304,6 +310,7 @@ mod tests {
             ),
             ("documentation_page.verified", Some(DocumentationUpdated)),
             ("user.created", Some(UserCreated)),
+            ("user.erased", Some(PersonErased)),
             // Ticket<->asset and ticket<->ticket links are their own
             // sync aggregates now; the external webhook names are kept
             // stable by mapping the new event types.
