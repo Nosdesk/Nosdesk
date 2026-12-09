@@ -1,8 +1,9 @@
 /**
  * The name to show for a person. An erased person keeps their row as a
- * tombstone with no name, and an author the app can't find any more is shown
- * the same way: both read "Erased person", from one catalogue key, wherever
- * a person is shown.
+ * tombstone with no name and `erased_at` set; that, and only that, reads
+ * "Erased person", from one catalogue key, wherever a person is shown. A
+ * person the app hasn't loaded or can't find is not erased: callers pass
+ * their own fallback for that.
  */
 import { translate } from '../i18n'
 
@@ -11,7 +12,7 @@ export interface NamedPerson {
   erased_at?: string | null
 }
 
-/** The label for a person who was erased, or whose record is gone. */
+/** The label for a person who was erased. */
 export function erasedPersonLabel(): string {
   return translate('person-erased', undefined, 'Erased person')
 }

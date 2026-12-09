@@ -6703,6 +6703,7 @@ ticket-detail-print-asset-fallback = Naamloze asset
 # Ticket: reacties en bijlagen (CommentsAndAttachments).
 ticket-comments-section-title = Reacties en bijlagen
 ticket-comments-drop-files = Bestanden hier neerzetten
+ticket-comments-unknown-author = Onbekend
 ticket-comments-internal-banner = Alleen zichtbaar voor medewerkers. Niet verzonden via het kanaal van het ticket.
 ticket-comments-placeholder-public = Beantwoord de aanvrager... (@ om te vermelden, # voor een ticket)
 ticket-comments-placeholder-internal = Voeg een interne notitie toe... (@ om te vermelden, # voor een ticket)

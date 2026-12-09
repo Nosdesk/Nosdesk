@@ -1463,6 +1463,8 @@ pub struct CustomerAuthor {
     /// Staff reply (agent/admin/owner) rather than the requester's own.
     pub is_staff: bool,
     pub is_you: bool,
+    /// The author was erased: the app shows "Erased person".
+    pub erased: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1542,6 +1544,7 @@ fn customer_thread(
                     is_staff: source_staff
                         .unwrap_or_else(|| roles.get(&c.user_uuid).is_some_and(|r| r.is_staff())),
                     is_you: c.user_uuid == viewer,
+                    erased: user.is_some_and(|u| u.erased_at.is_some()),
                 },
                 attachments: attachments
                     .remove(&c.id)

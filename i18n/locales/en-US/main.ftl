@@ -5933,6 +5933,7 @@ ticket-detail-print-asset-fallback = Unnamed asset
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Visible to staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Reply to the requester... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Add an internal note... (@ to mention, # for a ticket)

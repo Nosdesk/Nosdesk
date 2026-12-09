@@ -6713,6 +6713,7 @@ ticket-detail-print-asset-fallback = Équipement sans nom
 # Ticket : commentaires & pièces jointes (CommentsAndAttachments).
 ticket-comments-section-title = Commentaires et pièces jointes
 ticket-comments-drop-files = Déposez les fichiers ici
+ticket-comments-unknown-author = Inconnu
 ticket-comments-internal-banner = Visible par l'équipe uniquement. Non transmis via le canal du ticket.
 ticket-comments-placeholder-public = Répondre au demandeur... (@ pour mentionner, # pour un ticket)
 ticket-comments-placeholder-internal = Ajouter une note interne... (@ pour mentionner, # pour un ticket)

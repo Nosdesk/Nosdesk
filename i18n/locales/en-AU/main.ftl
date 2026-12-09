@@ -3221,6 +3221,7 @@ ticket-detail-print-qr-label = Scan to open
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Add a new comment... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Note for the team... (@ to mention, # for a ticket)
