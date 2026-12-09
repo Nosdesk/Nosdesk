@@ -17,19 +17,43 @@
 -- `audit_log` is updated: no audited table is written, so no audit trigger
 -- fires, and `occurred_at` is untouched, so no row moves between partitions.
 
--- Two classes change with it:
---   users.platform_role is a fixed vocabulary that names no one, and its
---     value is the only record of who was granted a platform role, so it is
---     content and the audit trail keeps it. The erasure engine still resets
---     it on a tombstone.
---   webhook_deliveries.payload holds the person's name and address when a
---     `user.*` event is delivered, and the table is audited, so it is
---     identity (as notifications.title is), and the audit trail records only
---     that it changed.
+-- Access and security history is content, so the audit trail keeps it by
+-- value: a fixed vocabulary that names no one and says what someone could
+-- do, how they signed in, or how far an address is trusted. Left out, the
+-- trail could no longer say who was made an admin or which address was
+-- proven. They change class before the past rows below are rewritten, so
+-- their history keeps its values.
+--   users.platform_role, workspace_members.role: the roles granted. The
+--     erasure engine still resets platform_role on a tombstone.
+--   users.claim_reason: why an account holds its own sign-in. It pairs with
+--     claimed_at, which a tombstone keeps too.
+--   user_auth_identities.provider_type: how someone signs in.
+--   user_emails.email_type, source, standing; person_addresses.holder, kind,
+--     source, trust: what an address is, where it came from and how far it
+--     is trusted.
+--   user_addresses.address_type, source; user_phone_numbers.phone_type,
+--     source: the kind of record and where it came from.
+--   notification_preferences.channel, frequency: how someone is told.
 UPDATE public.data_class_column_entries SET class = 'content'
-WHERE table_name = 'users' AND column_name = 'platform_role';
-UPDATE public.data_class_column_entries SET class = 'identity'
-WHERE table_name = 'webhook_deliveries' AND column_name = 'payload';
+WHERE (table_name, column_name) IN (
+    ('users', 'platform_role'),
+    ('users', 'claim_reason'),
+    ('workspace_members', 'role'),
+    ('user_auth_identities', 'provider_type'),
+    ('user_emails', 'email_type'),
+    ('user_emails', 'source'),
+    ('user_emails', 'standing'),
+    ('person_addresses', 'holder'),
+    ('person_addresses', 'kind'),
+    ('person_addresses', 'source'),
+    ('person_addresses', 'trust'),
+    ('user_addresses', 'address_type'),
+    ('user_addresses', 'source'),
+    ('user_phone_numbers', 'phone_type'),
+    ('user_phone_numbers', 'source'),
+    ('notification_preferences', 'channel'),
+    ('notification_preferences', 'frequency')
+);
 
 -- The identity columns of `tbl`, for the trigger. SECURITY DEFINER so every
 -- role that writes an audited table can read the registry.

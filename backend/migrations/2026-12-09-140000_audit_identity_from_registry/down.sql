@@ -106,6 +106,22 @@ ALTER FUNCTION public.audit_log_trigger() OWNER TO nosdesk_admin;
 DROP FUNCTION public.audit_identity_columns(text);
 
 UPDATE public.data_class_column_entries SET class = 'identity'
-WHERE table_name = 'users' AND column_name = 'platform_role';
-UPDATE public.data_class_column_entries SET class = 'content'
-WHERE table_name = 'webhook_deliveries' AND column_name = 'payload';
+WHERE (table_name, column_name) IN (
+    ('users', 'platform_role'),
+    ('users', 'claim_reason'),
+    ('workspace_members', 'role'),
+    ('user_auth_identities', 'provider_type'),
+    ('user_emails', 'email_type'),
+    ('user_emails', 'source'),
+    ('user_emails', 'standing'),
+    ('person_addresses', 'holder'),
+    ('person_addresses', 'kind'),
+    ('person_addresses', 'source'),
+    ('person_addresses', 'trust'),
+    ('user_addresses', 'address_type'),
+    ('user_addresses', 'source'),
+    ('user_phone_numbers', 'phone_type'),
+    ('user_phone_numbers', 'source'),
+    ('notification_preferences', 'channel'),
+    ('notification_preferences', 'frequency')
+);

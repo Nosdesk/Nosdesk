@@ -256,4 +256,18 @@ fn identity_columns_are_recorded_as_changed_never_valued() {
         flagged >= 1,
         "the phone change is recorded, without its value"
     );
+
+    // What kind of record it is stays by value: record-keeping history, not
+    // identity.
+    let kept: i64 = diesel::sql_query(
+        "SELECT count(*) AS n FROM audit_log \
+         WHERE (table_name = 'user_phone_numbers' AND op = 'I' \
+                AND after_jsonb ->> 'phone_type' = 'mobile') \
+            OR (table_name = 'user_addresses' AND op = 'I' \
+                AND after_jsonb ->> 'address_type' = 'home')",
+    )
+    .get_result::<TriggerCount>(&mut conn)
+    .expect("kept count")
+    .n;
+    assert_eq!(kept, 2, "phone_type and address_type keep their values");
 }
