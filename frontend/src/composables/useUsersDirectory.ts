@@ -33,6 +33,7 @@ import { computed, type ComputedRef } from 'vue'
 import * as pool from '@nosdesk/core/sync/pool'
 import { useReference } from '@nosdesk/core/sync/composables'
 import type { User } from '@nosdesk/core/types/user'
+import { personName } from '@nosdesk/core/utils/personName'
 
 export type UserStatus = 'loading' | 'resolved' | 'missing'
 
@@ -57,6 +58,7 @@ type PoolUser = Pick<
   | 'pronouns'
   | 'avatar_url'
   | 'avatar_thumb'
+  | 'erased_at'
 >
 
 /**
@@ -71,7 +73,8 @@ type PoolUser = Pick<
 function asUser(u: PoolUser): User {
   return {
     uuid: u.uuid,
-    name: u.name,
+    name: personName(u),
+    erased_at: u.erased_at ?? null,
     email: u.email,
     platform_role: u.platform_role,
     workspace_role: u.workspace_role ?? null,

@@ -3245,7 +3245,6 @@ ticket-comments-action-delete-comment = Delete comment
 ticket-comments-action-delete-voice = Delete voice message
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Voice Message
-ticket-comments-print-unknown-author = Unknown
 ticket-comments-show-quoted-thread = Show quoted thread
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Show quoted reply ({ $lines } line)

@@ -6807,7 +6807,6 @@ ticket-comments-action-delete-comment = Reactie verwijderen
 ticket-comments-action-delete-voice = Spraakbericht verwijderen
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Spraakbericht
-ticket-comments-print-unknown-author = Onbekend
 ticket-comments-show-quoted-thread = Geciteerde thread tonen
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Geciteerde reactie tonen ({ $lines } regel)
@@ -13441,3 +13440,101 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
+
+# MACHINE TRANSLATION, pending native review
+## Een persoon wissen: een contact van de werkruimte, gewist door de beheerders.
+person-erased = Gewiste persoon
+person-erasure-title = Deze persoon wissen
+person-erasure-subtitle = Hun identiteit definitief uit deze werkruimte verwijderen
+person-erasure-action-title = { $name } wissen
+person-erasure-action-description = Naam, adressen, foto, aanmeldingen en instellingen verdwijnen direct, zonder wachttijd en zonder ongedaan maken. Opmerkingen en bijlagen blijven, ontkoppeld van deze persoon.
+person-erasure-button = Wissen
+person-erasure-refused-held = Deze persoon staat in de wacht. Hef de blokkade op om de persoon te wissen.
+person-erasure-refused-account = Deze persoon heeft een Nosdesk-account buiten deze werkruimte en kan hier nog niet worden gewist.
+person-erasure-refused-named-elsewhere = Gegevens van een andere werkruimte noemen deze persoon, dus de persoon kan hier nog niet worden gewist.
+person-erasure-refused-absorbed = Dit contact is samengevoegd met een account.
+person-erasure-refused-already-erased = Deze persoon is al gewist.
+person-erasure-hold-off = Geen blokkade. Een blokkade voorkomt dat iemand deze persoon wist, bij een geschil of juridische kwestie.
+person-erasure-hold-on = Geblokkeerd: { $reason }
+person-erasure-hold-place = Blokkeren
+person-erasure-hold-release = Blokkade opheffen
+person-erasure-hold-reason = Reden van de blokkade
+person-erasure-hold-failed = De blokkade kon niet worden gewijzigd
+person-erasure-done = Persoon gewist
+person-erasure-failed = De persoon kon niet worden gewist
+person-erasure-modal-title = Deze persoon wissen?
+person-erasure-modal-warning = { $name } wordt gewist zodra u bevestigt. Dit kan niet ongedaan worden gemaakt.
+person-erasure-modal-removes = Dit verwijdert:
+person-erasure-modal-keeps = Dit behoudt, ontkoppeld en getoond als "Gewiste persoon":
+person-erasure-item-identity = Naam, foto, instellingen en { $addresses ->
+    [one] { $addresses } adres
+   *[other] { $addresses } adressen
+}
+person-erasure-item-sessions = Aanmeldingen ({ $sessions ->
+    [one] { $sessions } sessie
+   *[other] { $sessions } sessies
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } aangevraagd ticket
+   *[other] { $count } aangevraagde tickets
+}, volgens de wisinstelling van de werkruimte
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } opmerking
+   *[other] { $comments } opmerkingen
+} en { $attachments ->
+    [one] { $attachments } bijlage
+   *[other] { $attachments } bijlagen
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } aangevraagd ticket
+   *[other] { $count } aangevraagde tickets
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } aangevraagd ticket staat nog open. Het blijft open, met "Gewiste persoon" als aanvrager, en niemand kan de persoon nog per e-mail antwoorden.
+   *[other] { $count } aangevraagde tickets staan nog open. Ze blijven open, met "Gewiste persoon" als aanvrager, en niemand kan de persoon nog per e-mail antwoorden.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } aangevraagd ticket staat nog open. Het wordt met de andere verwijderd.
+   *[other] { $count } aangevraagde tickets staan nog open. Ze worden met de andere verwijderd.
+}
+person-erasure-cancel = Annuleren
+person-erasure-confirm = Nu wissen
+
+admin-nav-erasures-title = Wissingen
+admin-nav-erasures-description = Personen die uit deze werkruimte zijn gewist, elk met een certificaat, en wat een wissing met hun tickets doet
+route-title-admin-erasures = Wissingen
+erasures-title = Wissingen
+erasures-description = Wis een contact vanuit het profiel. Elke wissing hier heeft een certificaat van wat verdween en wat ontkoppeld blijft. Het noemt niemand.
+erasures-settings-tickets-label = Tickets die de persoon aanvroeg
+erasures-settings-tickets-keep = Behouden, ontkoppeld
+erasures-settings-tickets-delete = Verwijderen
+erasures-settings-tickets-keep-hint = De tickets blijven, met "Gewiste persoon" als aanvrager.
+erasures-settings-tickets-delete-hint = De tickets worden verwijderd met hun opmerkingen en bestanden, open tickets inbegrepen.
+erasures-settings-save = Opslaan
+erasures-settings-saved = Wisinstellingen opgeslagen
+erasures-settings-save-failed = Wisinstellingen konden niet worden opgeslagen
+erasures-list-title = Gewiste personen
+erasures-list-empty = Er is niemand uit deze werkruimte gewist.
+erasures-actor-retention = Bewaartermijn
+erasures-certificate = Certificaat
+erasures-certificate-erased = Gewist
+erasures-certificate-kept = Behouden
+erasures-certificate-not-reached = Buiten bereik
+erasures-item-person-record = Persoonsgegevens
+erasures-item-addresses = Adressen ({ $count })
+erasures-item-identity-records = Identiteitsgegevens ({ $count })
+erasures-item-activity-records = Activiteitsgegevens ({ $count })
+erasures-item-sessions = Sessies ({ $count })
+erasures-item-photos = Foto's ({ $count })
+erasures-item-requested-tickets = Aangevraagde tickets ({ $count })
+erasures-item-comments = Opmerkingen ({ $count })
+erasures-item-attachments = Bijlagen ({ $count })
+erasures-item-change-history = Wijzigingsgeschiedenis
+erasures-item-mail-copies = Kopieën van e-mails
+erasures-reason-content-unlinked = wat de persoon schreef blijft, ontkoppeld
+erasures-reason-workspace-setting = behouden, volgens de instelling van de werkruimte
+erasures-reason-not-yet-reached = nog niet bereikt door deze versie van wissen
+erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezorgd
+erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
+erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
+erasures-not-reached-backups = Back-ups, totdat ze verlopen

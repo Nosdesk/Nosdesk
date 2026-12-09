@@ -188,6 +188,10 @@ export interface User {
    * configured grace window. The retention worker hard-deletes
    * after that. Null on every active row. */
   deleted_at?: string | null;
+  /** When set, a workspace admin (or the retention purge) erased the
+   * person: the row is a tombstone with no name, kept so their tickets and
+   * comments still point at someone. Shown as "Erased person". */
+  erased_at?: string | null;
 }
 
 /**

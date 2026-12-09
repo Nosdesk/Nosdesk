@@ -6817,7 +6817,6 @@ ticket-comments-action-delete-comment = Supprimer le commentaire
 ticket-comments-action-delete-voice = Supprimer le message vocal
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Message vocal
-ticket-comments-print-unknown-author = Inconnu
 ticket-comments-show-quoted-thread = Afficher le fil cité
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Afficher la réponse citée ({ $lines } ligne)
@@ -13450,3 +13449,101 @@ asset-attribute-money-too-many-decimals = { $digits ->
 asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
+
+# MACHINE TRANSLATION, pending native review
+## Effacer une personne : un contact de l'espace de travail, effacé par ses administrateurs.
+person-erased = Personne effacée
+person-erasure-title = Effacer cette personne
+person-erasure-subtitle = Retirer définitivement son identité de cet espace de travail
+person-erasure-action-title = Effacer { $name }
+person-erasure-action-description = Son nom, ses adresses, sa photo, ses connexions et ses paramètres disparaissent immédiatement, sans délai de grâce ni annulation possible. Ses commentaires et pièces jointes restent, dissociés de cette personne.
+person-erasure-button = Effacer
+person-erasure-refused-held = Cette personne est en suspens. Levez la suspension pour l'effacer.
+person-erasure-refused-account = Cette personne possède un compte Nosdesk au-delà de cet espace de travail ; elle ne peut pas encore être effacée ici.
+person-erasure-refused-named-elsewhere = Les données d'un autre espace de travail mentionnent cette personne ; elle ne peut pas encore être effacée ici.
+person-erasure-refused-absorbed = Ce contact a été fusionné avec un compte.
+person-erasure-refused-already-erased = Cette personne a déjà été effacée.
+person-erasure-hold-off = Aucune suspension. Une suspension empêche quiconque d'effacer cette personne, en cas de litige ou de procédure juridique.
+person-erasure-hold-on = En suspens : { $reason }
+person-erasure-hold-place = Suspendre
+person-erasure-hold-release = Lever la suspension
+person-erasure-hold-reason = Motif de la suspension
+person-erasure-hold-failed = La suspension n'a pas pu être modifiée
+person-erasure-done = Personne effacée
+person-erasure-failed = La personne n'a pas pu être effacée
+person-erasure-modal-title = Effacer cette personne ?
+person-erasure-modal-warning = { $name } sera effacé(e) dès votre confirmation. Cette action est irréversible.
+person-erasure-modal-removes = Cette action supprime :
+person-erasure-modal-keeps = Cette action conserve, dissocié de cette personne et affiché comme « Personne effacée » :
+person-erasure-item-identity = Son nom, sa photo, ses paramètres et { $addresses ->
+    [one] { $addresses } adresse
+   *[other] { $addresses } adresses
+}
+person-erasure-item-sessions = Ses connexions ({ $sessions ->
+    [one] { $sessions } session
+   *[other] { $sessions } sessions
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } ticket qu'elle a demandé
+   *[other] { $count } tickets qu'elle a demandés
+}, selon le paramètre d'effacement de l'espace de travail
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } commentaire
+   *[other] { $comments } commentaires
+} et { $attachments ->
+    [one] { $attachments } pièce jointe
+   *[other] { $attachments } pièces jointes
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } ticket qu'elle a demandé
+   *[other] { $count } tickets qu'elle a demandés
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il reste ouvert, avec « Personne effacée » comme demandeur, et personne ne peut lui répondre par e-mail.
+   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils restent ouverts, avec « Personne effacée » comme demandeur, et personne ne peut lui répondre par e-mail.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il est supprimé avec les autres.
+   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils sont supprimés avec les autres.
+}
+person-erasure-cancel = Annuler
+person-erasure-confirm = Effacer maintenant
+
+admin-nav-erasures-title = Effacements
+admin-nav-erasures-description = Les personnes effacées de cet espace de travail, chacune avec un certificat, et ce qu'un effacement fait de leurs tickets
+route-title-admin-erasures = Effacements
+erasures-title = Effacements
+erasures-description = Effacez un contact depuis son profil. Chaque effacement listé ici a un certificat de ce qui a disparu et de ce qui reste dissocié. Il ne nomme personne.
+erasures-settings-tickets-label = Tickets demandés par la personne
+erasures-settings-tickets-keep = Conserver, dissociés
+erasures-settings-tickets-delete = Supprimer
+erasures-settings-tickets-keep-hint = Les tickets restent, avec « Personne effacée » comme demandeur.
+erasures-settings-tickets-delete-hint = Les tickets sont supprimés avec leurs commentaires et fichiers, y compris ceux encore ouverts.
+erasures-settings-save = Enregistrer
+erasures-settings-saved = Paramètres d'effacement enregistrés
+erasures-settings-save-failed = Les paramètres d'effacement n'ont pas pu être enregistrés
+erasures-list-title = Personnes effacées
+erasures-list-empty = Personne n'a été effacé de cet espace de travail.
+erasures-actor-retention = Purge de conservation
+erasures-certificate = Certificat
+erasures-certificate-erased = Effacé
+erasures-certificate-kept = Conservé
+erasures-certificate-not-reached = Hors de portée
+erasures-item-person-record = Fiche de la personne
+erasures-item-addresses = Adresses ({ $count })
+erasures-item-identity-records = Données d'identité ({ $count })
+erasures-item-activity-records = Données d'activité ({ $count })
+erasures-item-sessions = Sessions ({ $count })
+erasures-item-photos = Photos ({ $count })
+erasures-item-requested-tickets = Tickets demandés ({ $count })
+erasures-item-comments = Commentaires ({ $count })
+erasures-item-attachments = Pièces jointes ({ $count })
+erasures-item-change-history = Historique des modifications
+erasures-item-mail-copies = Copies des e-mails
+erasures-reason-content-unlinked = ce qu'elle a écrit reste, dissocié
+erasures-reason-workspace-setting = conservé, selon le paramètre de l'espace de travail
+erasures-reason-not-yet-reached = pas encore couvert par cette version de l'effacement
+erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres personnes
+erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
+erasures-not-reached-downloaded-exports = Exports déjà téléchargés
+erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '@nosdesk/core/utils/dateUtils';
+import { erasedPersonLabel, personName } from '@nosdesk/core/utils/personName';
 import { htmlHasText, htmlText } from '@nosdesk/core/utils/inertHtml';
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useFluent } from 'fluent-vue';
@@ -1071,7 +1072,7 @@ const handlePastedFiles = async (files: File[]) => {
                                 <span class="type-glyph">
                                     <UserAvatar
                                         :uuid="comment.user?.uuid || comment.user_uuid"
-                                        :fallbackName="comment.user?.name"
+                                        :fallbackName="personName(comment.user, erasedPersonLabel())"
                                         :fallbackAvatar="comment.user?.avatar_thumb || comment.user?.avatar_url"
                                         :showName="false"
                                         size="sm"
@@ -1079,7 +1080,7 @@ const handlePastedFiles = async (files: File[]) => {
                                 </span>
                                 <div class="flex min-h-[calc(2rem*var(--glyph-scale))] min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2.5">
                                     <span class="text-sm text-primary font-medium [overflow-wrap:anywhere]">
-                                        {{ comment.user?.name || comment.user_uuid }}
+                                        {{ personName(comment.user, erasedPersonLabel()) }}
                                     </span>
                                     <span
                                         v-if="importedAuthor(comment)"
@@ -1181,7 +1182,7 @@ const handlePastedFiles = async (files: File[]) => {
                                 <div class="flex items-start gap-2 min-w-0">
                                     <UserAvatar
                                         :uuid="comment.user?.uuid || comment.user_uuid"
-                                        :fallbackName="comment.user?.name"
+                                        :fallbackName="personName(comment.user, erasedPersonLabel())"
                                         :fallbackAvatar="comment.user?.avatar_thumb || comment.user?.avatar_url"
                                         :showName="false"
                                         size="sm"
@@ -1210,7 +1211,7 @@ const handlePastedFiles = async (files: File[]) => {
                                     <div class="flex items-center justify-between gap-2 min-w-0">
                                         <div class="flex items-center gap-2 min-w-0">
                                             <span class="text-sm text-primary font-medium truncate leading-tight">
-                                                {{ comment.user?.name || comment.user_uuid }}
+                                                {{ personName(comment.user, erasedPersonLabel()) }}
                                             </span>
                                             <span
                                                 v-if="importedAuthor(comment)"
@@ -1318,7 +1319,7 @@ const handlePastedFiles = async (files: File[]) => {
                             <template v-for="(attachment, index) in comment.attachments" :key="attachment.url">
                                 <AttachmentPreview
                                     :attachment="attachment"
-                                    :author="comment.user?.name || comment.user_uuid"
+                                    :author="personName(comment.user, erasedPersonLabel())"
                                     :timestamp="commentTime(comment)"
                                     :show-delete="!isAudioOnlyComment(comment)"
                                     :hide-header="isAudioOnlyComment(comment)"
@@ -1360,7 +1361,7 @@ const handlePastedFiles = async (files: File[]) => {
                         class="print-comment"
                     >
                         <div class="print-comment-header">
-                            <span class="print-comment-author">{{ comment.user?.name || $t('ticket-comments-print-unknown-author') }}</span>
+                            <span class="print-comment-author">{{ personName(comment.user, erasedPersonLabel()) }}</span>
                             <span class="print-comment-date">{{ formattedDate(comment.createdAt ?? comment.created_at) }}</span>
                         </div>
                         <div class="print-comment-body">

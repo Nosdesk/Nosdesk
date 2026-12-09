@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { erasedPersonLabel, isErased } from '@nosdesk/core/utils/personName'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useReference } from '@nosdesk/core/sync/composables'
@@ -41,8 +42,10 @@ const router = useRouter()
 // lazy fetch when a referenced uuid isn't already in the pool.
 const liveUser = useReference<User>('user', () => props.uuid ?? null)
 
-const displayName = computed<string>(
-  () => liveUser.value?.name ?? props.fallbackName ?? '',
+const displayName = computed<string>(() =>
+  isErased(liveUser.value)
+    ? erasedPersonLabel()
+    : (liveUser.value?.name ?? props.fallbackName ?? ''),
 )
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200

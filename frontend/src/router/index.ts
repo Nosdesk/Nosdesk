@@ -897,6 +897,12 @@ const router = createRouter({
           redirect: { name: 'admin-email-delivery', query: { tab: 'activity' } }
         },
         {
+          path: 'erasures',
+          name: 'admin-erasures',
+          component: () => import('../views/ErasureSettingsView.vue'),
+          meta: { titleKey: 'route-title-admin-erasures', adminRequired: true }
+        },
+        {
           path: 'approvals',
           name: 'admin-approvals',
           component: () => import('../views/ApprovalSettingsView.vue'),

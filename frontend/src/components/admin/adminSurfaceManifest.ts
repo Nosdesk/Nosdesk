@@ -41,6 +41,7 @@ export const ADMIN_SURFACE_TIER: Record<string, AdminSurfaceTier> = {
   '/admin/data-import/workspace': 'tenant',
   '/admin/ldap': 'tenant',
   '/admin/audit': 'tenant',
+  '/admin/erasures': 'tenant',
   '/admin/settings/branding': 'tenant',
   '/admin/notices': 'tenant',
   '/admin/requester-sign-in': 'tenant',
