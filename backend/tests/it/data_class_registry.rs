@@ -1,0 +1,208 @@
+//! CI check: every table and every column says what it holds about people.
+//!
+//! `data_class_tables()` gives each table of `public` a class (identity,
+//! content, trace or copy), and `data_class_listed_columns()` names every
+//! column that could hold a string, and every uuid column that references no
+//! person by foreign key, with its own class. A migration that adds a table or
+//! such a column without classifying it fails here; so does an entry that
+//! names a table or column the schema no longer has. The erasure engine and
+//! the audit trigger read the same functions, so what is classified here is
+//! what they act on.
+
+#![allow(clippy::expect_used)]
+
+use diesel::prelude::*;
+use diesel::sql_types::Text;
+
+use crate::common::TestDb;
+
+#[derive(QueryableByName, Debug)]
+struct Named {
+    #[diesel(sql_type = Text)]
+    name: String,
+}
+
+fn names(conn: &mut PgConnection, sql: &str) -> Vec<String> {
+    diesel::sql_query(sql)
+        .load::<Named>(conn)
+        .expect(sql)
+        .into_iter()
+        .map(|n| n.name)
+        .collect()
+}
+
+/// The columns that must be listed: anything that could hold a string (so
+/// not a number, flag, time or enum), and uuid columns with no foreign key to
+/// `users`, which may still name a person.
+const MUST_BE_LISTED: &str = "\
+    SELECT c.relname::text AS table_name, a.attname::text AS column_name \
+    FROM pg_class c \
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+    JOIN pg_type t ON t.oid = a.atttypid \
+    LEFT JOIN pg_type et ON et.oid = t.typelem AND t.typcategory = 'A' \
+    WHERE c.relnamespace = 'public'::regnamespace \
+      AND c.relkind IN ('r', 'p') AND NOT c.relispartition \
+      AND t.typtype <> 'e' AND COALESCE(et.typtype, '') <> 'e' \
+      AND a.atttypid NOT IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype, \
+                             'int4[]'::regtype, 'int8[]'::regtype, 'bool'::regtype, \
+                             'timestamp'::regtype, 'timestamptz'::regtype, 'date'::regtype, \
+                             'time'::regtype, 'interval'::regtype, 'numeric'::regtype, \
+                             'float4'::regtype, 'float8'::regtype) \
+      AND NOT (a.atttypid IN ('uuid'::regtype, 'uuid[]'::regtype) \
+               AND EXISTS (SELECT 1 FROM pg_constraint k \
+                           WHERE k.conrelid = c.oid AND k.contype = 'f' \
+                             AND k.confrelid = 'public.users'::regclass \
+                             AND a.attnum = ANY (k.conkey)))";
+
+#[test]
+fn every_table_has_a_data_class() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let unclassified = names(
+        &mut conn,
+        "SELECT c.relname::text AS name FROM pg_class c \
+         WHERE c.relnamespace = 'public'::regnamespace \
+           AND c.relkind IN ('r', 'p') AND NOT c.relispartition \
+           AND c.relname::text NOT IN (SELECT table_name FROM public.data_class_tables()) \
+         ORDER BY 1",
+    );
+    assert!(
+        unclassified.is_empty(),
+        "tables without a data class (add them to data_class_tables() in the migration \
+         that made them): {unclassified:?}"
+    );
+    let stale = names(
+        &mut conn,
+        "SELECT table_name AS name FROM public.data_class_tables() \
+         WHERE to_regclass('public.' || quote_ident(table_name)) IS NULL ORDER BY 1",
+    );
+    assert!(
+        stale.is_empty(),
+        "classified tables that don't exist: {stale:?}"
+    );
+    let doubled = names(
+        &mut conn,
+        "SELECT table_name AS name FROM public.data_class_tables() \
+         GROUP BY 1 HAVING count(*) > 1",
+    );
+    assert!(doubled.is_empty(), "tables classified twice: {doubled:?}");
+    let bad = names(
+        &mut conn,
+        "SELECT table_name || ': ' || class AS name FROM public.data_class_tables() \
+         WHERE class NOT IN ('identity', 'content', 'trace', 'copy')",
+    );
+    assert!(bad.is_empty(), "unknown table classes: {bad:?}");
+}
+
+#[test]
+fn every_column_that_could_name_a_person_is_classified() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let unlisted = names(
+        &mut conn,
+        &format!(
+            "SELECT m.table_name || '.' || m.column_name AS name FROM ({MUST_BE_LISTED}) m \
+             WHERE NOT EXISTS (SELECT 1 FROM public.data_class_listed_columns() l \
+                               WHERE l.table_name = m.table_name \
+                                 AND l.column_name = m.column_name) \
+             ORDER BY 1"
+        ),
+    );
+    assert!(
+        unlisted.is_empty(),
+        "columns without a data class (add them to data_class_listed_columns() in the \
+         migration that made them): {unlisted:?}"
+    );
+    let stale = names(
+        &mut conn,
+        &format!(
+            "SELECT l.table_name || '.' || l.column_name AS name \
+             FROM public.data_class_listed_columns() l \
+             WHERE NOT EXISTS (SELECT 1 FROM ({MUST_BE_LISTED}) m \
+                               WHERE m.table_name = l.table_name \
+                                 AND m.column_name = l.column_name) \
+             ORDER BY 1"
+        ),
+    );
+    assert!(
+        stale.is_empty(),
+        "listed columns that don't exist, or that need no listing (a reference to users \
+         is a key already; a number, time or enum takes its table's class): {stale:?}"
+    );
+    let doubled = names(
+        &mut conn,
+        "SELECT table_name || '.' || column_name AS name \
+         FROM public.data_class_listed_columns() GROUP BY 1 HAVING count(*) > 1",
+    );
+    assert!(doubled.is_empty(), "columns classified twice: {doubled:?}");
+    let bad = names(
+        &mut conn,
+        "SELECT table_name || '.' || column_name || ': ' || class AS name \
+         FROM public.data_class_listed_columns() \
+         WHERE class NOT IN ('identity', 'key', 'content', 'trace')",
+    );
+    assert!(bad.is_empty(), "unknown column classes: {bad:?}");
+}
+
+/// A key is a person's uuid, and every user column the contact guard covers
+/// is one.
+#[test]
+fn keys_are_person_uuids() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let not_uuid = names(
+        &mut conn,
+        "SELECT d.table_name || '.' || d.column_name AS name \
+         FROM public.data_class_columns() d \
+         JOIN pg_attribute a \
+           ON a.attrelid = ('public.' || quote_ident(d.table_name))::regclass \
+          AND a.attname = d.column_name \
+         WHERE d.class = 'key' AND a.atttypid NOT IN ('uuid'::regtype, 'uuid[]'::regtype)",
+    );
+    assert!(not_uuid.is_empty(), "keys that aren't uuids: {not_uuid:?}");
+    let unkeyed = names(
+        &mut conn,
+        "SELECT u.table_name || '.' || u.column_name AS name \
+         FROM public.address_user_columns() u \
+         WHERE NOT EXISTS (SELECT 1 FROM public.data_class_columns() d \
+                           WHERE d.table_name = u.table_name \
+                             AND d.column_name = u.column_name AND d.class = 'key')",
+    );
+    assert!(
+        unkeyed.is_empty(),
+        "user columns the contact guard covers that the registry doesn't call keys: \
+         {unkeyed:?}"
+    );
+}
+
+/// The person store holds identity, and nothing else is classed as a table of
+/// identity without being listed here: a new one is a decision, not a default.
+#[test]
+fn the_person_store_is_the_identity_tables() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let identity = names(
+        &mut conn,
+        "SELECT table_name AS name FROM public.data_class_tables() \
+         WHERE class = 'identity' ORDER BY 1",
+    );
+    let expected = [
+        "absorb_pending",
+        "documentation_starred_pages",
+        "documentation_subscriptions",
+        "notification_preferences",
+        "passkey_credentials",
+        "person_addresses",
+        "user_addresses",
+        "user_auth_identities",
+        "user_emails",
+        "user_groups",
+        "user_phone_numbers",
+        "user_preferences",
+        "user_profiles",
+        "user_recovery_codes",
+        "users",
+        "workspace_members",
+    ];
+    assert_eq!(identity, expected);
+}

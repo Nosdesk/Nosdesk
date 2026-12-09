@@ -99,6 +99,7 @@ mod cross_layer_lists;
 mod cross_tenant_workspace_lookup;
 mod csp_reports_platform_only;
 mod csrf_origin_check;
+mod data_class_registry;
 mod directory_scoping;
 mod directory_sync_account_scope;
 mod directory_sync_workspace_scope;
