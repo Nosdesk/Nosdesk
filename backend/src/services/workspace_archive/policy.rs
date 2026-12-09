@@ -374,7 +374,9 @@ pub const INSTANCE_TABLES: &[InstanceTable] = &[
 /// `password_changed_at`, `microsoft_uuid`. `avatar_url` stays only when the
 /// archive carries the avatar file. `is_shared` says a contact stands for a
 /// team's or household's mailbox (design 3.10); the kind itself is the
-/// plan's to set, never the archive's.
+/// plan's to set, never the archive's. `erased_at` keeps an erased person a
+/// tombstone in the target, so what they wrote still points at someone and
+/// shows as "Erased person".
 pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "uuid",
     "name",
@@ -382,6 +384,7 @@ pub const ARCHIVE_USER_COLUMNS: &[&str] = &[
     "username",
     "created_at",
     "deleted_at",
+    "erased_at",
     "avatar_url",
     "is_shared",
 ];

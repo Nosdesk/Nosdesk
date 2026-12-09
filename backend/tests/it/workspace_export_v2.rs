@@ -480,3 +480,100 @@ async fn an_imported_email_is_unverified_whatever_the_archive_says() {
         .expect("emails");
     assert_eq!(global, 0, "nothing global for a contact");
 }
+
+/// An erased contact goes with the workspace as its tombstone: the comments
+/// they wrote (whose author can't be null) still point at someone, who
+/// imports erased, nameless and frozen, in either deployment mode.
+#[actix_web::test]
+async fn an_erased_person_moves_as_a_tombstone() {
+    for mode in [DeploymentMode::SelfHosted, DeploymentMode::Hosted] {
+        let db = TestDb::new();
+        let pool = db.pool_with_size(4);
+        let _ = test_storage();
+        let seeded = seed_two_workspaces(&mut pool.get().expect("conn"));
+        let ws = &seeded.a;
+        let mut conn = pool.get().expect("conn");
+        let email = format!("erased-{}@example.test", Uuid::now_v7().simple());
+        let person =
+            crate::common::insert_contact(&mut conn, ws.workspace_id, "Erased Soon", Some(&email));
+        let staff = ActorContext::user_at_workspace(ws.admin_uuid, ws.workspace_id);
+        backend::sync::session::with_actor_context(&mut conn, &staff, |c| {
+            let state = backend::repository::workflow_states::default_state(c)?;
+            let ticket = backend::repository::tickets::create_ticket_with_annotation(
+                c,
+                backend::models::NewTicket {
+                    title: "Printer jammed".to_string(),
+                    workflow_state_id: state.id,
+                    requester_uuid: Some(person),
+                    ..Default::default()
+                },
+                backend::repository::tickets::TicketCreationAnnotation::default(),
+                None,
+            )?;
+            backend::repository::comments::create_comment_with_annotation(
+                c,
+                backend::models::NewComment {
+                    content: "Written before erasure.".to_string(),
+                    ticket_id: ticket.id,
+                    user_uuid: person,
+                    ..Default::default()
+                },
+                backend::repository::comments::CommentCreationAnnotation::default(),
+                None,
+            )?;
+            backend::repository::person_erasure::erase_in_place(
+                c,
+                ws.workspace_id,
+                person,
+                Some(ws.admin_uuid),
+                backend::repository::person_erasure::Basis::WorkspaceAction,
+            )
+        })
+        .expect("erase")
+        .expect("erasable");
+
+        let archive = export(&pool, ws, None).await;
+        let contents = read_archive(&archive, None).expect("read archive");
+        let row = contents.tables["users"]
+            .iter()
+            .find(|u| u["uuid"] == person.to_string())
+            .expect("the tombstone is exported");
+        assert!(row["erased_at"].is_string(), "{row}");
+        assert_eq!(row["name"], "", "{row}");
+
+        let slug = format!("tomb-{}", Uuid::now_v7().simple());
+        let opts = ImportOptions {
+            slug_override: Some(slug.clone()),
+            uuid_override: None,
+            regenerate_uuids: true,
+            mode,
+            runner: Runner::Operator { user: None },
+        };
+        let actor = ActorContext::user(ws.admin_uuid, None);
+        with_actor_bypass_context(&mut conn, &actor, |c| {
+            import_workspace(c, &contents, &opts)
+                .map_err(|e| diesel::result::Error::QueryBuilderError(e.to_string().into()))
+        })
+        .unwrap_or_else(|e| panic!("the archive imports ({mode:?}): {e}"));
+
+        #[derive(QueryableByName)]
+        struct Author {
+            #[diesel(sql_type = Text)]
+            name: String,
+            #[diesel(sql_type = Bool)]
+            erased: bool,
+        }
+        let author: Author = diesel::sql_query(
+            "SELECT u.name, u.erased_at IS NOT NULL AS erased \
+             FROM comments c JOIN tickets t ON t.id = c.ticket_id \
+             JOIN workspaces w ON w.id = t.workspace_id \
+             JOIN users u ON u.uuid = c.user_uuid \
+             WHERE w.slug = $1 AND c.content = 'Written before erasure.'",
+        )
+        .bind::<Text, _>(&slug)
+        .get_result(&mut conn)
+        .unwrap_or_else(|e| panic!("the comment and its author ({mode:?}): {e}"));
+        assert!(author.erased, "imported erased ({mode:?})");
+        assert_eq!(author.name, "", "{mode:?}");
+    }
+}
