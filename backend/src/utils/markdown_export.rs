@@ -72,9 +72,11 @@ pub fn yjs_to_markdown(yjs_document: &[u8]) -> Option<String> {
     let txn = doc.transact();
     let fragment = txn.get_xml_fragment(FRAGMENT)?;
     let numbers = TicketNumbers::new();
+    let people = PeopleNames::new();
     let mut writer = Writer {
         txn: &txn,
         numbers: &numbers,
+        people: &people,
         links: &KeepLinks,
         embeds: Embeds::Element,
     };
@@ -93,9 +95,11 @@ pub fn yjs_to_markdown_for_export(
     let txn = doc.transact();
     let fragment = txn.get_xml_fragment(FRAGMENT)?;
     let numbers = linked_ticket_numbers(&fragment, &txn, conn);
+    let people = mentioned_people(&fragment, &txn, conn);
     let mut writer = Writer {
         txn: &txn,
         numbers: &numbers,
+        people: &people,
         links,
         embeds: Embeds::Element,
     };
@@ -146,9 +150,11 @@ pub fn yjs_to_markdown_with_embeds(
     let txn = doc.transact();
     let fragment = txn.get_xml_fragment(FRAGMENT)?;
     let numbers = linked_ticket_numbers(&fragment, &txn, &mut *resolver.conn);
+    let people = mentioned_people(&fragment, &txn, &mut *resolver.conn);
     let mut writer = Writer {
         txn: &txn,
         numbers: &numbers,
+        people: &people,
         links: &KeepLinks,
         embeds: Embeds::Resolve {
             resolver,
@@ -163,6 +169,59 @@ pub fn yjs_to_markdown_with_embeds(
 /// Ticket number by id, for the tickets a document links. A ticket missing
 /// from it (deleted, or not in this workspace) is named by id.
 type TicketNumbers = HashMap<i32, i32>;
+
+/// The name of each person a document mentions, by uuid, as they are now. A
+/// mention stores the key alone, or a name from when it was written; the
+/// export names the person as the app does, and someone erased as "Erased
+/// person", never by a name the node kept.
+type PeopleNames = HashMap<String, String>;
+
+/// The names of the people the document mentions, read in the connection's
+/// pinned workspace (`repository::users::display_names`). Empty when it
+/// mentions no one or the read fails.
+fn mentioned_people(
+    fragment: &yrs::XmlFragmentRef,
+    txn: &yrs::Transaction,
+    conn: &mut DbConnection,
+) -> PeopleNames {
+    fn collect(node: &XmlOut, txn: &yrs::Transaction, people: &mut Vec<Uuid>) {
+        match node {
+            XmlOut::Element(elem) => {
+                if elem.tag().as_ref() == "mention" {
+                    people.extend(
+                        attr_string(elem, txn, "uuid").and_then(|v| Uuid::parse_str(&v).ok()),
+                    );
+                }
+                for child in elem.children(txn) {
+                    collect(&child, txn, people);
+                }
+            }
+            XmlOut::Fragment(frag) => {
+                for child in frag.children(txn) {
+                    collect(&child, txn, people);
+                }
+            }
+            XmlOut::Text(_) => {}
+        }
+    }
+    let mut people = Vec::new();
+    for child in fragment.children(txn) {
+        collect(&child, txn, &mut people);
+    }
+    people.sort();
+    people.dedup();
+    if people.is_empty() {
+        return PeopleNames::new();
+    }
+    repository::users::display_names(conn, &people)
+        .map(|names| {
+            names
+                .into_iter()
+                .map(|(uuid, name)| (uuid.to_string(), name))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// The numbers of the tickets the document links, read in the connection's
 /// pinned workspace. Empty when it links none or the read fails.
@@ -320,6 +379,7 @@ enum Embeds<'a, 'r> {
 struct Writer<'a, 'r, T: ReadTxn> {
     txn: &'a T,
     numbers: &'a TicketNumbers,
+    people: &'a PeopleNames,
     links: &'a dyn Links,
     embeds: Embeds<'a, 'r>,
 }
@@ -824,12 +884,21 @@ impl<T: ReadTxn> Writer<'_, '_, T> {
                 width: attr("width"),
                 align: attr("align"),
             }),
-            "mention" => items.push(Item::Mention {
-                uuid: attr("uuid").unwrap_or_default(),
-                // Empty for a mention that stores the key alone.
-                name: attr("name").unwrap_or_default(),
-                avatar_url: attr("avatarUrl"),
-            }),
+            "mention" => {
+                let uuid = attr("uuid").unwrap_or_default();
+                // The person as they are now, when the export could read
+                // them; otherwise what the node stores (empty for a mention
+                // that keeps the key alone).
+                let (name, avatar_url) = match self.people.get(&uuid.to_lowercase()) {
+                    Some(name) => (name.clone(), None),
+                    None => (attr("name").unwrap_or_default(), attr("avatarUrl")),
+                };
+                items.push(Item::Mention {
+                    uuid,
+                    name,
+                    avatar_url,
+                })
+            }
             "ticket_link" => {
                 let ticket_id = attr("ticketId").unwrap_or_default();
                 let number = ticket_id

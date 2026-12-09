@@ -66,6 +66,11 @@ pub fn build_for_outbound(
     // "UTC" on a customer's screen looks robotic. Absolute time lives
     // in the `Date` header anyway.
     let received = DateTime::<Utc>::from_naive_utc_and_offset(last.received_at, Utc);
+    // A mention in the quoted message names the person as they are now.
+    let mut comment = comment;
+    if comment.content_format == ContentFormat::Html {
+        comment.content = crate::services::notifications::mentions::named(conn, &comment.content);
+    }
     Some(format_quote(
         &comment,
         display_name.as_deref(),

@@ -9,7 +9,8 @@
 //! A mention names its person by key alone. [`key_only`] reduces a span to
 //! its `data-uuid` when a comment is written, so a stored comment holds no
 //! name or photo; whoever renders it names the person as they are now: the
-//! app from its pool, mail and notification text through [`with_names`].
+//! app from its pool, and mail, notifications, the portal and exports
+//! through [`named`].
 //! Older spans also carry `data-name` and the name as their text.
 //!
 //! A ticket reference is the editor's `ticket_link` node, stored as a span
@@ -92,7 +93,8 @@ fn key_only_span(uuid: &str) -> String {
 
 /// `content` with each mention span that shows no name filled with
 /// `@Name` from `names`, for text a person reads outside the app (mail, a
-/// notification). A span whose person isn't in `names` reads `@`.
+/// notification, the portal). A span whose person isn't in `names` reads `@`;
+/// [`names_in`] puts everyone it mentions in.
 pub fn with_names(content: &str, names: &std::collections::HashMap<Uuid, String>) -> String {
     SPAN_ELEMENT_RE
         .replace_all(content, |caps: &regex::Captures| {
@@ -114,42 +116,26 @@ pub fn with_names(content: &str, names: &std::collections::HashMap<Uuid, String>
         .into_owned()
 }
 
-/// The names of the people `content` mentions, as they are now, for
-/// [`with_names`]. An erased person reads "Erased person"; someone with no
-/// row is left out.
+/// The names of everyone `content` mentions, as they are now
+/// ([`crate::repository::users::display_names`]): each in the map, an erased
+/// or purged person as "Erased person".
 pub fn names_in(
     conn: &mut crate::db::DbConnection,
     content: &str,
 ) -> diesel::QueryResult<std::collections::HashMap<Uuid, String>> {
-    let people = parse_mentions(content);
-    if people.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-    let erased = crate::utils::i18n::tr(
-        &crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE)
-            .unwrap_or_default(),
-        "person-erased",
-    );
-    Ok(crate::repository::users::get_users_by_uuids(&people, conn)?
-        .into_iter()
-        .map(|u| {
-            let name = if u.erased_at.is_some() {
-                erased.clone()
-            } else {
-                u.name
-            };
-            (u.uuid, name)
-        })
-        .collect())
+    crate::repository::users::display_names(conn, &parse_mentions(content))
 }
 
-/// [`with_names`] with the names read from the database.
+/// HTML `content` as someone outside the app reads it: every mention, in
+/// either form, a span reading `@Name` with the person's name as it is now
+/// (a name an older span stored gives way to it), read from the database.
 pub fn named(conn: &mut crate::db::DbConnection, content: &str) -> String {
-    match names_in(conn, content) {
-        Ok(names) => with_names(content, &names),
+    let content = key_only(content);
+    match names_in(conn, &content) {
+        Ok(names) => with_names(&content, &names),
         Err(e) => {
             tracing::warn!(error = %e, "mention names unavailable; mentions render as @");
-            with_names(content, &std::collections::HashMap::new())
+            with_names(&content, &std::collections::HashMap::new())
         }
     }
 }

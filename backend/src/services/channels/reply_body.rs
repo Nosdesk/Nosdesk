@@ -69,15 +69,17 @@ impl ReplyBody {
                 let staff =
                     crate::repository::user_helpers::workspace_role(conn, comment.user_uuid)
                         .is_some_and(|r| r.is_staff());
+                // A mention stores the person's key; the mail names them
+                // (before the sanitiser, which keeps no data attributes).
+                let content =
+                    crate::services::notifications::mentions::named(conn, &comment.content);
                 let content = if staff {
-                    comment.content.clone()
+                    content
                 } else {
-                    super::email_sanitise::sanitise_for_mail(&comment.content)
+                    super::email_sanitise::sanitise_for_mail(&content)
                 };
                 let html =
                     super::ticket_links::with_ticket_numbers(conn, comment.workspace_id, &content);
-                // A mention stores the person's key; the mail names them.
-                let html = crate::services::notifications::mentions::named(conn, &html);
                 Self {
                     text: html_to_plaintext(&html),
                     html,

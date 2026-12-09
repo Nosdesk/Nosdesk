@@ -1027,6 +1027,36 @@ pub fn get_user_map_by_uuids_with_persona(
     Ok(map)
 }
 
+/// How each of `people` is named to someone reading about them now: their
+/// name in the pinned workspace (its persona, when they have one), and
+/// "Erased person" for a tombstone or someone with no row left. Every uuid
+/// given is in the map, so a caller never shows a bare key or an empty name.
+pub fn display_names(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+    if people.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let erased = crate::utils::i18n::tr(
+        &crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE)
+            .unwrap_or_default(),
+        "person-erased",
+    );
+    let found = get_user_map_by_uuids_with_persona(people, conn)?;
+    Ok(people
+        .iter()
+        .map(|person| {
+            let name = found
+                .get(person)
+                .filter(|u| u.erased_at.is_none() && !u.name.trim().is_empty())
+                .map(|u| u.name.clone())
+                .unwrap_or_else(|| erased.clone());
+            (*person, name)
+        })
+        .collect())
+}
+
 // Count total users in the database (for onboarding check)
 pub fn count_users(conn: &mut DbConnection) -> Result<i64, Error> {
     users::table.count().get_result(conn)
