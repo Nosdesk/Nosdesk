@@ -9,6 +9,8 @@ import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { isAllowedImageSrc } from '@/composables/useSanitise';
 import { assetUrl } from '@nosdesk/core/transport';
+import * as pool from '@nosdesk/core/sync/pool';
+import { personName, type NamedPerson } from '@nosdesk/core/utils/personName';
 
 // Navigation handler for mention clicks
 let mentionNavigationHandler: ((uuid: string) => void) | null = null;
@@ -54,6 +56,33 @@ function stringToColor(str: string): string {
     '#3b82f6', // blue
   ];
   return colors[Math.abs(hash) % colors.length];
+}
+
+interface MentionedPerson extends NamedPerson {
+  avatar_url?: string | null
+  avatar_thumb?: string | null
+}
+
+/**
+ * Who a mention names, as they are now. A mention stores only the person's
+ * key; their name and photo come from the workspace's people in the sync
+ * pool, so a renamed person reads with their new name and an erased one as
+ * "Erased person". Older mentions also stored a name and photo: those are
+ * the fallback for someone the pool doesn't hold.
+ */
+export function mentionDisplay(
+  uuid: string,
+  storedName: string | null,
+  storedAvatarUrl: string | null,
+): { name: string; avatarUrl: string | null } {
+  const person = pool.get<MentionedPerson>('user', uuid);
+  if (person) {
+    return {
+      name: personName(person, storedName ?? ''),
+      avatarUrl: person.erased_at ? null : person.avatar_thumb || person.avatar_url || null,
+    };
+  }
+  return { name: storedName ?? '', avatarUrl: storedAvatarUrl };
 }
 
 /**
@@ -117,10 +146,12 @@ export function enhanceMentions(container: HTMLElement): void {
   mentions.forEach((el) => {
     const element = el as HTMLElement;
     const uuid = element.getAttribute('data-uuid');
-    const name = element.getAttribute('data-name') || element.textContent?.replace('@', '') || '';
-    const avatarUrl = element.getAttribute('data-avatar-url') || null;
-
     if (!uuid) return;
+    const { name, avatarUrl } = mentionDisplay(
+      uuid,
+      element.getAttribute('data-name') || element.textContent?.replace('@', '') || null,
+      element.getAttribute('data-avatar-url') || null,
+    );
 
     // Mark as enhanced to avoid re-processing
     element.setAttribute('data-enhanced', 'true');
@@ -147,17 +178,15 @@ class MentionNodeView implements NodeView {
   dom: HTMLElement;
 
   constructor(node: PMNode, _view: EditorView, _getPos: () => number | undefined) {
-    const { uuid, name, avatarUrl } = node.attrs;
+    const { uuid } = node.attrs;
+    const { name, avatarUrl } = mentionDisplay(uuid, node.attrs.name || null, node.attrs.avatarUrl || null);
 
-    // Create the container
+    // Create the container. The node stores the key alone; the name and
+    // photo are shown, never written back.
     this.dom = document.createElement('span');
     this.dom.className = 'mention-chip';
     this.dom.setAttribute('data-mention', 'true');
     this.dom.setAttribute('data-uuid', uuid);
-    this.dom.setAttribute('data-name', name);
-    if (avatarUrl) {
-      this.dom.setAttribute('data-avatar-url', avatarUrl);
-    }
     this.dom.contentEditable = 'false';
 
     // Add avatar and name using shared function

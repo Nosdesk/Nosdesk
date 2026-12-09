@@ -238,6 +238,16 @@ pub fn create_comment_with_annotation(
     if new_comment.content_format == ContentFormat::Html && new_comment.render_kind.is_none() {
         new_comment.render_kind = Some("simple".to_string());
     }
+    // A mention names its person by key: the stored comment keeps the
+    // `data-uuid` and drops the name and photo a composer may have written,
+    // and whoever renders it names the person as they are now.
+    if new_comment.content_format == ContentFormat::Html {
+        use crate::services::notifications::mentions::key_only;
+        new_comment.content = key_only(&new_comment.content).into_owned();
+        if let Some(new_content) = new_comment.new_content.take() {
+            new_comment.new_content = Some(key_only(&new_content).into_owned());
+        }
+    }
     let ticket_id = new_comment.ticket_id;
     let comment = conn.transaction::<Comment, diesel::result::Error, _>(|conn| {
         // Resolve the parent ticket up front. Loading it here surfaces

@@ -3,7 +3,7 @@
 //! One person is seeded with a unique canary string in every identity column
 //! the data class registry lists that a value can be written to, and reaches
 //! every path that copies identity today: their tickets and inbound mail,
-//! replies quoting them, mail sent to them, staff notifications, searches for
+//! replies quoting and mentioning them, mail sent to them, staff notifications, searches for
 //! them, the audit trail and sync history, the search index and their files.
 //! The sweep runs twice: for an account, soft deleted and then purged as the
 //! scheduled job purges one (`purge_user`), and for a contact of the
@@ -613,11 +613,16 @@ async fn canary(path: Paths) {
             },
             None,
         )?;
+        // The reply mentions them, as the composer writes a mention: the
+        // stored comment keeps their key alone.
+        let mention = format!(
+            r#"<span data-mention="true" data-uuid="{person}" data-name="{name}" class="mention-chip">@{name}</span>"#
+        );
         create_comment_with_annotation(
             conn,
             NewComment {
-                content: format!("Sorted.\n\n> {signature}"),
-                new_content: Some("Sorted.".to_string()),
+                content: format!("{mention} Sorted.\n\n> {signature}"),
+                new_content: Some(format!("{mention} Sorted.")),
                 quoted_content: Some(format!("> {signature}")),
                 ticket_id: ticket.id,
                 user_uuid: staff,

@@ -6,6 +6,12 @@
 //! writes `@[Name](uuid)`. Both are recognised here, and nothing else in the
 //! backend parses mention syntax.
 //!
+//! A mention names its person by key alone. [`key_only`] reduces a span to
+//! its `data-uuid` when a comment is written, so a stored comment holds no
+//! name or photo; whoever renders it names the person as they are now: the
+//! app from its pool, mail and notification text through [`with_names`].
+//! Older spans also carry `data-name` and the name as their text.
+//!
 //! A ticket reference is the editor's `ticket_link` node, stored as a span
 //! carrying `data-ticket-link` and `data-ticket-id`. Only the structured node
 //! counts: bare `#123` in prose (or in inbound mail, where "Order #123" is
@@ -58,6 +64,91 @@ pub fn parse_mentions(content: &str) -> Vec<Uuid> {
     mentions.sort();
     mentions.dedup();
     mentions
+}
+
+/// `content` with every mention span reduced to the person's key: the
+/// `data-name` and `data-avatar-url` attributes and the span's text go, so
+/// the stored comment names no one. A span without a uuid is left alone.
+pub fn key_only(content: &str) -> std::borrow::Cow<'_, str> {
+    SPAN_ELEMENT_RE.replace_all(content, |caps: &regex::Captures| {
+        match SPAN_UUID_RE.captures(&caps[0]).and_then(|c| c.get(1)) {
+            Some(uuid) => format!(
+                r#"<span data-mention="true" data-uuid="{}" class="mention-chip" contenteditable="false"></span>"#,
+                uuid.as_str()
+            ),
+            None => caps[0].to_string(),
+        }
+    })
+}
+
+/// `content` with each mention span that shows no name filled with
+/// `@Name` from `names`, for text a person reads outside the app (mail, a
+/// notification). A span whose person isn't in `names` reads `@`.
+pub fn with_names(content: &str, names: &std::collections::HashMap<Uuid, String>) -> String {
+    SPAN_ELEMENT_RE
+        .replace_all(content, |caps: &regex::Captures| {
+            let whole = &caps[0];
+            let shown = HTML_TAG_RE.replace_all(&caps[1], "");
+            if !shown.trim().trim_start_matches('@').is_empty() {
+                return whole.to_string();
+            }
+            let name = SPAN_UUID_RE
+                .captures(whole)
+                .and_then(|c| c.get(1))
+                .and_then(|m| Uuid::parse_str(m.as_str()).ok())
+                .and_then(|u| names.get(&u))
+                .map(|n| escape_text(n))
+                .unwrap_or_default();
+            let open_end = whole.find('>').map(|i| i + 1).unwrap_or(whole.len());
+            format!("{}@{name}</span>", &whole[..open_end])
+        })
+        .into_owned()
+}
+
+/// The names of the people `content` mentions, as they are now, for
+/// [`with_names`]. An erased person reads "Erased person"; someone with no
+/// row is left out.
+pub fn names_in(
+    conn: &mut crate::db::DbConnection,
+    content: &str,
+) -> diesel::QueryResult<std::collections::HashMap<Uuid, String>> {
+    let people = parse_mentions(content);
+    if people.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let erased = crate::utils::i18n::tr(
+        &crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE)
+            .unwrap_or_default(),
+        "person-erased",
+    );
+    Ok(crate::repository::users::get_users_by_uuids(&people, conn)?
+        .into_iter()
+        .map(|u| {
+            let name = if u.erased_at.is_some() {
+                erased.clone()
+            } else {
+                u.name
+            };
+            (u.uuid, name)
+        })
+        .collect())
+}
+
+/// [`with_names`] with the names read from the database.
+pub fn named(conn: &mut crate::db::DbConnection, content: &str) -> String {
+    match names_in(conn, content) {
+        Ok(names) => with_names(content, &names),
+        Err(e) => {
+            tracing::warn!(error = %e, "mention names unavailable; mentions render as @");
+            with_names(content, &std::collections::HashMap::new())
+        }
+    }
+}
+
+fn escape_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Every ticket referenced by a `ticket_link` node in `content`,
@@ -180,6 +271,36 @@ mod tests {
         let html =
             format!(r#"<span data-mention="true" data-uuid="{A}" data-name="Alex"></span> hi"#);
         assert_eq!(strip_html_for_preview(&html), "@Alex hi");
+    }
+
+    #[test]
+    fn key_only_keeps_the_uuid_and_drops_the_name() {
+        let html = format!(
+            r#"<p><span data-mention="true" data-uuid="{A}" data-name="Alex Example" data-avatar-url="/a.png" class="mention-chip" contenteditable="false">@Alex Example</span> look</p>"#
+        );
+        let out = key_only(&html);
+        assert!(!out.contains("Alex"), "{out}");
+        assert!(!out.contains("/a.png"), "{out}");
+        assert_eq!(parse_mentions(&out), vec![Uuid::parse_str(A).unwrap()]);
+        assert!(out.ends_with("</span> look</p>"), "{out}");
+    }
+
+    #[test]
+    fn with_names_fills_key_only_spans_and_leaves_named_ones() {
+        let names = std::collections::HashMap::from([
+            (Uuid::parse_str(A).unwrap(), "Alex <Ex>".to_string()),
+            (Uuid::parse_str(B).unwrap(), "Bo".to_string()),
+        ]);
+        let html = format!(
+            r#"{} and <span data-mention="true" data-uuid="{B}">@Old</span>"#,
+            key_only(&format!(
+                r#"<span data-mention="true" data-uuid="{A}">@A</span>"#
+            ))
+        );
+        let out = with_names(&html, &names);
+        assert!(out.contains("@Alex &lt;Ex&gt;</span>"), "{out}");
+        assert!(out.contains("@Old</span>"), "{out}");
+        assert_eq!(strip_html_for_preview(&out), "@Alex &lt;Ex&gt; and @Old");
     }
 
     #[test]

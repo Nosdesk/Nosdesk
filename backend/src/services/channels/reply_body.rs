@@ -59,7 +59,8 @@ impl ReplyBody {
 
     /// Seed both forms from a comment about to go out by email. As
     /// [`Self::from_comment`], with links to other tickets reading as their
-    /// numbers, which the email has no card to show. HTML from someone who
+    /// numbers, which the email has no card to show, and mentions as the
+    /// person's name. HTML from someone who
     /// isn't staff (a participant on the request) goes through the mail
     /// sanitiser, as the API stores comment HTML as sent.
     pub fn for_email(conn: &mut crate::db::DbConnection, comment: &Comment) -> Self {
@@ -75,6 +76,8 @@ impl ReplyBody {
                 };
                 let html =
                     super::ticket_links::with_ticket_numbers(conn, comment.workspace_id, &content);
+                // A mention stores the person's key; the mail names them.
+                let html = crate::services::notifications::mentions::named(conn, &html);
                 Self {
                     text: html_to_plaintext(&html),
                     html,
