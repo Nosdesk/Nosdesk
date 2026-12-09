@@ -872,6 +872,7 @@ mod tests {
             claim_reason: Some("credential".to_string()),
             absorbed_into: None,
             is_shared: false,
+            erased_at: None,
         };
 
         assert!(!user_has_mfa_enabled(&base_user));

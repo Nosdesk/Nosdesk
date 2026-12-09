@@ -102,6 +102,9 @@ pub struct SiteSettings {
     /// are the domains inbound mail treats as the organisation's (see
     /// [`crate::repository::site_settings::organisation_domains`]).
     pub organisation_domains: Vec<Option<String>>,
+    /// What an erasure does with the tickets the person requested: `keep`
+    /// (the default; their requester shows as an erased person) or `delete`.
+    pub erasure_requested_tickets: String,
 }
 
 impl SiteSettings {
@@ -187,6 +190,7 @@ pub struct UpdateSiteSettings {
     pub requester_ack_template: Option<Option<String>>,
     /// Cleaned by [`crate::utils::email_domains::clean_domains`] first.
     pub organisation_domains: Option<Vec<Option<String>>>,
+    pub erasure_requested_tickets: Option<String>,
 }
 
 // API response for site settings (without internal fields)

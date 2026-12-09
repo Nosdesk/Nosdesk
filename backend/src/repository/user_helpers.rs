@@ -575,6 +575,7 @@ pub fn get_user_with_primary_email(
         effective_timezone: None,
         managed_by: Some(identity_owner(&managed, user.uuid)),
         deleted_at: user.deleted_at,
+        erased_at: user.erased_at,
     }
 }
 
@@ -667,6 +668,7 @@ pub fn get_users_with_primary_emails(
                 effective_timezone: None,
                 managed_by: Some(identity_owner(&managed, user.uuid)),
                 deleted_at: user.deleted_at,
+                erased_at: user.erased_at,
             }
         })
         .collect()

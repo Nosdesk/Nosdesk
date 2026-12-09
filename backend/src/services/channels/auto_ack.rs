@@ -436,6 +436,7 @@ mod tests {
             requester_ack_enabled: true,
             requester_ack_template: None,
             organisation_domains: vec![],
+            erasure_requested_tickets: "keep".into(),
         }
     }
 

@@ -798,6 +798,7 @@ diesel::table! {
     data_class_table_entries (table_name) {
         table_name -> Text,
         class -> Text,
+        subject -> Nullable<Array<Nullable<Text>>>,
     }
 }
 
@@ -970,6 +971,22 @@ diesel::table! {
         last_seen_at -> Timestamptz,
         metadata -> Jsonb,
         workspace_id -> Int4,
+    }
+}
+
+diesel::table! {
+    erasure_ledger (id) {
+        id -> Int8,
+        workspace_id -> Int4,
+        person_uuid -> Nullable<Uuid>,
+        scope -> Text,
+        basis -> Text,
+        actor_uuid -> Nullable<Uuid>,
+        erased_at -> Timestamptz,
+        engine_version -> Int4,
+        address_hashes -> Nullable<Array<Nullable<Text>>>,
+        certificate -> Jsonb,
+        keys_expire_at -> Timestamptz,
     }
 }
 
@@ -1370,6 +1387,16 @@ diesel::table! {
         source -> Nullable<Text>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    person_holds (workspace_id, user_uuid) {
+        workspace_id -> Int4,
+        user_uuid -> Uuid,
+        reason -> Text,
+        placed_by -> Nullable<Uuid>,
+        placed_at -> Timestamptz,
     }
 }
 
@@ -1796,6 +1823,7 @@ diesel::table! {
         requester_ack_enabled -> Bool,
         requester_ack_template -> Nullable<Text>,
         organisation_domains -> Array<Nullable<Text>>,
+        erasure_requested_tickets -> Text,
     }
 }
 
@@ -2363,6 +2391,7 @@ diesel::table! {
         claim_reason -> Nullable<Text>,
         absorbed_into -> Nullable<Uuid>,
         is_shared -> Bool,
+        erased_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2812,6 +2841,7 @@ diesel::joinable!(documentation_starred_pages -> workspaces (workspace_id));
 diesel::joinable!(documentation_subscriptions -> users (user_uuid));
 diesel::joinable!(documentation_subscriptions -> workspaces (workspace_id));
 diesel::joinable!(email_suppressions -> workspaces (workspace_id));
+diesel::joinable!(erasure_ledger -> workspaces (workspace_id));
 diesel::joinable!(group_includes -> users (created_by));
 diesel::joinable!(group_includes -> workspaces (workspace_id));
 diesel::joinable!(groups -> users (created_by));
@@ -2839,6 +2869,7 @@ diesel::joinable!(notifications -> workspaces (workspace_id));
 diesel::joinable!(outbound_emails -> workspaces (workspace_id));
 diesel::joinable!(passkey_credentials -> users (user_uuid));
 diesel::joinable!(person_addresses -> workspaces (workspace_id));
+diesel::joinable!(person_holds -> workspaces (workspace_id));
 diesel::joinable!(plugin_activity -> users (user_uuid));
 diesel::joinable!(plugin_activity -> workspaces (workspace_id));
 diesel::joinable!(plugin_collection_rows -> users (created_by));
@@ -2982,6 +3013,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     documentation_starred_pages,
     documentation_subscriptions,
     email_suppressions,
+    erasure_ledger,
     group_includes,
     groups,
     idempotency_keys,
@@ -3004,6 +3036,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     outbound_emails,
     passkey_credentials,
     person_addresses,
+    person_holds,
     plugin_activity,
     plugin_collection_rows,
     plugin_collection_schemas,
