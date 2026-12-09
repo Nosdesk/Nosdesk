@@ -12,7 +12,20 @@ engine (`sync_actions` table). Single source of truth for:
 - The set of `event_type` strings the aggregate emits, with their op
   (I / U / D / A).
 - Field shapes — for a future codegen pass that emits Rust types and
-  TypeScript types from these manifests.
+  TypeScript types from these manifests. `fields` is the row a pool
+  holds; `event_fields` are the keys only some events add (`created_via`,
+  `previous_*`, a rule's name).
+- Each field's data class, the same classes as the database's
+  `data_class_tables()`: `key` (a person's uuid), `identity` (who a person
+  is or how to reach them) or `content`. A field that holds an object may
+  classify its own keys under `fields`. Identity belongs on the `user`
+  aggregate only; the exceptions today are listed, with the audit finding
+  that covers each, in `tests/it/sync_model_registry.rs`.
+
+Debug and test builds check every payload `sync::emit::record` writes:
+a top-level key the aggregate's manifest declares in neither `fields` nor
+`event_fields` panics (`sync::manifest`). Release builds leave the check
+out.
 
 Today the manifests are validated by `tests/it/sync_model_registry.rs`,
 which asserts:
@@ -26,6 +39,9 @@ which asserts:
    its aggregate's manifest.
 6. The asset payload (live, bootstrap and the app's lazy fetch) has
    exactly the fields in `asset.json`.
+7. Every field carries a data class; identity sits only on `user`, or is
+   listed; every key of a `json!` payload literal written through
+   `SyncEmit` is declared.
 
 A future commit will add a `build.rs` that generates Rust struct
 definitions from these manifests (replacing the hand-written

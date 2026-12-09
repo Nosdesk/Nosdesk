@@ -20,7 +20,11 @@ fn emit(conn: &mut DbConnection, event_type: &'static str, data: serde_json::Val
     record(
         conn,
         SyncEmit {
-            aggregate: SyncAggregate::Ticket,
+            aggregate: if event_type.starts_with("comment.") {
+                SyncAggregate::Comment
+            } else {
+                SyncAggregate::Ticket
+            },
             aggregate_id: "1".into(),
             op: SyncOp::Update,
             event_type,

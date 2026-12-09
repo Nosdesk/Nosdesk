@@ -19,6 +19,8 @@ pub mod emit;
 pub mod feed;
 pub mod groups;
 pub mod hold;
+#[cfg(debug_assertions)]
+pub mod manifest;
 pub mod partitions;
 pub mod registry;
 pub mod session;

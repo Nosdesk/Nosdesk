@@ -7,7 +7,9 @@
 //! a matching manifest fails this test; bumping a schema_version in
 //! the registry without bumping it in the manifest also fails. So does
 //! emitting an event type a manifest doesn't list, listing one nothing
-//! emits, or an asset payload whose fields differ from `asset.json`.
+//! emits, or an asset payload whose fields differ from `asset.json`. Every
+//! payload field carries a data class, and identity sits on the `user`
+//! aggregate only, but for the exceptions listed with their audit findings.
 
 use diesel::prelude::*;
 use regex::Regex;
@@ -34,6 +36,8 @@ struct Manifest {
     audience: String,
     #[serde(default)]
     fields: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    event_fields: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     events: Vec<EventEntry>,
 }
@@ -441,4 +445,187 @@ fn lazy_asset_rows_match_the_manifest() {
         .map(|c| c[1].to_string())
         .collect();
     assert_eq!(fields, asset_manifest_fields(), "toAssetCacheRow");
+}
+
+/// The data classes a payload field may carry.
+const FIELD_CLASSES: [&str; 3] = ["key", "identity", "content"];
+
+/// Identity outside the `user` aggregate, each with the audit finding that
+/// covers it. History keeps these values for ever; the slice that strips one
+/// from the payload deletes its line.
+const IDENTITY_OUTSIDE_USER: &[(&str, &str)] = &[
+    // `created_via.from_email` and `from_name` (F2).
+    ("comment.created_via", "F2"),
+    ("ticket.created_via", "F2"),
+    // Rendered text and the actor's name and avatar (F2, F12).
+    ("notification.title", "F2"),
+    ("notification.body", "F2"),
+    ("notification.actor", "F2"),
+];
+
+/// Every row and event field of every manifest, with its entry, as
+/// `aggregate.field`.
+fn all_fields(m: &Manifest) -> Vec<(String, &serde_json::Value)> {
+    m.fields
+        .iter()
+        .chain(m.event_fields.iter())
+        .map(|(k, v)| (format!("{}.{k}", m.name), v))
+        .collect()
+}
+
+#[test]
+fn every_payload_field_has_a_data_class() {
+    let mut bad = Vec::new();
+    for agg in all_aggregates() {
+        let m = load_manifest(agg.as_str());
+        for key in m.fields.keys() {
+            if m.event_fields.contains_key(key) {
+                bad.push(format!("{}.{key}: in both fields and event_fields", m.name));
+            }
+        }
+        for (name, entry) in all_fields(&m) {
+            let mut entries = vec![(name.clone(), entry)];
+            if let Some(nested) = entry.get("fields").and_then(|f| f.as_object()) {
+                entries.extend(nested.iter().map(|(k, v)| (format!("{name}.{k}"), v)));
+            }
+            for (name, entry) in entries {
+                let class = entry.get("class").and_then(|c| c.as_str());
+                if !class.is_some_and(|c| FIELD_CLASSES.contains(&c)) {
+                    bad.push(format!("{name}: class {class:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "payload fields without a data class (key, identity or content): {bad:#?}"
+    );
+}
+
+/// Identity lives in the person store and reaches clients through the `user`
+/// aggregate. Anywhere else it is a copy history keeps.
+#[test]
+fn identity_is_on_the_user_aggregate_only() {
+    let mut found = BTreeSet::new();
+    for agg in all_aggregates() {
+        if agg == SyncAggregate::User {
+            continue;
+        }
+        let m = load_manifest(agg.as_str());
+        for (name, entry) in all_fields(&m) {
+            if entry.get("class").and_then(|c| c.as_str()) == Some("identity") {
+                found.insert(name);
+            }
+        }
+    }
+    let listed: BTreeSet<String> = IDENTITY_OUTSIDE_USER
+        .iter()
+        .map(|(f, _)| f.to_string())
+        .collect();
+    let unlisted: Vec<&String> = found.difference(&listed).collect();
+    assert!(
+        unlisted.is_empty(),
+        "identity fields outside the user aggregate (send the person's key instead): \
+         {unlisted:?}"
+    );
+    let stale: Vec<&String> = listed.difference(&found).collect();
+    assert!(
+        stale.is_empty(),
+        "IDENTITY_OUTSIDE_USER entries no payload carries any more; delete them: {stale:?}"
+    );
+}
+
+/// The top-level `"key":` entries of the JSON object literal that opens at
+/// `src[open]`.
+fn literal_keys(src: &str, open: usize) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let key = Regex::new(r#"^"([A-Za-z_0-9]+)"\s*:"#).expect("key pattern");
+    let (mut depth, mut in_str, mut keys) = (0usize, false, Vec::new());
+    let mut i = open;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_str {
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            b'"' => {
+                if depth == 1 {
+                    if let Some(c) = key.captures(&src[i..]) {
+                        keys.push(c[1].to_string());
+                    }
+                }
+                in_str = true;
+            }
+            b'{' | b'[' | b'(' => depth += 1,
+            b'}' | b']' | b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    keys
+}
+
+/// Every key of a `json!({...})` literal written as a `SyncEmit`'s `data` is
+/// declared in its aggregate's manifest. Payloads built elsewhere are checked
+/// at runtime by `emit::record` in the paths the tests run; this reaches the
+/// literal ones no test runs.
+#[test]
+fn every_literal_payload_key_is_declared() {
+    let block = Regex::new(r"SyncEmit\s*\{").expect("block pattern");
+    let aggregate = Regex::new(r"SyncAggregate::(\w+)").expect("aggregate pattern");
+    let data_field = Regex::new(r"\bdata\s*[:,}]").expect("data field pattern");
+    let literal =
+        Regex::new(r"^data\s*:\s*(?:serde_json::)?json!\s*\(\s*\{").expect("literal pattern");
+    let by_variant: Vec<(String, SyncAggregate)> = all_aggregates()
+        .into_iter()
+        .map(|a| (format!("{a:?}"), a))
+        .collect();
+    let mut undeclared = Vec::new();
+    for (rel, src) in emitting_source() {
+        for m in block.find_iter(&src) {
+            let rest = &src[m.end()..(m.end() + 4000).min(src.len())];
+            let Some(variant) = aggregate.captures(&rest[..600.min(rest.len())]) else {
+                continue;
+            };
+            let Some(agg) = by_variant
+                .iter()
+                .find(|(v, _)| v == &variant[1])
+                .map(|(_, a)| *a)
+            else {
+                continue;
+            };
+            // The block's own `data` field; a shorthand `data,` or a call
+            // is checked at runtime instead.
+            let Some(field) = data_field.find(rest) else {
+                continue;
+            };
+            let Some(d) = literal.find(&rest[field.start()..]) else {
+                continue;
+            };
+            let manifest = load_manifest(agg.as_str());
+            for key in literal_keys(rest, field.start() + d.end() - 1) {
+                if !manifest.fields.contains_key(&key) && !manifest.event_fields.contains_key(&key)
+                {
+                    undeclared.push(format!("{}.{key} ({rel})", agg.as_str()));
+                }
+            }
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "payload keys no manifest declares: {undeclared:#?}"
+    );
 }
