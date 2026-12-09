@@ -2095,7 +2095,6 @@ pub async fn create_my_ticket(
         let annotation = crate::repository::tickets::TicketCreationAnnotation {
             source: Some("portal".to_string()),
             subject: Some(title.clone()),
-            ..Default::default()
         };
         let ticket = crate::repository::tickets::create_ticket_with_annotation(
             conn, new_ticket, annotation, None,
