@@ -227,3 +227,53 @@ fn keyset_pagination_is_gap_free() {
     })
     .expect("with_actor_context");
 }
+
+/// A `user` event keeps the person's key; the feed (and its export, which
+/// reads the same list) names them as they are now, and someone with no row
+/// left as "Erased person", never a bare key.
+#[test]
+fn user_entries_name_the_person() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let actor = ActorContext::user(uuid::Uuid::now_v7(), None);
+
+    with_actor_context::<_, diesel::result::Error>(&mut conn, &actor, |conn| {
+        let person = insert_user(conn, "Grace Current");
+        let gone = uuid::Uuid::now_v7();
+        for who in [person.uuid, gone] {
+            backend::sync::emit::record(
+                conn,
+                backend::sync::emit::SyncEmit {
+                    aggregate: SyncAggregate::User,
+                    aggregate_id: who.to_string(),
+                    op: SyncOp::Update,
+                    event_type: "user.updated",
+                    data: serde_json::json!({ "uuid": who }),
+                    groups: backend::sync::groups::workspace(),
+                    causation_id: None,
+                },
+            )?;
+        }
+
+        let page = audit::list(conn, &AuditFilter::default(), None, 100)?;
+        let name_of = |who: uuid::Uuid, kind: &str| {
+            page.entries
+                .iter()
+                .filter_map(|e| e.target.as_ref())
+                .find(|t| t.kind == kind && t.id == who.to_string())
+                .and_then(|t| t.name.clone())
+        };
+        assert_eq!(
+            name_of(person.uuid, "user").as_deref(),
+            Some("Grace Current")
+        );
+        assert_eq!(name_of(gone, "user").as_deref(), Some("Erased person"));
+        // The row diff of the person's own row names them too.
+        assert_eq!(
+            name_of(person.uuid, "users").as_deref(),
+            Some("Grace Current")
+        );
+        Ok(())
+    })
+    .expect("with_actor_context");
+}
