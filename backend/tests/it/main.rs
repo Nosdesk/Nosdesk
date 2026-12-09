@@ -206,6 +206,7 @@ mod people_of_another_workspace;
 mod people_removed_under_1_0;
 mod person_addresses_migration;
 mod person_data_canary;
+mod person_erasure;
 mod plugin_api_quick_wins;
 mod plugin_audience;
 mod plugin_bundle_isolation;

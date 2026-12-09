@@ -220,3 +220,59 @@ fn the_person_store_is_the_identity_tables() {
     ];
     assert_eq!(identity, expected);
 }
+
+/// The erasure engine deletes a person's identity and trace rows through the
+/// subject column the registry names. Every identity or trace table whose
+/// rows cascade from `users` (the person's own rows) names one, the column exists and points at `users`,
+/// and every identity table with a subject refuses rows for an erased person.
+#[test]
+fn identity_and_trace_tables_name_their_subject() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let unnamed = names(
+        &mut conn,
+        "SELECT DISTINCT t.table_name AS name \
+         FROM public.data_class_tables() t \
+         JOIN pg_constraint k ON k.conrelid = ('public.' || quote_ident(t.table_name))::regclass \
+          AND k.contype = 'f' AND k.confrelid = 'public.users'::regclass \
+          AND k.confdeltype = 'c' \
+         WHERE t.class IN ('identity', 'trace') AND t.table_name <> 'users' \
+           AND NOT EXISTS (SELECT 1 FROM public.data_class_subjects() s \
+                           WHERE s.table_name = t.table_name) \
+         ORDER BY 1",
+    );
+    assert!(
+        unnamed.is_empty(),
+        "identity or trace tables with a key to users and no subject column: {unnamed:?}"
+    );
+    let not_keys = names(
+        &mut conn,
+        "SELECT s.table_name || '.' || s.column_name AS name \
+         FROM public.data_class_subjects() s \
+         WHERE NOT EXISTS ( \
+           SELECT 1 FROM pg_constraint k \
+           JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) \
+           WHERE k.conrelid = ('public.' || quote_ident(s.table_name))::regclass \
+             AND k.contype = 'f' AND k.confrelid = 'public.users'::regclass \
+             AND a.attname = s.column_name)",
+    );
+    assert!(
+        not_keys.is_empty(),
+        "subject columns with no foreign key to users: {not_keys:?}"
+    );
+    let unguarded = names(
+        &mut conn,
+        "SELECT DISTINCT s.table_name AS name \
+         FROM public.data_class_subjects() s \
+         WHERE s.class = 'identity' \
+           AND NOT EXISTS (SELECT 1 FROM pg_trigger g \
+                           JOIN pg_proc p ON p.oid = g.tgfoid \
+                           WHERE g.tgrelid = ('public.' || quote_ident(s.table_name))::regclass \
+                             AND p.proname = 'refuse_erased_person') \
+         ORDER BY 1",
+    );
+    assert!(
+        unguarded.is_empty(),
+        "identity tables that would take a row for an erased person: {unguarded:?}"
+    );
+}

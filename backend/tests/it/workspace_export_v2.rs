@@ -299,7 +299,7 @@ async fn an_export_carries_people_without_credentials_and_imports() {
     // kept here since the source's account is gone.
     assert_eq!(
         back.avatar_url,
-        Some(format!("/uploads/{}", person.avatar_key))
+        Some(format!("/uploads/users/{}/avatar.webp", person.uuid))
     );
     let identity: Identity = diesel::sql_query(
         "SELECT password_hash FROM user_auth_identities WHERE user_uuid = $1 AND workspace_id = $2",

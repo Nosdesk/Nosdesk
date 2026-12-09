@@ -5,12 +5,15 @@
 //! every path that copies identity today: their tickets and inbound mail,
 //! replies quoting them, mail sent to them, staff notifications, searches for
 //! them, the audit trail and sync history, the search index and their files.
-//! Today's erasure (soft delete, then `purge_user` as the scheduled job runs
-//! it) follows, then every string column of every classified table, the
-//! search index and the storage listing are swept for the canaries.
+//! The sweep runs twice: for an account, soft deleted and then purged as the
+//! scheduled job purges one (`purge_user`), and for a contact of the
+//! workspace, erased in place by the engine (`repository::person_erasure`)
+//! as a workspace admin's Erase does. After each, every string column of
+//! every classified table, the search index and the storage listing are
+//! swept for the canaries.
 //!
 //! What the sweep finds today is listed in [`KNOWN_LEAKS`], each with the
-//! audit finding it belongs to. A leak not listed fails the test, and so does
+//! audit finding it belongs to and the paths it happens on. A leak not listed fails the test, and so does
 //! a listed one that no longer happens: the slice that closes it deletes its
 //! entry. A new table or column that stores identity fails here once the seed
 //! reaches it, until it is classified and erased.
@@ -29,7 +32,7 @@ use backend::repository::comments::{create_comment_with_annotation, CommentCreat
 use backend::repository::tickets::{create_ticket_with_annotation, TicketCreationAnnotation};
 use backend::services::search::{SearchQuery, SearchService};
 use backend::sync::actor::ActorContext;
-use backend::sync::session::{pin_workspace, with_actor_bypass_context};
+use backend::sync::session::{pin_workspace, with_actor_bypass_context, with_actor_context};
 
 use crate::common::{self, TestPooledConn};
 
@@ -63,7 +66,7 @@ const AUDITED: &[&str] = &[
 /// `storage.<prefix>`), which canaries, and the audit finding that covers
 /// them. The slice that closes one deletes its line, or the canaries it no
 /// longer leaks.
-const KNOWN_LEAKS: &[(&str, &[&str], &str)] = &[
+const KNOWN_LEAKS: &[(&str, &[&str], &str, Paths)] = &[
     // History keeps identity values (F2): `user.*` payloads carry the name,
     // address, pronouns and avatar, and `comment.created`/`ticket.created`
     // carry `created_via.from_email`/`from_name`.
@@ -77,79 +80,144 @@ const KNOWN_LEAKS: &[(&str, &[&str], &str)] = &[
             "users_avatar_thumb",
         ],
         "F2",
+        Both,
     ),
     // The audit trigger snapshots profiles, phones, addresses and the user
     // row but its name, and the purge's own deletes add more (F2).
-    ("audit_log.before_jsonb", AUDITED, "F2"),
-    ("audit_log.after_jsonb", AUDITED, "F2"),
+    ("audit_log.before_jsonb", AUDITED, "F2", Both),
+    ("audit_log.after_jsonb", AUDITED, "F2", Both),
     // What the person wrote, and replies quoting it, are content: the
     // redaction review reaches them, not the erasure (F2, content).
-    ("sync_actions.data", &["sig_name", "sig_phone"], "F2"),
-    ("comments.content", &["sig_name", "sig_phone"], "F2"),
-    ("comments.quoted_content", &["sig_name", "sig_phone"], "F2"),
+    ("sync_actions.data", &["sig_name", "sig_phone"], "F2", Both),
+    ("comments.content", &["sig_name", "sig_phone"], "F2", Both),
+    (
+        "comments.quoted_content",
+        &["sig_name", "sig_phone"],
+        "F2",
+        Both,
+    ),
     // Every To and Cc, as strings (F7).
-    ("comments.channel_metadata", &["user_emails_email"], "F7"),
+    (
+        "comments.channel_metadata",
+        &["user_emails_email"],
+        "F7",
+        Both,
+    ),
     // Mail, notification and search copies are never pruned or purged (F10).
-    ("outbound_emails.recipient", &["user_emails_email"], "F10"),
+    (
+        "outbound_emails.recipient",
+        &["user_emails_email"],
+        "F10",
+        Both,
+    ),
     (
         "outbound_emails.headers_json",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
     (
         "outbound_emails.bounce_recipient",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
     (
         "outbound_emails.bounce_diagnostic",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
-    ("outbound_emails.body_text", &["users_name"], "F10"),
+    ("outbound_emails.body_text", &["users_name"], "F10", Both),
     (
         "channel_messages.from_address",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
     (
         "channel_messages.raw_metadata",
         &["user_emails_email", "users_name"],
         "F10",
+        Both,
     ),
     (
         "inbound_dead_letters.from_address",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
     (
         "inbound_dead_letters.envelope_recipient",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
-    ("email_suppressions.email", &["user_emails_email"], "F10"),
+    (
+        "email_suppressions.email",
+        &["user_emails_email"],
+        "F10",
+        Both,
+    ),
     (
         "email_suppressions.bounce_diagnostic",
         &["user_emails_email"],
         "F10",
+        Both,
     ),
-    ("notifications.title", &["users_name"], "F10"),
-    ("notifications.body", &["users_name"], "F10"),
-    ("notification_deliveries.payload", &["users_name"], "F10"),
-    ("search_query_log.query_raw", &["users_name"], "F10"),
-    ("search_query_log.query_norm", &["users_name"], "F10"),
+    ("notifications.title", &["users_name"], "F10", Both),
+    ("notifications.body", &["users_name"], "F10", Both),
+    (
+        "notification_deliveries.payload",
+        &["users_name"],
+        "F10",
+        Both,
+    ),
+    ("search_query_log.query_raw", &["users_name"], "F10", Both),
+    ("search_query_log.query_norm", &["users_name"], "F10", Both),
     // A cached 2xx response that names the person, kept 24 hours by the
     // idempotency prune (F30).
     (
         "idempotency_keys.response_body",
         &["user_emails_email", "users_name"],
         "F30",
+        Both,
     ),
     // Search keeps comment documents of purged comments (F19).
-    ("search.comment", &["document"], "F19"),
-    // Files outside any purged prefix (F3).
-    ("storage.users/avatars", &["file"], "F3"),
-    ("storage.email_raw", &["file"], "F3"),
+    ("search.comment", &["document"], "F19", Account),
+    // An erased contact's comments stay, and what they wrote names them
+    // (F2, content).
+    ("search.comment", &["document"], "F2", Contact),
+    // Raw mail outside any purged prefix (F3; mail is slice 4).
+    ("storage.email_raw", &["file"], "F3", Both),
+];
+
+/// Which erasure a leak happens after.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Paths {
+    Both,
+    /// An account, soft deleted and purged.
+    Account,
+    /// A contact, erased in place by the engine.
+    Contact,
+}
+use Paths::{Account, Both, Contact};
+
+impl Paths {
+    fn includes(self, path: Paths) -> bool {
+        self == Both || self == path
+    }
+}
+
+/// Identity columns a contact can't hold a value in (the contact guards
+/// refuse the row), so the contact's seed leaves them empty.
+const NOT_SEEDED_FOR_A_CONTACT: &[&str] = &[
+    "user_emails.email",
+    "user_emails.email_key",
+    "passkey_credentials.credential_id",
+    "passkey_credentials.name",
+    "passkey_credentials.credential",
+    "user_auth_identities.password_hash",
 ];
 
 /// Identity columns the seed writes no canary to, and why. Every other
@@ -201,6 +269,10 @@ const NOT_SEEDED: &[(&str, &str)] = &[
     ("users.feature_flag_overrides", "flags, name no one"),
     ("users.platform_role", "a fixed vocabulary"),
     ("users.claim_reason", "a fixed vocabulary"),
+    (
+        "erasure_ledger.address_hashes",
+        "keyed hashes the engine writes, never a canary",
+    ),
     ("workspace_members.role", "a fixed vocabulary"),
 ];
 
@@ -330,7 +402,16 @@ fn search_hits(search: &SearchService, workspace_id: i32, canaries: &Canaries) -
 }
 
 #[actix_rt::test]
-async fn an_erased_person_leaves_only_the_known_leaks() {
+async fn a_purged_account_leaves_only_the_known_leaks() {
+    canary(Account).await;
+}
+
+#[actix_rt::test]
+async fn an_erased_contact_leaves_only_the_known_leaks() {
+    canary(Contact).await;
+}
+
+async fn canary(path: Paths) {
     let db = common::TestDb::new();
     let pool = db.pool_with_size(2);
     let storage = common::test_storage();
@@ -343,10 +424,15 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
     let email = c.email("user_emails_email");
     let phone = c.of("user_phone_numbers_phone");
 
-    // The person: an account seated as a requester in A, with everything the
-    // person store can hold.
-    let person = common::insert_plain_user(&mut conn, "Canary Person");
-    common::seat(&mut conn, ws, person, "member");
+    // The person: an account seated as a requester in A, or a contact of A,
+    // with everything the person store can hold.
+    let person = if path == Account {
+        let person = common::insert_plain_user(&mut conn, "Canary Person");
+        common::seat(&mut conn, ws, person, "member");
+        person
+    } else {
+        common::insert_contact(&mut conn, ws, "Canary Person", Some(&email))
+    };
     let actor = ActorContext::system(REF);
     with_actor_bypass_context(&mut conn, &actor, |conn| {
         pin_workspace(conn, ws)?;
@@ -356,7 +442,7 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
                 name: Some(name.clone()),
                 pronouns: Some(c.of("users_pronouns")),
                 avatar_url: Some(format!(
-                    "/uploads/users/avatars/{person}_{}.webp",
+                    "/uploads/users/{person}/avatar.webp?{}",
                     c.of("users_avatar_url")
                 )),
                 banner_url: Some(c.of("users_banner_url")),
@@ -373,25 +459,39 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
 
     let p = person.to_string();
     let w = ws.to_string();
+    let kind = if path == Account {
+        "account"
+    } else {
+        "contact"
+    };
     let s = staff.to_string();
     let seeds: Vec<(&str, Vec<String>)> = vec![
         (
             "UPDATE users SET username = $1, mfa_secret = convert_to($2, 'UTF8'), mfa_secret_kek_id = 1 WHERE uuid = $3::uuid",
             vec![c.of("users_uname"), c.of("users_mfa_secret"), p.clone()],
         ),
+        // A contact's address is its workspace's, made with it above.
         (
-            "INSERT INTO user_emails (user_uuid, email, is_primary) VALUES ($1::uuid, $2, true)",
-            vec![p.clone(), email.clone()],
+            "INSERT INTO user_emails (user_uuid, email, is_primary) \
+             SELECT $1::uuid, $2, true WHERE $3 = 'account'",
+            vec![p.clone(), email.clone(), kind.to_string()],
         ),
+        // A contact signs in only through its workspace's providers, with
+        // no password.
         (
-            "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, email, metadata, password_hash) \
-             VALUES ($1::uuid, 'oidc', $2, $3, jsonb_build_object('name', $4::text), $5)",
+            "INSERT INTO user_auth_identities (user_uuid, provider_type, external_id, email, metadata, \
+                                               password_hash, workspace_id) \
+             VALUES ($1::uuid, 'oidc', $2, $3, jsonb_build_object('name', $4::text), \
+                     CASE WHEN $6 = 'account' THEN $5 END, \
+                     CASE WHEN $6 = 'contact' THEN $7::int END)",
             vec![
                 p.clone(),
                 c.of("user_auth_identities_external_id"),
                 c.email("user_auth_identities_email"),
                 c.of("user_auth_identities_metadata"),
                 c.of("user_auth_identities_password_hash"),
+                kind.to_string(),
+                w.clone(),
             ],
         ),
         (
@@ -433,12 +533,13 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
         ),
         (
             "INSERT INTO passkey_credentials (user_uuid, credential_id, name, credential) \
-             VALUES ($1::uuid, $2, $3, jsonb_build_object('key', $4::text))",
+             SELECT $1::uuid, $2, $3, jsonb_build_object('key', $4::text) WHERE $5 = 'account'",
             vec![
                 p.clone(),
                 c.of("passkey_credentials_credential_id"),
                 c.of("passkey_credentials_name"),
                 c.of("passkey_credentials_credential"),
+                kind.to_string(),
             ],
         ),
         (
@@ -509,11 +610,16 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
         )
         .await
         .expect("store the raw mail");
-    let avatar_key = format!("users/avatars/{person}_avatar.webp");
-    storage
-        .put_file(b"webp", &avatar_key, "image/webp")
-        .await
-        .expect("store the avatar");
+    // Their photos: under their own prefix, and one from before photos had
+    // a prefix per person.
+    let avatar_key = format!("users/{person}/avatar.webp");
+    let legacy_avatar_key = format!("users/avatars/{person}_avatar.webp");
+    for key in [&avatar_key, &legacy_avatar_key] {
+        storage
+            .put_file(b"webp", key, "image/webp")
+            .await
+            .expect("store the avatar");
+    }
     // What they typed: a signature naming them, in their own words.
     let signature = format!("Regards, {}, {}", c.of("sig_name"), c.of("sig_phone"));
     let ticket_id = with_actor_bypass_context(&mut conn, &actor, |conn| {
@@ -649,6 +755,7 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
         .iter()
         .filter(|col| !before.contains_key(*col))
         .filter(|col| !NOT_SEEDED.iter().any(|(n, _)| n == col))
+        .filter(|col| path == Account || !NOT_SEEDED_FOR_A_CONTACT.contains(&col.as_str()))
         .collect();
     assert!(
         unseeded.is_empty(),
@@ -669,26 +776,49 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
         "the person is in the search index before the erasure"
     );
 
-    // Today's erasure: soft delete, then the purge as the scheduled job runs
-    // it (elevated, pinned to the home workspace), then what its search
-    // observer queues.
-    with_actor_bypass_context(&mut conn, &actor, |conn| {
-        pin_workspace(conn, ws)?;
-        backend::repository::users::soft_delete_user(&person, conn)
-    })
-    .expect("soft delete");
-    with_actor_bypass_context(
-        &mut conn,
-        &ActorContext::system("scheduler:user_purge"),
-        |conn| {
+    if path == Account {
+        // An account: soft delete, then the purge as the scheduled job runs
+        // it (elevated, pinned to the home workspace), then what its search
+        // observer queues, then the person's files.
+        with_actor_bypass_context(&mut conn, &actor, |conn| {
             pin_workspace(conn, ws)?;
-            backend::repository::users::purge_user(&person, conn, None)
-        },
-    )
-    .expect("purge");
-    search
-        .delete_user(&p)
-        .expect("drop the person's search documents");
+            backend::repository::users::soft_delete_user(&person, conn)
+        })
+        .expect("soft delete");
+        with_actor_bypass_context(
+            &mut conn,
+            &ActorContext::system("scheduler:user_purge"),
+            |conn| {
+                pin_workspace(conn, ws)?;
+                backend::repository::users::purge_user(&person, conn, None)
+            },
+        )
+        .expect("purge");
+        search
+            .delete_user(&p)
+            .expect("drop the person's search documents");
+        backend::services::person_erasure::delete_person_files(storage.as_ref(), person, &[]).await;
+    } else {
+        // A contact: erased in place by a workspace admin, as the Erase
+        // action runs it (pinned, under RLS), then the engine's own finish
+        // for files and search.
+        let erased = with_actor_context(
+            &mut conn,
+            &ActorContext::user_at_workspace(staff, ws),
+            |conn| {
+                backend::repository::person_erasure::erase_in_place(
+                    conn,
+                    ws,
+                    person,
+                    Some(staff),
+                    backend::repository::person_erasure::Basis::WorkspaceAction,
+                )
+            },
+        )
+        .expect("erase")
+        .expect("the contact can be erased");
+        backend::services::person_erasure::finish(&erased, storage.clone(), Some(&search)).await;
+    }
 
     // The sweep.
     let mut leaks: BTreeMap<String, BTreeSet<String>> = sweep(&mut conn, &c);
@@ -700,6 +830,7 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
     }
     for (prefix, label) in [
         ("users/avatars/", "users/avatars"),
+        (&*format!("users/{person}/"), "users/{person}"),
         (&*format!("ws/{ws}/email_raw/"), "email_raw"),
     ] {
         let keys = storage.list_prefix(prefix).await.unwrap_or_default();
@@ -713,7 +844,8 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
 
     let known: BTreeSet<(&str, &str)> = KNOWN_LEAKS
         .iter()
-        .flat_map(|(at, labels, _)| labels.iter().map(move |l| (*at, *l)))
+        .filter(|(_, _, _, paths)| paths.includes(path))
+        .flat_map(|(at, labels, _, _)| labels.iter().map(move |l| (*at, *l)))
         .collect();
     let unknown: Vec<String> = leaks
         .iter()
@@ -738,4 +870,5 @@ async fn an_erased_person_leaves_only_the_known_leaks() {
 
     let _ = storage.delete_file(&raw_key).await;
     let _ = storage.delete_file(&avatar_key).await;
+    let _ = storage.delete_file(&legacy_avatar_key).await;
 }

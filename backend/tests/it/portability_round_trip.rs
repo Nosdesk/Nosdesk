@@ -241,7 +241,7 @@ fn add_person(
 /// Give `uuid` an uploaded avatar.
 async fn give_avatar(pool: &TestPool, uuid: Uuid, shade: u8) -> (String, Vec<u8>) {
     let bytes = png(shade);
-    let key = format!("users/avatars/{uuid}_avatar.png");
+    let key = format!("users/{uuid}/avatar.png");
     test_storage()
         .put_file(&bytes, &key, "image/png")
         .await

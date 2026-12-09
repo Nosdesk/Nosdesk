@@ -1224,6 +1224,7 @@ fn user_webhooks_and_other_members_sync_rows_carry_no_platform_role_or_dashboard
             "avatar_url",
             "deleted_at",
             "email",
+            "erased_at",
             "name",
             "pronouns",
             "uuid",
