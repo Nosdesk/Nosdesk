@@ -272,6 +272,7 @@ mod support_access_self_hosted;
 mod sync_audiences;
 mod sync_bootstrap_workspace_scope;
 mod sync_emit_lint;
+mod sync_history_by_key;
 mod sync_model_registry;
 mod sync_snapshot_contract;
 mod sync_snapshot_max_age;
