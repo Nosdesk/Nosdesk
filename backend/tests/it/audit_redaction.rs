@@ -3,10 +3,12 @@
 //! still recording *that* the column changed.
 //!
 //! Exercised against `users`, whose trigger is attached with
-//! `audit_log_trigger('uuid', 'name', 'mfa_secret', 'mfa_backup_codes')`
-//! by migration 2026-05-25-140000. If someone re-attaches that trigger
-//! without the exclusion list, or regresses the function, these
-//! assertions fail.
+//! `audit_log_trigger('uuid', 'name', 'mfa_secret', 'mfa_backup_codes')`,
+//! and the person store's other audited tables. The trigger also leaves out
+//! every column the data class registry classes `identity`, so pronouns,
+//! phones, addresses and profile fields are recorded as changed, never
+//! valued. If someone re-attaches a trigger without the exclusion list, or
+//! regresses the function, these assertions fail.
 
 use crate::common::{insert_user, TestDb};
 use diesel::prelude::*;
@@ -73,9 +75,19 @@ fn audit_trigger_redacts_pii_and_credentials() {
         "mfa_secret_changed should be false (left null on insert)"
     );
     assert!(
-        after.get("platform_role").is_some(),
-        "non-redacted columns must still be captured by value"
+        after.get("mfa_enabled").is_some(),
+        "columns that name no one must still be captured by value"
     );
+    for identity in ["pronouns", "username", "avatar_url", "platform_role"] {
+        assert!(
+            after.get(identity).is_none(),
+            "identity column `{identity}` (data class registry) must not land in the audit diff"
+        );
+        assert!(
+            after.get(format!("{identity}_changed")).is_some(),
+            "identity column `{identity}` is recorded as changed or not"
+        );
+    }
 
     // --- UPDATE: change the PII name and set a credential ---
     // mfa_secret is BYTEA in the framed-blob schema; the redaction
@@ -174,4 +186,70 @@ fn auth_and_identity_tables_have_no_audit_trigger() {
              and is written outside workspace context; that 500s login/auth)"
         );
     }
+}
+
+#[derive(QueryableByName)]
+struct Leaked {
+    #[diesel(sql_type = Text)]
+    snapshot: String,
+}
+
+/// Every write to the person store's audited tables records which identity
+/// columns changed and no value of one: the trigger reads the data class
+/// registry, so no table needs its own list.
+#[test]
+fn identity_columns_are_recorded_as_changed_never_valued() {
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let user = insert_user(&mut conn, "Audit Probe");
+    let p = user.uuid.to_string();
+
+    for statement in [
+        "INSERT INTO user_phone_numbers (user_uuid, phone, phone_type, label) \
+         VALUES ($1::uuid, 'auditprobe_phone', 'mobile', 'auditprobe_label')",
+        "INSERT INTO user_addresses (user_uuid, address_type, street, city, postal_code) \
+         VALUES ($1::uuid, 'home', 'auditprobe_street', 'auditprobe_city', 'auditprobe_postcode')",
+        "INSERT INTO user_profiles (user_uuid, job_title, department, custom_fields) \
+         VALUES ($1::uuid, 'auditprobe_title', 'auditprobe_dept', '{\"badge\": \"auditprobe_badge\"}')",
+        "UPDATE user_phone_numbers SET phone = 'auditprobe_phone2' WHERE user_uuid = $1::uuid",
+        "UPDATE user_addresses SET street = 'auditprobe_street2' WHERE user_uuid = $1::uuid",
+        "UPDATE user_profiles SET job_title = 'auditprobe_title2' WHERE user_uuid = $1::uuid",
+        "UPDATE users SET pronouns = 'auditprobe_pronouns', username = 'auditprobe_uname' \
+         WHERE uuid = $1::uuid",
+        "DELETE FROM user_phone_numbers WHERE user_uuid = $1::uuid",
+        "DELETE FROM user_addresses WHERE user_uuid = $1::uuid",
+        "DELETE FROM user_profiles WHERE user_uuid = $1::uuid",
+    ] {
+        diesel::sql_query(statement)
+            .bind::<Text, _>(&p)
+            .execute(&mut conn)
+            .unwrap_or_else(|e| panic!("{statement}: {e}"));
+    }
+
+    let leaked: Vec<Leaked> = diesel::sql_query(
+        "SELECT concat_ws(' ', table_name, op, before_jsonb::text, after_jsonb::text) AS snapshot \
+         FROM audit_log \
+         WHERE (before_jsonb::text LIKE '%auditprobe%' OR after_jsonb::text LIKE '%auditprobe%')",
+    )
+    .load(&mut conn)
+    .expect("audit rows");
+    assert!(
+        leaked.is_empty(),
+        "identity values in the audit trail: {:#?}",
+        leaked.iter().map(|l| &l.snapshot).collect::<Vec<_>>()
+    );
+
+    let flagged: i64 = diesel::sql_query(
+        "SELECT count(*) AS n FROM audit_log \
+         WHERE table_name = 'user_phone_numbers' AND op = 'U' \
+           AND (after_jsonb ->> 'phone_changed')::boolean \
+           AND changed_cols @> ARRAY['phone']",
+    )
+    .get_result::<TriggerCount>(&mut conn)
+    .expect("flag count")
+    .n;
+    assert!(
+        flagged >= 1,
+        "the phone change is recorded, without its value"
+    );
 }
