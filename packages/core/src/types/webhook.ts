@@ -92,6 +92,7 @@ export const WEBHOOK_EVENTS: WebhookEvent[] = [
   { value: 'user.created',          labelKey: 'admin-webhooks-event-user-created',          categoryKey: 'admin-webhooks-category-users',         category: 'Users' },
   { value: 'user.updated',          labelKey: 'admin-webhooks-event-user-updated',          categoryKey: 'admin-webhooks-category-users',         category: 'Users' },
   { value: 'user.deleted',          labelKey: 'admin-webhooks-event-user-deleted',          categoryKey: 'admin-webhooks-category-users',         category: 'Users' },
+  { value: 'person.erased',         labelKey: 'admin-webhooks-event-person-erased',         categoryKey: 'admin-webhooks-category-users',         category: 'Users' },
 ];
 
 // Group events by category

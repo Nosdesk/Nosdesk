@@ -3013,6 +3013,7 @@ admin-webhooks-event-documentation-updated = Documentation mise à jour
 admin-webhooks-event-user-created = Utilisateur créé
 admin-webhooks-event-user-updated = Utilisateur mis à jour
 admin-webhooks-event-user-deleted = Utilisateur supprimé
+admin-webhooks-event-person-erased = Personne effacée
 # TODO native-review fr-FR for the webhook event keys below.
 admin-webhooks-event-ticket-sla-breached = SLA du ticket dépassé
 admin-webhooks-event-asset-created = Appareil créé

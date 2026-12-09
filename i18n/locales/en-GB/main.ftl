@@ -1647,6 +1647,7 @@ admin-webhooks-event-documentation-updated = Documentation updated
 admin-webhooks-event-user-created = User created
 admin-webhooks-event-user-updated = User updated
 admin-webhooks-event-user-deleted = User deleted
+admin-webhooks-event-person-erased = Person erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA breached
 admin-webhooks-event-asset-created = Asset created
 admin-webhooks-event-asset-deleted = Asset deleted

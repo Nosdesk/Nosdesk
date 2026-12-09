@@ -2883,6 +2883,7 @@ admin-webhooks-event-documentation-updated = Documentation Updated
 admin-webhooks-event-user-created = User Created
 admin-webhooks-event-user-updated = User Updated
 admin-webhooks-event-user-deleted = User Deleted
+admin-webhooks-event-person-erased = Person Erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA Breached
 admin-webhooks-event-asset-created = Asset Created
 admin-webhooks-event-asset-deleted = Asset Deleted

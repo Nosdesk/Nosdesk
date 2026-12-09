@@ -9,6 +9,7 @@ import Icon from '@/components/common/Icon.vue'
 import CommentContent from '@/components/ticketComponents/CommentContent.vue'
 import TicketStatusIcon from '@/components/TicketStatusIcon.vue'
 import { formatDate, formatDateTime, formatRelativeTime } from '@nosdesk/core/utils/dateUtils'
+import { erasedPersonLabel } from '@nosdesk/core/utils/personName'
 import { ticketRoute } from '@nosdesk/core/utils/ticketRoutes'
 
 import AttachmentPicker from '../components/AttachmentPicker.vue'
@@ -240,11 +241,11 @@ async function sendReply(): Promise<void> {
                 class="absolute left-4 top-10 bottom-0 w-px bg-[var(--color-border-default)]"
                 aria-hidden="true"
               />
-              <PortalAvatar :name="comment.author.name" :src="comment.author.avatar_url" />
+              <PortalAvatar :name="comment.author.name || erasedPersonLabel()" :src="comment.author.avatar_url" />
               <div class="flex flex-col gap-1.5 flex-1 min-w-0">
                 <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
                   <span class="font-medium text-primary">
-                    {{ comment.author.is_you ? t('portal-thread-you') : comment.author.name }}
+                    {{ comment.author.is_you ? t('portal-thread-you') : comment.author.name || erasedPersonLabel() }}
                   </span>
                   <span
                     v-if="comment.author.is_staff"

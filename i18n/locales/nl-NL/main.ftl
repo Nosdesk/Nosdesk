@@ -3009,6 +3009,7 @@ admin-webhooks-event-documentation-updated = Documentatie bijgewerkt
 admin-webhooks-event-user-created = Gebruiker aangemaakt
 admin-webhooks-event-user-updated = Gebruiker bijgewerkt
 admin-webhooks-event-user-deleted = Gebruiker verwijderd
+admin-webhooks-event-person-erased = Persoon gewist
 # TODO native-review nl-NL for the webhook event keys below.
 admin-webhooks-event-ticket-sla-breached = SLA van ticket overschreden
 admin-webhooks-event-asset-created = Apparaat aangemaakt
