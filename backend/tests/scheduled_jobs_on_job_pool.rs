@@ -52,6 +52,7 @@ const SEEDED: &[&str] = &[
     "webhook_deliveries.prune",
     "audit_log.drop_old_partitions",
     "users.purge_soft_deleted",
+    "erasure_ledger.expire_keys",
     "workspaces.purge_archived",
     "workspaces.purge_files",
     "sla.detect_breaches",
@@ -194,6 +195,16 @@ fn seed(conn: &mut Conn) -> Seeded {
         conn,
         "INSERT INTO idempotency_keys (key, response_body, response_status, created_at) \
          VALUES ('old-key', '{}'::jsonb, 200, now() - interval '3 days')",
+    );
+    // An erasure whose keys have been kept their 90 days.
+    exec(
+        conn,
+        &format!(
+            "INSERT INTO erasure_ledger (workspace_id, person_uuid, scope, basis, engine_version, \
+                                         address_hashes, certificate, keys_expire_at) \
+             VALUES ({a}, NULL, 'workspace', 'workspace_action', 1, ARRAY['hash'], '{{}}'::jsonb, \
+                     now() - interval '1 day')"
+        ),
     );
     exec(
         conn,
@@ -627,6 +638,11 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
         &mut conn,
         "expired refresh token pruned",
         "SELECT count(*) AS n FROM refresh_tokens WHERE expires_at < now()".into(),
+    );
+    gone(
+        &mut conn,
+        "expired erasure ledger keys cleared",
+        "SELECT count(*) AS n FROM erasure_ledger WHERE address_hashes IS NOT NULL".into(),
     );
     gone(
         &mut conn,
