@@ -128,15 +128,10 @@ async function releaseHold(): Promise<void> {
 
 <template>
   <Callout v-if="visible" severity="error">
-    <template #header>
-      <p class="font-medium text-primary">{{ t('person-erasure-title') }}</p>
-      <p class="text-secondary mt-0.5">{{ t('person-erasure-subtitle') }}</p>
-    </template>
-
     <div class="p-6 flex flex-col gap-4">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="flex-1 flex flex-col gap-1">
-          <h3 class="text-base font-medium text-primary">{{ t('person-erasure-action-title') }}</h3>
+          <h3 class="text-base font-medium text-primary">{{ t('person-erasure-action-title', { name }) }}</h3>
           <p class="text-sm text-secondary">
             {{ refusalText ?? t('person-erasure-action-description', { name }) }}
           </p>
@@ -189,27 +184,28 @@ async function releaseHold(): Promise<void> {
   <Modal :show="showModal" :title="t('person-erasure-modal-title')" @close="showModal = false">
     <div v-if="preview" class="flex flex-col gap-4">
       <div class="bg-status-error/20 border border-status-error/50 rounded-lg p-4">
-        <div class="flex gap-3">
+        <div class="flex items-center gap-3">
           <Icon name="warning" size="lg" class="text-status-error-ui flex-shrink-0" />
-          <div class="flex flex-col gap-2 text-sm text-status-error">
-            <p class="font-medium">{{ t('person-erasure-modal-warning', { name }) }}</p>
-            <p>{{ t('person-erasure-modal-removes') }}</p>
-            <ul class="list-disc list-inside flex flex-col gap-1">
-              <li>{{ t('person-erasure-item-identity', { addresses: preview.addresses }) }}</li>
-              <li>{{ t('person-erasure-item-sessions', { sessions: preview.sessions }) }}</li>
-              <li v-if="preview.requested_tickets === 'delete'">
-                {{ t('person-erasure-item-tickets-deleted', { count: preview.tickets_requested }) }}
-              </li>
-            </ul>
-            <p>{{ t('person-erasure-modal-keeps') }}</p>
-            <ul class="list-disc list-inside flex flex-col gap-1">
-              <li>{{ t('person-erasure-item-comments', { comments: preview.comments, attachments: preview.attachments }) }}</li>
-              <li v-if="preview.requested_tickets === 'keep'">
-                {{ t('person-erasure-item-tickets-kept', { count: preview.tickets_requested }) }}
-              </li>
-            </ul>
-          </div>
+          <p class="text-sm font-medium text-status-error">{{ t('person-erasure-modal-warning', { name }) }}</p>
         </div>
+      </div>
+
+      <div class="flex flex-col gap-2 text-sm text-primary">
+        <p class="text-secondary">{{ t('person-erasure-modal-removes') }}</p>
+        <ul class="list-disc list-inside flex flex-col gap-1">
+          <li>{{ t('person-erasure-item-identity', { addresses: preview.addresses }) }}</li>
+          <li>{{ t('person-erasure-item-sessions', { sessions: preview.sessions }) }}</li>
+          <li v-if="preview.requested_tickets === 'delete'">
+            {{ t('person-erasure-item-tickets-deleted', { count: preview.tickets_requested }) }}
+          </li>
+        </ul>
+        <p class="text-secondary">{{ t('person-erasure-modal-keeps') }}</p>
+        <ul class="list-disc list-inside flex flex-col gap-1">
+          <li>{{ t('person-erasure-item-comments', { comments: preview.comments, attachments: preview.attachments }) }}</li>
+          <li v-if="preview.requested_tickets === 'keep'">
+            {{ t('person-erasure-item-tickets-kept', { count: preview.tickets_requested }) }}
+          </li>
+        </ul>
       </div>
 
       <Callout v-if="preview.open_tickets_requested > 0" severity="warning">
