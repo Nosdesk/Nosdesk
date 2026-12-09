@@ -11594,8 +11594,6 @@ asset-records-clear-filters = Clear filters
 ## Erasing a person: a workspace's contact, erased by its admins. Copy says
 ## "unlinked", never "anonymised": what they wrote stays, with no name on it.
 person-erased = Erased person
-person-erasure-title = Erase this person
-person-erasure-subtitle = Remove their identity from this workspace for good
 person-erasure-action-title = Erase { $name }
 person-erasure-action-description = Their name, addresses, photo, sign-ins and settings go now, with no grace period and no undo. Their comments and attachments stay, unlinked from them.
 person-erasure-button = Erase
@@ -11627,7 +11625,7 @@ person-erasure-item-sessions = Their sign-ins ({ $sessions ->
 person-erasure-item-tickets-deleted = { $count ->
     [one] { $count } ticket they requested
    *[other] { $count } tickets they requested
-}, as this workspace's erasure setting says
+} (this workspace deletes them)
 person-erasure-item-comments = { $comments ->
     [one] { $comments } comment
    *[other] { $comments } comments
@@ -11640,8 +11638,8 @@ person-erasure-item-tickets-kept = { $count ->
    *[other] { $count } tickets they requested
 }
 person-erasure-open-tickets-kept = { $count ->
-    [one] { $count } ticket they requested is still open. It stays open, with "Erased person" as its requester, and nobody can reply to them by email.
-   *[other] { $count } tickets they requested are still open. They stay open, with "Erased person" as their requester, and nobody can reply to them by email.
+    [one] { $count } ticket they requested is still open. It stays open with "Erased person" as the requester, and can't be answered by email.
+   *[other] { $count } tickets they requested are still open. They stay open with "Erased person" as the requester, and can't be answered by email.
 }
 person-erasure-open-tickets-deleted = { $count ->
     [one] { $count } ticket they requested is still open. It is deleted with the others.
@@ -11654,7 +11652,7 @@ admin-nav-erasures-title = Erasures
 admin-nav-erasures-description = People erased from this workspace, each with a certificate, and what an erasure does with their tickets
 route-title-admin-erasures = Erasures
 erasures-title = Erasures
-erasures-description = Erase a contact from their profile. Each erasure here has a certificate of what went and what stays unlinked. It names nobody.
+erasures-description = Each erasure keeps a certificate of what was removed and what stays unlinked. Certificates hold counts, not names.
 erasures-settings-tickets-label = Tickets the person requested
 erasures-settings-tickets-keep = Keep, unlinked
 erasures-settings-tickets-delete = Delete
@@ -11669,6 +11667,8 @@ erasures-actor-retention = Retention purge
 erasures-certificate = Certificate
 erasures-certificate-erased = Erased
 erasures-certificate-kept = Kept
+erasures-certificate-not-yet = Not erased yet
+erasures-certificate-not-yet-hint = A later update to erasure removes these.
 erasures-certificate-not-reached = Out of reach
 erasures-item-person-record = Person record
 erasures-item-addresses = Addresses ({ $count })
@@ -11683,7 +11683,6 @@ erasures-item-change-history = Change history
 erasures-item-mail-copies = Mail copies
 erasures-reason-content-unlinked = what they wrote stays, unlinked
 erasures-reason-workspace-setting = kept, as the workspace's setting says
-erasures-reason-not-yet-reached = not reached by this version of erasure
 erasures-not-reached-mail-already-delivered = Mail already delivered to other people
 erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
 erasures-not-reached-downloaded-exports = Exports someone already downloaded

@@ -13446,8 +13446,6 @@ asset-attribute-money-above-maximum = Voer hoogstens { $max } in
 # MACHINE TRANSLATION, pending native review
 ## Een persoon wissen: een contact van de werkruimte, gewist door de beheerders.
 person-erased = Gewiste persoon
-person-erasure-title = Deze persoon wissen
-person-erasure-subtitle = Hun identiteit definitief uit deze werkruimte verwijderen
 person-erasure-action-title = { $name } wissen
 person-erasure-action-description = Naam, adressen, foto, aanmeldingen en instellingen verdwijnen direct, zonder wachttijd en zonder ongedaan maken. Opmerkingen en bijlagen blijven, ontkoppeld van deze persoon.
 person-erasure-button = Wissen
@@ -13479,7 +13477,7 @@ person-erasure-item-sessions = Aanmeldingen ({ $sessions ->
 person-erasure-item-tickets-deleted = { $count ->
     [one] { $count } aangevraagd ticket
    *[other] { $count } aangevraagde tickets
-}, volgens de wisinstelling van de werkruimte
+} (deze werkruimte verwijdert ze)
 person-erasure-item-comments = { $comments ->
     [one] { $comments } opmerking
    *[other] { $comments } opmerkingen
@@ -13492,8 +13490,8 @@ person-erasure-item-tickets-kept = { $count ->
    *[other] { $count } aangevraagde tickets
 }
 person-erasure-open-tickets-kept = { $count ->
-    [one] { $count } aangevraagd ticket staat nog open. Het blijft open, met "Gewiste persoon" als aanvrager, en niemand kan de persoon nog per e-mail antwoorden.
-   *[other] { $count } aangevraagde tickets staan nog open. Ze blijven open, met "Gewiste persoon" als aanvrager, en niemand kan de persoon nog per e-mail antwoorden.
+    [one] { $count } aangevraagd ticket staat nog open. Het blijft open met "Gewiste persoon" als aanvrager, en kan niet meer per e-mail worden beantwoord.
+   *[other] { $count } aangevraagde tickets staan nog open. Ze blijven open met "Gewiste persoon" als aanvrager, en kunnen niet meer per e-mail worden beantwoord.
 }
 person-erasure-open-tickets-deleted = { $count ->
     [one] { $count } aangevraagd ticket staat nog open. Het wordt met de andere verwijderd.
@@ -13506,7 +13504,7 @@ admin-nav-erasures-title = Wissingen
 admin-nav-erasures-description = Personen die uit deze werkruimte zijn gewist, elk met een certificaat, en wat een wissing met hun tickets doet
 route-title-admin-erasures = Wissingen
 erasures-title = Wissingen
-erasures-description = Wis een contact vanuit het profiel. Elke wissing hier heeft een certificaat van wat verdween en wat ontkoppeld blijft. Het noemt niemand.
+erasures-description = Elke wissing bewaart een certificaat van wat is verwijderd en wat ontkoppeld blijft. Certificaten bevatten aantallen, geen namen.
 erasures-settings-tickets-label = Tickets die de persoon aanvroeg
 erasures-settings-tickets-keep = Behouden, ontkoppeld
 erasures-settings-tickets-delete = Verwijderen
@@ -13521,6 +13519,8 @@ erasures-actor-retention = Bewaartermijn
 erasures-certificate = Certificaat
 erasures-certificate-erased = Gewist
 erasures-certificate-kept = Behouden
+erasures-certificate-not-yet = Nog niet gewist
+erasures-certificate-not-yet-hint = Een latere update van wissen verwijdert deze.
 erasures-certificate-not-reached = Buiten bereik
 erasures-item-person-record = Persoonsgegevens
 erasures-item-addresses = Adressen ({ $count })
@@ -13535,7 +13535,6 @@ erasures-item-change-history = Wijzigingsgeschiedenis
 erasures-item-mail-copies = Kopieën van e-mails
 erasures-reason-content-unlinked = wat de persoon schreef blijft, ontkoppeld
 erasures-reason-workspace-setting = behouden, volgens de instelling van de werkruimte
-erasures-reason-not-yet-reached = nog niet bereikt door deze versie van wissen
 erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezorgd
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload

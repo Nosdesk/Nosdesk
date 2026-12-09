@@ -13455,8 +13455,6 @@ asset-attribute-money-above-maximum = Saisissez au plus { $max }
 # MACHINE TRANSLATION, pending native review
 ## Effacer une personne : un contact de l'espace de travail, effacé par ses administrateurs.
 person-erased = Personne effacée
-person-erasure-title = Effacer cette personne
-person-erasure-subtitle = Retirer définitivement son identité de cet espace de travail
 person-erasure-action-title = Effacer { $name }
 person-erasure-action-description = Son nom, ses adresses, sa photo, ses connexions et ses paramètres disparaissent immédiatement, sans délai de grâce ni annulation possible. Ses commentaires et pièces jointes restent, dissociés de cette personne.
 person-erasure-button = Effacer
@@ -13488,7 +13486,7 @@ person-erasure-item-sessions = Ses connexions ({ $sessions ->
 person-erasure-item-tickets-deleted = { $count ->
     [one] { $count } ticket qu'elle a demandé
    *[other] { $count } tickets qu'elle a demandés
-}, selon le paramètre d'effacement de l'espace de travail
+} (cet espace de travail les supprime)
 person-erasure-item-comments = { $comments ->
     [one] { $comments } commentaire
    *[other] { $comments } commentaires
@@ -13501,8 +13499,8 @@ person-erasure-item-tickets-kept = { $count ->
    *[other] { $count } tickets qu'elle a demandés
 }
 person-erasure-open-tickets-kept = { $count ->
-    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il reste ouvert, avec « Personne effacée » comme demandeur, et personne ne peut lui répondre par e-mail.
-   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils restent ouverts, avec « Personne effacée » comme demandeur, et personne ne peut lui répondre par e-mail.
+    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il reste ouvert avec « Personne effacée » comme demandeur, et ne peut plus recevoir de réponse par e-mail.
+   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils restent ouverts avec « Personne effacée » comme demandeur, et ne peuvent plus recevoir de réponse par e-mail.
 }
 person-erasure-open-tickets-deleted = { $count ->
     [one] { $count } ticket qu'elle a demandé est encore ouvert. Il est supprimé avec les autres.
@@ -13515,7 +13513,7 @@ admin-nav-erasures-title = Effacements
 admin-nav-erasures-description = Les personnes effacées de cet espace de travail, chacune avec un certificat, et ce qu'un effacement fait de leurs tickets
 route-title-admin-erasures = Effacements
 erasures-title = Effacements
-erasures-description = Effacez un contact depuis son profil. Chaque effacement listé ici a un certificat de ce qui a disparu et de ce qui reste dissocié. Il ne nomme personne.
+erasures-description = Chaque effacement conserve un certificat de ce qui a été supprimé et de ce qui reste dissocié. Les certificats contiennent des nombres, pas des noms.
 erasures-settings-tickets-label = Tickets demandés par la personne
 erasures-settings-tickets-keep = Conserver, dissociés
 erasures-settings-tickets-delete = Supprimer
@@ -13530,6 +13528,8 @@ erasures-actor-retention = Purge de conservation
 erasures-certificate = Certificat
 erasures-certificate-erased = Effacé
 erasures-certificate-kept = Conservé
+erasures-certificate-not-yet = Pas encore effacé
+erasures-certificate-not-yet-hint = Une prochaine mise à jour de l'effacement les supprimera.
 erasures-certificate-not-reached = Hors de portée
 erasures-item-person-record = Fiche de la personne
 erasures-item-addresses = Adresses ({ $count })
@@ -13544,7 +13544,6 @@ erasures-item-change-history = Historique des modifications
 erasures-item-mail-copies = Copies des e-mails
 erasures-reason-content-unlinked = ce qu'elle a écrit reste, dissocié
 erasures-reason-workspace-setting = conservé, selon le paramètre de l'espace de travail
-erasures-reason-not-yet-reached = pas encore couvert par cette version de l'effacement
 erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres personnes
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
