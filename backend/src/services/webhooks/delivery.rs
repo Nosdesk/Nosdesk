@@ -103,11 +103,19 @@ impl WebhookDeliveryWorker {
         let actor = ActorContext::system("webhook_delivery").with_workspace(task.workspace_id);
 
         // The stored envelope names a person by key; this attempt sends
-        // them as they are now.
+        // them as they are now. A failed read sends the key alone rather than
+        // leaving the delivery unattempted.
         let sent = with_actor_context(&mut conn, &actor, |c| {
             super::service::as_sent(c, task.workspace_id, &task.payload)
         })
-        .map_err(|e| format!("DB error: {e}"))?;
+        .unwrap_or_else(|e| {
+            tracing::warn!(
+                webhook_id = task.webhook_id,
+                error = %e,
+                "webhook person row unavailable; sending the key alone"
+            );
+            task.payload.clone()
+        });
         let payload_json =
             request_body(&sent).map_err(|e| format!("Failed to serialize payload: {e}"))?;
 

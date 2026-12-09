@@ -88,6 +88,15 @@ async fn a_user_delivery_keeps_the_key_and_a_retry_after_an_erasure_sends_the_to
     assert_eq!(sent.data["email"], "hookprobe@example.test");
     assert_eq!(sent.id, first.payload.id);
     assert_eq!(sent.timestamp, first.payload.timestamp);
+    // As the delivery worker reads it: the runtime role, pinned to the
+    // webhook's workspace as a system actor.
+    let via_worker = with_actor_context(
+        &mut db.runtime_pool(1).get().expect("conn"),
+        &ActorContext::system("webhook_delivery").with_workspace(ws),
+        |c| as_sent(c, ws, &first.payload),
+    )
+    .expect("the worker reads the person");
+    assert_eq!(via_worker.data["name"], "Hookprobe Renamed");
 
     // The first attempt fails and schedules a retry; the row keeps the key.
     let (tx, rx) = mpsc::channel(1);
