@@ -10,7 +10,7 @@ import type { EditorView, NodeView } from 'prosemirror-view';
 import { isAllowedImageSrc } from '@/composables/useSanitise';
 import { assetUrl } from '@nosdesk/core/transport';
 import * as pool from '@nosdesk/core/sync/pool';
-import { personName, type NamedPerson } from '@nosdesk/core/utils/personName';
+import { personName, unseenPersonLabel, type NamedPerson } from '@nosdesk/core/utils/personName';
 
 // Navigation handler for mention clicks
 let mentionNavigationHandler: ((uuid: string) => void) | null = null;
@@ -68,7 +68,8 @@ interface MentionedPerson extends NamedPerson {
  * key; their name and photo come from the workspace's people in the sync
  * pool, so a renamed person reads with their new name and an erased one as
  * "Erased person". Older mentions also stored a name and photo: those are
- * the fallback for someone the pool doesn't hold.
+ * the fallback for someone the pool doesn't hold. With neither (a requester's
+ * pool holds only the people they may know of), the mention reads "Someone".
  */
 export function mentionDisplay(
   uuid: string,
@@ -82,7 +83,7 @@ export function mentionDisplay(
       avatarUrl: person.erased_at ? null : person.avatar_thumb || person.avatar_url || null,
     };
   }
-  return { name: storedName ?? '', avatarUrl: storedAvatarUrl };
+  return { name: storedName || unseenPersonLabel(), avatarUrl: storedAvatarUrl };
 }
 
 /**

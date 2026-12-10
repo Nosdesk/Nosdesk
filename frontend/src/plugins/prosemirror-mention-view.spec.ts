@@ -26,6 +26,17 @@ describe('mentionDisplay', () => {
   it('falls back to what an older mention stored for someone the pool lacks', () => {
     expect(mentionDisplay(UUID, 'Alex Then', null)).toEqual({ name: 'Alex Then', avatarUrl: null })
   })
+
+  it('reads "Someone" for a person the pool lacks and the mention never named', () => {
+    expect(mentionDisplay(UUID, null, null)).toEqual({ name: 'Someone', avatarUrl: null })
+  })
+
+  it('renders a key-only span for someone the pool lacks without failing', () => {
+    const container = document.createElement('div')
+    container.innerHTML = `<p><span data-mention="true" data-uuid="${UUID}" class="mention-chip"></span> hi</p>`
+    enhanceMentions(container)
+    expect(container.querySelector('.mention-name')?.textContent).toBe('Someone')
+  })
 })
 
 describe('enhanceMentions', () => {
