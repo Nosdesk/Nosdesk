@@ -964,6 +964,7 @@ admin-suppressions-error-add = Kon suppressie niet toevoegen
 admin-suppressions-error-remove = Kon niet verwijderen
 admin-suppressions-reason-hard-bounce = harde bounce
 admin-suppressions-reason-manual = handmatig
+admin-suppressions-erased-address = Gewist adres
 
 # Beheer: uitgaande-e-mailwachtrij.
 admin-email-queue-title = Uitgaande-e-mailwachtrij

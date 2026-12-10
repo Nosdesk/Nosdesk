@@ -7,6 +7,8 @@ import apiClient from '../apiClient'
 
 export interface EmailSuppression {
   email: string
+  /** The address's person was erased: `email` is a keyed hash, never shown. */
+  erased?: boolean
   reason: string
   bounce_diagnostic?: string
   bounce_count: number

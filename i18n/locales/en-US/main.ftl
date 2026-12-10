@@ -959,6 +959,7 @@ admin-suppressions-error-add = Failed to add suppression
 admin-suppressions-error-remove = Failed to remove
 admin-suppressions-reason-hard-bounce = hard bounce
 admin-suppressions-reason-manual = manual
+admin-suppressions-erased-address = Erased address
 
 # Admin: outbound email queue (EmailQueueView).
 admin-email-queue-title = Outbound email queue

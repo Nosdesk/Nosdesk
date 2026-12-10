@@ -968,6 +968,7 @@ admin-suppressions-error-add = Échec de l'ajout de la suppression
 admin-suppressions-error-remove = Échec du retrait
 admin-suppressions-reason-hard-bounce = bounce dur
 admin-suppressions-reason-manual = manuelle
+admin-suppressions-erased-address = Adresse effacée
 
 # Admin : file d'attente des e-mails sortants.
 admin-email-queue-title = File d'attente des e-mails sortants
