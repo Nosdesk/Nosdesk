@@ -13537,3 +13537,7 @@ erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezor
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
 erasures-not-reached-backups = Back-ups, totdat ze verlopen
+
+# MACHINE TRANSLATION, pending native review
+## Iemand die een aanvrager niet kent, genoemd in een antwoord dat die kan lezen.
+person-unseen = Iemand

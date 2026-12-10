@@ -13546,3 +13546,7 @@ erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres p
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
 erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration
+
+# MACHINE TRANSLATION, pending native review
+## Une personne qu'un demandeur ne connaît pas, citée dans une réponse qu'il peut lire.
+person-unseen = Quelqu'un

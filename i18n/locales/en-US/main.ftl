@@ -11685,3 +11685,6 @@ erasures-not-reached-mail-already-delivered = Mail already delivered to other pe
 erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
 erasures-not-reached-downloaded-exports = Exports someone already downloaded
 erasures-not-reached-backups = Backups, until they age out
+
+## Someone a requester may not know of, named in a reply they can read.
+person-unseen = Someone

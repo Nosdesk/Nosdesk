@@ -302,7 +302,14 @@ pub fn get_paginated_users(
     assignable: bool,
     deleted: DeletedFilter,
     workspace_id: i32,
+    roster: &crate::repository::directory::Roster,
 ) -> Result<(Vec<User>, i64), Error> {
+    // Of the workspace's people, those the caller may know of
+    // (`directory::roster`): a restriction on both the page and its total.
+    let seen: Option<Vec<Uuid>> = match roster {
+        crate::repository::directory::Roster::Everyone => None,
+        crate::repository::directory::Roster::Only(seen) => Some(seen.iter().copied().collect()),
+    };
     // Resolve search UUIDs once (if search is active). An address matches
     // only as this workspace records it (design P1).
     let search_uuids: Option<Vec<Uuid>> = match search.as_deref() {
@@ -472,6 +479,9 @@ pub fn get_paginated_users(
     if let Some(ref uuids) = search_uuids {
         count_query = count_query.filter(users::uuid.eq_any(uuids.clone()));
     }
+    if let Some(ref seen) = seen {
+        count_query = count_query.filter(users::uuid.eq_any(seen.clone()));
+    }
     if let Some(ref filter) = role_sql_filter {
         count_query = count_query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
     }
@@ -495,6 +505,9 @@ pub fn get_paginated_users(
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         query = query.filter(users::uuid.eq_any(uuids.clone()));
+    }
+    if let Some(seen) = seen {
+        query = query.filter(users::uuid.eq_any(seen));
     }
     if let Some(ref filter) = population_sql {
         query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
@@ -1035,19 +1048,40 @@ pub fn get_user_map_by_uuids_with_persona(
 /// reaches a workspace only for its own people). With no workspace pinned no
 /// one is named. Every uuid given is in the map, so a caller never shows a
 /// bare key or an empty name.
+///
+/// For staff and for what the workspace keeps (its audit, its exports). A
+/// reader who may not know of everyone reads [`display_names_for`].
 pub fn display_names(
     conn: &mut DbConnection,
     people: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+    names_as_seen(conn, people, None)
+}
+
+/// [`display_names`] as `viewer` reads them: someone they may not know of
+/// (`directory::roster`), such as another requester a reply mentions, reads
+/// "Someone", and no name of theirs leaves the server.
+pub fn display_names_for(
+    conn: &mut DbConnection,
+    viewer: &crate::repository::ticket_visibility::VisibilityContext,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+    names_as_seen(conn, people, Some(viewer))
+}
+
+fn names_as_seen(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+    viewer: Option<&crate::repository::ticket_visibility::VisibilityContext>,
+) -> Result<std::collections::HashMap<Uuid, String>, Error> {
     if people.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
-    let erased = crate::utils::i18n::tr(
-        &crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE)
-            .unwrap_or_default(),
-        "person-erased",
-    );
-    let ours: Vec<Uuid> = match crate::sync::session::current_workspace_id(conn)? {
+    let locale =
+        crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE).unwrap_or_default();
+    let erased = crate::utils::i18n::tr(&locale, "person-erased");
+    let workspace = crate::sync::session::current_workspace_id(conn)?;
+    let ours: Vec<Uuid> = match workspace {
         Some(workspace_id) => {
             crate::repository::directory::people_among(conn, workspace_id, people)?
                 .into_iter()
@@ -1055,10 +1089,28 @@ pub fn display_names(
         }
         None => Vec::new(),
     };
-    let found = get_user_map_by_uuids_with_persona(&ours, conn)?;
+    // Of the workspace's people, those this reader may not know of.
+    let unseen: std::collections::HashSet<Uuid> = match (viewer, workspace) {
+        (Some(viewer), Some(workspace_id)) if !viewer.sees_all() => {
+            let seen = crate::repository::directory::visible_people_among(
+                conn,
+                workspace_id,
+                viewer,
+                &ours,
+            )?;
+            ours.iter().filter(|u| !seen.contains(u)).copied().collect()
+        }
+        _ => std::collections::HashSet::new(),
+    };
+    let someone = crate::utils::i18n::tr(&locale, "person-unseen");
+    let named: Vec<Uuid> = ours.into_iter().filter(|u| !unseen.contains(u)).collect();
+    let found = get_user_map_by_uuids_with_persona(&named, conn)?;
     Ok(people
         .iter()
         .map(|person| {
+            if unseen.contains(person) {
+                return (*person, someone.clone());
+            }
             let name = found
                 .get(person)
                 .filter(|u| u.erased_at.is_none() && !u.name.trim().is_empty())
@@ -1395,6 +1447,7 @@ mod tests {
             false,
             DeletedFilter::Active,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1422,6 +1475,7 @@ mod tests {
             false,
             DeletedFilter::Only,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1453,6 +1507,7 @@ mod tests {
                 false,
                 DeletedFilter::Active,
                 ws,
+                &crate::repository::directory::Roster::Everyone,
             )
             .unwrap()
             .0

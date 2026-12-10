@@ -1505,6 +1505,7 @@ fn customer_thread(
     conn: &mut DbConnection,
     ticket_id: i32,
     viewer: Uuid,
+    vis: &VisibilityContext,
 ) -> QueryResult<Vec<CustomerComment>> {
     let mut comments =
         crate::repository::comments::get_public_comments_by_ticket_id(conn, ticket_id)?;
@@ -1520,8 +1521,9 @@ fn customer_thread(
     // it at the source, by name only, never their address.
     let placeholders = crate::repository::import_source_ids::placeholders_among(conn, &authors)?;
     // A mention keeps the person's key, and the requester's app holds only
-    // the people on their requests: each one reads `@Name` here, with the
-    // person's name as it is now (an agent's alias in this workspace).
+    // the people they may know of (`directory::roster`): each one reads
+    // `@Name` here, with the person's name as it is now (an agent's alias in
+    // this workspace), and anyone else reads `@Someone`.
     let mut mentioned: Vec<Uuid> = comments
         .iter()
         .filter(|c| c.content_format == crate::models::ContentFormat::Html)
@@ -1541,7 +1543,7 @@ fn customer_thread(
         .collect();
     mentioned.sort();
     mentioned.dedup();
-    let names = crate::repository::users::display_names(conn, &mentioned)?;
+    let names = crate::repository::users::display_names_for(conn, vis, &mentioned)?;
     let named = |c: &crate::models::Comment, text: String| -> String {
         use crate::services::notifications::mentions;
         if c.content_format == crate::models::ContentFormat::Html {
@@ -1679,7 +1681,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
         let can_reply = can_view_ticket(conn, &own, ticket_id)?;
         let ticket = crate::repository::tickets::get_ticket_by_id(conn, ticket_id)?;
         let states = state_map(conn)?;
-        let comments = customer_thread(conn, ticket_id, viewer)?;
+        let comments = customer_thread(conn, ticket_id, viewer, &vis)?;
         // The requester's own answer to "is it fixed?", if they gave one.
         let rating = crate::repository::ticket_ratings::for_ticket(conn, ticket_id)?
             .filter(|r| r.rater_uuid == viewer)
