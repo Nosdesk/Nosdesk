@@ -10,7 +10,8 @@
 //!   still held for review;
 //! - dead letters from their addresses (the table belongs to no workspace);
 //! - notifications sent to them, and those about something they did;
-//! - their searches, and searches for their name or an address;
+//! - their searches, and searches holding an address of theirs or their full
+//!   name as a phrase (two words, or one of five letters or more);
 //! - the stored original of each message they sent, whose keys it returns
 //!   for deletion after commit ([`RawMail`]).
 //!
@@ -50,9 +51,10 @@ pub struct Forgotten {
     pub raw_mail: Vec<RawMail>,
 }
 
-/// The shortest name a search is matched against: a shorter one would
-/// match searches for other things.
-const MIN_NAME_CHARS: usize = 3;
+/// A name a search is matched against as a whole phrase: two words or
+/// more, or one of at least this many characters. A shorter single word
+/// ("Sam") names too many other things.
+const MIN_SINGLE_NAME_CHARS: usize = 5;
 
 #[derive(QueryableByName)]
 struct Count {
@@ -86,7 +88,7 @@ fn names_of(conn: &mut DbConnection, person: Uuid) -> QueryResult<Vec<String>> {
         .into_iter()
         .filter_map(|n| n.name)
         .map(|n| crate::repository::search_query_log::normalise_query(&n))
-        .filter(|n| n.chars().count() >= MIN_NAME_CHARS)
+        .filter(|n| n.split(' ').count() >= 2 || n.chars().count() >= MIN_SINGLE_NAME_CHARS)
         .collect();
     out.sort();
     out.dedup();
@@ -199,19 +201,31 @@ pub fn forget(
         &addresses,
     )?;
 
-    let mut terms = names_of(conn, person)?;
-    terms.extend(addresses.iter().cloned());
-    out.searches = count(
-        conn,
+    // Their own searches; searches holding one of their addresses whole;
+    // searches holding their full name as a phrase. Nothing looser: a
+    // search that only shares letters with them is someone else's, and the
+    // 90-day prune takes it in time.
+    let names = names_of(conn, person)?;
+    out.searches = diesel::sql_query(
         "WITH gone AS ( \
            DELETE FROM search_query_log \
            WHERE user_uuid = $1 \
-              OR EXISTS (SELECT 1 FROM unnest($2::text[]) t WHERE strpos(query_norm, t) > 0) \
+              OR EXISTS (SELECT 1 FROM unnest($2::text[]) a \
+                         WHERE query_norm ~ ('(^|[^a-z0-9._%+-])' \
+                                             || regexp_replace(a, '([^a-z0-9@])', '\\\\\\1', 'g') \
+                                             || '($|[^a-z0-9._-])')) \
+              OR EXISTS (SELECT 1 FROM unnest($3::text[]) n \
+                         WHERE query_norm ~ ('(^|[^[:alnum:]])' \
+                                             || regexp_replace(n, '([^[:alnum:] ])', '\\\\\\1', 'g') \
+                                             || '($|[^[:alnum:]])')) \
            RETURNING 1) \
          SELECT count(*) AS n FROM gone",
-        person,
-        &terms,
-    )?;
+    )
+    .bind::<SqlUuid, _>(person)
+    .bind::<Array<Text>, _>(&addresses)
+    .bind::<Array<Text>, _>(&names)
+    .get_result::<Count>(conn)?
+    .n;
     Ok(out)
 }
 
