@@ -57,6 +57,19 @@ pub fn sla_running(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bo
     Ok(state(conn, workspace_id, Feature::Sla)? != FeatureState::Off)
 }
 
+/// The SLA's one clock: the database's, as UTC. `on_since` is stamped from
+/// it, so a ticket timed from it (turned back on by hand, or released after
+/// confirmation) is never earlier than the switch-on that made it untimed.
+/// The host's clock can run behind the database's by a few milliseconds, and
+/// a ticket timed from that would stay untimed. `now()` is the transaction's
+/// start, so every stamp in one write reads the same moment.
+pub fn sla_clock_now(conn: &mut DbConnection) -> QueryResult<chrono::NaiveDateTime> {
+    diesel::select(diesel::dsl::sql::<diesel::sql_types::Timestamp>(
+        "(now() AT TIME ZONE 'UTC')",
+    ))
+    .get_result(conn)
+}
+
 /// When SLA was last turned back on in `workspace_id` after being off: a
 /// ticket created before then is untimed until someone turns its SLA on.
 /// `None` when it never was.
