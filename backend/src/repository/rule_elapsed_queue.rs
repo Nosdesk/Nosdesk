@@ -78,9 +78,10 @@ const REPLY: &str = "NOT c.is_internal AND c.deleted_at IS NULL
     AND NOT coalesce(c.channel_metadata ? 'rule_id', false)";
 
 /// An email behind comment `c` that a machine sent, read from its headers the
-/// way `channels::automated_inbound` reads them. The pipeline drops most such
-/// mail before it becomes a comment; a mailing list's gets through.
-const AUTOMATED_EMAIL: &str = "EXISTS (
+/// way `channels::automated_inbound` reads them, or from the `automated`
+/// mark left when the headers went. The pipeline drops most such mail before
+/// it becomes a comment; a mailing list's gets through.
+const AUTOMATED_EMAIL: &str = "(EXISTS (
     SELECT 1 FROM channel_messages cm,
            jsonb_array_elements(CASE WHEN jsonb_typeof(cm.raw_metadata->'headers') = 'array'
                                      THEN cm.raw_metadata->'headers' ELSE '[]'::jsonb END) h
@@ -88,7 +89,11 @@ const AUTOMATED_EMAIL: &str = "EXISTS (
        AND ((lower(h->>0) = 'auto-submitted' AND lower(btrim(h->>1)) <> 'no')
             OR (lower(h->>0) = 'precedence' AND lower(btrim(h->>1)) IN ('bulk', 'list', 'junk'))
             OR lower(h->>0) IN ('list-id', 'x-loop', 'x-auto-response-suppress',
-                                'x-autoreply', 'x-autorespond')))";
+                                'x-autoreply', 'x-autorespond')))
+  OR EXISTS (
+    SELECT 1 FROM channel_messages cm
+     WHERE cm.ticket_id = t.id AND cm.comment_id = c.id AND cm.direction = 'inbound'
+       AND cm.raw_metadata @> '{\"automated\": true}'::jsonb))";
 
 /// A sync action `s` of ticket `t`.
 const TICKET_EVENT: &str = "s.aggregate = 'ticket' AND s.aggregate_id = t.id::text

@@ -839,6 +839,18 @@ pub fn purge_user(
     conn: &mut DbConnection,
     observer: Option<&dyn UserDeletedObserver>,
 ) -> Result<usize, Error> {
+    purge_user_with_mail(user_uuid, conn, observer).map(|(count, _)| count)
+}
+
+/// [`purge_user`], returning the stored originals of the person's messages
+/// as well, for the caller to delete once it commits
+/// (`services::person_erasure::delete_raw_mail`). Their copies go first
+/// (`repository::person_copies`), in every workspace the connection reads.
+pub fn purge_user_with_mail(
+    user_uuid: &Uuid,
+    conn: &mut DbConnection,
+    observer: Option<&dyn UserDeletedObserver>,
+) -> Result<(usize, Vec<crate::repository::person_copies::RawMail>), Error> {
     use crate::schema::{
         article_contents, attachments, projects, sync_history, user_auth_identities,
     };
@@ -848,6 +860,11 @@ pub fn purge_user(
         // Read before anything below clears the records that make the
         // person one of a workspace's people.
         let workspaces = workspaces_holding_user(conn, *user_uuid)?;
+
+        // Their copies (mail, notifications, searches, originals), found by
+        // their addresses before those go.
+        let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
+        let copies = crate::repository::person_copies::forget(conn, *user_uuid, &addresses)?;
 
         // === Phase 1: Handle RESTRICT constraints ===
         // Tables with ON DELETE RESTRICT require explicit deletion/reassignment first
@@ -977,9 +994,9 @@ pub fn purge_user(
             emit_user_event_in_each(conn, &workspaces, &user_row, SyncOp::Delete, "user.deleted")?;
         }
 
-        Ok(deleted_count)
+        Ok((deleted_count, copies.raw_mail))
     })
-    .inspect(|count| {
+    .inspect(|(count, _)| {
         if *count > 0 {
             if let Some(observer) = observer {
                 observer.user_deleted(user_uuid);

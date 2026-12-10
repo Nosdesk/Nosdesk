@@ -9,6 +9,10 @@
 //! stays as the workspace's content, no longer linked to anyone. The
 //! workspace's setting decides whether the tickets they requested stay or go.
 //!
+//! Their copies go too (`repository::person_copies`): mail to and from
+//! their addresses, notifications to them or about what they did, their
+//! searches and searches for them, and the originals of their messages.
+//!
 //! One transaction writes all of it, a ledger row (the uuid and keyed hashes
 //! of their addresses, kept [`KEYS_KEPT_DAYS`] days) and the certificate,
 //! and sends `user.erased` to the workspace. Files and search documents go
@@ -39,7 +43,9 @@ use crate::schema::{
 
 /// The engine's version, recorded with each erasure, so a replay after a
 /// restore knows what the erasure did.
-pub const ENGINE_VERSION: i32 = 1;
+/// Version 2 erases the person's copies (mail, notifications, searches and
+/// original messages) as well.
+pub const ENGINE_VERSION: i32 = 2;
 
 /// How long the ledger keeps the person's uuid and address hashes: long
 /// enough to replay an erasure after restoring a backup (35 days) and to
@@ -354,6 +360,10 @@ pub struct Cleanup {
     /// The deleted tickets and their comments, for the search index.
     pub tickets: Vec<i32>,
     pub comments: Vec<i32>,
+    /// The stored originals of the messages they sent. Absent on rows an
+    /// earlier engine wrote.
+    #[serde(default)]
+    pub raw_mail: Vec<crate::repository::person_copies::RawMail>,
 }
 
 /// The storage key a photo column names, when it is one of `person`'s own
@@ -564,6 +574,10 @@ pub fn erase_in_place(
             .filter_map(|u| u.as_deref().and_then(|u| own_photo_key(u, person)))
             .collect();
 
+        // Their copies: mail, notifications, searches and originals, read
+        // before any of their comments go with a ticket.
+        let copies = crate::repository::person_copies::forget(conn, person, &addresses)?;
+
         // The tickets they requested, if the workspace deletes them.
         let mut deleted_tickets = Vec::new();
         let mut deleted_ticket_files = Vec::new();
@@ -582,7 +596,14 @@ pub fn erase_in_place(
                 let deleted = crate::repository::tickets::delete_ticket_with_cleanup(conn, id)?;
                 if deleted.rows_affected > 0 {
                     deleted_tickets.push(id);
-                    deleted_ticket_files.extend(deleted.attachment_paths);
+                    // Kept as keys in the workspace's scope: the cleanup
+                    // deletes through unscoped storage.
+                    deleted_ticket_files.extend(
+                        deleted
+                            .attachment_paths
+                            .iter()
+                            .map(|p| crate::utils::storage::workspace_key(workspace_id, p)),
+                    );
                 }
             }
         }
@@ -619,6 +640,10 @@ pub fn erase_in_place(
             ),
             CertificateLine::erased("sessions", before.sessions),
             CertificateLine::erased("photos", photos),
+            CertificateLine::erased("mail_records", copies.mail),
+            CertificateLine::erased("original_messages", copies.raw_mail.len() as i64),
+            CertificateLine::erased("notifications", copies.notifications),
+            CertificateLine::erased("searches", copies.searches),
         ];
         let mut kept = vec![
             CertificateLine::kept("comments", before.comments, "content_unlinked"),
@@ -635,14 +660,20 @@ pub fn erase_in_place(
                 deleted_tickets.len() as i64,
             )),
         }
-        // Not yet reached by this engine version: earlier change history and
-        // the workspace's copies of mail and notifications.
+        // A stop the address asked for still holds, under a keyed hash.
+        if copies.suppressions_kept > 0 {
+            kept.push(CertificateLine::kept(
+                "mail_suppressions",
+                copies.suppressions_kept,
+                "suppression_hashed",
+            ));
+        }
+        // Not yet reached by this engine version: earlier change history.
         kept.push(CertificateLine::kept(
             "change_history",
             0,
             "not_yet_reached",
         ));
-        kept.push(CertificateLine::kept("mail_copies", 0, "not_yet_reached"));
         let certificate = Certificate {
             engine_version: ENGINE_VERSION,
             scope: "workspace".to_string(),
@@ -658,6 +689,7 @@ pub fn erase_in_place(
             ticket_files: deleted_ticket_files,
             tickets: deleted_tickets.clone(),
             comments: deleted_comments,
+            raw_mail: copies.raw_mail,
         };
         let ledger_id: i64 = diesel::insert_into(erasure_ledger::table)
             .values(NewLedgerEntry {

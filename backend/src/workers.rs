@@ -222,6 +222,46 @@ pub fn scheduled_jobs(
         Duration::from_secs(24 * 60 * 60),
         move || jobs::prune_webhook_deliveries(p.clone()),
     ));
+    // Daily: the retention schedules for copies of people: outbound mail
+    // bodies and inbound headers (90 days), dead letters (30), archived
+    // notifications (180 after archiving), searches (90) and the original
+    // of each inbound message (90).
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "outbound_emails.prune_bodies",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_outbound_email_bodies(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "channel_messages.prune_headers",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_channel_headers(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "inbound_dead_letters.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_inbound_dead_letters(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "notifications.prune_archived",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_archived_notifications(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "search_query_log.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_search_query_log(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "email_raw.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_email_raw(p.clone()),
+    ));
     // Hourly, and once soon after start: helpdesk import copies whose job
     // ended, went or sat idle, and partial copies a dead step left.
     let p = pool.clone();

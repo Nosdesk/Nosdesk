@@ -1324,6 +1324,8 @@ fn create_next_occurrence(
 /// the storage I/O afterwards without holding the connection.
 pub struct DeletedTicket {
     pub rows_affected: usize,
+    /// Paths in the ticket's workspace storage scope: attachments and the
+    /// originals of emailed comments.
     pub attachment_paths: Vec<String>,
 }
 
@@ -1364,9 +1366,11 @@ pub fn delete_ticket_with_cleanup(
         crate::repository::ticket_visibility::CommentAudience::system(),
     )?;
 
-    // 2. Collect all attachment paths for file cleanup
+    // 2. Collect all attachment paths for file cleanup, and the stored
+    // original of each emailed comment (a path in the same scope).
     let mut attachment_paths = Vec::new();
     for comment in &comments {
+        attachment_paths.extend(comment.raw_source_uri.clone());
         let attachments =
             crate::repository::comments::get_attachments_by_comment_id(conn, comment.id)?;
         for attachment in &attachments {

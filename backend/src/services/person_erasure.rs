@@ -1,11 +1,13 @@
-//! What an erasure does after its transaction commits: the person's files
-//! and search documents go, and so do the files of any tickets deleted with
-//! them. The database half is `repository::person_erasure`.
+//! What an erasure does after its transaction commits: the person's files,
+//! the originals of their messages and their search documents go, and so do
+//! the files of any tickets deleted with them. The database half is
+//! `repository::person_erasure`.
 
 use std::sync::Arc;
 
 use uuid::Uuid;
 
+use crate::repository::person_copies::RawMail;
 use crate::repository::person_erasure::{Cleanup, Erased};
 use crate::services::search::SearchService;
 use crate::utils::storage::Storage;
@@ -70,6 +72,17 @@ async fn delete_if_present(storage: &dyn Storage, key: &str) -> Result<bool, ()>
     }
 }
 
+/// Delete stored original messages, each from its workspace's storage. A
+/// failure is logged and the rest still go; `true` when every one is gone.
+pub async fn delete_raw_mail(storage: &dyn Storage, raw_mail: &[RawMail]) -> bool {
+    let mut ok = true;
+    for mail in raw_mail {
+        let key = crate::utils::storage::workspace_key(mail.workspace_id, &mail.path);
+        ok &= delete_if_present(storage, &key).await.is_ok();
+    }
+    ok
+}
+
 /// Delete `person`'s photo files, as [`delete_person_files_checked`] does;
 /// for the account purge, which keeps no ledger row to retry from.
 pub async fn delete_person_files(storage: &dyn Storage, person: Uuid, named: &[String]) -> usize {
@@ -90,6 +103,7 @@ pub async fn run_cleanup(
     for path in &cleanup.ticket_files {
         ok &= delete_if_present(storage, path).await.is_ok();
     }
+    ok &= delete_raw_mail(storage, &cleanup.raw_mail).await;
     let Some(search) = search else {
         // Nothing to say the search index is clean: a retry with it does.
         return false;
@@ -174,8 +188,9 @@ pub enum Removal {
     /// tombstone and their comments stay, unlinked.
     Erased(Erased),
     /// An account or a contact the engine can't erase in place yet, purged
-    /// as before (`repository::users::purge_user`): rows deleted.
-    Purged(usize),
+    /// (`repository::users::purge_user_with_mail`): rows deleted, and the
+    /// originals of their messages left to delete after commit.
+    Purged(usize, Vec<RawMail>),
     /// The person's home workspace holds them; nothing happened.
     Held,
     /// Erased already; nothing happened.
@@ -190,7 +205,8 @@ pub enum Removal {
 /// refuses but for a hold (an account, a contact other workspaces name) is
 /// purged as before, on a bypass connection recorded in their home workspace.
 /// Files and search documents are the caller's to finish after this returns
-/// ([`finish`], or [`delete_person_files`] after a purge).
+/// ([`finish`], or [`delete_person_files`] and [`delete_raw_mail`] after a
+/// purge).
 pub fn erase_or_purge(
     conn: &mut crate::db::DbConnection,
     actor: &crate::sync::actor::ActorContext,
@@ -220,6 +236,7 @@ pub fn erase_or_purge(
             return Ok(Removal::Homeless);
         };
         crate::sync::session::pin_workspace(conn, workspace_id)?;
-        crate::repository::users::purge_user(&user.uuid, conn, observer).map(Removal::Purged)
+        crate::repository::users::purge_user_with_mail(&user.uuid, conn, observer)
+            .map(|(count, raw_mail)| Removal::Purged(count, raw_mail))
     })
 }

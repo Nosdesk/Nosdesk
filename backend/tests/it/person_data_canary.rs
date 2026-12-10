@@ -7,7 +7,7 @@
 //! them, the audit trail and sync history, webhook deliveries, the search
 //! index and their files.
 //! The sweep runs twice: for an account, soft deleted and then purged as the
-//! scheduled job purges one (`purge_user`), and for a contact of the
+//! scheduled job purges one (`purge_user_with_mail`), and for a contact of the
 //! workspace, erased in place by the engine (`repository::person_erasure`)
 //! as a workspace admin's Erase does. After each, every string column of
 //! every classified table, the search index and the storage listing are
@@ -54,85 +54,6 @@ const KNOWN_LEAKS: &[(&str, &[&str], &str, Paths)] = &[
         "F2",
         Both,
     ),
-    // Every To and Cc, as strings (F7).
-    (
-        "comments.channel_metadata",
-        &["user_emails_email"],
-        "F7",
-        Both,
-    ),
-    // Mail, notification and search copies are never pruned or purged (F10).
-    (
-        "outbound_emails.recipient",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "outbound_emails.headers_json",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "outbound_emails.bounce_recipient",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "outbound_emails.bounce_diagnostic",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    ("outbound_emails.body_text", &["users_name"], "F10", Both),
-    (
-        "channel_messages.from_address",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "channel_messages.raw_metadata",
-        &["user_emails_email", "users_name"],
-        "F10",
-        Both,
-    ),
-    (
-        "inbound_dead_letters.from_address",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "inbound_dead_letters.envelope_recipient",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "email_suppressions.email",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    (
-        "email_suppressions.bounce_diagnostic",
-        &["user_emails_email"],
-        "F10",
-        Both,
-    ),
-    ("notifications.title", &["users_name"], "F10", Both),
-    ("notifications.body", &["users_name"], "F10", Both),
-    (
-        "notification_deliveries.payload",
-        &["users_name"],
-        "F10",
-        Both,
-    ),
-    ("search_query_log.query_raw", &["users_name"], "F10", Both),
-    ("search_query_log.query_norm", &["users_name"], "F10", Both),
     // A cached 2xx response that names the person, kept 24 hours by the
     // idempotency prune (F30).
     (
@@ -146,8 +67,6 @@ const KNOWN_LEAKS: &[(&str, &[&str], &str, Paths)] = &[
     // An erased contact's comments stay, and what they wrote names them
     // (F2, content).
     ("search.comment", &["document"], "F2", Contact),
-    // Raw mail outside any purged prefix (F3; mail is slice 4).
-    ("storage.email_raw", &["file"], "F3", Both),
 ];
 
 /// Which erasure a leak happens after.
@@ -556,7 +475,9 @@ async fn canary(path: Paths) {
     .expect("seed the person store");
 
     // Their ticket, by mail, and a staff reply that quotes them.
-    let raw_key = format!("ws/{ws}/email_raw/{}.eml", c.run);
+    // Stored as the pipeline stores it: a path in the workspace's scope.
+    let raw_path = format!("email_raw/{}.eml", c.run);
+    let raw_key = backend::utils::storage::workspace_key(ws, &raw_path);
     storage
         .put_file(
             format!("From: {name} <{email}>\r\nSubject: Printer\r\n\r\nRegards, {name}\r\n")
@@ -603,7 +524,7 @@ async fn canary(path: Paths) {
                 ticket_id: ticket.id,
                 user_uuid: person,
                 channel_metadata: Some(recipients.clone()),
-                raw_source_uri: Some(raw_key.clone()),
+                raw_source_uri: Some(raw_path.clone()),
                 ..Default::default()
             },
             CommentCreationAnnotation {
@@ -644,7 +565,9 @@ async fn canary(path: Paths) {
         ),
         (
             "INSERT INTO channel_messages (channel_id, external_id, direction, from_address, raw_metadata, ticket_id) \
-             SELECT max(id), $1, 'inbound', $2, jsonb_build_object('from', $3::text), $4::int FROM channels",
+             SELECT max(id), $1, 'inbound', $2, \
+                    jsonb_build_object('headers', jsonb_build_array(jsonb_build_array('From', $3::text))), \
+                    $4::int FROM channels",
             vec![Uuid::new_v4().to_string(), email.clone(), format!("{name} <{email}>"), t.clone()],
         ),
         (
@@ -666,13 +589,19 @@ async fn canary(path: Paths) {
         ),
         (
             "INSERT INTO email_suppressions (email, reason, bounce_diagnostic, workspace_id) \
-             VALUES ($1, 'bounce', $2, $3::int)",
+             VALUES ($1, 'requested', $2, $3::int)",
             vec![email.clone(), format!("550 {email} unknown"), w.clone()],
         ),
         (
-            "INSERT INTO notifications (user_uuid, notification_type_id, entity_type, entity_id, title, body) \
-             SELECT $1::uuid, min(id), 'ticket', $2::int, $3, $4 FROM notification_types",
-            vec![s.clone(), t.clone(), format!("{name} replied"), format!("{name}: The printer is jammed.")],
+            "INSERT INTO notifications (user_uuid, notification_type_id, entity_type, entity_id, title, body, actor_uuid) \
+             SELECT $1::uuid, min(id), 'ticket', $2::int, $3, $4, $5::uuid FROM notification_types",
+            vec![
+                s.clone(),
+                t.clone(),
+                format!("{name} replied"),
+                format!("{name}: The printer is jammed."),
+                p.clone(),
+            ],
         ),
         (
             "INSERT INTO notification_deliveries (notification_id, channel, payload, workspace_id) \
@@ -762,19 +691,21 @@ async fn canary(path: Paths) {
             backend::repository::users::soft_delete_user(&person, conn)
         })
         .expect("soft delete");
-        with_actor_bypass_context(
+        let purged = with_actor_bypass_context(
             &mut conn,
             &ActorContext::system("scheduler:user_purge"),
             |conn| {
                 pin_workspace(conn, ws)?;
-                backend::repository::users::purge_user(&person, conn, None)
+                backend::repository::users::purge_user_with_mail(&person, conn, None)
             },
         )
         .expect("purge");
+        let (_, raw_mail) = purged;
         search
             .delete_user(&p)
             .expect("drop the person's search documents");
         backend::services::person_erasure::delete_person_files(storage.as_ref(), person, &[]).await;
+        backend::services::person_erasure::delete_raw_mail(storage.as_ref(), &raw_mail).await;
     } else {
         // A contact: erased in place by a workspace admin, as the Erase
         // action runs it (pinned, under RLS), then the engine's own finish

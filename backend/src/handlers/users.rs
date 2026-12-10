@@ -1753,13 +1753,14 @@ pub async fn purge_user_now(
             info!(user_uuid = %target.uuid, "Contact erased by admin (skipped retention window)");
             Ok(HttpResponse::NoContent().finish())
         }
-        Ok(Removal::Purged(count)) if count > 0 => {
+        Ok(Removal::Purged(count, raw_mail)) if count > 0 => {
             crate::services::person_erasure::delete_person_files(
                 storage.as_ref(),
                 target.uuid,
                 &[],
             )
             .await;
+            crate::services::person_erasure::delete_raw_mail(storage.as_ref(), &raw_mail).await;
             info!(
                 user_uuid = %target.uuid,
                 "User permanently deleted by admin (skipped retention window)"

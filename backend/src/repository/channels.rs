@@ -406,9 +406,30 @@ pub fn automated_inbound(
         .is_some_and(|m| headers_mark_automated(&m)))
 }
 
+/// A `channel_messages` row's `raw_metadata` without its headers, as SQL:
+/// the review hold and its release stay (with no sender address), and
+/// `automated: true` stands in for headers that said a machine sent it, so
+/// [`automated_inbound`] and the rule clocks still know. `NULL` when nothing
+/// is left. The headers retention job and an erasure write it.
+pub const RAW_METADATA_WITHOUT_HEADERS: &str = "(CASE WHEN raw_metadata IS NULL THEN NULL ELSE \
+    NULLIF(((raw_metadata - 'headers') #- '{held,from}') \
+           || CASE WHEN EXISTS ( \
+                 SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(raw_metadata -> 'headers') = 'array' \
+                                                         THEN raw_metadata -> 'headers' ELSE '[]'::jsonb END) h \
+                  WHERE (lower(h ->> 0) = 'auto-submitted' AND lower(btrim(h ->> 1)) <> 'no') \
+                     OR (lower(h ->> 0) = 'precedence' AND lower(btrim(h ->> 1)) IN ('bulk', 'list', 'junk')) \
+                     OR lower(h ->> 0) IN ('list-id', 'x-loop', 'x-auto-response-suppress', \
+                                           'x-autoreply', 'x-autorespond')) \
+              THEN '{\"automated\": true}'::jsonb ELSE '{}'::jsonb END, \
+           '{}'::jsonb) END)";
+
 /// [`automated_inbound`]'s header test, over `raw_metadata.headers` as the
-/// IMAP adapter stores them: `[[name, value], ..]`.
+/// IMAP adapter stores them: `[[name, value], ..]`, or the `automated` mark
+/// left when the headers went ([`RAW_METADATA_WITHOUT_HEADERS`]).
 fn headers_mark_automated(raw_metadata: &serde_json::Value) -> bool {
+    if raw_metadata.get("automated") == Some(&serde_json::Value::Bool(true)) {
+        return true;
+    }
     let headers = raw_metadata
         .get("headers")
         .and_then(serde_json::Value::as_array)
