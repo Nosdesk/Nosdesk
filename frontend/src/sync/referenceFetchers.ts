@@ -5,6 +5,7 @@
 import { logger } from '@nosdesk/core/utils/logger'
 import * as pool from '@nosdesk/core/sync/pool'
 import { cachePooledRows } from './ownership'
+import { noteUserFetch } from './unresolvedUsers'
 import type { SyncAggregate } from '@nosdesk/core/sync/types'
 
 /**
@@ -112,6 +113,7 @@ async function fetchMissingUsers(uuids: string[], owners?: ReadonlySet<string>):
   const { default: userService } = await import('@/services/userService')
   try {
     const users = await userService.getUsersBatch(uuids)
+    noteUserFetch(uuids, users.map((u) => String(u.uuid)))
     const fetched: Array<[SyncAggregate, string]> = []
     for (const user of users) {
       fetched.push(['user', String(user.uuid)])

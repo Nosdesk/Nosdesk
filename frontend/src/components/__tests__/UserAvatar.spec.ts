@@ -3,6 +3,8 @@ import type { VueWrapper } from '@vue/test-utils'
 import { configureAssetUrl } from '@nosdesk/core/transport'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import UserAvatar from '@/components/UserAvatar.vue'
+import * as pool from '@nosdesk/core/sync/pool'
+import { noteUserFetch, resetUnresolvedUsers } from '@/sync/unresolvedUsers'
 
 let wrapper: VueWrapper | null = null
 afterEach(() => {
@@ -10,6 +12,8 @@ afterEach(() => {
   wrapper = null
   configureAssetUrl((path) => path)
   vi.unstubAllGlobals()
+  resetUnresolvedUsers()
+  pool.reset()
 })
 
 function mountAvatar(props: Record<string, unknown> = {}) {
@@ -82,5 +86,33 @@ describe('UserAvatar', () => {
     expect(none.find('img').exists()).toBe(false)
     expect(initials(none).textContent?.trim()).toBe('NB')
     expect(initials(none).getAttribute('aria-hidden')).toBeNull()
+  })
+
+  const KEY = '0192aaaa-0000-7000-8000-0000000000f1'
+
+  it('names a person the server would not resolve "Someone", never a blank and "?"', async () => {
+    const w = mountAvatar({ uuid: KEY, fallbackName: undefined, fallbackAvatar: null, showName: true })
+    noteUserFetch([KEY], [])
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('Someone')
+    expect(initials(w).textContent?.trim()).toBe('S')
+    expect(w.get('.avatar-themed').attributes('title')).toBe('Someone')
+  })
+
+  it('keeps "Erased person" for an erased row only', async () => {
+    pool.upsert('user', KEY, { uuid: KEY, name: '', erased_at: '2026-12-09T00:00:00Z' })
+    const w = mountAvatar({ uuid: KEY, fallbackName: undefined, fallbackAvatar: null, showName: true })
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('Erased person')
+    expect(w.text()).not.toContain('Someone')
+  })
+
+  it('a person found by a later fetch reads by name again', async () => {
+    noteUserFetch([KEY], [])
+    pool.upsert('user', KEY, { uuid: KEY, name: 'Pat Later' })
+    noteUserFetch([KEY], [KEY])
+    const w = mountAvatar({ uuid: KEY, fallbackName: undefined, fallbackAvatar: null, showName: true })
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('Pat Later')
   })
 })

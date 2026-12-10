@@ -56,6 +56,7 @@ import { isWorkspaceGroup, ownersOnHydrate, SNAPSHOT_BACKED, stripGroupsAndCache
 import { cancelGroupReleases } from './useGroupSubscription'
 import { applyActions, cachedOwners, liveWindow, rowKey } from './apply'
 import { referenceFetcher } from './referenceFetchers'
+import { resetUnresolvedUsers } from './unresolvedUsers'
 import type {
   BootstrapLine,
   BootstrapMeta,
@@ -888,6 +889,7 @@ async function wipeForNewEpoch(newWorkspaceEpoch: string): Promise<void> {
   // the hash: runBootstrap compares the server's against it and would
   // otherwise warn on a mismatch against an empty string every resync.
   pool.reset()
+  resetUnresolvedUsers()
   state.notifiedAhead = new Set()
   // Every row is gone: nothing is loaded until the snapshot lands again.
   state.loadedGroups = new Set()
@@ -1428,6 +1430,7 @@ export async function tearDown(): Promise<void> {
   queue.setIdbHandle(null)
   setReferenceFetcher(null)
   pool.reset()
+  resetUnresolvedUsers()
   state.schemaHash = ''
   state.memoryOnly = false
   state.openArgs = null
