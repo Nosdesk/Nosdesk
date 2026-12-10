@@ -2383,10 +2383,10 @@ fn write_ticket(
     })
 }
 
-/// One source reply, credited to its author's account (or the placeholder),
-/// with their source id and role kept on the comment. Their name and
-/// address are not: the account says who they are, and someone credited to
-/// the placeholder is named by source id.
+/// One source reply, credited to its author's account or contact (or the
+/// placeholder, for someone the bundle doesn't hold), with their source id
+/// and role kept on the comment. Their name and address are not: the
+/// person they are credited to says who they are.
 fn write_reply(
     conn: &mut DbConnection,
     scope: Scope<'_>,
@@ -2454,11 +2454,12 @@ fn import_note(
             absent.of(id)
         )),
         (_, Some(r)) if r.deleted() => lines.push(format!(
-            "Requested there by {} (deleted at {title}); credited to the placeholder author.",
+            "Requested there by {} (deleted at {title}); a contact here.",
             r.source_name
         )),
         (_, Some(r)) if r.withheld() => lines.push(format!(
-            "Requested there by {}; credited to the placeholder author.",
+            "Requested there by {}; their address belongs to an account beyond this \
+             workspace, so they are a contact here.",
             who(r)
         )),
         _ => {}

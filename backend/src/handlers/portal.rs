@@ -1560,9 +1560,12 @@ fn customer_thread(
             let source_name = on_placeholder
                 .then(|| imported_author_name(c.channel_metadata.as_ref()))
                 .flatten();
-            // The placeholder holds no seat: a reply credited to it is a
-            // staff reply when its author was staff at the source.
-            let source_staff = on_placeholder.then(|| {
+            // The placeholder, and a contact or account an import made for
+            // someone with no seat here, hold no staff role: an imported
+            // reply by one is a staff reply when its author was staff at
+            // the source.
+            let unseated = on_placeholder || !roles.contains_key(&c.user_uuid);
+            let source_staff = unseated.then(|| {
                 c.channel_metadata
                     .as_ref()
                     .and_then(|m| m.get("import")?.get("author_role")?.as_str())

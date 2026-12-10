@@ -362,8 +362,20 @@ pub fn create_contact_with_email(
     email: String,
     email_source: Option<String>,
 ) -> Result<User, diesel::result::Error> {
-    use crate::repository::addresses::{self, Recorded, Trust};
     let _ = email_source;
+    create_named_contact(conn, new_user, Some(&email))
+}
+
+/// Create a contact of the pinned workspace under `name`, with `email` as
+/// its mail address there when given, as one of its people with no seat.
+/// Nothing signs it in. For a helpdesk import's people and the source
+/// authors it can't attach to an account.
+pub fn create_named_contact(
+    conn: &mut DbConnection,
+    new_user: crate::models::NewUser,
+    email: Option<&str>,
+) -> Result<User, diesel::result::Error> {
+    use crate::repository::addresses::{self, Recorded, Trust};
     let workspace_id =
         crate::sync::session::current_workspace_id(conn)?.ok_or(diesel::result::Error::NotFound)?;
     conn.transaction::<_, diesel::result::Error, _>(|conn| {
@@ -371,7 +383,7 @@ pub fn create_contact_with_email(
             conn,
             workspace_id,
             &new_user.name,
-            Some(&email),
+            email,
             Recorded::Typed,
             Trust::None,
             None,
