@@ -13453,6 +13453,8 @@ asset-attribute-money-above-maximum = Saisissez au plus { $max }
 # MACHINE TRANSLATION, pending native review
 ## Effacer une personne : un contact de l'espace de travail, effacé par ses administrateurs.
 person-erased = Personne effacée
+# Une personne qu'un demandeur ne connaît pas, citée dans une réponse qu'il peut lire.
+person-unseen = Quelqu'un
 person-erasure-action-title = Effacer { $name }
 person-erasure-action-description = Son nom, ses adresses, sa photo, ses connexions et ses paramètres disparaissent immédiatement, sans délai de grâce ni annulation possible. Ses commentaires et pièces jointes restent, dissociés de cette personne.
 person-erasure-button = Effacer
@@ -13546,7 +13548,3 @@ erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres p
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
 erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration
-
-# MACHINE TRANSLATION, pending native review
-## Une personne qu'un demandeur ne connaît pas, citée dans une réponse qu'il peut lire.
-person-unseen = Quelqu'un
