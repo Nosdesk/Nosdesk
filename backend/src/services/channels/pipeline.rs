@@ -1111,7 +1111,6 @@ fn insert_inbound_comment(
         "provider": msg.from.provider,
         "external_id": msg.external_id,
         "references": msg.references,
-        "recipients": msg.recipients,
     });
     // When a tech forwarded the message into the helpdesk, stamp the
     // tech's uuid so the ticket view can render a "Forwarded by X"

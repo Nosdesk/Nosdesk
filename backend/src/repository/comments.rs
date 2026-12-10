@@ -215,6 +215,21 @@ pub fn create_comment(
     )
 }
 
+/// A comment's channel record with no one in it but by key: the To and Cc
+/// of the mail it came from go (whoever was copied in is a watcher), and so
+/// do the name and address an import found for its author (the comment's
+/// author is its key, and the source's id stays).
+pub fn channel_record_without_people(metadata: &mut Option<serde_json::Value>) {
+    let Some(serde_json::Value::Object(map)) = metadata else {
+        return;
+    };
+    map.remove("recipients");
+    if let Some(serde_json::Value::Object(import)) = map.get_mut("import") {
+        import.remove("author_name");
+        import.remove("author_email");
+    }
+}
+
 /// Create with explicit origin annotation. The inbound channel
 /// pipeline and the guest portal handler use this; everything else
 /// stays on the bare `create_comment`.
@@ -238,6 +253,7 @@ pub fn create_comment_with_annotation(
     if new_comment.content_format == ContentFormat::Html && new_comment.render_kind.is_none() {
         new_comment.render_kind = Some("simple".to_string());
     }
+    channel_record_without_people(&mut new_comment.channel_metadata);
     // A mention names its person by key: the stored comment keeps the
     // `data-uuid` and drops the name and photo a composer may have written,
     // and whoever renders it names the person as they are now.
@@ -423,6 +439,7 @@ pub fn import_comment(
         crate::repository::tickets::ensure_requester(conn, parent.workspace_id, row.user_uuid)?;
         // Mentions keep the person's key alone, as a live reply's do.
         let mut row = row;
+        channel_record_without_people(&mut row.channel_metadata);
         if row.content_format == ContentFormat::Html {
             use crate::services::notifications::mentions::key_only;
             row.content = key_only(&row.content).into_owned();
