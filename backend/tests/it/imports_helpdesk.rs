@@ -2388,8 +2388,9 @@ async fn deleted_person_keeps_name_not_address() {
         "{note}"
     );
     assert!(!note.contains("dee@customer.test"), "{note}");
+    // The reply's record keeps their source id, never their name or address.
     let meta = reply_metadata(&pool, &ws, 501);
-    assert_eq!(meta[0]["author_name"], "Dee Deleted");
+    assert!(meta[0]["author_name"].is_null(), "{}", meta[0]);
     assert!(meta[0]["author_email"].is_null(), "{}", meta[0]);
     // The member here keeps the deleted person's history; their profile is
     // left alone.
@@ -2483,7 +2484,7 @@ async fn shared_address_is_one_account_in_any_batch_size() {
         }
         assert_eq!(requesters(&pool, &ws)[&601], account);
         let meta = reply_metadata(&pool, &ws, 601);
-        assert_eq!(meta[1]["author_name"], "Gone Name");
+        assert!(meta[1]["author_name"].is_null(), "batch {batch}");
     }
 }
 
@@ -3163,7 +3164,7 @@ async fn the_plan_reads_as_the_operator_sees_it() {
 }
 
 #[actix_web::test]
-async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_address() {
+async fn the_portal_shows_the_source_id_on_placeholder_replies_never_the_address() {
     use actix_web::dev::Service;
     use actix_web::{test as http_test, web, App, HttpMessage};
     use backend::extractors::WorkspaceContext;
@@ -3309,9 +3310,9 @@ async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_addre
         authors,
         vec![
             "Source r1",
-            "Dee Deleted",
+            "Zendesk user d1",
             "Else At Zendesk",
-            "Ann Agent",
+            "Zendesk user g1",
             "Else At Zendesk"
         ],
         "{body}"
@@ -3739,7 +3740,7 @@ async fn a_deleted_person_is_named_by_id_and_never_addressed() {
         assert!(!text.contains(address), "{address} in\n{text}");
     }
     let meta = reply_metadata(&pool, &ws, 2201);
-    assert_eq!(meta[0]["author_name"], "Zendesk user d1");
+    assert!(meta[0]["author_name"].is_null());
     assert!(meta[0]["author_email"].is_null());
     let note = &comments_of(&pool, &ws, ticket_id(&pool, &ws, 2201))[0].content;
     assert!(

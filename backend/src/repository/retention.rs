@@ -109,6 +109,7 @@ pub struct DueOriginal {
     pub path: String,
 }
 
+// sync-audit-only: a read; the work-list for the originals job
 /// Up to `limit` comments made before `before` whose original message is
 /// still stored, oldest first.
 pub fn originals_due(
@@ -126,17 +127,6 @@ pub fn originals_due(
     .load(conn)
 }
 
-// sync-audit-only: raw_source_uri is off the comment payload; the view's "original message" link reads it per request
-/// Record that the originals of comments `ids` are gone from storage.
-pub fn forget_originals(conn: &mut DbConnection, ids: &[i32]) -> QueryResult<usize> {
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    diesel::sql_query("UPDATE comments SET raw_source_uri = NULL WHERE id = ANY($1)")
-        .bind::<Array<Integer>, _>(ids)
-        .execute(conn)
-}
-
 /// A message held for review, unreleased, whose original is due to go.
 #[derive(Debug, Clone, QueryableByName)]
 pub struct DueHold {
@@ -149,6 +139,7 @@ pub struct DueHold {
     pub path: String,
 }
 
+// sync-audit-only: a read; the work-list for the originals job
 /// Up to `limit` messages held for review before `before` and never
 /// released, oldest first. Held mail is processed from its original, so
 /// once that is due the hold goes whole.

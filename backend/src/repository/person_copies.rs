@@ -111,18 +111,7 @@ pub fn forget(
 
     // The originals of the messages they sent, and their messages still
     // held for review (which have no ticket and go whole).
-    out.raw_mail = diesel::sql_query(
-        "SELECT workspace_id, raw_source_uri AS path FROM comments \
-         WHERE user_uuid = $1 AND raw_source_uri IS NOT NULL",
-    )
-    .bind::<SqlUuid, _>(person)
-    .load(conn)?;
-    diesel::sql_query(
-        "UPDATE comments SET raw_source_uri = NULL \
-         WHERE user_uuid = $1 AND raw_source_uri IS NOT NULL",
-    )
-    .bind::<SqlUuid, _>(person)
-    .execute(conn)?;
+    out.raw_mail = crate::repository::comments::take_originals_of(conn, person)?;
     let held: Vec<RawMail> = diesel::sql_query(
         "DELETE FROM channel_messages \
          WHERE ticket_id IS NULL AND raw_metadata ? 'held' AND NOT (raw_metadata ? 'released') \

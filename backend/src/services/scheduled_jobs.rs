@@ -845,7 +845,7 @@ pub async fn prune_email_raw(pool: Pool) -> Result<()> {
         pruned +=
             // cross-tenant: clears the links of originals already deleted, in whichever workspace each is.
             crate::sync::session::background_run(&pool, "scheduler:prune_email_raw", |conn| {
-                crate::repository::retention::forget_originals(conn, &gone)
+                crate::repository::comments::forget_originals(conn, &gone)
             })
             .map_err(|e| anyhow::anyhow!("forget pruned originals: {e}"))?;
         if (batch as i64) < RETENTION_BATCH || gone.is_empty() {
@@ -893,8 +893,7 @@ pub async fn prune_email_raw(pool: Pool) -> Result<()> {
     }
     if pruned > 0 || holds > 0 {
         info!(
-            count = pruned,
-            holds,
+            count = pruned + holds,
             retention_days = days,
             "scheduler: original messages pruned"
         );

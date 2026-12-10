@@ -1083,6 +1083,37 @@ pub fn delete_attachment(conn: &mut DbConnection, attachment_id: i32) -> QueryRe
     })
 }
 
+// sync-audit-only: raw_source_uri is off the comment payload; the "original message" link reads it per request
+/// The stored originals of the messages `person` sent, which their comments
+/// let go of: the caller deletes the files once it commits.
+pub fn take_originals_of(
+    conn: &mut DbConnection,
+    person: uuid::Uuid,
+) -> QueryResult<Vec<crate::repository::person_copies::RawMail>> {
+    use diesel::sql_types::Uuid as SqlUuid;
+    diesel::sql_query(
+        "UPDATE comments c SET raw_source_uri = NULL \
+         FROM (SELECT id, raw_source_uri FROM comments \
+               WHERE user_uuid = $1 AND raw_source_uri IS NOT NULL FOR UPDATE) old \
+         WHERE c.id = old.id \
+         RETURNING c.workspace_id, old.raw_source_uri AS path",
+    )
+    .bind::<SqlUuid, _>(person)
+    .load(conn)
+}
+
+// sync-audit-only: raw_source_uri is off the comment payload; the "original message" link reads it per request
+/// Record that the originals of comments `ids` are gone from storage.
+pub fn forget_originals(conn: &mut DbConnection, ids: &[i32]) -> QueryResult<usize> {
+    use diesel::sql_types::{Array, Integer};
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    diesel::sql_query("UPDATE comments SET raw_source_uri = NULL WHERE id = ANY($1)")
+        .bind::<Array<Integer>, _>(ids)
+        .execute(conn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
