@@ -1314,6 +1314,7 @@ diesel::table! {
         snoozed_until -> Nullable<Timestamptz>,
         interrupts -> Bool,
         source_sync_id -> Nullable<Int8>,
+        actor_uuid -> Nullable<Uuid>,
     }
 }
 
@@ -1353,6 +1354,7 @@ diesel::table! {
         #[max_length = 16]
         mail_class -> Varchar,
         skip_if_seen_by -> Nullable<Uuid>,
+        body_pruned_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2867,7 +2869,6 @@ diesel::joinable!(notification_preferences -> workspaces (workspace_id));
 diesel::joinable!(notification_rate_limits -> notification_types (notification_type_id));
 diesel::joinable!(notification_rate_limits -> users (user_uuid));
 diesel::joinable!(notifications -> notification_types (notification_type_id));
-diesel::joinable!(notifications -> users (user_uuid));
 diesel::joinable!(notifications -> workspaces (workspace_id));
 diesel::joinable!(outbound_emails -> workspaces (workspace_id));
 diesel::joinable!(passkey_credentials -> users (user_uuid));

@@ -184,6 +184,81 @@ pub fn strip_html_for_preview(content: &str) -> String {
     normalized.trim().to_string()
 }
 
+/// How a mention stands in a stored preview: `@[@](uuid)`, the plain-text
+/// mention form with no name. [`named_preview`] reads it.
+fn preview_key(uuid: &str) -> String {
+    format!("@[@]({uuid})")
+}
+
+/// The characters a mention counts for when a stored preview is cut: about
+/// what a name takes.
+const PREVIEW_MENTION_WIDTH: usize = 12;
+
+/// A notification's stored preview of `content`: tags stripped and
+/// whitespace collapsed as [`strip_html_for_preview`] does, cut at
+/// `max_len` characters, with each mention kept as its person's key
+/// ([`preview_key`]) and never cut through. It names no one; whoever reads
+/// it names the people in it as they are now ([`named_preview`]).
+pub fn keyed_preview(content: &str, max_len: usize) -> String {
+    const OPEN: char = '\u{1}';
+    const CLOSE: char = '\u{2}';
+    let keyed = key_only(content);
+    let marked = SPAN_ELEMENT_RE.replace_all(&keyed, |caps: &regex::Captures| {
+        match SPAN_UUID_RE.captures(&caps[0]).and_then(|c| c.get(1)) {
+            Some(uuid) => format!("{OPEN}{}{CLOSE}", uuid.as_str()),
+            None => String::new(),
+        }
+    });
+    let text = HTML_TAG_RE.replace_all(&marked, "");
+    let text = WHITESPACE_RE.replace_all(&text, " ");
+    let text = text.trim();
+    let mut out = String::new();
+    let mut width = 0;
+    let mut cut = false;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == OPEN {
+            let end = rest.find(CLOSE).unwrap_or(rest.len());
+            if width > 0 && width + PREVIEW_MENTION_WIDTH > max_len {
+                cut = true;
+                break;
+            }
+            out.push_str(&preview_key(&rest[OPEN.len_utf8()..end]));
+            width += PREVIEW_MENTION_WIDTH;
+            rest = rest.get(end + CLOSE.len_utf8()..).unwrap_or_default();
+            continue;
+        }
+        if width >= max_len {
+            cut = true;
+            break;
+        }
+        out.push(c);
+        width += 1;
+        rest = &rest[c.len_utf8()..];
+    }
+    if cut {
+        format!("{}...", out.trim_end())
+    } else {
+        out
+    }
+}
+
+/// A stored preview ([`keyed_preview`]) as a person reads it: each mention
+/// `@Name` from `names`, or `@` for anyone not in it. [`parse_mentions`]
+/// gives the people it names.
+pub fn named_preview(preview: &str, names: &std::collections::HashMap<Uuid, String>) -> String {
+    MARKDOWN_UUID_RE
+        .replace_all(preview, |caps: &regex::Captures| {
+            let name = Uuid::parse_str(&caps[1])
+                .ok()
+                .and_then(|u| names.get(&u))
+                .map(String::as_str)
+                .unwrap_or_default();
+            format!("@{name}")
+        })
+        .into_owned()
+}
+
 /// Truncate to `max_len` characters, marking the cut.
 pub fn truncate_preview(text: &str, max_len: usize) -> String {
     if text.chars().count() > max_len {
@@ -305,5 +380,35 @@ mod tests {
     fn truncate_counts_characters_not_bytes() {
         assert_eq!(truncate_preview("héllo wörld", 5), "héllo...");
         assert_eq!(truncate_preview("short", 10), "short");
+    }
+
+    #[test]
+    fn a_stored_preview_keeps_keys_and_readers_name_them() {
+        let html = format!(
+            r#"<p>ping <span data-mention="true" data-uuid="{A}" data-name="Alex">@Alex</span>, and @[Bo]({B}) too</p>"#
+        );
+        let stored = keyed_preview(&html, 100);
+        assert!(
+            !stored.contains("Alex") && !stored.contains("Bo"),
+            "{stored}"
+        );
+        assert_eq!(stored, format!("ping @[@]({A}), and @[@]({B}) too"));
+        assert_eq!(
+            parse_mentions(&stored),
+            vec![Uuid::parse_str(A).unwrap(), Uuid::parse_str(B).unwrap()]
+        );
+        let names = std::collections::HashMap::from([(Uuid::parse_str(A).unwrap(), "Alex".into())]);
+        assert_eq!(named_preview(&stored, &names), "ping @Alex, and @ too");
+    }
+
+    #[test]
+    fn a_stored_preview_is_cut_but_never_through_a_mention() {
+        let html = format!(
+            r#"{} <span data-mention="true" data-uuid="{A}"></span> end"#,
+            "x".repeat(95)
+        );
+        let stored = keyed_preview(&html, 100);
+        assert_eq!(stored, format!("{}...", "x".repeat(95)));
+        assert_eq!(keyed_preview("short", 100), "short");
     }
 }

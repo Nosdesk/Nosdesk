@@ -272,6 +272,7 @@ fn seed(conn: &mut Conn) -> Seeded {
         channels_delivered: serde_json::json!([]),
         interrupts: true,
         source_sync_id: None,
+        actor_uuid: None,
     };
     {
         use backend::schema::{notification_preferences, notifications, user_emails};

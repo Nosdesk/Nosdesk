@@ -54,6 +54,7 @@ fn insert(
                 channels_delivered: serde_json::json!([]),
                 interrupts: true,
                 source_sync_id: None,
+                actor_uuid: None,
             })
             .returning(notifications::id)
             .get_result(c)?;
