@@ -449,7 +449,7 @@ fn seed(conn: &mut Conn) -> Seeded {
                      '{\"To\": \"old@example.test\"}', now() - interval '100 days')",
         )
         .execute(c)?;
-        // Still sending: it keeps its body.
+        // Queued all this time: it won't be sent now.
         diesel::sql_query(
             "INSERT INTO outbound_emails (recipient, subject, body_text, message_id, status, created_at) \
              VALUES ('old@example.test', 'Old', 'Hi again', '<old-pending@desk.test>', 'pending', \
@@ -899,9 +899,9 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
     );
     gone(
         &mut conn,
-        "mail still sending keeps its body",
+        "mail queued 90 days lets go of its body and is never sent",
         "SELECT count(*) AS n FROM outbound_emails WHERE message_id = '<old-pending@desk.test>' \
-         AND (body_pruned_at IS NOT NULL OR body_text <> 'Hi again')"
+         AND (body_pruned_at IS NULL OR body_text <> '' OR status <> 'dead')"
             .into(),
     );
     gone(

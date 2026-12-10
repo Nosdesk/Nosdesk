@@ -12,29 +12,36 @@ use diesel::sql_types::{Array, BigInt, Integer, Text, Timestamptz};
 
 use crate::db::DbConnection;
 
-/// The statuses an outbound row ends in. Only these let go of their body:
-/// anything queued or retrying still needs it, and [`crate::repository::outbound_emails::retry_now`]
-/// refuses a row whose body went.
+/// The statuses an outbound row ends in. Mail naming an erased person in a
+/// header lets go of its body only once it is one of these
+/// (`person_copies::forget`): it is still someone else's mail to send.
 pub const FINISHED_MAIL: &str = "('sent', 'dead', 'suppressed')";
 
 // sync-audit-only: retention of the outbound mail queue, outside the synced pool
-/// Let go of the body, headers and diagnostics of up to `limit` finished
-/// outbound rows queued before `before`. The row stays (recipient,
-/// Message-ID, ticket) as the thread's record. Returns how many.
+/// Let go of the body, headers and diagnostics of up to `limit` outbound
+/// rows queued before `before`, whatever their status: mail not sent in
+/// that long won't be now, so a row still queued, retrying or stuck
+/// sending is marked dead and never sent. The row stays (recipient,
+/// Message-ID, ticket) as the thread's record, and
+/// [`crate::repository::outbound_emails::retry_now`] refuses it. Returns
+/// how many.
 pub fn prune_outbound_bodies(
     conn: &mut DbConnection,
     before: DateTime<Utc>,
     limit: i64,
 ) -> QueryResult<usize> {
-    diesel::sql_query(format!(
+    diesel::sql_query(
         "UPDATE outbound_emails \
-         SET body_text = '', body_html = NULL, headers_json = '{{}}'::jsonb, \
-             bounce_diagnostic = NULL, last_error = NULL, body_pruned_at = now() \
+         SET body_text = '', body_html = NULL, headers_json = '{}'::jsonb, \
+             bounce_diagnostic = NULL, body_pruned_at = now(), \
+             status = CASE WHEN status IN ('pending', 'failed', 'sending') THEN 'dead' \
+                           ELSE status END, \
+             last_error = CASE WHEN status IN ('pending', 'failed', 'sending') \
+                               THEN 'not sent within the retention period' END \
          WHERE id IN (SELECT id FROM outbound_emails \
                       WHERE body_pruned_at IS NULL AND created_at < $1 \
-                        AND status IN {FINISHED_MAIL} \
-                      ORDER BY created_at LIMIT $2)"
-    ))
+                      ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+    )
     .bind::<Timestamptz, _>(before)
     .bind::<BigInt, _>(limit)
     .execute(conn)
