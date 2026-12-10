@@ -6,8 +6,8 @@
 //! ([`crate::sync::audience`]): everyone in the workspace, staff, admins,
 //! whoever can see its ticket, whoever a documentation page is open to, or
 //! the one person it is addressed to. Within those, a `user` row reaches a
-//! workspace's sessions only when it is about one of its people
-//! (`repository::directory`) and carries only the fields the viewer may see
+//! session only when it is about one of the workspace's people the viewer may
+//! know of (`repository::directory::roster`) and carries only the fields the viewer may see
 //! ([`crate::sync::user_projection`]), a knowledge gap is left out for a
 //! viewer who can't open a page it names, and a requester gets no asset
 //! record when the workspace shows requesters no assets. It is the single place that
@@ -250,7 +250,8 @@ struct Resolved {
     hidden_collections: HashSet<i32>,
     /// Knowledge gaps naming a page the viewer can't open.
     hidden_gaps: HashSet<i64>,
-    /// Which of the batch's `user` rows are about this workspace's people.
+    /// Which of the batch's `user` rows are about this workspace's people
+    /// the viewer may know of.
     people: HashSet<Uuid>,
     /// The workspace shows requesters no assets and the viewer is one: no
     /// asset record reaches them (`site_settings.requester_asset_visibility`).
@@ -422,7 +423,8 @@ fn action_is_visible(v: &ActionView, viewer: &SyncViewer, r: &Resolved) -> bool 
             // A user's change is recorded in whichever workspace the writer
             // was pinned to, so this workspace's feed can hold a change to
             // someone from another one. It reaches a session only when it is
-            // about the viewer or one of this workspace's people. A bare-id
+            // about the viewer or one of this workspace's people they may
+            // know of (`directory::roster`). A bare-id
             // delete goes to everyone: by the time a person is purged no
             // record names them any more, and the prune is what clears them
             // from every pool and cache.
@@ -556,9 +558,11 @@ pub fn deliveries<T>(
     let has = |agg: SyncAggregate| views.iter().any(|v| v.aggregate == Some(agg));
 
     // --- Users (applies to every viewer) ---
-    // Which of the batch's `user` rows are about this workspace's people.
-    // The workspace is the connection's pin; with none, or on a lookup
-    // failure, only the viewer's own row goes through (fail-closed).
+    // Which of the batch's `user` rows are about this workspace's people
+    // the viewer may know of (`directory::roster`: everyone for staff, else
+    // the staff and the people the records they can see name). The
+    // workspace is the connection's pin; with none, or on a lookup failure,
+    // only the viewer's own row goes through (fail-closed).
     let subjects: Vec<Uuid> = views
         .iter()
         .filter(|v| v.aggregate == Some(SyncAggregate::User))
@@ -569,7 +573,7 @@ pub fn deliveries<T>(
         HashSet::new()
     } else {
         let resolved = crate::sync::session::current_workspace_id(conn).and_then(|ws| match ws {
-            Some(ws) => directory::people_among(conn, ws, &subjects),
+            Some(ws) => directory::visible_people_among(conn, ws, &viewer.ctx, &subjects),
             None => Ok(HashSet::new()),
         });
         resolved.unwrap_or_else(|e| {

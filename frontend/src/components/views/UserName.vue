@@ -6,12 +6,19 @@
  * under `v-memo`.
  */
 import { computed } from 'vue'
+import { unseenPersonLabel } from '@nosdesk/core/utils/personName'
 import { useUsersDirectory } from '@/composables/useUsersDirectory'
+import { isUnresolvedUser } from '@/sync/unresolvedUsers'
 
 const props = defineProps<{ uuid: string }>()
 
 const { getUserHandle } = useUsersDirectory()
-const name = computed(() => getUserHandle(props.uuid).user.value?.name ?? '')
+// A key the server won't resolve for this viewer reads "Someone".
+const name = computed(
+  () =>
+    getUserHandle(props.uuid).user.value?.name ||
+    (isUnresolvedUser(props.uuid) ? unseenPersonLabel() : ''),
+)
 </script>
 
 <template>

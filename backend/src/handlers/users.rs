@@ -758,7 +758,10 @@ pub async fn get_users(
     // security, so the list is the workspace's people, not every account.
     helpers::pin_workspace(&mut conn, ws.workspace_id);
 
-    match repository::directory::list_people(&mut conn, ws.workspace_id) {
+    // The people this caller may know of: everyone for staff, else the staff
+    // and the people the records they can see name.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::list_visible_people(&mut conn, ws.workspace_id, &viewer) {
         Ok(users) => {
             // Convert users to UserResponse with emails (batch fetch for efficiency)
             let user_responses = repository::user_helpers::get_users_with_primary_emails(
@@ -879,6 +882,16 @@ pub async fn get_paginated_users(
         )
     };
 
+    // Only the people this caller may know of, in the page and its total.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    let roster = match repository::directory::roster(&mut conn, ws.workspace_id, &viewer) {
+        Ok(roster) => roster,
+        Err(e) => {
+            error!(error = ?e, "Error resolving the people a caller may see");
+            return Err(ApiError::Internal("Failed to get paginated users".into()));
+        }
+    };
+
     match repository::get_paginated_users(
         &mut conn,
         page,
@@ -892,6 +905,7 @@ pub async fn get_paginated_users(
         assignable,
         deleted,
         ws.workspace_id,
+        &roster,
     ) {
         Ok((users, total)) => {
             // Calculate total pages
@@ -1006,7 +1020,17 @@ pub async fn get_user_by_uuid(
     // the pin above only scopes the RLS-bearing tables joined alongside it, so
     // a bare `find(uuid)` here read any user in the deployment — name, avatar
     // and primary email — for any authenticated member of any workspace.
-    match repository::directory::find_member(&mut conn, ws.workspace_id, user_uuid_parsed) {
+    // Someone this caller may not know of (a requester asking after another
+    // requester) reads as a stranger does.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::find_visible(
+        &mut conn,
+        ws.workspace_id,
+        &viewer,
+        &[user_uuid_parsed],
+    )
+    .map(|mut found| found.pop())
+    {
         Ok(Some(user)) => {
             // Use helper function to fetch primary email from user_emails table
             let user_response =
@@ -1062,7 +1086,11 @@ pub async fn get_users_batch(
     // Same membership join as the singular lookup: a batch endpoint must not
     // become a cheaper oracle for the identities the singular one now hides.
     // Unknown uuids are simply absent from the response.
-    match repository::directory::find_members(&mut conn, ws.workspace_id, &uuids_vec) {
+    // Only the people this caller may know of: a client resolving a key a
+    // record names (a watcher just added to their ticket) gets that person,
+    // and a key no record they can see names comes back absent.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::find_visible(&mut conn, ws.workspace_id, &viewer, &uuids_vec) {
         Ok(users) => {
             // Convert users to UserResponse with emails (batch fetch for efficiency)
             let user_responses = repository::user_helpers::get_users_with_primary_emails(

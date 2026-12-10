@@ -11592,6 +11592,8 @@ asset-records-clear-filters = Clear filters
 ## Erasing a person: a workspace's contact, erased by its admins. Copy says
 ## "unlinked", never "anonymised": what they wrote stays, with no name on it.
 person-erased = Erased person
+# Someone a requester may not know of, named in a reply they can read.
+person-unseen = Someone
 person-erasure-action-title = Erase { $name }
 person-erasure-action-description = Their name, addresses, photo, sign-ins and settings go now, with no grace period and no undo. Their comments and attachments stay, unlinked from them.
 person-erasure-button = Erase

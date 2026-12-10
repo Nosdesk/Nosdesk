@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { erasedPersonLabel, isErased } from '@nosdesk/core/utils/personName'
+import { erasedPersonLabel, isErased, unseenPersonLabel } from '@nosdesk/core/utils/personName'
+import { isUnresolvedUser } from '@/sync/unresolvedUsers'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useReference } from '@nosdesk/core/sync/composables'
@@ -45,11 +46,15 @@ const router = useRouter()
 // lazy fetch when a referenced uuid isn't already in the pool.
 const liveUser = useReference<User>('user', () => props.uuid ?? null)
 
-const displayName = computed<string>(() =>
-  isErased(liveUser.value)
-    ? erasedPersonLabel()
-    : (liveUser.value?.name ?? props.fallbackName ?? ''),
-)
+// "Erased person" for an erased row only. A key the server won't resolve
+// for this viewer (someone a requester may not know of, a former colleague
+// named only by key) reads "Someone", never a blank name and "?".
+const displayName = computed<string>(() => {
+  if (isErased(liveUser.value)) return erasedPersonLabel()
+  const name = liveUser.value?.name || props.fallbackName || ''
+  if (name) return name
+  return isUnresolvedUser(props.uuid) ? unseenPersonLabel() : ''
+})
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200
 // `avatar_url`. Small chips upscale the thumb cleanly; the

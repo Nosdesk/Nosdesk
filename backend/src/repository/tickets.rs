@@ -1020,7 +1020,8 @@ pub fn update_ticket_partial(
         // history reports count, and the pill reads only marks from its
         // current clock (`services::sla::compute_pill`).
         let result = if was_untimed {
-            let now = Some(chrono::Utc::now().naive_utc());
+            // The clock `on_since` reads (`workspace_features::sla_clock_now`).
+            let now = Some(crate::repository::workspace_features::sla_clock_now(conn)?);
             let none: Option<chrono::NaiveDateTime> = None;
             diesel::update(tickets::table.find(ticket_id))
                 .set((

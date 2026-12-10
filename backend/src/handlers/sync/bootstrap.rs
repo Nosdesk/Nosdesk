@@ -281,13 +281,15 @@ fn stream_bootstrap_inner(
     //
     // `users` and `user_emails` have no row security (an account can
     // belong to several workspaces), so the roster is scoped here: the
-    // people this workspace's own records name, as
-    // `repository::directory::people` defines them (the same set the
-    // delta filter and the people lists use), plus the viewer, whose own
-    // row the client always needs. With no pinned workspace there are no
-    // workspace people to send, so only the viewer's row goes.
+    // workspace's people this viewer may know of, as
+    // `repository::directory::roster` defines them (the same set the delta
+    // filter and the people lists use). Staff get every one; anyone else
+    // gets the staff and the people the records they can see name. The
+    // viewer's own row goes either way, as the client always needs it. With
+    // no pinned workspace there are no workspace people to send, so only the
+    // viewer's row goes.
     let mut roster: HashSet<uuid::Uuid> = match pinned_workspace {
-        Some(ws) => crate::repository::directory::people(conn, ws)?,
+        Some(ws) => crate::repository::directory::visible_people(conn, ws, &viewer.ctx)?,
         None => HashSet::new(),
     };
     roster.insert(user.uuid);

@@ -17,6 +17,14 @@ export function erasedPersonLabel(): string {
   return translate('person-erased', undefined, 'Erased person')
 }
 
+/**
+ * The label for a person the app doesn't hold and has no name for: someone a
+ * requester may not know of, named by key in something they can read.
+ */
+export function unseenPersonLabel(): string {
+  return translate('person-unseen', undefined, 'Someone')
+}
+
 /** Whether the person was erased. */
 export function isErased(person: NamedPerson | null | undefined): boolean {
   return !!person?.erased_at

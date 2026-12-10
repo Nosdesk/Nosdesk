@@ -24,7 +24,9 @@
  *     for the lazy fetcher) lives here, not in every consumer.
  *
  * Pool membership is the source of truth: bootstrap loads every
- * workspace user, and SSE delivers user.created / .updated /
+ * workspace person the viewer may know of (a requester gets the staff and
+ * the people their records name, not the whole roster), and SSE delivers
+ * user.created / .updated /
  * .deleted as `sync_actions` frames the lifecycle layer pipes into
  * `pool.upsert` / `pool.remove`. Avatar / name changes propagate
  * within a single SSE round-trip, no manual cache coordination.

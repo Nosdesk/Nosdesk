@@ -224,10 +224,12 @@ async fn bootstrap_sends_only_the_workspaces_people() {
     let f = seed(&db);
     let a = &f.ws.a;
 
+    // Staff, who know of all of A's people (`directory::roster`): what a
+    // requester knows of is `requester_roster`'s.
     let body = get_as(
         &f.pool,
         a,
-        a.member_uuid,
+        a.admin_uuid,
         &format!(
             "/api/sync/bootstrap?groups=workspace:{}&schema=test",
             a.workspace_id
@@ -1198,11 +1200,12 @@ async fn a_removal_drops_the_role_and_keeps_the_byline() {
         "a removed member is no longer offered"
     );
 
-    // A fresh session still gets their row, for the reply's byline.
+    // A fresh session still gets their row, for the reply's byline. (Staff:
+    // the reply is on a ticket A's member can't see.)
     let body = get_as(
         &f.pool,
         &f.ws.a,
-        f.ws.a.member_uuid,
+        f.ws.a.admin_uuid,
         &format!("/api/sync/bootstrap?groups=workspace:{a}&schema=test"),
     )
     .await;

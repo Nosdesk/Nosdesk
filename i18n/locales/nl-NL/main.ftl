@@ -13444,6 +13444,8 @@ asset-attribute-money-above-maximum = Voer hoogstens { $max } in
 # MACHINE TRANSLATION, pending native review
 ## Een persoon wissen: een contact van de werkruimte, gewist door de beheerders.
 person-erased = Gewiste persoon
+# Iemand die een aanvrager niet kent, genoemd in een antwoord dat die kan lezen.
+person-unseen = Iemand
 person-erasure-action-title = { $name } wissen
 person-erasure-action-description = Naam, adressen, foto, aanmeldingen en instellingen verdwijnen direct, zonder wachttijd en zonder ongedaan maken. Opmerkingen en bijlagen blijven, ontkoppeld van deze persoon.
 person-erasure-button = Wissen

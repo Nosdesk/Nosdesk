@@ -321,6 +321,15 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
         .set(users::name.eq("Bea Elsewhere"))
         .execute(&mut pool.get().expect("conn"))
         .expect("name B's member");
+    // Another of A's requesters, on none of this requester's tickets: the
+    // requester may not know of them (`directory::roster`).
+    let hidden = common::insert_plain_user(&mut pool.get().expect("conn"), "Cara Hidden");
+    common::seat(
+        &mut pool.get().expect("conn"),
+        a.workspace_id,
+        hidden,
+        "member",
+    );
     let erased = common::insert_contact(
         &mut pool.get().expect("conn"),
         a.workspace_id,
@@ -361,10 +370,11 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
                 c,
                 NewComment {
                     content: format!(
-                        "<p>{} will call; {} left; {} too.</p>",
+                        "<p>{} will call; {} left; {} too; ask {}.</p>",
                         span(staff, "Stale Name"),
                         span(erased, "Stale Name"),
-                        span(elsewhere, "Stale Name")
+                        span(elsewhere, "Stale Name"),
+                        span(hidden, "Stale Name")
                     ),
                     ticket_id: ticket.id,
                     user_uuid: staff,
@@ -425,7 +435,8 @@ async fn the_portal_thread_names_the_people_a_reply_mentions() {
         .filter_map(|c| c["content"].as_str())
         .find(|c| c.contains("data-mention"))
         .expect("the reply");
-    assert_named_html(content, &["Ada Current", ERASED]);
+    assert_named_html(content, &["Ada Current", ERASED, "Someone"]);
     assert!(!content.contains("Eve Gone"), "{content}");
+    assert!(!content.contains("Cara Hidden"), "{content}");
     assert!(!content.contains("Bea Elsewhere"), "{content}");
 }
