@@ -149,8 +149,7 @@ pub fn people(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<HashSet
 /// so whoever a viewer may see is one of the workspace's people (the
 /// `seen_sources_are_people_sources` test holds them to it). The conditions
 /// read the parameters [`seen_sql`] binds: `$1` the workspace, `$2` the
-/// viewer, `$3` the tickets they can see, `$4` whether the workspace shows
-/// them its assets.
+/// viewer, `$3` the tickets they can see.
 ///
 /// - The workspace's staff: active members at agent tier and up, who answer
 ///   every request.
@@ -159,13 +158,13 @@ pub fn people(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<HashSet
 ///   are not theirs to read, so their authors don't count.
 /// - Documentation authors. Only staff write documentation, so these are
 ///   staff, or were.
-/// - The users and managers of the workspace's assets, when it shows
-///   requesters its assets (`site_settings.requester_asset_visibility`): every
-///   asset row they receive names them.
 ///
-/// A loan names its borrower, and a requester receives only their own.
+/// An asset's user, manager or borrower is not among them: a workspace that
+/// shows requesters its assets shows the devices, not who holds them. The
+/// asset routes name such a person only when this roster already holds them.
+/// A requester receives only their own loans.
 // members-any-status: not a read; `seen_sql` renders the staff row with removed_at IS NULL.
-const SEEN_SOURCES: [(&str, &str, &str); 14] = [
+const SEEN_SOURCES: [(&str, &str, &str); 11] = [
     (
         "workspace_members",
         "user_uuid",
@@ -185,9 +184,6 @@ const SEEN_SOURCES: [(&str, &str, &str); 14] = [
     ("documentation_pages", "last_edited_by", "TRUE"),
     ("documentation_pages", "verified_by", "TRUE"),
     ("documentation_revisions", "created_by", "TRUE"),
-    ("assets", "primary_user_uuid", "$4"),
-    ("assets", "managed_by_user_uuid", "$4"),
-    ("asset_loans", "borrower_user_uuid", "asset_loans.borrower_user_uuid = $2"),
 ];
 
 /// Which of a workspace's people a viewer may know of: their name and avatar
@@ -261,35 +257,30 @@ struct SeenRow {
 }
 
 /// The people a viewer who isn't staff may see, or those of `candidates`.
-/// Three reads, whatever the workspace's size: the tickets they can see
+/// Two reads, whatever the workspace's size: the tickets they can see
 /// (`ticket_visibility::visible_tickets_query`, so a shared domain, a link's
 /// scope and a ticket awaiting confirmation all count as they do for the
-/// tickets themselves), whether the workspace shows them its assets, and the
-/// people.
+/// tickets themselves), and the people.
 fn seen_by(
     conn: &mut DbConnection,
     workspace_id: i32,
     viewer: &VisibilityContext,
     candidates: Option<&[Uuid]>,
 ) -> QueryResult<HashSet<Uuid>> {
-    use diesel::sql_types::{Array, Bool as SqlBool, Integer, Uuid as SqlUuid};
+    use diesel::sql_types::{Array, Integer, Uuid as SqlUuid};
     let tickets: Vec<i32> = ticket_visibility::visible_tickets_query(viewer)
         .select(crate::schema::tickets::id)
         .load(conn)?;
-    let assets_shown = crate::repository::assets::requester_asset_visibility(conn)?
-        == crate::models::RequesterAssetVisibility::All;
     let rows: Vec<SeenRow> = match candidates {
         None => diesel::sql_query(seen_sql(None))
             .bind::<Integer, _>(workspace_id)
             .bind::<SqlUuid, _>(viewer.user_uuid)
             .bind::<Array<Integer>, _>(&tickets)
-            .bind::<SqlBool, _>(assets_shown)
             .load(conn)?,
-        Some(candidates) => diesel::sql_query(seen_sql(Some("$5")))
+        Some(candidates) => diesel::sql_query(seen_sql(Some("$4")))
             .bind::<Integer, _>(workspace_id)
             .bind::<SqlUuid, _>(viewer.user_uuid)
             .bind::<Array<Integer>, _>(&tickets)
-            .bind::<SqlBool, _>(assets_shown)
             .bind::<Array<SqlUuid>, _>(candidates)
             .load(conn)?,
     };

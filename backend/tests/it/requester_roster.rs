@@ -152,6 +152,10 @@ async fn call(f: &Fixture, viewer: Uuid, uri: &str, body: Option<Value>) -> (Sta
                     .route(
                         "/users/{uuid}",
                         web::get().to(backend::handlers::get_user_by_uuid),
+                    )
+                    .route(
+                        "/assets/{id}",
+                        web::get().to(backend::handlers::assets::get_device_by_id),
                     ),
             ),
     )
@@ -297,56 +301,76 @@ async fn someone_added_to_a_requesters_ticket_becomes_known() {
     ok(&f, f.requester, &format!("/api/users/{}", f.other), None).await;
 }
 
+/// A workspace that shows requesters its assets shows the devices, not who
+/// holds them: an asset's user reaches a requester only as someone they
+/// already know of.
 #[actix_web::test]
-async fn an_assets_user_is_known_while_the_workspace_shows_requesters_its_assets() {
+async fn an_assets_user_is_named_only_when_the_requester_knows_of_them() {
     let db = common::TestDb::new();
     let f = seed(&db);
     let a = f.ws.workspace_id;
-    run_in_workspace(&f.pool, REF, a, |c| {
-        diesel::insert_into(backend::schema::assets::table)
-            .values(&NewAsset {
-                name: "Other's laptop".to_string(),
-                serial_number: None,
-                manufacturer: None,
-                model: None,
-                location: None,
-                notes: None,
-                primary_user_uuid: Some(f.other),
-                purchase_date: None,
-                asset_tag: None,
-                kind: "computer".to_string(),
-                attributes: json!({}),
-                quantity: None,
-                unit: None,
-                external_sync_source: None,
-                low_stock_threshold: None,
-                created_by: None,
-                purchase_cost_minor: None,
-                purchase_cost_currency: None,
-            })
-            .execute(c)
-    })
-    .expect("asset");
+    let asset = |holder: Uuid, name: &str| {
+        let name = name.to_string();
+        run_in_workspace(&f.pool, REF, a, move |c| {
+            diesel::insert_into(backend::schema::assets::table)
+                .values(&NewAsset {
+                    name,
+                    serial_number: None,
+                    manufacturer: None,
+                    model: None,
+                    location: None,
+                    notes: None,
+                    primary_user_uuid: Some(holder),
+                    purchase_date: None,
+                    asset_tag: None,
+                    kind: "computer".to_string(),
+                    attributes: json!({}),
+                    quantity: None,
+                    unit: None,
+                    external_sync_source: None,
+                    low_stock_threshold: None,
+                    created_by: None,
+                    purchase_cost_minor: None,
+                    purchase_cost_currency: None,
+                })
+                .returning(backend::schema::assets::id)
+                .get_result::<i32>(c)
+        })
+        .expect("asset")
+    };
+    let others = asset(f.other, "Other's laptop");
+    let agents = asset(f.agent, "Agent's laptop");
 
-    // Every asset row they receive names its user.
     for (path, seen) in known(&f, f.requester, &[f.other]).await {
         assert!(
-            seen.contains(&f.other),
+            !seen.contains(&f.other),
             "{path}: the asset's user: {seen:?}"
         );
     }
 
-    run_in_workspace(&f.pool, REF, a, |c| {
-        backend::repository::site_settings::update_site_settings(
-            c,
-            backend::models::UpdateSiteSettings {
-                requester_asset_visibility: Some("none".to_string()),
-                ..Default::default()
-            },
-        )
-    })
-    .expect("hide assets");
-    for (path, seen) in known(&f, f.requester, &[f.other]).await {
-        assert!(!seen.contains(&f.other), "{path}: assets hidden: {seen:?}");
-    }
+    let detail = |id: i32| format!("/api/assets/{id}");
+    let row: Value =
+        serde_json::from_str(&ok(&f, f.requester, &detail(others), None).await).expect("asset");
+    assert_eq!(row["name"], "Other's laptop", "the asset itself is shown");
+    assert_eq!(
+        row["primary_user_uuid"],
+        json!(f.other.to_string()),
+        "{row}"
+    );
+    assert!(row["primary_user"].is_null(), "no name for its user: {row}");
+    assert!(!row.to_string().contains("Other Requester"), "{row}");
+
+    let row: Value =
+        serde_json::from_str(&ok(&f, f.requester, &detail(agents), None).await).expect("asset");
+    assert_eq!(
+        row["primary_user"]["name"], "Roster Agent",
+        "staff are named: {row}"
+    );
+
+    let row: Value =
+        serde_json::from_str(&ok(&f, f.agent, &detail(others), None).await).expect("asset");
+    assert_eq!(
+        row["primary_user"]["name"], "Other Requester",
+        "staff see who holds it"
+    );
 }
