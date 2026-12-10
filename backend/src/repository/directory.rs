@@ -31,6 +31,15 @@
 //! bootstrap, the read-side sync filter, the people lists and the lookups
 //! below all use it, so they cannot disagree about who is in a workspace.
 //!
+//! Not every viewer may know of every one of them. Staff do. Anyone else
+//! (a requester) may know of themselves, the workspace's staff, and the
+//! people the records they can see name: their tickets' requesters,
+//! assignees, watchers and public commenters, among others. [`roster`] is
+//! that one definition (`SEEN_SOURCES`, a subset of `PEOPLE_SOURCES`). The
+//! sync bootstrap, delta and live stream, the people routes and the mention
+//! names a requester reads all go through it, so a requester's client never
+//! holds the name of another requester none of their records name.
+//!
 //! The workspace export (`services::workspace_export`) collects its users
 //! differently on purpose: every user any exported row names through a user
 //! foreign key (about a hundred columns, found by introspection), because an
@@ -52,6 +61,7 @@ use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::User;
+use crate::repository::ticket_visibility::{self, VisibilityContext};
 use crate::schema::users;
 
 /// Where a workspace's own records name a person: `(table, user column)`, each
@@ -132,6 +142,253 @@ pub fn people(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<HashSet
         .load::<Uuid>(conn)?
         .into_iter()
         .collect())
+}
+
+/// Where the records a viewer who isn't staff can see name a person:
+/// `(table, user column, condition)`. Each pair is one of [`PEOPLE_SOURCES`],
+/// so whoever a viewer may see is one of the workspace's people (the
+/// `seen_sources_are_people_sources` test holds them to it). The conditions
+/// read the parameters [`seen_sql`] binds: `$1` the workspace, `$2` the
+/// viewer, `$3` the tickets they can see, `$4` whether the workspace shows
+/// them its assets.
+///
+/// - The workspace's staff: active members at agent tier and up, who answer
+///   every request.
+/// - On the tickets they can see: the requester, assignee, creator and
+///   closer, the watchers, and the authors of public comments. Internal notes
+///   are not theirs to read, so their authors don't count.
+/// - Documentation authors. Only staff write documentation, so these are
+///   staff, or were.
+/// - The users and managers of the workspace's assets, when it shows
+///   requesters its assets (`site_settings.requester_asset_visibility`): every
+///   asset row they receive names them.
+///
+/// A loan names its borrower, and a requester receives only their own.
+// members-any-status: not a read; `seen_sql` renders the staff row with removed_at IS NULL.
+const SEEN_SOURCES: [(&str, &str, &str); 14] = [
+    (
+        "workspace_members",
+        "user_uuid",
+        "workspace_members.removed_at IS NULL AND workspace_members.role IN ('agent', 'admin', 'owner')",
+    ),
+    ("tickets", "requester_uuid", "tickets.id = ANY($3)"),
+    ("tickets", "assignee_uuid", "tickets.id = ANY($3)"),
+    ("tickets", "created_by", "tickets.id = ANY($3)"),
+    ("tickets", "closed_by", "tickets.id = ANY($3)"),
+    ("ticket_watchers", "user_uuid", "ticket_watchers.ticket_id = ANY($3)"),
+    (
+        "comments",
+        "user_uuid",
+        "comments.ticket_id = ANY($3) AND NOT comments.is_internal",
+    ),
+    ("documentation_pages", "created_by", "TRUE"),
+    ("documentation_pages", "last_edited_by", "TRUE"),
+    ("documentation_pages", "verified_by", "TRUE"),
+    ("documentation_revisions", "created_by", "TRUE"),
+    ("assets", "primary_user_uuid", "$4"),
+    ("assets", "managed_by_user_uuid", "$4"),
+    ("asset_loans", "borrower_user_uuid", "asset_loans.borrower_user_uuid = $2"),
+];
+
+/// Which of a workspace's people a viewer may know of: their name and avatar
+/// in the sync pool, the people lists and the pickers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Roster {
+    /// Staff: every one of the workspace's people.
+    Everyone,
+    /// Anyone else: themselves, the workspace's staff, and the people the
+    /// records they can see name ([`SEEN_SOURCES`]).
+    Only(HashSet<Uuid>),
+}
+
+impl Roster {
+    /// Whether `person` is someone this viewer may know of. For
+    /// [`Roster::Everyone`], anyone the caller already holds as one of the
+    /// workspace's people.
+    pub fn admits(&self, person: &Uuid) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Only(seen) => seen.contains(person),
+        }
+    }
+}
+
+/// `SEEN_SOURCES` as SQL: with no `candidates_param`, a list of every person
+/// the viewer may see (one union, read once per request); with one, the
+/// candidates in that `uuid[]` parameter the viewer may see, as one indexed
+/// probe per source.
+fn seen_sql(candidates_param: Option<&str>) -> String {
+    match candidates_param {
+        None => {
+            let union = SEEN_SOURCES
+                .iter()
+                .map(|(table, column, condition)| {
+                    format!(
+                        "SELECT {table}.{column} FROM {table} \
+                         WHERE {table}.workspace_id = $1 AND ({condition})"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" UNION ");
+            format!(
+                "SELECT DISTINCT seen.uuid FROM (SELECT $2::uuid AS uuid UNION {union}) seen(uuid) \
+                 WHERE seen.uuid IS NOT NULL"
+            )
+        }
+        Some(param) => {
+            let probes = SEEN_SOURCES
+                .iter()
+                .map(|(table, column, condition)| {
+                    format!(
+                        "EXISTS (SELECT 1 FROM {table} WHERE {table}.workspace_id = $1 \
+                         AND {table}.{column} = candidate.uuid AND ({condition}))"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            format!(
+                "SELECT DISTINCT candidate.uuid FROM unnest({param}::uuid[]) candidate(uuid) \
+                 WHERE candidate.uuid = $2 OR {probes}"
+            )
+        }
+    }
+}
+
+#[derive(QueryableByName)]
+struct SeenRow {
+    #[diesel(sql_type = diesel::sql_types::Uuid)]
+    uuid: Uuid,
+}
+
+/// The people a viewer who isn't staff may see, or those of `candidates`.
+/// Three reads, whatever the workspace's size: the tickets they can see
+/// (`ticket_visibility::visible_tickets_query`, so a shared domain, a link's
+/// scope and a ticket awaiting confirmation all count as they do for the
+/// tickets themselves), whether the workspace shows them its assets, and the
+/// people.
+fn seen_by(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+    candidates: Option<&[Uuid]>,
+) -> QueryResult<HashSet<Uuid>> {
+    use diesel::sql_types::{Array, Bool as SqlBool, Integer, Uuid as SqlUuid};
+    let tickets: Vec<i32> = ticket_visibility::visible_tickets_query(viewer)
+        .select(crate::schema::tickets::id)
+        .load(conn)?;
+    let assets_shown = crate::repository::assets::requester_asset_visibility(conn)?
+        == crate::models::RequesterAssetVisibility::All;
+    let rows: Vec<SeenRow> = match candidates {
+        None => diesel::sql_query(seen_sql(None))
+            .bind::<Integer, _>(workspace_id)
+            .bind::<SqlUuid, _>(viewer.user_uuid)
+            .bind::<Array<Integer>, _>(&tickets)
+            .bind::<SqlBool, _>(assets_shown)
+            .load(conn)?,
+        Some(candidates) => diesel::sql_query(seen_sql(Some("$5")))
+            .bind::<Integer, _>(workspace_id)
+            .bind::<SqlUuid, _>(viewer.user_uuid)
+            .bind::<Array<Integer>, _>(&tickets)
+            .bind::<SqlBool, _>(assets_shown)
+            .bind::<Array<SqlUuid>, _>(candidates)
+            .load(conn)?,
+    };
+    Ok(rows.into_iter().map(|r| r.uuid).collect())
+}
+
+/// Which of the workspace's people `viewer` may know of: everyone for staff,
+/// else themselves, the staff, and whoever the records they can see name
+/// (see [`SEEN_SOURCES`]). The one definition the sync bootstrap, delta and
+/// live stream, the people routes and the mention names read, so none of
+/// them can show a requester someone another doesn't.
+///
+/// A requester learns of someone when a record they can see starts naming
+/// them (a watcher added to their ticket): the client asks for the new key
+/// (`/users/batch`), and this answers from the records as they are now. It
+/// doesn't take anyone back: a client keeps a person until its next
+/// snapshot.
+pub fn roster(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+) -> QueryResult<Roster> {
+    if viewer.sees_all() {
+        return Ok(Roster::Everyone);
+    }
+    Ok(Roster::Only(seen_by(conn, workspace_id, viewer, None)?))
+}
+
+/// The workspace's people `viewer` may know of ([`roster`]), as a set: all of
+/// [`people`] for staff.
+pub fn visible_people(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+) -> QueryResult<HashSet<Uuid>> {
+    match roster(conn, workspace_id, viewer)? {
+        Roster::Everyone => people(conn, workspace_id),
+        Roster::Only(seen) => Ok(seen),
+    }
+}
+
+/// Those of `candidates` who are the workspace's people `viewer` may know of
+/// ([`roster`]): [`people_among`] for staff, an indexed probe per candidate
+/// for anyone else.
+pub fn visible_people_among(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+    candidates: &[Uuid],
+) -> QueryResult<HashSet<Uuid>> {
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+    if viewer.sees_all() {
+        return people_among(conn, workspace_id, candidates);
+    }
+    seen_by(conn, workspace_id, viewer, Some(candidates))
+}
+
+/// [`list_people`], of the people `viewer` may know of.
+pub fn list_visible_people(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+) -> QueryResult<Vec<User>> {
+    match roster(conn, workspace_id, viewer)? {
+        Roster::Everyone => list_people(conn, workspace_id),
+        Roster::Only(seen) => {
+            let seen: Vec<Uuid> = seen.into_iter().collect();
+            users::table
+                .filter(listed_people(workspace_id))
+                .filter(users::uuid.eq_any(seen))
+                .filter(users::erased_at.is_null())
+                .order((users::name.asc(), users::uuid.asc()))
+                .load::<User>(conn)
+        }
+    }
+}
+
+/// [`find_members`], of the people `viewer` may know of. Someone they may
+/// not is absent, as a stranger is.
+pub fn find_visible(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    viewer: &VisibilityContext,
+    user_uuids: &[Uuid],
+) -> QueryResult<Vec<User>> {
+    if viewer.sees_all() {
+        return find_members(conn, workspace_id, user_uuids);
+    }
+    let known: Vec<Uuid> = visible_people_among(conn, workspace_id, viewer, user_uuids)?
+        .into_iter()
+        .collect();
+    if known.is_empty() {
+        return Ok(Vec::new());
+    }
+    users::table
+        .filter(users::uuid.eq_any(known))
+        .load::<User>(conn)
 }
 
 /// Those of `candidates` who are the workspace's people. Probes each source
@@ -280,5 +537,135 @@ pub fn workspaces_of_person(conn: &mut DbConnection, user_uuid: Uuid) -> QueryRe
         (Some(ids), _) => Ok(ids),
         (None, Err(e)) => Err(e),
         (None, Ok(())) => Err(diesel::result::Error::NotFound),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever a viewer may see is one of the workspace's people: every
+    /// source of [`SEEN_SOURCES`] is one of [`PEOPLE_SOURCES`].
+    #[test]
+    fn seen_sources_are_people_sources() {
+        for (table, column, _) in SEEN_SOURCES {
+            assert!(
+                PEOPLE_SOURCES.contains(&(table, column)),
+                "{table}.{column} names a person but isn't one of PEOPLE_SOURCES"
+            );
+        }
+    }
+
+    /// A requester in the portal, sharing by domain, may know of the people
+    /// on the colleague's ticket they can read, and no one on a ticket they
+    /// can't. Mentions name only those.
+    #[test]
+    fn a_shared_domain_shows_the_people_on_the_tickets_it_shares() {
+        use crate::repository::addresses::{raise_trust, Trust};
+        use crate::test_helpers::{setup_test_connection, TestFixtures};
+        let mut conn = setup_test_connection();
+        let person = |conn: &mut DbConnection, name: &str, role: &str, email: &str| {
+            let u = TestFixtures::create_user(conn, name, role);
+            TestFixtures::create_user_email(conn, u.uuid, email, true);
+            raise_trust(conn, 1, email, Trust::Vouched).expect("vouch");
+            u
+        };
+        let alice = person(&mut conn, "roster_alice", "user", "alice@acme.test");
+        let bob = person(&mut conn, "roster_bob", "user", "bob@acme.test");
+        let dave = person(&mut conn, "roster_dave", "user", "dave@other.test");
+        let agent = person(&mut conn, "roster_agent", "technician", "agent@desk.test");
+        let replier = person(&mut conn, "roster_replier", "user", "replier@else.test");
+        let noter = person(&mut conn, "roster_noter", "user", "noter@else.test");
+        let daves_replier = person(&mut conn, "roster_dr", "user", "dr@else.test");
+
+        let bobs = TestFixtures::create_ticket(&mut conn, "Bob's", Some(bob.uuid), None);
+        TestFixtures::create_comment(&mut conn, bobs.id, replier.uuid, "Same here");
+        diesel::insert_into(crate::schema::comments::table)
+            .values(&crate::models::NewComment {
+                content: "Internal".to_string(),
+                ticket_id: bobs.id,
+                user_uuid: noter.uuid,
+                is_internal: true,
+                ..Default::default()
+            })
+            .execute(&mut conn)
+            .expect("internal note");
+        let daves = TestFixtures::create_ticket(&mut conn, "Dave's", Some(dave.uuid), None);
+        TestFixtures::create_comment(&mut conn, daves.id, daves_replier.uuid, "Me too");
+
+        let shared = VisibilityContext::portal_sharing(alice.uuid, false);
+        let Roster::Only(seen) = roster(&mut conn, 1, &shared).expect("roster") else {
+            panic!("a requester's roster is limited");
+        };
+        for (who, why) in [
+            (alice.uuid, "themselves"),
+            (agent.uuid, "the staff"),
+            (bob.uuid, "the requester of a shared ticket"),
+            (replier.uuid, "a public reply on a shared ticket"),
+        ] {
+            assert!(seen.contains(&who), "{why}");
+        }
+        for (who, why) in [
+            (dave.uuid, "another domain's requester"),
+            (daves_replier.uuid, "a reply on a ticket they can't see"),
+            (noter.uuid, "an internal note's author"),
+        ] {
+            assert!(!seen.contains(&who), "{why}");
+        }
+        assert!(
+            seen.is_subset(&people(&mut conn, 1).expect("people")),
+            "whoever a viewer may see is one of the workspace's people"
+        );
+
+        // Without sharing, the colleague's ticket and its people are out.
+        let own = VisibilityContext::requester_only(alice.uuid);
+        let among = visible_people_among(&mut conn, 1, &own, &[bob.uuid, agent.uuid, dave.uuid])
+            .expect("among");
+        assert_eq!(among, [agent.uuid].into_iter().collect());
+
+        // Staff know of everyone.
+        let staff = VisibilityContext::new(
+            agent.uuid,
+            crate::models::PlatformRole::User,
+            Some(crate::models::WorkspaceRole::Agent),
+        );
+        assert_eq!(
+            roster(&mut conn, 1, &staff).expect("roster"),
+            Roster::Everyone
+        );
+        let among =
+            visible_people_among(&mut conn, 1, &staff, &[bob.uuid, dave.uuid]).expect("among");
+        assert_eq!(among, [bob.uuid, dave.uuid].into_iter().collect());
+
+        // A mention reads a name only for someone the reader may know of.
+        let names =
+            crate::repository::users::display_names_for(&mut conn, &shared, &[bob.uuid, dave.uuid])
+                .expect("names");
+        assert_eq!(names[&bob.uuid], "roster_bob");
+        assert_eq!(names[&dave.uuid], "Someone");
+        let names =
+            crate::repository::users::display_names(&mut conn, &[dave.uuid]).expect("names");
+        assert_eq!(names[&dave.uuid], "roster_dave", "staff and system readers");
+    }
+
+    /// The staff row is the active staff: agent tier and up, still seated.
+    #[test]
+    fn the_staff_source_reads_active_staff_roles() {
+        let (_, _, condition) = SEEN_SOURCES[0];
+        assert!(condition.contains("removed_at IS NULL"));
+        for role in [
+            crate::models::WorkspaceRole::Agent,
+            crate::models::WorkspaceRole::Admin,
+            crate::models::WorkspaceRole::Owner,
+        ] {
+            assert!(
+                condition.contains(&format!("'{}'", role.as_str())),
+                "{role:?}"
+            );
+        }
+        assert!(!condition.contains(&format!(
+            "'{}'",
+            crate::models::WorkspaceRole::Member.as_str()
+        )));
     }
 }

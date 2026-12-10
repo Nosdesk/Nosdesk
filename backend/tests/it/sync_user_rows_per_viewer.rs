@@ -2,7 +2,9 @@
 //! current row, as the viewer may see it.
 //!
 //! A requester's delta and live stream carry a person only when their
-//! bootstrap holds them, with exactly the fields it gives, no more. A
+//! bootstrap holds them, with exactly the fields it gives, no more. None of
+//! them holds another requester on none of their tickets, until one of their
+//! tickets names them (`repository::directory::roster`). A
 //! person seated in two workspaces reads with the role of the workspace each
 //! event was recorded in, when one batch holds both (the live stream's drain,
 //! webhook delivery).
@@ -41,6 +43,8 @@ struct Fixture {
     ws: TwoWorkspaces,
     /// An agent in A and a member of B, who replied on the requester's ticket.
     pat: Uuid,
+    /// Another of A's requesters, on none of the requester's tickets.
+    other: Uuid,
     ticket: i32,
 }
 
@@ -124,6 +128,7 @@ fn seed(db: &common::TestDb) -> Fixture {
         pool,
         ws,
         pat,
+        other,
         ticket,
     }
 }
@@ -315,6 +320,10 @@ async fn a_requesters_delta_and_stream_carry_what_their_bootstrap_gives() {
         given.contains_key(&f.pat.to_string()),
         "the requester's bootstrap holds the agent on their ticket"
     );
+    assert!(
+        !given.contains_key(&f.other.to_string()),
+        "the requester's bootstrap holds no requester on none of their tickets"
+    );
     // Every hydrated person row is someone the snapshot holds, with exactly
     // the fields it gives them.
     let assert_as_bootstrapped = |what: &str, rows: &[Value]| {
@@ -363,6 +372,10 @@ async fn a_requesters_delta_and_stream_carry_what_their_bootstrap_gives() {
         "the delta carries the rename"
     );
     assert_as_bootstrapped("delta", &actions);
+    assert!(
+        !actions.iter().any(|r| about(r, f.other)),
+        "the delta carries nothing of another requester"
+    );
 
     let live = streamed(&f, requester, drained_in_a(&f)).await;
     assert!(
@@ -371,6 +384,126 @@ async fn a_requesters_delta_and_stream_carry_what_their_bootstrap_gives() {
         "the stream carries the rename"
     );
     assert_as_bootstrapped("live", &live);
+    assert!(
+        !live.iter().any(|r| about(r, f.other)),
+        "the stream carries nothing of another requester"
+    );
+
+    // Staff know of everyone: the agent's snapshot and stream hold them.
+    let body = get(
+        &f,
+        a,
+        f.pat,
+        &format!(
+            "/api/sync/bootstrap?groups=workspace:{},user:{}&schema=test",
+            a.workspace_id, f.pat
+        ),
+    )
+    .await;
+    assert!(
+        body.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .any(|l| l["__model__"] == "user" && l["uuid"] == f.other.to_string()),
+        "the agent's bootstrap holds every requester"
+    );
+    let live = streamed(&f, f.pat, drained_in_a(&f)).await;
+    assert!(
+        live.iter()
+            .any(|r| about(r, f.other) && r["data"]["name"] == "Other Renamed"),
+        "the agent's stream carries another requester's rename"
+    );
+}
+
+/// Someone added to a requester's ticket (a watcher, as a Cc is) joins what
+/// the requester knows of: their snapshot holds them, and their changes reach
+/// the delta and the live stream.
+#[actix_web::test]
+async fn someone_added_to_a_requesters_ticket_reaches_their_feed() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let a = &f.ws.a;
+    let requester = a.member_uuid;
+    run_in_workspace(&f.pool, REF, a.workspace_id, |c| {
+        backend::repository::ticket_watchers::add_watcher(c, f.ticket, f.other, false)
+    })
+    .expect("watch");
+    with_actor_bypass_context(
+        &mut f.pool.get().expect("conn"),
+        &ActorContext::system(REF),
+        |c| {
+            backend::sync::session::pin_workspace(c, a.workspace_id)?;
+            backend::repository::users::update_user(
+                &f.other,
+                UserUpdate {
+                    name: Some("Other Watching".to_string()),
+                    pronouns: None,
+                    avatar_url: None,
+                    banner_url: None,
+                    avatar_thumb: None,
+                    microsoft_uuid: None,
+                    updated_at: None,
+                },
+                c,
+                None,
+            )
+        },
+    )
+    .expect("rename the watcher");
+
+    let groups = format!(
+        "workspace:{},user:{requester},ticket:{}",
+        a.workspace_id, f.ticket
+    );
+    let body = get(
+        &f,
+        a,
+        requester,
+        &format!("/api/sync/bootstrap?groups={groups}&schema=test"),
+    )
+    .await;
+    assert!(
+        body.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .any(|l| l["__model__"] == "user"
+                && l["uuid"] == f.other.to_string()
+                && l["name"] == "Other Watching"),
+        "the snapshot holds the new watcher"
+    );
+
+    let newest: i64 = run_in_workspace(&f.pool, REF, a.workspace_id, |c| {
+        sync_actions::table
+            .select(diesel::dsl::max(sync_actions::sync_id))
+            .first::<Option<i64>>(c)
+    })
+    .expect("newest")
+    .unwrap_or(0);
+    let wait = common::FeedWait::new(newest);
+    let actions = loop {
+        let body = get(
+            &f,
+            a,
+            requester,
+            &format!("/api/sync/delta?from=0&limit=5000&groups={groups}"),
+        )
+        .await;
+        let page: Value = serde_json::from_str(&body).expect("delta json");
+        if page["last_sync_id"].as_i64().is_some_and(|id| id >= newest) {
+            break page["actions"].as_array().expect("actions").clone();
+        }
+        wait.pause().await;
+    };
+    assert!(
+        actions
+            .iter()
+            .any(|r| about(r, f.other) && r["data"]["name"] == "Other Watching"),
+        "the delta carries the watcher's rename"
+    );
+    let live = streamed(&f, requester, drained_in_a(&f)).await;
+    assert!(
+        live.iter()
+            .any(|r| about(r, f.other) && r["data"]["name"] == "Other Watching"),
+        "the stream carries the watcher's rename"
+    );
 }
 
 /// One batch holds the person's changes in both workspaces: the live

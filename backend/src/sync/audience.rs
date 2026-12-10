@@ -60,8 +60,9 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         // `plugin.*` record. `sync::visibility` keeps a plugin's records from
         // anyone outside its audience (`services::plugins::access`).
         SyncAggregate::Plugin => Audience::All,
-        // Everyone gets the workspace's people, but only some of each row:
-        // see `sync::user_projection`.
+        // Everyone gets the workspace's people they may know of
+        // (`repository::directory::roster`), and only some of each row: see
+        // `sync::user_projection`.
         SyncAggregate::User => Audience::All,
 
         SyncAggregate::AssetAudit => Audience::Staff,
