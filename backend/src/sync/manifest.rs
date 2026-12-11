@@ -107,12 +107,6 @@ const MANIFESTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Aggregates whose payloads still carry identity values, each with the audit
-/// finding that covers it: a notification's rendered title and body and its
-/// actor's name and avatar, which are copies kept with the notification
-/// (F2, F12; mail and notification copies are their own slice).
-const IDENTITY_STILL_STORED: &[SyncAggregate] = &[SyncAggregate::Notification];
-
 /// Each manifest's field classes: `field` -> class, with an object field's
 /// own keys as `field.key`.
 fn classes() -> &'static HashMap<&'static str, HashMap<String, String>> {
@@ -149,12 +143,8 @@ fn classes() -> &'static HashMap<&'static str, HashMap<String, String>> {
 /// The keys of `data` (an object field's own keys as `field.key`) that
 /// `aggregate`'s manifest classes `identity` and that hold a value. History
 /// holds keys and content, never identity: a person is named by uuid and
-/// readers hydrate them (`sync::user_rows`). Empty for the aggregates in
-/// [`IDENTITY_STILL_STORED`].
+/// readers hydrate them (`sync::user_rows`).
 pub fn stored_identity(aggregate: SyncAggregate, data: &Value) -> Vec<String> {
-    if IDENTITY_STILL_STORED.contains(&aggregate) {
-        return Vec::new();
-    }
     let Some(object) = data.as_object() else {
         return Vec::new();
     };

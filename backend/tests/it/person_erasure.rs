@@ -629,3 +629,63 @@ fn the_ledger_names_its_key() {
         1
     );
 }
+
+#[test]
+fn an_erasure_takes_searches_for_the_person_and_leaves_searches_that_only_share_letters() {
+    let mut f = fixture();
+    let run = Uuid::new_v4().simple().to_string()[..8].to_string();
+    let sam = common::insert_contact(&mut f.conn, f.ws, "Sam", None);
+    let email = format!("sam.smith-{run}@example.test");
+    let sam_smith = common::insert_contact(&mut f.conn, f.ws, "Sam Smith", Some(&email));
+    let (ws, admin) = (f.ws, f.admin);
+    let searches = [
+        "samsung".to_string(),
+        "sam".to_string(),
+        "printer for sam smith".to_string(),
+        "sam smithers".to_string(),
+        format!("mail from {email}"),
+        format!("x{email}"),
+    ];
+    f.as_admin(|c| {
+        for q in &searches {
+            diesel::sql_query(
+                "INSERT INTO search_query_log (workspace_id, user_uuid, query_raw, query_norm, result_count) \
+                 VALUES ($1, $2, $3, lower($3), 0)",
+            )
+            .bind::<Integer, _>(ws)
+            .bind::<SqlUuid, _>(admin)
+            .bind::<Text, _>(q)
+            .execute(c)?;
+        }
+        Ok(())
+    })
+    .expect("searches");
+
+    f.erase(sam).expect("Sam erased");
+    f.erase(sam_smith).expect("Sam Smith erased");
+
+    #[derive(QueryableByName)]
+    struct Q {
+        #[diesel(sql_type = Text)]
+        query_norm: String,
+    }
+    let mut left: Vec<String> = f
+        .as_admin(|c| {
+            diesel::sql_query("SELECT query_norm FROM search_query_log WHERE user_uuid = $1")
+                .bind::<SqlUuid, _>(admin)
+                .load::<Q>(c)
+        })
+        .expect("left")
+        .into_iter()
+        .map(|q| q.query_norm)
+        .collect();
+    left.sort();
+    let mut want = vec![
+        "sam".to_string(),
+        "sam smithers".to_string(),
+        "samsung".to_string(),
+        format!("x{email}"),
+    ];
+    want.sort();
+    assert_eq!(left, want);
+}

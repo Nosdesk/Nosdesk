@@ -964,6 +964,7 @@ admin-suppressions-error-add = Kon suppressie niet toevoegen
 admin-suppressions-error-remove = Kon niet verwijderen
 admin-suppressions-reason-hard-bounce = harde bounce
 admin-suppressions-reason-manual = handmatig
+admin-suppressions-erased-address = Gewist adres
 
 # Beheer: uitgaande-e-mailwachtrij.
 admin-email-queue-title = Uitgaande-e-mailwachtrij
@@ -13533,8 +13534,14 @@ erasures-item-comments = Opmerkingen ({ $count })
 erasures-item-attachments = Bijlagen ({ $count })
 erasures-item-change-history = Wijzigingsgeschiedenis
 erasures-item-mail-copies = Kopieën van e-mails
+erasures-item-mail-records = E-mailrecords ({ $count })
+erasures-item-original-messages = Originele berichten ({ $count })
+erasures-item-notifications = Meldingen ({ $count })
+erasures-item-searches = Zoekopdrachten ({ $count })
+erasures-item-mail-suppressions = E-mailblokkades ({ $count })
 erasures-reason-content-unlinked = wat de persoon schreef blijft, ontkoppeld
 erasures-reason-workspace-setting = behouden, volgens de instelling van de werkruimte
+erasures-reason-suppression-hashed = het adres blijft geblokkeerd, alleen bewaard als sleutelhash
 erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezorgd
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload

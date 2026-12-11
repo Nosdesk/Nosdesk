@@ -839,6 +839,18 @@ pub fn purge_user(
     conn: &mut DbConnection,
     observer: Option<&dyn UserDeletedObserver>,
 ) -> Result<usize, Error> {
+    purge_user_with_mail(user_uuid, conn, observer).map(|(count, _)| count)
+}
+
+/// [`purge_user`], returning the stored originals of the person's messages
+/// as well, for the caller to delete once it commits
+/// (`services::person_erasure::delete_raw_mail`). Their copies go first
+/// (`repository::person_copies`), in every workspace the connection reads.
+pub fn purge_user_with_mail(
+    user_uuid: &Uuid,
+    conn: &mut DbConnection,
+    observer: Option<&dyn UserDeletedObserver>,
+) -> Result<(usize, Vec<crate::repository::person_copies::RawMail>), Error> {
     use crate::schema::{
         article_contents, attachments, projects, sync_history, user_auth_identities,
     };
@@ -848,6 +860,11 @@ pub fn purge_user(
         // Read before anything below clears the records that make the
         // person one of a workspace's people.
         let workspaces = workspaces_holding_user(conn, *user_uuid)?;
+
+        // Their copies (mail, notifications, searches, originals), found by
+        // their addresses before those go.
+        let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
+        let copies = crate::repository::person_copies::forget(conn, *user_uuid, &addresses)?;
 
         // === Phase 1: Handle RESTRICT constraints ===
         // Tables with ON DELETE RESTRICT require explicit deletion/reassignment first
@@ -977,9 +994,9 @@ pub fn purge_user(
             emit_user_event_in_each(conn, &workspaces, &user_row, SyncOp::Delete, "user.deleted")?;
         }
 
-        Ok(deleted_count)
+        Ok((deleted_count, copies.raw_mail))
     })
-    .inspect(|count| {
+    .inspect(|(count, _)| {
         if *count > 0 {
             if let Some(observer) = observer {
                 observer.user_deleted(user_uuid);
@@ -1055,7 +1072,10 @@ pub fn display_names(
     conn: &mut DbConnection,
     people: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, String>, Error> {
-    names_as_seen(conn, people, None)
+    Ok(people_as_seen(conn, people, None)?
+        .into_iter()
+        .map(|(person, shown)| (person, shown.name))
+        .collect())
 }
 
 /// [`display_names`] as `viewer` reads them: someone they may not know of
@@ -1066,14 +1086,71 @@ pub fn display_names_for(
     viewer: &crate::repository::ticket_visibility::VisibilityContext,
     people: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, String>, Error> {
-    names_as_seen(conn, people, Some(viewer))
+    Ok(people_as_seen(conn, people, Some(viewer))?
+        .into_iter()
+        .map(|(person, shown)| (person, shown.name))
+        .collect())
 }
 
-fn names_as_seen(
+/// How a person is shown to someone reading about them now: a name, and a
+/// photo when they have one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    pub avatar_thumb: Option<String>,
+}
+
+/// [`display_names`], with each named person's photo (their thumbnail, or
+/// their workspace persona's image). An erased person or anyone not of the
+/// pinned workspace has none.
+pub fn display_people(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
+    people_as_seen(conn, people, None)
+}
+
+/// [`display_people`] as `viewer` reads them, as [`display_names_for`]
+/// does: someone they may not know of is "Someone", with no photo.
+pub fn display_people_for(
+    conn: &mut DbConnection,
+    viewer: &crate::repository::ticket_visibility::VisibilityContext,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
+    people_as_seen(conn, people, Some(viewer))
+}
+
+/// `person` as a reader in the pinned workspace, for naming people to them
+/// ([`display_people_for`]): staff there read everyone; anyone else, their
+/// roster. With no workspace pinned, or no row, a reader who knows no one.
+pub fn reader_in_pinned(
+    conn: &mut DbConnection,
+    person: Uuid,
+) -> Result<crate::repository::ticket_visibility::VisibilityContext, Error> {
+    use crate::repository::ticket_visibility::VisibilityContext;
+    let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? else {
+        return Ok(VisibilityContext::requester_only(person));
+    };
+    let platform_role: Option<String> = users::table
+        .filter(users::uuid.eq(person))
+        .select(users::platform_role)
+        .first::<String>(conn)
+        .optional()?;
+    Ok(VisibilityContext::new(
+        person,
+        crate::models::PlatformRole::from_db(platform_role.as_deref().unwrap_or("")),
+        crate::repository::user_helpers::workspace_role_in(conn, workspace_id, person),
+    ))
+}
+
+/// The one reading behind the four above. "Erased person" with no photo
+/// for a tombstone or anyone not of the pinned workspace; "Someone" with no
+/// photo for one of its people `viewer` may not know of.
+fn people_as_seen(
     conn: &mut DbConnection,
     people: &[Uuid],
     viewer: Option<&crate::repository::ticket_visibility::VisibilityContext>,
-) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
     if people.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -1109,14 +1186,26 @@ fn names_as_seen(
         .iter()
         .map(|person| {
             if unseen.contains(person) {
-                return (*person, someone.clone());
+                return (
+                    *person,
+                    Shown {
+                        name: someone.clone(),
+                        avatar_thumb: None,
+                    },
+                );
             }
-            let name = found
+            let shown = found
                 .get(person)
                 .filter(|u| u.erased_at.is_none() && !u.name.trim().is_empty())
-                .map(|u| u.name.clone())
-                .unwrap_or_else(|| erased.clone());
-            (*person, name)
+                .map(|u| Shown {
+                    name: u.name.clone(),
+                    avatar_thumb: u.avatar_thumb.clone().or_else(|| u.avatar_url.clone()),
+                })
+                .unwrap_or_else(|| Shown {
+                    name: erased.clone(),
+                    avatar_thumb: None,
+                });
+            (*person, shown)
         })
         .collect())
 }

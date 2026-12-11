@@ -497,11 +497,12 @@ impl NotificationService {
             entity_type: payload.entity.entity_type().to_string(),
             entity_id: payload.entity.entity_id(),
             title: payload.title.clone(),
-            body: payload.body.clone(),
+            body: payload.body_to_store(),
             metadata: Some(metadata),
             channels_delivered: serde_json::json!([]),
             interrupts,
             source_sync_id: payload.source_sync_id,
+            actor_uuid: payload.actor.person(),
         };
 
         // The notification sync emit IS the in-app delivery, so gate it
@@ -564,14 +565,15 @@ impl NotificationService {
                     // app.workspace_id (the recipient's workspace), same as
                     // the insert above.
                     //
-                    // The data is the full NotificationEvent so the client
-                    // can render the toast straight from the sync row.
-                    // Mirrors `NotificationEvent::from(&DeliverableNotification)`.
+                    // The data is the NotificationEvent the client renders
+                    // the toast from, as history keeps it: the actor by key
+                    // and the stored body, which readers fill in with names
+                    // as they are when they send it (`sync::user_rows`).
                     let event = NotificationEvent {
                         id: notification.uuid,
                         notification_type: payload.notification_type.as_str().to_string(),
                         title: payload.title.clone(),
-                        body: payload.body.clone(),
+                        body: payload.body_to_store(),
                         entity_type: payload.entity.entity_type().to_string(),
                         entity_id: payload.entity.entity_id(),
                         ticket_id: payload.entity.ticket_id(),
@@ -581,6 +583,14 @@ impl NotificationService {
                         timestamp: payload.created_at,
                         interrupts,
                     };
+                    let mut data = serde_json::to_value(&event).unwrap_or_default();
+                    data["actor"] = serde_json::json!({
+                        "uuid": payload.actor.uuid,
+                        "kind": payload.actor.kind,
+                    });
+                    // Who it is for: readers name people as they may know
+                    // of them (`sync::user_rows`).
+                    data["recipient"] = serde_json::json!(payload.recipient_uuid);
                     emit::record(
                         conn,
                         SyncEmit {
@@ -588,7 +598,7 @@ impl NotificationService {
                             aggregate_id: notification.id.to_string(),
                             op: SyncOp::Insert,
                             event_type: "notification.created",
-                            data: serde_json::to_value(&event).unwrap_or_default(),
+                            data,
                             // The recipient's group alone: the read paths
                             // send a notification to its `user:` addressee.
                             groups: vec![format!("user:{}", payload.recipient_uuid)],
@@ -812,14 +822,31 @@ impl NotificationService {
                     ),
                     None => query.offset(offset),
                 };
-                query
+                let mut rows: Vec<(Notification, String)> = query
                     .order((created_at.desc(), id.desc()))
                     .limit(limit)
                     .select((
                         crate::schema::notifications::all_columns,
                         notification_types::code,
                     ))
-                    .load(conn)
+                    .load(conn)?;
+                // A body names people by key; they read as they are now, in
+                // this workspace's terms, and as the recipient may know of
+                // them: a requester reads "Someone" for anyone outside
+                // their roster.
+                let mentioned: Vec<Uuid> = rows
+                    .iter()
+                    .filter_map(|(n, _)| n.body.as_deref())
+                    .flat_map(super::mentions::parse_mentions)
+                    .collect();
+                let reader = crate::repository::users::reader_in_pinned(conn, *user_uuid_val)?;
+                let names = crate::repository::users::display_names_for(conn, &reader, &mentioned)?;
+                for (n, _) in &mut rows {
+                    if let Some(stored) = n.body.as_deref() {
+                        n.body = Some(super::mentions::named_preview(stored, &names));
+                    }
+                }
+                Ok(rows)
             },
         )
         .map_err(|e| format!("Query failed: {e}"))?;

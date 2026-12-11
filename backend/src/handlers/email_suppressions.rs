@@ -44,6 +44,9 @@ pub struct ListResponse {
 #[derive(Debug, Serialize)]
 pub struct RowResponse {
     pub email: String,
+    /// The address's person was erased: `email` is the keyed hash the
+    /// suppression is kept under, for removing it, never shown.
+    pub erased: bool,
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bounce_diagnostic: Option<String>,
@@ -55,6 +58,7 @@ pub struct RowResponse {
 impl From<EmailSuppression> for RowResponse {
     fn from(s: EmailSuppression) -> Self {
         Self {
+            erased: s.email.starts_with("hash:"),
             email: s.email,
             reason: s.reason,
             bounce_diagnostic: s.bounce_diagnostic,

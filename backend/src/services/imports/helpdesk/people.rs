@@ -22,9 +22,9 @@
 //!   active requester: that account, if the workspace may speak for it
 //!   (`requester_identities::out_of_reach`), seated here as a requester the
 //!   way inbound mail seats one. Otherwise, and for any other address an
-//!   account elsewhere holds, nobody's account is touched: the person's
-//!   replies and requests are credited to the placeholder author, with their
-//!   name and address kept on each.
+//!   account elsewhere holds, nobody's account is touched: the person is a
+//!   contact of the workspace under their source name, with the address
+//!   when no one here holds it.
 //! - An address no account holds: a new account. An active requester gets a
 //!   requester seat; active source staff become agents on a self-hosted
 //!   instance with agent creation on. Anyone else (former staff, people
@@ -32,12 +32,15 @@
 //!   their history keeps their name and nothing signs them in: they are the
 //!   workspace's people by a profile kept for them there, as a directory
 //!   contact is.
-//! - No email at all: the placeholder author, one per source instance and
-//!   workspace, which no one can sign in as.
+//! - No email at all: a contact of the workspace under their source name.
 //! - Deleted at the source (often an erasure request): their history only.
 //!   One of the workspace's people with their address keeps it; otherwise
-//!   the placeholder author, with their name on each reply and no address
-//!   stored or account created.
+//!   a contact under their name alone, with no address.
+//!
+//! Each person a contact stands for is on the id map, so a later run finds
+//! them. The placeholder author, one per source instance and workspace,
+//! takes the history of anyone the bundle doesn't hold, and of anyone a
+//! contact couldn't be made for.
 //! - Limited staff at the source (light agents, chat-only agents,
 //!   contributors, another account's agents) are never created as agents;
 //!   the operator's agent map is the only way they get a seat.
@@ -45,8 +48,8 @@
 //! People who share one address at the source (Zendesk lets several end
 //! users use one) are decided once, together, whatever the batch: the
 //! least privileged role among them, a seat when any is active, and the
-//! earliest-created active member's name. Each keeps their own name on the
-//! replies they wrote.
+//! earliest-created active member's name. Those the account can't stand
+//! for are each a contact of their own.
 //!
 //! Once someone is brought across, their profile here gets the
 //! organization and phone the source had for them, once, when empty: a
@@ -118,10 +121,10 @@ impl Outcome {
             Outcome::Reused => "requester, account from elsewhere",
             Outcome::FormerStaff => "former staff, no seat",
             Outcome::Inactive => "suspended at the source, no seat",
-            Outcome::Withheld => "address held elsewhere (placeholder)",
-            Outcome::Placeholder => "no email (placeholder author)",
-            Outcome::Deleted => "deleted at the source (placeholder)",
-            Outcome::Unjoined => "address brought across as someone else (placeholder)",
+            Outcome::Withheld => "address held elsewhere (a contact here)",
+            Outcome::Placeholder => "no email (a contact here)",
+            Outcome::Deleted => "deleted at the source (a contact here)",
+            Outcome::Unjoined => "address brought across as someone else (a contact here)",
         }
     }
 
@@ -147,10 +150,10 @@ pub struct Resolved {
     /// one who answered: their first public reply is the first response,
     /// and their replies are marked as staff replies on the comment.
     pub source_staff: bool,
-    /// Their name at the source, kept on each reply they wrote.
+    /// Their name at the source, for the import's notes and report.
     pub source_name: String,
-    /// Their address at the source, kept on each reply when the reply is
-    /// credited to the placeholder in their stead.
+    /// Their address at the source, for the import's notes when no account
+    /// here could stand for them. Never kept for someone deleted there.
     pub source_email: Option<String>,
 }
 
@@ -871,8 +874,8 @@ pub fn apply(
                         for m in &unmapped {
                             out.problems.push(format!(
                                 "{}: shares an address with someone brought across before as \
-                                 an account here this person can't be, so credited to the \
-                                 placeholder author",
+                                 an account here this person can't be, so a contact of their \
+                                 own",
                                 display_name(m, opts.scope.source)
                             ));
                         }
@@ -959,6 +962,20 @@ pub fn apply(
                 }
                 None => group.clone(),
             };
+            // Someone no account here can stand for is a contact of their
+            // own, under their source name, so their history keeps who
+            // said what by key (design: identity lives in the person
+            // store). The placeholder takes them only if that fails.
+            if r.uuid == placeholder && r.outcome.on_placeholder() {
+                match conn.transaction(|conn| source_contact(conn, m, opts)) {
+                    Ok(uuid) => r.uuid = uuid,
+                    Err(e) => out.problems.push(format!(
+                        "{}: no contact made for them ({e}), so credited to the placeholder \
+                         author",
+                        display_name(m, opts.scope.source)
+                    )),
+                }
+            }
             r.source_staff = m.role.is_staff();
             r.source_name = display_name(m, opts.scope.source);
             // Nothing of a deleted person's but their name.
@@ -1088,6 +1105,47 @@ pub fn fallback(
         Ok(r)
     })
     .unwrap_or_else(|_| withheld())
+}
+
+/// A contact of the workspace for source author `p`, whom no account here
+/// can stand for: under their source name, with their address when they
+/// still have one at the source and nobody here holds it. Recorded on the
+/// id map, so a later run finds them as already brought across.
+fn source_contact(
+    conn: &mut DbConnection,
+    p: &Person,
+    opts: &PeopleOptions<'_>,
+) -> QueryResult<Uuid> {
+    let ws = opts.scope.workspace_id;
+    let name = display_name(p, opts.scope.source);
+    let email = match p.email.as_deref().filter(|_| !p.deleted) {
+        Some(e) => {
+            let e = e.trim().to_lowercase();
+            let held = user_helpers::address_holders(conn, ws, std::slice::from_ref(&e))?;
+            held.is_empty().then_some(e)
+        }
+        None => None,
+    };
+    // An address taken since the read leaves them with their name alone.
+    let user = match conn.transaction(|conn| {
+        user_helpers::create_named_contact(conn, new_user(&name), email.as_deref())
+    }) {
+        Ok(user) => user,
+        Err(_) if email.is_some() => {
+            user_helpers::create_named_contact(conn, new_user(&name), None)?
+        }
+        Err(e) => return Err(e),
+    };
+    idmap::record(
+        conn,
+        opts.scope,
+        Entity::Person,
+        &p.source_id,
+        &user.uuid.to_string(),
+        opts.job_id,
+        p.updated_at.map(|t| t.naive_utc()),
+    )?;
+    Ok(user.uuid)
 }
 
 /// Record `r` on the id map, unless it stands for the placeholder.

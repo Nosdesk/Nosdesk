@@ -430,11 +430,7 @@ fn actor_kind_of(raw: &str) -> ActorKind {
 
 /// The display name for an actor that isn't looked up as a person.
 fn non_person_actor_name(kind: ActorKind) -> &'static str {
-    match kind {
-        ActorKind::Plugin => "Plugin",
-        ActorKind::Operator => "Nosdesk support",
-        ActorKind::System | ActorKind::User => "System",
-    }
+    NotificationActor::non_person_name(kind)
 }
 
 /// Staff of `workspace_id` among `candidates`: platform admins, or members
@@ -585,13 +581,25 @@ fn resolve_for_anyone(
                 // The redacted body is what the requester gets when a stranger
                 // may have filed the request and they haven't written on it: the
                 // number for the title, no name (services::ticket_mail_redaction).
-                let (body, redacted_body) = match template {
+                // The notification row keeps the acknowledgement without
+                // their name; the mail greets them by it.
+                let (body, stored_body, redacted_body) = match template {
                     Some(template) => (
                         acknowledgement_from_template(
                             template,
                             number,
                             &ticket_title,
                             &customer_name,
+                            app_name,
+                        ),
+                        acknowledgement_from_template(
+                            &crate::utils::template_variables::without_variables(
+                                template,
+                                crate::utils::template_variables::NAME_VARIABLES,
+                            ),
+                            number,
+                            &ticket_title,
+                            "",
                             app_name,
                         ),
                         acknowledgement_from_template(
@@ -609,7 +617,7 @@ fn resolve_for_anyone(
                         let body = format!(
                             "We've received your request #{number}. The team will reply by email."
                         );
-                        (body.clone(), body)
+                        (body.clone(), body.clone(), body)
                     }
                 };
                 out.push(
@@ -626,6 +634,7 @@ fn resolve_for_anyone(
                     )
                     .with_title("Request received")
                     .with_body(body)
+                    .with_stored_body(stored_body)
                     .with_redacted_body(redacted_body)
                     .from_sync_action(row.sync_id),
                 );
@@ -776,11 +785,22 @@ fn resolve_for_anyone(
             mut mentions,
             content,
         } => {
-            // A mention stores the person's key; the preview names them.
-            let preview = truncate_preview(
-                &strip_html_for_preview(&super::mentions::named(conn, &content)),
-                100,
-            );
+            // A mention stores the person's key. Mail and push deliver the
+            // preview naming them as each recipient may know of them (a
+            // requester reads "Someone" for anyone outside their roster);
+            // the notification keeps their key, and whoever reads it names
+            // them as they are then.
+            let keyed = super::mentions::key_only(&content).into_owned();
+            let mentioned_people = super::mentions::parse_mentions(&keyed);
+            let preview_for = |conn: &mut DbConnection, recipient: Uuid| -> QueryResult<String> {
+                let reader = repository::users::reader_in_pinned(conn, recipient)?;
+                let names = repository::users::display_names_for(conn, &reader, &mentioned_people)?;
+                Ok(truncate_preview(
+                    &strip_html_for_preview(&super::mentions::with_names(&keyed, &names)),
+                    100,
+                ))
+            };
+            let stored_preview = super::mentions::keyed_preview(&content, 100);
             // Recipients, in the order the handler built them: requester,
             // assignee, then watchers; never the commenter, never someone
             // already being mentioned.
@@ -828,6 +848,7 @@ fn resolve_for_anyone(
                 ticket_title: ticket_title.clone(),
             };
             for recipient in recipients {
+                let preview = preview_for(conn, recipient)?;
                 out.push(
                     NotificationPayload::new(
                         NotificationTypeCode::CommentAdded,
@@ -837,10 +858,12 @@ fn resolve_for_anyone(
                         workspace_id,
                     )
                     .with_body(&preview)
+                    .with_stored_body(&stored_preview)
                     .from_sync_action(row.sync_id),
                 );
             }
             for mentioned in mentions {
+                let preview = preview_for(conn, mentioned)?;
                 out.push(
                     NotificationPayload::new(
                         NotificationTypeCode::Mentioned,
@@ -850,6 +873,7 @@ fn resolve_for_anyone(
                         workspace_id,
                     )
                     .with_body(&preview)
+                    .with_stored_body(&stored_preview)
                     .from_sync_action(row.sync_id),
                 );
             }

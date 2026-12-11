@@ -2353,7 +2353,7 @@ async fn deleted_person_keeps_name_not_address() {
     assert_eq!(plan.refused, None);
     assert_eq!(plan.people_detail.deleted, 3);
     assert_eq!(
-        plan.people.get("deleted at the source (placeholder)"),
+        plan.people.get("deleted at the source (a contact here)"),
         Some(&2),
         "{:?}",
         plan.people
@@ -2367,20 +2367,19 @@ async fn deleted_person_keeps_name_not_address() {
     let report = run(&pool, &bundle, &opts).await;
     assert_eq!(report.tickets_written, 3);
     quiet(&pool, job);
-    // No account, address or profile for the deleted person.
+    // No account, address or profile for the deleted person: a contact
+    // under their name, on the id map so a rerun finds them.
     assert_eq!(addresses(&pool, "dee@customer.test"), 0);
-    assert!(mapped(&pool, ws.workspace_id, "person", "d1").is_empty());
+    assert_eq!(mapped(&pool, ws.workspace_id, "person", "d1").len(), 1);
     assert!(mapped(&pool, ws.workspace_id, "profile", "d1").is_empty());
-    // Their history: the placeholder, with their name, not their address.
+    // Their history: that contact, by name, not their address.
     let reqs = requesters(&pool, &ws);
     assert_ne!(reqs[&501], member);
     let thread = comments_of(&pool, &ws, ticket_id(&pool, &ws, 501));
-    assert_eq!(thread[1].author, "Unknown (Zendesk)");
+    assert_eq!(thread[1].author, "Dee Deleted");
     let note = &thread[0].content;
     assert!(
-        note.contains(
-            "Requested there by Dee Deleted (deleted at Zendesk); credited to the placeholder author."
-        ),
+        note.contains("Requested there by Dee Deleted (deleted at Zendesk); a contact here."),
         "{note}"
     );
     assert!(
@@ -2388,8 +2387,9 @@ async fn deleted_person_keeps_name_not_address() {
         "{note}"
     );
     assert!(!note.contains("dee@customer.test"), "{note}");
+    // The reply's record keeps their source id, never their name or address.
     let meta = reply_metadata(&pool, &ws, 501);
-    assert_eq!(meta[0]["author_name"], "Dee Deleted");
+    assert!(meta[0]["author_name"].is_null(), "{}", meta[0]);
     assert!(meta[0]["author_email"].is_null(), "{}", meta[0]);
     // The member here keeps the deleted person's history; their profile is
     // left alone.
@@ -2398,6 +2398,22 @@ async fn deleted_person_keeps_name_not_address() {
     // An account from elsewhere is never reached on a deleted person's word.
     assert_ne!(reqs[&503], elsewhere);
     assert_eq!(seat_of(&pool, ws.workspace_id, elsewhere), None);
+
+    // A second run finds the contact again: no one new.
+    let contact = mapped(&pool, ws.workspace_id, "person", "d1");
+    let mut again = opts.clone();
+    again.job_id = Uuid::now_v7();
+    run(&pool, &bundle, &again).await;
+    assert_eq!(mapped(&pool, ws.workspace_id, "person", "d1"), contact);
+    #[derive(QueryableByName)]
+    struct N {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    let named: N = diesel::sql_query("SELECT count(*) AS n FROM users WHERE name = 'Dee Deleted'")
+        .get_result(&mut pool.get().expect("conn"))
+        .expect("count");
+    assert_eq!(named.n, 1, "one contact for Dee across both runs");
 }
 
 #[actix_web::test]
@@ -2483,7 +2499,7 @@ async fn shared_address_is_one_account_in_any_batch_size() {
         }
         assert_eq!(requesters(&pool, &ws)[&601], account);
         let meta = reply_metadata(&pool, &ws, 601);
-        assert_eq!(meta[1]["author_name"], "Gone Name");
+        assert!(meta[1]["author_name"].is_null(), "batch {batch}");
     }
 }
 
@@ -3163,7 +3179,7 @@ async fn the_plan_reads_as_the_operator_sees_it() {
 }
 
 #[actix_web::test]
-async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_address() {
+async fn the_portal_shows_the_source_name_on_unattached_replies_never_the_address() {
     use actix_web::dev::Service;
     use actix_web::{test as http_test, web, App, HttpMessage};
     use backend::extractors::WorkspaceContext;
@@ -3655,7 +3671,7 @@ async fn a_requester_at_an_address_mapped_to_staff_is_withheld_not_credited_to_t
     let plan = loader::plan(&pool, &bundle, &again).await.expect("plan");
     assert_eq!(
         plan.people
-            .get("address brought across as someone else (placeholder)"),
+            .get("address brought across as someone else (a contact here)"),
         Some(&1),
         "{:?}",
         plan.people
@@ -3674,7 +3690,11 @@ async fn a_requester_at_an_address_mapped_to_staff_is_withheld_not_credited_to_t
         reqs[&2102], stella,
         "a requester's ticket is never Stella's"
     );
-    assert!(mapped(&pool, ws.workspace_id, "person", "y1").is_empty());
+    // Yan is a contact of their own, never Stella.
+    let yan = mapped(&pool, ws.workspace_id, "person", "y1");
+    assert_eq!(yan.len(), 1);
+    assert_ne!(yan[0], stella.to_string());
+    assert_eq!(reqs[&2102].to_string(), yan[0]);
     assert_eq!(
         mapped(&pool, ws.workspace_id, "person", "x1"),
         vec![stella.to_string()]
@@ -3739,7 +3759,7 @@ async fn a_deleted_person_is_named_by_id_and_never_addressed() {
         assert!(!text.contains(address), "{address} in\n{text}");
     }
     let meta = reply_metadata(&pool, &ws, 2201);
-    assert_eq!(meta[0]["author_name"], "Zendesk user d1");
+    assert!(meta[0]["author_name"].is_null());
     assert!(meta[0]["author_email"].is_null());
     let note = &comments_of(&pool, &ws, ticket_id(&pool, &ws, 2201))[0].content;
     assert!(

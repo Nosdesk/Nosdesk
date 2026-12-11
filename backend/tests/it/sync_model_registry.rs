@@ -452,13 +452,8 @@ const FIELD_CLASSES: [&str; 3] = ["key", "identity", "content"];
 
 /// Identity outside the `user` aggregate, each with the audit finding that
 /// covers it. History keeps these values for ever; the slice that strips one
-/// from the payload deletes its line.
-const IDENTITY_OUTSIDE_USER: &[(&str, &str)] = &[
-    // Rendered text and the actor's name and avatar (F2, F12).
-    ("notification.title", "F2"),
-    ("notification.body", "F2"),
-    ("notification.actor", "F2"),
-];
+/// from the payload deletes its line. None today.
+const IDENTITY_OUTSIDE_USER: &[(&str, &str)] = &[];
 
 /// Every row and event field of every manifest, with its entry, as
 /// `aggregate.field`.

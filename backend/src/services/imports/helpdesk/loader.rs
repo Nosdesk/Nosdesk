@@ -2383,8 +2383,10 @@ fn write_ticket(
     })
 }
 
-/// One source reply, credited to its author's account (or the placeholder),
-/// with who they were at the source kept on the comment.
+/// One source reply, credited to its author's account or contact (or the
+/// placeholder, for someone the bundle doesn't hold), with their source id
+/// and role kept on the comment. Their name and address are not: the
+/// person they are credited to says who they are.
 fn write_reply(
     conn: &mut DbConnection,
     scope: Scope<'_>,
@@ -2398,12 +2400,6 @@ fn write_reply(
     let author = resolved.map_or(placeholder, |r| r.uuid);
     let source_author = SourceAuthor {
         id: c.author.as_deref(),
-        name: resolved.map(|r| r.source_name.as_str()),
-        // Kept only when the reply is credited to the placeholder in their
-        // stead; otherwise the account says who they are.
-        email: resolved
-            .filter(|r| r.withheld())
-            .and_then(|r| r.source_email.as_deref()),
         staff: resolved.is_some_and(|r| r.source_staff),
     };
     write_comment(
@@ -2425,8 +2421,6 @@ fn write_reply(
 /// says they answered as staff.
 struct SourceAuthor<'a> {
     id: Option<&'a str>,
-    name: Option<&'a str>,
-    email: Option<&'a str>,
     staff: bool,
 }
 
@@ -2460,11 +2454,12 @@ fn import_note(
             absent.of(id)
         )),
         (_, Some(r)) if r.deleted() => lines.push(format!(
-            "Requested there by {} (deleted at {title}); credited to the placeholder author.",
+            "Requested there by {} (deleted at {title}); a contact here.",
             r.source_name
         )),
         (_, Some(r)) if r.withheld() => lines.push(format!(
-            "Requested there by {}; credited to the placeholder author.",
+            "Requested there by {}; their address belongs to an account beyond this \
+             workspace, so they are a contact here.",
             who(r)
         )),
         _ => {}
@@ -2529,8 +2524,6 @@ fn write_comment(
                     "scope": scope.instance,
                     "source_id": source_id,
                     "author": source_author.as_ref().and_then(|a| a.id),
-                    "author_name": source_author.as_ref().and_then(|a| a.name),
-                    "author_email": source_author.as_ref().and_then(|a| a.email),
                     "author_role": source_author.as_ref().map(|a| if a.staff { "staff" } else { "requester" }),
                 }
             })),

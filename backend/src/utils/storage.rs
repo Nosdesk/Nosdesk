@@ -917,6 +917,12 @@ impl Storage for S3Storage {
     }
 }
 
+/// The physical key of `logical` in workspace `workspace_id`'s storage
+/// scope, as [`WorkspaceScopedStorage`] maps it.
+pub fn workspace_key(workspace_id: i32, logical: &str) -> String {
+    format!("ws/{workspace_id}/{}", logical.trim_start_matches('/'))
+}
+
 /// Workspace-scoped view over a base [`Storage`] backend.
 ///
 /// Tenant objects are physically keyed under a `ws/{workspace_id}/`
@@ -952,7 +958,7 @@ impl WorkspaceScopedStorage {
 
     /// Map a logical path/folder to its physical, workspace-prefixed key.
     fn physical(&self, logical: &str) -> String {
-        format!("{}{}", self.prefix(), logical.trim_start_matches('/'))
+        workspace_key(self.workspace_id, logical)
     }
 
     /// Strip the workspace prefix off a physical key to recover the

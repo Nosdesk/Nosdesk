@@ -968,6 +968,7 @@ admin-suppressions-error-add = Échec de l'ajout de la suppression
 admin-suppressions-error-remove = Échec du retrait
 admin-suppressions-reason-hard-bounce = bounce dur
 admin-suppressions-reason-manual = manuelle
+admin-suppressions-erased-address = Adresse effacée
 
 # Admin : file d'attente des e-mails sortants.
 admin-email-queue-title = File d'attente des e-mails sortants
@@ -13542,8 +13543,14 @@ erasures-item-comments = Commentaires ({ $count })
 erasures-item-attachments = Pièces jointes ({ $count })
 erasures-item-change-history = Historique des modifications
 erasures-item-mail-copies = Copies des e-mails
+erasures-item-mail-records = Enregistrements d'e-mails ({ $count })
+erasures-item-original-messages = Messages d'origine ({ $count })
+erasures-item-notifications = Notifications ({ $count })
+erasures-item-searches = Recherches ({ $count })
+erasures-item-mail-suppressions = Blocages d'e-mails ({ $count })
 erasures-reason-content-unlinked = ce qu'elle a écrit reste, dissocié
 erasures-reason-workspace-setting = conservé, selon le paramètre de l'espace de travail
+erasures-reason-suppression-hashed = l'adresse reste bloquée, conservée uniquement sous forme de hachage à clé
 erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres personnes
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
