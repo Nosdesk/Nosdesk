@@ -324,6 +324,20 @@ mod registry_tests {
             missing.is_empty(),
             "key id columns with no entry in repository::encrypted_columns::REGISTRY: {missing:?}"
         );
+        let registered: HashSet<(&str, &str)> =
+            REGISTRY.iter().map(|c| (c.table, c.column)).collect();
+        let unregistered: Vec<String> = columns
+            .iter()
+            .filter(|(_, c)| {
+                (c.starts_with("encrypted_") || c.ends_with("_encrypted")) && !c.ends_with("kek_id")
+            })
+            .filter(|(t, c)| !registered.contains(&(t.as_str(), c.as_str())))
+            .map(|(t, c)| format!("{t}.{c}"))
+            .collect();
+        assert!(
+            unregistered.is_empty(),
+            "encrypted columns with no entry in repository::encrypted_columns::REGISTRY: {unregistered:?}"
+        );
         let known: HashSet<(String, String)> = columns.into_iter().collect();
         for col in REGISTRY {
             assert!(
@@ -663,8 +677,43 @@ mod tests {
         (kek, String::from_utf8(pt.to_vec()).expect("utf8"))
     }
 
+    #[derive(QueryableByName)]
+    struct CountRow {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+
+    fn has_updated_at(conn: &mut DbConnection, table: &str) -> bool {
+        let row: CountRow = diesel::sql_query(
+            "SELECT count(*) AS n FROM information_schema.columns \
+             WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'updated_at'",
+        )
+        .bind::<Text, _>(table)
+        .get_result(conn)
+        .expect("information_schema");
+        row.n > 0
+    }
+
+    /// Set `updated_at` well in the past on every seeded row that has one, so
+    /// a write that bumps it to now can't go unnoticed.
+    fn backdate(conn: &mut DbConnection, seeded: &[Seeded]) {
+        for s in seeded {
+            if !has_updated_at(conn, s.col.table) {
+                continue;
+            }
+            let sql = format!(
+                "UPDATE {} SET updated_at = '2020-01-01T00:00:00Z' WHERE {} = CAST($1 AS {})",
+                s.col.table, s.col.pk, s.col.pk_type
+            );
+            encrypted_columns::with_rewrap_txn(conn, |c| {
+                diesel::sql_query(sql).bind::<Text, _>(&s.pk).execute(c)
+            })
+            .expect("backdate");
+        }
+    }
+
     fn updated_at(conn: &mut DbConnection, s: &Seeded) -> Option<chrono::DateTime<chrono::Utc>> {
-        if !s.col.updated_at_trigger {
+        if !has_updated_at(conn, s.col.table) {
             return None;
         }
         let sql = format!(
@@ -689,7 +738,16 @@ mod tests {
     fn rewrap_moves_every_registered_column_to_the_current_key() {
         let mut conn = setup_test_connection();
         let seeded = seed_all(&mut conn, &v1_ring());
+        backdate(&mut conn, &seeded);
         let before: Vec<_> = seeded.iter().map(|s| updated_at(&mut conn, s)).collect();
+        let backdated = chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z")
+            .expect("date")
+            .with_timezone(&chrono::Utc);
+        assert!(
+            before.iter().flatten().count() >= 6,
+            "expected most registered tables to carry updated_at"
+        );
+        assert!(before.iter().flatten().all(|t| *t == backdated));
 
         // Before: every seeded value is v1 and opens under v1.
         for s in &seeded {
