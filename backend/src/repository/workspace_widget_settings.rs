@@ -17,7 +17,7 @@ use crate::utils::encryption;
 
 const AAD_TAG: &[u8] = b".nosdesk.workspace.widget_secret.v1";
 
-fn aad(workspace_id: i32) -> Vec<u8> {
+pub(crate) fn aad(workspace_id: i32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + AAD_TAG.len());
     buf.extend_from_slice(&workspace_id.to_be_bytes());
     buf.extend_from_slice(AAD_TAG);
@@ -68,6 +68,7 @@ pub fn rotate_secret(
     rand::rng().fill_bytes(&mut bytes);
     let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let kr = encryption::keyring();
+    // encrypted-column: workspace_widget_settings.encrypted_secret, workspace_widget_settings.encrypted_previous_secret
     let blob = kr
         .encrypt(secret.as_bytes(), &aad(workspace_id))
         .map_err(|e| CredentialError::Crypto(e.to_string()))?;

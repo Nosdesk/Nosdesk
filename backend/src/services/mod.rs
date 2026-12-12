@@ -34,6 +34,7 @@ pub mod scheduled_jobs;
 pub mod scheduler;
 pub mod search;
 pub mod search_replicator;
+pub mod secrets_rewrap;
 pub mod seed;
 pub mod ses_identity;
 pub mod sla;

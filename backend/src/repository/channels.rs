@@ -246,7 +246,7 @@ impl From<diesel::result::Error> for CredentialError {
 /// slot and have it decrypt (RFC 5116 §1.2 bind-context).
 const CHANNEL_CRED_AAD_TAG: &[u8] = b".nosdesk.channel.cred.v1";
 
-fn channel_cred_aad(channel_id: i32, credential_type: &str) -> Vec<u8> {
+pub(crate) fn channel_cred_aad(channel_id: i32, credential_type: &str) -> Vec<u8> {
     let ct = credential_type.as_bytes();
     let mut buf = Vec::with_capacity(4 + 1 + ct.len() + CHANNEL_CRED_AAD_TAG.len());
     buf.extend_from_slice(&channel_id.to_be_bytes());
@@ -270,6 +270,7 @@ pub fn put_credential(
     use crate::schema::channel_credentials::dsl as cc;
 
     let kr = encryption::keyring();
+    // encrypted-column: channel_credentials.encrypted_value
     let aad = channel_cred_aad(channel_id, credential_type);
     let encrypted = kr
         .encrypt(plaintext.as_bytes(), &aad)

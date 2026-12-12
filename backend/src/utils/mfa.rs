@@ -62,7 +62,7 @@ const MFA_AAD_TAG: &[u8] = b".nosdesk.mfa.totp.v1";
 /// AAD = `user_uuid.as_bytes() ‖ MFA_AAD_TAG`. Pinning ciphertext to a
 /// specific row identity is RFC 5116 §1.2 "bind context" plus the OWASP
 /// Crypto Storage Cheat Sheet recommendation. 16 + 20 = 36 bytes.
-fn mfa_aad(user_uuid: &Uuid) -> Vec<u8> {
+pub(crate) fn mfa_aad(user_uuid: &Uuid) -> Vec<u8> {
     let mut buf = Vec::with_capacity(16 + MFA_AAD_TAG.len());
     buf.extend_from_slice(user_uuid.as_bytes());
     buf.extend_from_slice(MFA_AAD_TAG);
@@ -74,6 +74,7 @@ fn mfa_aad(user_uuid: &Uuid) -> Vec<u8> {
 /// embedded in the blob; the sidecar exists for the rewrap query path.
 pub fn encrypt_mfa_secret(secret: &str, user_uuid: &Uuid) -> Result<(Vec<u8>, i16)> {
     let kr = encryption::keyring();
+    // encrypted-column: users.mfa_secret
     let aad = mfa_aad(user_uuid);
     let blob = kr
         .encrypt(secret.as_bytes(), &aad)
