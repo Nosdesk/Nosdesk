@@ -380,31 +380,81 @@ fn own_photo_key(url: &str, person: Uuid) -> Option<String> {
 /// later key can sit beside it.
 pub const LEDGER_KEY_ID: &str = "v1";
 
-/// The ledger key: HMAC-SHA256 under a key derived from `JWT_SECRET` with its
-/// own label. `None` without `JWT_SECRET`, and then nothing is erased: a key
-/// made up for one process would leave hashes nothing can match later.
-/// Changing `JWT_SECRET` orphans the hashes already kept under this id.
+/// The environment variable that sets the ledger key directly: 64 hex
+/// characters (32 bytes). Unset or empty, the key is derived from
+/// `JWT_SECRET` as [`ledger_key_bytes`] describes.
+pub const LEDGER_KEY_ENV: &str = "ERASURE_LEDGER_KEY";
+
+/// The label the ledger key is derived from `JWT_SECRET` under.
+const LEDGER_KEY_LABEL: &[u8] = b"nosdesk erasure ledger v1";
+
+/// The ledger key's bytes, from an `ERASURE_LEDGER_KEY` value when one is
+/// given (64 hex characters), otherwise `HMAC-SHA256(JWT_SECRET, label)`.
+/// Setting `ERASURE_LEDGER_KEY` to the hex of the derived bytes keeps every
+/// hash already in the ledger matching after `JWT_SECRET` changes.
+/// `Ok(None)` when neither is set; `Err` when `ERASURE_LEDGER_KEY` is set
+/// but malformed. Empty values count as unset.
+pub fn ledger_key_bytes(
+    explicit: Option<&str>,
+    jwt_secret: Option<&str>,
+) -> Result<Option<[u8; 32]>, String> {
+    if let Some(value) = explicit.map(str::trim).filter(|v| !v.is_empty()) {
+        if value.len() != 64 {
+            return Err(format!(
+                "{LEDGER_KEY_ENV} must be 64 hex characters (32 bytes), got {} characters",
+                value.len()
+            ));
+        }
+        let mut key = [0u8; 32];
+        hex::decode_to_slice(value, &mut key)
+            .map_err(|_| format!("{LEDGER_KEY_ENV} must contain only hex characters"))?;
+        return Ok(Some(key));
+    }
+    let Some(secret) = jwt_secret.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let root = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let derived = ring::hmac::sign(&root, LEDGER_KEY_LABEL);
+    let mut key = [0u8; 32];
+    key.copy_from_slice(derived.as_ref());
+    Ok(Some(key))
+}
+
+/// [`ledger_key_bytes`] read from the process environment.
+pub fn ledger_key_bytes_from_env() -> Result<Option<[u8; 32]>, String> {
+    ledger_key_bytes(
+        std::env::var(LEDGER_KEY_ENV).ok().as_deref(),
+        std::env::var("JWT_SECRET").ok().as_deref(),
+    )
+}
+
+/// The ledger key: HMAC-SHA256 under [`ledger_key_bytes_from_env`]. `None`
+/// without a key (or with a malformed `ERASURE_LEDGER_KEY`, which startup
+/// refuses), and then nothing is erased: a key made up for one process would
+/// leave hashes nothing can match later. Changing the effective key orphans
+/// the hashes already kept under this id.
 fn ledger_key() -> Option<&'static ring::hmac::Key> {
     use ring::hmac;
     static KEY: std::sync::OnceLock<hmac::Key> = std::sync::OnceLock::new();
     if let Some(key) = KEY.get() {
         return Some(key);
     }
-    let secret = std::env::var("JWT_SECRET").ok().filter(|s| !s.is_empty())?;
-    Some(KEY.get_or_init(|| {
-        let root = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-        let derived = hmac::sign(&root, b"nosdesk erasure ledger v1");
-        hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())
-    }))
+    let bytes = ledger_key_bytes_from_env().ok().flatten()?;
+    Some(KEY.get_or_init(|| hmac::Key::new(hmac::HMAC_SHA256, &bytes)))
+}
+
+/// A keyed hash of an address under `key`, of the address trimmed and
+/// lowercased, in lowercase hex.
+fn address_hash_with(key: &ring::hmac::Key, address: &str) -> String {
+    let tag = ring::hmac::sign(key, address.trim().to_lowercase().as_bytes());
+    hex::encode(tag.as_ref())
 }
 
 /// A keyed hash of an address, as the ledger keeps it, of the address trimmed
 /// and lowercased, under the key [`LEDGER_KEY_ID`] names. `None` without the
 /// key.
 pub fn address_hash(address: &str) -> Option<String> {
-    let key = ledger_key()?;
-    let tag = ring::hmac::sign(key, address.trim().to_lowercase().as_bytes());
-    Some(tag.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    Some(address_hash_with(ledger_key()?, address))
 }
 
 #[derive(QueryableByName)]
@@ -551,7 +601,7 @@ pub fn erase_in_place(
     conn.transaction(|conn| {
         if ledger_key().is_none() {
             return Err(diesel::result::Error::QueryBuilderError(
-                "erasure needs JWT_SECRET for the ledger key; nothing was erased".into(),
+                "erasure needs the ledger key (ERASURE_LEDGER_KEY or JWT_SECRET); nothing was erased".into(),
             ));
         }
         let pinned = crate::sync::session::current_workspace_id(conn)?;
@@ -926,6 +976,73 @@ mod tests {
             address_hash("sal@example.test")
         );
         assert_eq!(address_hash("sam@example.test").map(|h| h.len()), Some(64));
+    }
+
+    /// `HMAC-SHA256("pinned-jwt-secret-for-the-ledger-vector",
+    /// "nosdesk erasure ledger v1")`, and the hash of `sam@example.test`
+    /// under it, computed outside this code with `openssl dgst -hmac`.
+    const PINNED_JWT: &str = "pinned-jwt-secret-for-the-ledger-vector";
+    const PINNED_KEY: &str = "a88e52d3c06e2d4d7acf10f67e4112001a8bed784c8eea5965bdb43c9a456ea9";
+    const PINNED_HASH: &str = "efe1305b7e7704241ed88ff2e4fb5aa86377016f517c742c32334e3030db41ca";
+
+    fn hash_under(bytes: [u8; 32], address: &str) -> String {
+        address_hash_with(
+            &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &bytes),
+            address,
+        )
+    }
+
+    #[test]
+    fn without_an_explicit_key_the_key_is_derived_from_jwt_secret_as_before() {
+        let bytes = ledger_key_bytes(None, Some(PINNED_JWT)).unwrap().unwrap();
+        assert_eq!(hex::encode(bytes), PINNED_KEY);
+        assert_eq!(hash_under(bytes, "Sam@Example.test "), PINNED_HASH);
+        // An empty ERASURE_LEDGER_KEY counts as unset.
+        assert_eq!(
+            ledger_key_bytes(Some("  "), Some(PINNED_JWT)).unwrap(),
+            Some(bytes)
+        );
+        assert_eq!(ledger_key_bytes(None, None).unwrap(), None);
+        assert_eq!(ledger_key_bytes(None, Some("")).unwrap(), None);
+    }
+
+    #[test]
+    fn the_printed_key_keeps_old_hashes_matching_after_jwt_secret_changes() {
+        let before = ledger_key_bytes(None, Some(PINNED_JWT)).unwrap().unwrap();
+        let stored = hash_under(before, "sam@example.test");
+        let printed = hex::encode(before);
+
+        let after = ledger_key_bytes(Some(&printed), Some("a-different-rotated-jwt-secret"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(after, before);
+        assert_eq!(hash_under(after, "sam@example.test"), stored);
+        // Upper case and surrounding whitespace read the same key.
+        let shouted = format!(" {} ", printed.to_uppercase());
+        assert_eq!(
+            ledger_key_bytes(Some(&shouted), None).unwrap(),
+            Some(before)
+        );
+
+        // Without it, the rotated secret gives a key the old hashes miss.
+        let rotated = ledger_key_bytes(None, Some("a-different-rotated-jwt-secret"))
+            .unwrap()
+            .unwrap();
+        assert_ne!(hash_under(rotated, "sam@example.test"), stored);
+    }
+
+    #[test]
+    fn a_malformed_explicit_key_is_refused() {
+        for bad in [
+            "abc",
+            &PINNED_KEY[..62],
+            &format!("{PINNED_KEY}00"),
+            &format!("{}zz", &PINNED_KEY[..62]),
+            &"g".repeat(64),
+        ] {
+            let err = ledger_key_bytes(Some(bad), Some(PINNED_JWT)).unwrap_err();
+            assert!(err.contains(LEDGER_KEY_ENV), "{err}");
+        }
     }
 
     #[test]

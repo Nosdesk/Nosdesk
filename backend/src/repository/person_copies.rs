@@ -257,7 +257,8 @@ fn forget_suppressions(conn: &mut DbConnection, addresses: &[String]) -> QueryRe
         // than let mail resume. A running server always has it.
         let Some(hashed) = crate::repository::email_suppressions::hashed_address(&g.email) else {
             return Err(diesel::result::Error::QueryBuilderError(
-                "keeping a suppression needs JWT_SECRET for the ledger key".into(),
+                "keeping a suppression needs the ledger key (ERASURE_LEDGER_KEY or JWT_SECRET)"
+                    .into(),
             ));
         };
         kept += diesel::sql_query(

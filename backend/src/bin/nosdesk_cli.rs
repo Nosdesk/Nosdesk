@@ -307,6 +307,15 @@ enum SecretsCommand {
         )]
         stdin: bool,
     },
+
+    /// Print the erasure ledger key in use, in hex. Reads
+    /// `ERASURE_LEDGER_KEY` when set, otherwise derives the key from
+    /// `JWT_SECRET` as the server does.
+    ///
+    /// Set the printed value as `ERASURE_LEDGER_KEY` before rotating
+    /// `JWT_SECRET`, and never change it afterwards: the erasure ledger
+    /// only recognises addresses hashed under the same key.
+    LedgerKey,
 }
 
 // ---------------------------------------------------------------
@@ -989,7 +998,17 @@ fn admin_create(name: &str, email: &str, password_stdin: bool) -> Result<()> {
 fn run_secrets(cmd: SecretsCommand) -> Result<()> {
     match cmd {
         SecretsCommand::BcryptHash { stdin } => secrets_bcrypt_hash(stdin),
+        SecretsCommand::LedgerKey => secrets_ledger_key(),
     }
+}
+
+fn secrets_ledger_key() -> Result<()> {
+    use backend::repository::person_erasure::ledger_key_bytes_from_env;
+    let key = ledger_key_bytes_from_env()
+        .map_err(|e| anyhow!(e))?
+        .ok_or_else(|| anyhow!("neither ERASURE_LEDGER_KEY nor JWT_SECRET is set"))?;
+    println!("{}", hex::encode(key));
+    Ok(())
 }
 
 fn secrets_bcrypt_hash(from_stdin: bool) -> Result<()> {
