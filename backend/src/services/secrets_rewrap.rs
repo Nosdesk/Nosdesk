@@ -230,11 +230,9 @@ pub fn rewrap_column(
                     match reseal(keyring, col, row) {
                         Ok(Plan::Current) => {}
                         Ok(Plan::Reseal(new)) => {
-                            if opts.dry_run {
-                                report.rewrapped += 1;
-                            } else if encrypted_columns::compare_and_swap(
-                                c, col, row, &new, current,
-                            )? {
+                            let written = opts.dry_run
+                                || encrypted_columns::compare_and_swap(c, col, row, &new, current)?;
+                            if written {
                                 report.rewrapped += 1;
                             } else {
                                 report.changed_concurrently += 1;
