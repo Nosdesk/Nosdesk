@@ -340,6 +340,18 @@ pub fn visible_people_among(
     seen_by(conn, workspace_id, viewer, Some(candidates))
 }
 
+/// [`roster`] in the workspace the connection is pinned to. With nothing
+/// pinned, a viewer who isn't staff knows of no one but themselves.
+pub fn roster_here(conn: &mut DbConnection, viewer: &VisibilityContext) -> QueryResult<Roster> {
+    if viewer.sees_all() {
+        return Ok(Roster::Everyone);
+    }
+    match crate::sync::session::current_workspace_id(conn)? {
+        Some(workspace_id) => roster(conn, workspace_id, viewer),
+        None => Ok(Roster::Only([viewer.user_uuid].into_iter().collect())),
+    }
+}
+
 /// [`list_people`], of the people `viewer` may know of.
 pub fn list_visible_people(
     conn: &mut DbConnection,

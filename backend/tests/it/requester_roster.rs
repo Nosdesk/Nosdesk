@@ -156,6 +156,19 @@ async fn call(f: &Fixture, viewer: Uuid, uri: &str, body: Option<Value>) -> (Sta
                     .route(
                         "/assets/{id}",
                         web::get().to(backend::handlers::assets::get_device_by_id),
+                    )
+                    .route(
+                        "/groups/details/{uuid}",
+                        web::get().to(backend::handlers::groups::get_group_details),
+                    )
+                    .route(
+                        "/documentation/collections",
+                        web::get()
+                            .to(backend::handlers::documentation_collections::get_collections),
+                    )
+                    .route(
+                        "/documentation/collections/{id}",
+                        web::get().to(backend::handlers::documentation_collections::get_collection),
                     ),
             ),
     )
@@ -373,4 +386,94 @@ async fn an_assets_user_is_named_only_when_the_requester_knows_of_them() {
         row["primary_user"]["name"], "Other Requester",
         "staff see who holds it"
     );
+}
+
+/// A group's members and the people a collection is open to reach a
+/// requester only as people they know of: the staff, not another requester.
+#[actix_web::test]
+async fn group_members_and_collection_access_name_only_the_people_they_know_of() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let a = f.ws.workspace_id;
+    let (group_uuid, collection_id) = run_in_workspace(&f.pool, REF, a, |c| {
+        let group = backend::repository::groups::create_group(
+            c,
+            backend::models::NewGroup {
+                name: "Level 3".to_string(),
+                description: None,
+                color: None,
+                created_by: None,
+            },
+        )?;
+        backend::repository::groups::set_group_members(
+            c,
+            group.id,
+            vec![f.requester, f.quiet_agent, f.other],
+            None,
+        )?;
+        let collection = backend::repository::documentation_collections::create_collection_open_to(
+            c,
+            backend::models::NewDocumentationCollection {
+                uuid: Uuid::now_v7(),
+                name: "Level 3 guides".to_string(),
+                slug: "level-3-guides".to_string(),
+                description: None,
+                icon: None,
+                color: None,
+                is_system: false,
+                created_by: None,
+            },
+            true,
+            Vec::new(),
+            vec![f.requester, f.quiet_agent, f.other],
+            None,
+        )?;
+        Ok::<_, diesel::result::Error>((group.uuid, collection.id))
+    })
+    .expect("group and collection");
+
+    let members = |body: &str, field: &str| -> HashSet<Uuid> {
+        let v: Value = serde_json::from_str(body).expect("json");
+        uuids(v[field].as_array().expect("people"))
+    };
+    let group = format!("/api/groups/details/{group_uuid}");
+    let collection = format!("/api/documentation/collections/{collection_id}");
+
+    let seen = members(&ok(&f, f.requester, &group, None).await, "members");
+    assert!(
+        seen.contains(&f.quiet_agent) && seen.contains(&f.requester),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.contains(&f.other),
+        "another requester in the group: {seen:?}"
+    );
+
+    let seen = members(
+        &ok(&f, f.requester, &collection, None).await,
+        "visible_to_users",
+    );
+    assert!(seen.contains(&f.quiet_agent), "{seen:?}");
+    assert!(
+        !seen.contains(&f.other),
+        "another requester it is open to: {seen:?}"
+    );
+    let list: Vec<Value> =
+        serde_json::from_str(&ok(&f, f.requester, "/api/documentation/collections", None).await)
+            .expect("collections");
+    let listed = list
+        .iter()
+        .find(|c| c["id"] == json!(collection_id))
+        .expect("the collection is listed");
+    let seen = uuids(listed["visible_to_users"].as_array().expect("people"));
+    assert!(!seen.contains(&f.other), "the list: {seen:?}");
+
+    // Staff see everyone in both.
+    let seen = members(&ok(&f, f.agent, &group, None).await, "members");
+    assert!(seen.contains(&f.other), "{seen:?}");
+    let seen = members(
+        &ok(&f, f.ws.admin_uuid, &collection, None).await,
+        "visible_to_users",
+    );
+    assert!(seen.contains(&f.other), "{seen:?}");
 }
