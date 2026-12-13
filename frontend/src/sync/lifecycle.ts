@@ -460,8 +460,15 @@ export async function hydrate(
   state.workspaceEpoch = workspaceEpoch !== '' ? workspaceEpoch : (persistedEpoch ?? '')
 
   // Rehydrate the in-memory pool from cached rows. Rows whose
-  // schema_version is stale are filtered out by `loadModels`.
+  // schema_version is stale are filtered out by `loadModels`, and deleted
+  // so they don't outlive the version that wrote them.
   const rows = await idb.loadModels(state.handle, SCHEMA_VERSIONS)
+  try {
+    const stale = await idb.deleteStaleModels(state.handle, SCHEMA_VERSIONS)
+    if (stale > 0) logger.info('sync: deleted cached rows of an older schema version', { stale })
+  } catch (e) {
+    logger.warn('sync: could not delete cached rows of an older schema version', { error: e })
+  }
   for (const r of rows) {
     pool.upsert(r.aggregate, r.id, r.data)
   }

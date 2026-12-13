@@ -36,6 +36,7 @@ const fake = vi.hoisted(() => {
       },
       putModels: async () => {},
       loadModels: async () => [],
+      deleteStaleModels: async () => 0,
       deleteModel: async () => {},
       putTransaction: async () => {},
       deleteTransaction: async () => {},
