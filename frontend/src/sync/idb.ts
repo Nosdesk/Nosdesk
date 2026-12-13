@@ -177,6 +177,35 @@ export function loadModels(
   })
 }
 
+/** Delete every persisted row `loadModels` would filter out: rows of an
+ * aggregate with no current version, or written under another one. They are
+ * never read again, and a version bump that changes what a viewer may hold
+ * (a requester's people, say) must not leave the old rows on disk. */
+export function deleteStaleModels(
+  handle: IdbHandle,
+  schemaVersionByAggregate: Partial<Record<SyncAggregate, number>>,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const tx = handle.db.transaction(STORE_MODELS, 'readwrite')
+    const req = tx.objectStore(STORE_MODELS).openCursor()
+    let deleted = 0
+    req.onsuccess = () => {
+      const cursor = req.result
+      if (!cursor) return
+      const row = cursor.value as ModelRow
+      if (schemaVersionByAggregate[row.aggregate] !== row.schema_version) {
+        cursor.delete()
+        deleted += 1
+      }
+      cursor.continue()
+    }
+    req.onerror = () => reject(req.error)
+    tx.oncomplete = () => resolve(deleted)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error ?? new DOMException('Transaction aborted', 'AbortError'))
+  })
+}
+
 export function deleteModel(
   handle: IdbHandle,
   aggregate: SyncAggregate,
