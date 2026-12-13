@@ -1,0 +1,127 @@
+{
+  "about": "Which country and currency a workspace resolves to. Read by services/regional.rs (resolve_in) and by frontend/src/utils/__tests__/regionalResolve.spec.ts (resolveIn in packages/core/src/services/regionalService.ts), so both sides give the same answer. `countries` holds every assigned country the cases name, with its currency; the server's test checks it against its own table. A code missing from it is no country.",
+  "countries": {
+    "AQ": null,
+    "AU": "AUD",
+    "GB": "GBP",
+    "JP": "JPY",
+    "MX": "MXN",
+    "NZ": "NZD",
+    "TW": "TWD",
+    "US": "USD"
+  },
+  "cases": [
+    {
+      "name": "an unconfirmed default suggests nothing, and no USD",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": null,
+      "currency": null
+    },
+    {
+      "name": "an unconfirmed language with a region suggests nothing",
+      "workspace": { "language": "en-GB", "confirmed": false, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": null,
+      "currency": null
+    },
+    {
+      "name": "a confirmed language names its region",
+      "workspace": { "language": "en-GB", "confirmed": true, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": "NZ" },
+      "country": { "code": "GB", "source": "language" },
+      "currency": { "code": "GBP", "source": "country" }
+    },
+    {
+      "name": "a confirmed en-US was chosen, so it names the United States",
+      "workspace": { "language": "en-US", "confirmed": true, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "US", "source": "language" },
+      "currency": { "code": "USD", "source": "country" }
+    },
+    {
+      "name": "a chosen country comes first",
+      "workspace": { "language": "en-GB", "confirmed": true, "country_code": "AU", "currency_code": null },
+      "context": { "sole_pack_country": "NZ" },
+      "country": { "code": "AU", "source": "set" },
+      "currency": { "code": "AUD", "source": "country" }
+    },
+    {
+      "name": "a stored code that is no country falls through to the language",
+      "workspace": { "language": "en-GB", "confirmed": true, "country_code": "UK", "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "GB", "source": "language" },
+      "currency": { "code": "GBP", "source": "country" }
+    },
+    {
+      "name": "a stored country is read as stored, upper case",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": "au", "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": null,
+      "currency": null
+    },
+    {
+      "name": "the only pack country comes after a language with no region",
+      "workspace": { "language": "fr", "confirmed": true, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": "nz" },
+      "country": { "code": "NZ", "source": "location_pack" },
+      "currency": { "code": "NZD", "source": "country" }
+    },
+    {
+      "name": "the only pack country answers for an unconfirmed workspace",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": "AU" },
+      "country": { "code": "AU", "source": "location_pack" },
+      "currency": { "code": "AUD", "source": "country" }
+    },
+    {
+      "name": "a pack code that is no country names none",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": "XX" },
+      "country": null,
+      "currency": null
+    },
+    {
+      "name": "a numeric region is no country",
+      "workspace": { "language": "es-419", "confirmed": true, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": "MX" },
+      "country": { "code": "MX", "source": "location_pack" },
+      "currency": { "code": "MXN", "source": "country" }
+    },
+    {
+      "name": "a region after a script names the country",
+      "workspace": { "language": "zh-Hant-TW", "confirmed": true, "country_code": null, "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "TW", "source": "language" },
+      "currency": { "code": "TWD", "source": "country" }
+    },
+    {
+      "name": "a set currency wins over the country",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": "AU", "currency_code": "USD" },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "AU", "source": "set" },
+      "currency": { "code": "USD", "source": "set" }
+    },
+    {
+      "name": "a set currency stands without a country",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": null, "currency_code": "NZD" },
+      "context": { "sole_pack_country": null },
+      "country": null,
+      "currency": { "code": "NZD", "source": "set" }
+    },
+    {
+      "name": "an empty currency follows the country",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": "JP", "currency_code": "" },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "JP", "source": "set" },
+      "currency": { "code": "JPY", "source": "country" }
+    },
+    {
+      "name": "a country without a currency suggests none",
+      "workspace": { "language": "en-US", "confirmed": false, "country_code": "AQ", "currency_code": null },
+      "context": { "sole_pack_country": null },
+      "country": { "code": "AQ", "source": "set" },
+      "currency": null
+    }
+  ]
+}
