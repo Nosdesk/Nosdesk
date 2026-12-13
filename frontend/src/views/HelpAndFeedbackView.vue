@@ -15,6 +15,7 @@
  */
 import { computed, ref } from 'vue'
 import { useFluent } from 'fluent-vue'
+import { useRoute } from 'vue-router'
 import Icon from '@/components/common/Icon.vue'
 import type { IconName } from '@/components/common/icons'
 import SupportAddress from '@/components/SupportAddress.vue'
@@ -47,6 +48,13 @@ const cameFrom = (() => {
   const back = (window.history.state as { back?: unknown } | null)?.back
   return typeof back === 'string' ? back : ''
 })()
+
+// `/help-and-feedback/requests/:id`, the answer mail's link: that request.
+const route = useRoute()
+const focusId = computed(() => {
+  const id = Number(route?.params?.id)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
 
 const MINE_KEY = ['feedback', 'mine'] as const
 const mineQuery = useWorkspaceQuery({
@@ -176,7 +184,7 @@ const rows = computed<Row[]>(() => [
         </p>
       </div>
 
-      <YourRequests :requests="requests" :error="loadError" />
+      <YourRequests :requests="requests" :error="loadError" :focus-id="focusId" />
     </div>
 
     <FeedbackModal

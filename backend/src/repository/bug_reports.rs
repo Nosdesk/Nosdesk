@@ -119,3 +119,28 @@ pub fn set_answer(
         .set(change)
         .get_result::<BugReport>(conn)
 }
+
+/// Whether `person` may still hear an answer from `workspace_id`: a staff
+/// seat there today, on an account that is neither closed nor erased.
+pub fn sender_is_current_staff(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    person: uuid::Uuid,
+) -> Result<bool, DieselError> {
+    use crate::schema::users;
+    let Some(role) =
+        crate::repository::workspaces::get_membership_role(conn, workspace_id, person)?
+    else {
+        return Ok(false);
+    };
+    if !crate::repository::workspaces::admits_agent_surface(&role) {
+        return Ok(false);
+    }
+    let open: i64 = users::table
+        .filter(users::uuid.eq(person))
+        .filter(users::deleted_at.is_null())
+        .filter(users::erased_at.is_null())
+        .count()
+        .get_result(conn)?;
+    Ok(open > 0)
+}

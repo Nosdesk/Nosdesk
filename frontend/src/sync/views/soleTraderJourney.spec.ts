@@ -235,7 +235,7 @@ async function openNav(): Promise<VueWrapper> {
       ...['/', '/tickets', '/projects', '/assets', '/users', '/documentation', '/inbox'].map(
         (path) => ({ path, component: page }),
       ),
-      { path: '/help', name: 'help', component: page },
+      { path: '/help-and-feedback', name: 'help', component: page },
     ],
   })
   await router.push('/')

@@ -195,6 +195,12 @@ fn enqueue_answer_mail(
     let Some(person) = report.user_uuid else {
         return Ok(false);
     };
+    // Someone who has left the workspace, lost their staff seat or closed
+    // their account keeps the answer on the request, unmailed.
+    if !crate::repository::bug_reports::sender_is_current_staff(conn, report.workspace_id, person)?
+    {
+        return Ok(false);
+    }
     let Some(recipient) =
         crate::repository::addresses::mail_address(conn, report.workspace_id, person)?
     else {
@@ -222,13 +228,22 @@ fn enqueue_answer_mail(
         &recipient,
         report,
         &locale,
-        &format!("{}/help", link_base.trim_end_matches('/')),
+        &format!(
+            "{}{}/requests/{}",
+            link_base.trim_end_matches('/'),
+            HELP_PAGE_PATH,
+            report.id
+        ),
         crate::middleware::DeploymentMode::current() == crate::middleware::DeploymentMode::Hosted,
         note.as_deref(),
     );
     crate::repository::outbound_emails::enqueue_idempotent(conn, row)?;
     Ok(true)
 }
+
+/// The app's Help page, under the agent app's base. The guest help centre
+/// keeps `/help`.
+pub const HELP_PAGE_PATH: &str = "/help-and-feedback";
 
 /// Whether `kind` is one a person may send.
 pub fn is_kind(kind: &str) -> bool {

@@ -49,7 +49,7 @@ const routes = [
   stubRoute('/documentation', 'documentation'),
   stubRoute('/documentation/:path', 'documentation-page'),
   stubRoute('/inbox', 'inbox'),
-  stubRoute('/help', 'help'),
+  stubRoute('/help-and-feedback', 'help'),
 ]
 
 const noopDirective = { install: (app: import('vue').App) => void app.directive('prefetch', {}) }
