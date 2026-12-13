@@ -403,8 +403,10 @@ impl From<BlockError> for ApiError {
 }
 
 /// What an ops (Tier A) handler gets: the operator's verified attribution,
-/// the one workspace the token names, and a read-only way to it. Extracting
-/// it outside the ops surface fails 401.
+/// the one workspace the token names, a read-only way to it ([`Self::run`]),
+/// and one recorded write, the answer to a Help page request
+/// ([`Self::answer_feedback`]). Extracting it outside the ops surface fails
+/// 401.
 #[derive(Clone)]
 pub struct OpsContext {
     pub act: ActClaim,

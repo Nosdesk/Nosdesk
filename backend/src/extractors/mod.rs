@@ -14,7 +14,7 @@ mod ticket_access;
 pub mod workspace_context;
 
 pub use auth_context::AuthContext;
-pub use platform_auth::{platform_auth_middleware, ActClaim, PlatformAuth, SupClaim};
+pub use platform_auth::{platform_auth_middleware, ActClaim, OperatorAuth, PlatformAuth, SupClaim};
 #[allow(unused_imports)]
 pub use platform_conn::PlatformConn;
 pub use scoped_storage::ScopedStorage;

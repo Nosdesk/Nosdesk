@@ -3,10 +3,10 @@
 //!
 //! Two routes under `/api/internal/v1` and its platform auth:
 //!
-//!   * `GET /feedback?state=&limit=&offset=`: every workspace's requests,
-//!     newest first, with how many nobody has read. The console's list. A
-//!     provisioning token: the requests were sent to Nosdesk, and the
-//!     control plane reads them as the ops mailbox already does.
+//!   * `GET /ops/feedback?state=&limit=&offset=`: every workspace's
+//!     requests, newest first, with how many nobody has read. The console's
+//!     list. An ops token naming the operator (`act`) and no workspace;
+//!     each read is logged with the operator and the page it returned.
 //!   * `PUT /workspaces/{slug}/ops/feedback/{id}`: an operator sets one
 //!     request's state and answer. An ops token naming the workspace and the
 //!     operator (`act`); the write runs through `services::feedback`, the
@@ -22,7 +22,7 @@ use tracing::info;
 
 use crate::db::Pool;
 use crate::errors::ApiError;
-use crate::extractors::{OpsContext, PlatformAuth};
+use crate::extractors::{OperatorAuth, OpsContext};
 use crate::models::{feedback_state, BugReport};
 use crate::repository::bug_reports as repo;
 use crate::services::feedback::AnswerRequest;
@@ -33,7 +33,7 @@ use crate::sync::session::with_actor_bypass_context;
 pub const MAX_PAGE: i64 = 200;
 
 crate::handlers::internal_routes::internal_routes! {
-    get "/feedback" => list_feedback,
+    get "/ops/feedback" => list_feedback,
     put "/workspaces/{slug}/ops/feedback/{id}" => answer_feedback,
 }
 
@@ -59,9 +59,9 @@ pub struct ListedRequest {
     pub workspace_slug: String,
 }
 
-/// `GET /api/internal/v1/feedback?state=&limit=&offset=`
+/// `GET /api/internal/v1/ops/feedback?state=&limit=&offset=`
 pub async fn list_feedback(
-    _: PlatformAuth,
+    operator: OperatorAuth,
     pool: web::Data<Pool>,
     query: web::Query<ListQuery>,
 ) -> Result<HttpResponse, ApiError> {
@@ -74,11 +74,12 @@ pub async fn list_feedback(
     let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
     let offset = query.offset.unwrap_or(0).max(0);
     let pool = pool.clone();
+    let operator_id = operator.act.operator;
     let outcome = web::block(move || -> Result<_, diesel::result::Error> {
         let mut conn = pool.get().map_err(|e| {
             diesel::result::Error::QueryBuilderError(format!("pool acquire: {e}").into())
         })?;
-        let actor = ActorContext::system("internal:feedback_list");
+        let actor = ActorContext::system(format!("ops:{}", operator_id));
         // cross-tenant: the operator console lists what every workspace sent Nosdesk.
         let listed =
             with_actor_bypass_context::<_, diesel::result::Error>(&mut conn, &actor, |c| {
@@ -102,6 +103,13 @@ pub async fn list_feedback(
     .await
     .map_err(|_| ApiError::Internal("Read failed".into()))?;
     let (requests, unread) = outcome.map_err(ApiError::Database)?;
+    let ids: Vec<i64> = requests.iter().map(|r| r.request.id).collect();
+    info!(
+        operator = %operator.act.operator,
+        request_id = %operator.act.request_id,
+        bug_report_ids = ?ids,
+        "ops: feedback listed"
+    );
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "requests": requests,
         "unread": unread,
