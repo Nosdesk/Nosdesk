@@ -59,9 +59,17 @@ pub fn rate_limit_key(req: &ServiceRequest) -> Option<String> {
 }
 
 async fn method_not_allowed() -> HttpResponse {
-    HttpResponse::MethodNotAllowed()
-        .insert_header(("Allow", "POST"))
-        .finish()
+    let mut resp = crate::errors::with_fields(
+        actix_web::http::StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "The MCP endpoint takes POST",
+        serde_json::Value::Null,
+    );
+    resp.headers_mut().insert(
+        actix_web::http::header::ALLOW,
+        actix_web::http::header::HeaderValue::from_static("POST"),
+    );
+    resp
 }
 
 async fn mcp_post(req: HttpRequest, body: web::Bytes) -> HttpResponse {
