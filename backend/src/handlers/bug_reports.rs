@@ -1,33 +1,45 @@
-//! `POST /api/bug-reports`. User-submitted bug reports from the
-//! in-app "Report a problem" modal.
+//! Feedback from the Help page: a problem report, a feature request or a
+//! request for help, and the person's own list of what they sent.
 //!
-//! Thin: parse and validate the body, normalise free-text and the
-//! URL, persist via the repository under the request's workspace
-//! actor, emit one tracing line on success. No deduplication, no
-//! rate limit (deliberate user action, low volume), no scrubbing
-//! beyond URL stripping and string normalisation (the user is
-//! authenticated and the text fields are bounded).
+//! * `POST /api/feedback`: send one request of any kind.
+//! * `POST /api/bug-reports`: the problem report as released apps send it.
+//!   Same row, `kind = problem`; kept so their "Report a problem" works.
+//! * `GET /api/feedback/mine`: Your requests, the caller's own, newest first.
+//! * `GET /api/admin/bug-reports` and `PUT /api/admin/bug-reports/{id}`: the
+//!   platform admin's list of every request, and the state and answer they
+//!   set (the server's operators on a self-hosted server).
+//!
+//! Thin: parse and validate the body, normalise free text and the URL,
+//! persist via the repository under the request's workspace actor, emit one
+//! tracing line on success. No deduplication, no rate limit (deliberate user
+//! action, low volume), no scrubbing beyond URL stripping and string
+//! normalisation (the user is authenticated and the text fields are bounded).
+//! Staff send feedback; a requester's help is the workspace's own portal.
 
 use actix_web::{web, HttpMessage, HttpRequest, HttpResponse, Responder};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::db::Pool;
 use crate::errors::{self, ApiError};
 use crate::extractors::{PlatformConn, TenantConn};
 use crate::middleware::request_context::RequestContext;
-use crate::models::NewBugReport;
+use crate::models::{feedback_kind, feedback_state, NewBugReport, OwnFeedback, WorkspaceRole};
 use crate::repository::bug_reports as repo;
+use crate::services::feedback::{self, AnswerRequest};
 use crate::utils::rbac;
 
 const MAX_DESCRIPTION_LEN: usize = 4000;
+const MAX_QUERY_LEN: usize = 256;
 const MAX_URL_LEN: usize = 2048;
 const MAX_USER_AGENT_LEN: usize = 512;
 const MAX_BREADCRUMBS: usize = 10;
 const MAX_BREADCRUMB_SUMMARY_LEN: usize = 256;
 
-/// Request body. `#[serde(deny_unknown_fields)]` rejects rogue
-/// payloads at the parse step instead of silently storing them.
+/// The problem report body released apps send to `POST /api/bug-reports`.
+/// `#[serde(deny_unknown_fields)]` rejects rogue payloads at the parse step
+/// instead of silently storing them.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateBugReportRequest {
@@ -36,6 +48,36 @@ pub struct CreateBugReportRequest {
     pub description: String,
     pub url: String,
     pub occurred_at: DateTime<Utc>,
+    #[serde(default)]
+    pub breadcrumbs: Vec<IncomingBreadcrumb>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub viewport: Option<IncomingViewport>,
+}
+
+/// `POST /api/feedback`. `context` is the page a problem was seen on and the
+/// steps before it: a problem needs it, the other kinds may not carry it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateFeedbackRequest {
+    pub kind: String,
+    pub body: String,
+    /// What the person searched for, when the request came from a search
+    /// that found nothing.
+    #[serde(default)]
+    pub query: Option<String>,
+    pub session_id: Uuid,
+    pub build_sha: String,
+    pub occurred_at: DateTime<Utc>,
+    #[serde(default)]
+    pub context: Option<ProblemContext>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProblemContext {
+    pub url: String,
     #[serde(default)]
     pub breadcrumbs: Vec<IncomingBreadcrumb>,
     #[serde(default)]
@@ -68,24 +110,31 @@ pub struct CreateBugReportResponse {
     pub id: i64,
 }
 
-/// Bug-report routes, mounted inside the authenticated `/api` scope in main.rs.
-/// The POST is any authenticated user; the admin list is operator-only
-/// (`require_platform_admin` inside the handler, like `admin_workspaces`).
+/// Feedback routes, mounted inside the authenticated `/api` scope in
+/// main.rs. Sending and Your requests are staff in the workspace; the
+/// admin list and its write are operator-only (`require_platform_admin`
+/// inside the handler, like `admin_workspaces`).
 pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/bug-reports", web::post().to(create_bug_report))
-        .route("/admin/bug-reports", web::get().to(list_bug_reports));
+        .route("/feedback", web::post().to(create_feedback))
+        .route("/feedback/mine", web::get().to(list_own_feedback))
+        .route("/admin/bug-reports", web::get().to(list_bug_reports))
+        .route("/admin/bug-reports/{id}", web::put().to(answer_bug_report));
 }
 
-/// Query string for the operator list. Both bounded/clamped in the handler.
+/// Query string for the operator list. Bounded/clamped in the handler.
 #[derive(Debug, Deserialize)]
 pub struct ListBugReportsQuery {
     #[serde(default)]
     pub limit: Option<i64>,
     #[serde(default)]
     pub offset: Option<i64>,
+    /// One state only; `received` lists what nobody has read.
+    #[serde(default)]
+    pub state: Option<String>,
 }
 
-/// Platform-admin operator view: bug reports across every workspace, newest
+/// Platform-admin operator view: requests across every workspace, newest
 /// first. Gated by `require_platform_admin`; reads cross-tenant through the
 /// BYPASSRLS `PlatformConn`.
 pub async fn list_bug_reports(
@@ -96,15 +145,59 @@ pub async fn list_bug_reports(
     rbac::require_platform_admin(&req)?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0).max(0);
-    match pc.run(|conn| repo::list_recent(conn, limit, offset)) {
+    let state = match query.state.as_deref() {
+        Some(s) if !feedback_state::ALL.contains(&s) => {
+            return Err(ApiError::BadRequest("Unknown state".into()))
+        }
+        other => other.map(str::to_string),
+    };
+    match pc.run(|conn| repo::list_recent(conn, state.as_deref(), limit, offset)) {
         Ok(reports) => Ok(HttpResponse::Ok().json(reports)),
         Err(e) => Err(ApiError::Database(e)),
     }
 }
 
+/// `PUT /api/admin/bug-reports/{id}`: the platform admin sets a request's
+/// state and answer, as the control plane's console does on Cloud
+/// (`handlers::internal_feedback`). Found across workspaces, then written
+/// pinned to the request's own workspace, so the answer mail reads that
+/// workspace's settings and the sender's address there.
+pub async fn answer_bug_report(
+    req: HttpRequest,
+    mut pc: PlatformConn,
+    pool: web::Data<Pool>,
+    path: web::Path<i64>,
+    body: web::Json<AnswerRequest>,
+) -> Result<HttpResponse, ApiError> {
+    rbac::require_platform_admin(&req)?;
+    let request_id = path.into_inner();
+    let workspace_id = pc
+        .run(|conn| repo::workspace_of(conn, request_id))?
+        .ok_or_else(|| ApiError::NotFound("Request".into()))?;
+    let actor = req
+        .extensions()
+        .get::<RequestContext>()
+        .map(|c| c.actor.clone())
+        .unwrap_or_else(|| crate::sync::actor::ActorContext::system("feedback:platform_admin"))
+        .with_workspace(workspace_id);
+    let fallback_base = std::env::var("FRONTEND_URL").unwrap_or_default();
+    let body = body.into_inner();
+    let answered = TenantConn::new(pool, actor).run_result(|conn| {
+        feedback::set_state_and_answer(conn, workspace_id, request_id, body, &fallback_base)
+    })?;
+    tracing::info!(
+        target: "nosdesk::bug_reports",
+        bug_report_id = answered.report.id,
+        feedback_state = %answered.report.state,
+        mailed = answered.mailed,
+        "feedback answered by a platform admin"
+    );
+    Ok(HttpResponse::Ok().json(answered.report))
+}
+
 /// Best-effort ops delivery after a report is committed. No-op when
 /// `NOSDESK_OPS_EMAIL` is unset (self-host / dev with no ops mailbox). A failed
-/// enqueue is logged, never surfaced — the report is already durable and the
+/// enqueue is logged, never surfaced: the report is already durable and the
 /// operator view is the authoritative channel.
 fn deliver_ops_alert(tc: &mut TenantConn, req: &HttpRequest, report: &crate::models::BugReport) {
     let ops_email = match std::env::var("NOSDESK_OPS_EMAIL") {
@@ -133,73 +226,188 @@ fn deliver_ops_alert(tc: &mut TenantConn, req: &HttpRequest, report: &crate::mod
     }
 }
 
-/// Authenticated POST. The `TenantConn` extractor pulls the
-/// workspace-pinned actor off `RequestContext`; if there is no
-/// `RequestContext` the extractor returns 401 before the body is
-/// even parsed.
+/// The calling person, from the request's actor.
+fn caller(req: &HttpRequest) -> Option<Uuid> {
+    req.extensions()
+        .get::<RequestContext>()
+        .and_then(|c| c.actor.uuid)
+}
+
+/// Persist a validated request and send the ops alert. Shared by both POSTs.
+fn persist(req: &HttpRequest, tc: &mut TenantConn, new_report: NewBugReport) -> HttpResponse {
+    match tc.run(|conn| repo::insert(conn, new_report)) {
+        Ok(persisted) => {
+            tracing::info!(
+                target: "nosdesk::bug_reports",
+                bug_report_id = persisted.id,
+                kind = %persisted.kind,
+                client_session_id = %persisted.session_id,
+                build_sha = %persisted.build_sha,
+                byte_count = persisted.description.len() as i64,
+                "[FE] bug report received"
+            );
+            deliver_ops_alert(tc, req, &persisted);
+            HttpResponse::Created().json(OwnFeedback::from(&persisted))
+        }
+        Err(e) => errors::db_error(&e),
+    }
+}
+
+/// A problem's context, validated: (url, breadcrumbs, user agent, viewport).
+type CheckedContext = (
+    String,
+    serde_json::Value,
+    Option<String>,
+    Option<serde_json::Value>,
+);
+
+fn check_context(
+    url: &str,
+    breadcrumbs: Vec<IncomingBreadcrumb>,
+    user_agent: Option<&str>,
+    viewport: Option<IncomingViewport>,
+) -> Result<CheckedContext, &'static str> {
+    let url = normalise_url(url)?;
+    let breadcrumbs = build_breadcrumbs_value(breadcrumbs)?;
+    let user_agent = user_agent.map(normalise_user_agent);
+    let viewport = viewport.map(|v| serde_json::json!({ "w": v.w.max(0), "h": v.h.max(0) }));
+    Ok((url, breadcrumbs, user_agent, viewport))
+}
+
+/// Authenticated POST from released apps' "Report a problem". The
+/// `TenantConn` extractor pulls the workspace-pinned actor off
+/// `RequestContext`; if there is no `RequestContext` the extractor returns
+/// 401 before the body is even parsed.
 pub async fn create_bug_report(
     req: HttpRequest,
     body: web::Json<CreateBugReportRequest>,
     mut tc: TenantConn,
 ) -> impl Responder {
+    if let Err(e) = rbac::require_workspace_role(&req, WorkspaceRole::Agent) {
+        return actix_web::ResponseError::error_response(&e);
+    }
     let body = body.into_inner();
 
     let description = match normalise_description(body.description) {
         Ok(d) => d,
         Err(msg) => return errors::bad_request(msg),
     };
-
-    let url = match normalise_url(&body.url) {
-        Ok(u) => u,
-        Err(msg) => return errors::bad_request(msg),
-    };
-
     if !is_valid_build_sha(&body.build_sha) {
         return errors::bad_request("Invalid build_sha");
     }
-
-    let breadcrumbs_value = match build_breadcrumbs_value(body.breadcrumbs) {
-        Ok(v) => v,
+    let (url, breadcrumbs, user_agent, viewport) = match check_context(
+        &body.url,
+        body.breadcrumbs,
+        body.user_agent.as_deref(),
+        body.viewport,
+    ) {
+        Ok(c) => c,
         Err(msg) => return errors::bad_request(msg),
     };
 
-    let user_agent = body.user_agent.as_deref().map(normalise_user_agent);
-    let viewport = body
-        .viewport
-        .map(|v| serde_json::json!({ "w": v.w.max(0), "h": v.h.max(0) }));
-
-    let user_uuid = req
-        .extensions()
-        .get::<RequestContext>()
-        .and_then(|c| c.actor.uuid);
-
     let new_report = NewBugReport {
         session_id: body.session_id,
-        user_uuid,
+        user_uuid: caller(&req),
+        kind: feedback_kind::PROBLEM.to_string(),
         description,
-        url,
-        breadcrumbs: breadcrumbs_value,
+        query: None,
+        url: Some(url),
+        breadcrumbs,
         build_sha: body.build_sha,
         user_agent,
         viewport,
         occurred_at: body.occurred_at,
     };
+    persist(&req, &mut tc, new_report)
+}
 
-    match tc.run(|conn| repo::insert(conn, new_report.clone())) {
-        Ok(persisted) => {
-            tracing::info!(
-                target: "nosdesk::bug_reports",
-                bug_report_id = persisted.id,
-                client_session_id = %persisted.session_id,
-                build_sha = %persisted.build_sha,
-                byte_count = persisted.description.len() as i64,
-                "[FE] bug report received"
-            );
-            deliver_ops_alert(&mut tc, &req, &persisted);
-            HttpResponse::Created().json(CreateBugReportResponse { id: persisted.id })
-        }
-        Err(e) => errors::db_error(&e),
+/// `POST /api/feedback`: one request of any kind. Answers 201 with the row
+/// as Your requests shows it, `received`.
+pub async fn create_feedback(
+    req: HttpRequest,
+    body: web::Json<CreateFeedbackRequest>,
+    mut tc: TenantConn,
+) -> impl Responder {
+    if let Err(e) = rbac::require_workspace_role(&req, WorkspaceRole::Agent) {
+        return actix_web::ResponseError::error_response(&e);
     }
+    let body = body.into_inner();
+
+    if !feedback::is_kind(&body.kind) {
+        return errors::bad_request("Unknown kind");
+    }
+    let description = match normalise_description(body.body) {
+        Ok(d) => d,
+        Err(msg) => return errors::bad_request(msg),
+    };
+    if !is_valid_build_sha(&body.build_sha) {
+        return errors::bad_request("Invalid build_sha");
+    }
+    let query = match body.query.map(normalise_query) {
+        Some(Ok(q)) => q,
+        Some(Err(msg)) => return errors::bad_request(msg),
+        None => None,
+    };
+    let is_problem = body.kind == feedback_kind::PROBLEM;
+    let (url, breadcrumbs, user_agent, viewport) = match (is_problem, body.context) {
+        (true, Some(ctx)) => match check_context(
+            &ctx.url,
+            ctx.breadcrumbs,
+            ctx.user_agent.as_deref(),
+            ctx.viewport,
+        ) {
+            Ok((url, b, ua, vp)) => (Some(url), b, ua, vp),
+            Err(msg) => return errors::bad_request(msg),
+        },
+        (true, None) => return errors::bad_request("A problem report needs its page"),
+        (false, Some(_)) => {
+            return errors::bad_request("Only a problem report carries a page and steps")
+        }
+        (false, None) => (None, serde_json::json!([]), None, None),
+    };
+
+    let new_report = NewBugReport {
+        session_id: body.session_id,
+        user_uuid: caller(&req),
+        kind: body.kind,
+        description,
+        query,
+        url,
+        breadcrumbs,
+        build_sha: body.build_sha,
+        user_agent,
+        viewport,
+        occurred_at: body.occurred_at,
+    };
+    persist(&req, &mut tc, new_report)
+}
+
+#[derive(Debug, Serialize)]
+pub struct OwnFeedbackResponse {
+    pub requests: Vec<OwnFeedback>,
+}
+
+/// `GET /api/feedback/mine`: what the caller sent in this workspace, each
+/// with its state and any answer. Only ever the caller's own.
+pub async fn list_own_feedback(
+    req: HttpRequest,
+    mut tc: TenantConn,
+) -> Result<HttpResponse, ApiError> {
+    rbac::require_workspace_role(&req, WorkspaceRole::Agent)?;
+    let person = caller(&req).ok_or_else(|| ApiError::Unauthorized("Unauthorized".into()))?;
+    let requests = tc.run(|conn| repo::list_own(conn, person, repo::MAX_OWN))?;
+    Ok(HttpResponse::Ok().json(OwnFeedbackResponse { requests }))
+}
+
+fn normalise_query(raw: String) -> Result<Option<String>, &'static str> {
+    let cleaned = strip_invisible(&raw).trim().to_string();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    if cleaned.chars().count() > MAX_QUERY_LEN {
+        return Err("Search text is too long");
+    }
+    Ok(Some(cleaned))
 }
 
 fn normalise_description(raw: String) -> Result<String, &'static str> {

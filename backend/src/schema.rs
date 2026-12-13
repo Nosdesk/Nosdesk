@@ -578,7 +578,7 @@ diesel::table! {
         user_uuid -> Nullable<Uuid>,
         session_id -> Uuid,
         description -> Text,
-        url -> Text,
+        url -> Nullable<Text>,
         breadcrumbs -> Jsonb,
         #[max_length = 64]
         build_sha -> Varchar,
@@ -586,6 +586,14 @@ diesel::table! {
         viewport -> Nullable<Jsonb>,
         occurred_at -> Timestamptz,
         received_at -> Timestamptz,
+        kind -> Text,
+        query -> Nullable<Text>,
+        state -> Text,
+        state_changed_at -> Nullable<Timestamptz>,
+        answer -> Nullable<Text>,
+        answered_at -> Nullable<Timestamptz>,
+        link -> Nullable<Text>,
+        release_version -> Nullable<Text>,
     }
 }
 

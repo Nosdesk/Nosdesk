@@ -17,6 +17,7 @@ pub mod email_logos;
 pub mod email_queue;
 pub mod email_verification;
 pub mod exchange_rates;
+pub mod feedback;
 pub mod imports;
 pub mod inbound_email;
 pub mod ldap;

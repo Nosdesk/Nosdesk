@@ -426,9 +426,6 @@ user-menu-team = Équipe
 user-menu-plan-billing = Offre et facturation
 # MACHINE TRANSLATION, pending native review
 user-menu-help = Aide
-# MACHINE TRANSLATION, pending native review
-user-menu-contact-support = Contacter le support
-user-menu-report-problem = Signaler un problème
 user-menu-sign-out = Se déconnecter
 user-menu-guest-name = Invité
 
@@ -454,23 +451,6 @@ trial-notice-manage-billing = Gérer la facturation
 trial-notice-manage-billing-aria = Gérer la facturation, ouvre votre compte Nosdesk dans un nouvel onglet
 trial-notice-opens-account = Ouvre votre compte Nosdesk dans un nouvel onglet
 trial-notice-dismiss = Masquer le rappel de fin d'essai
-
-bug-report-modal-title = Signaler un problème
-bug-report-modal-description-label = Que s'est-il passé ?
-bug-report-modal-description-placeholder = ex. j'ai essayé d'enregistrer un commentaire et j'ai vu une bannière rouge ; j'étais sur le menu de l'assigné juste avant.
-bug-report-modal-description-hint = Une ou deux phrases suffisent.
-# MACHINE TRANSLATION, pending native review
-bug-report-modal-attachments-hint-self-hosted = Nous joignons la page actuelle, la version du build, et les dernières navigations et appels API. Le rapport reste sur ce serveur, où ses administrateurs peuvent le lire.
-bug-report-modal-attachments-hint-hosted = Nous joignons la page actuelle, la version du build, et les dernières navigations et appels API. Le rapport est envoyé à l'équipe Nosdesk.
-bug-report-modal-support-hint = Pour une question sur votre compte ou la facturation, contactez le support :
-bug-report-modal-cancel = Annuler
-bug-report-modal-submit = Envoyer le rapport
-bug-report-success-toast-title = Rapport envoyé
-# MACHINE TRANSLATION, pending native review
-bug-report-success-toast-body-self-hosted = Merci. Les administrateurs de ce serveur peuvent le lire.
-bug-report-success-toast-body-hosted = Merci. Il a été transmis à l'équipe Nosdesk.
-bug-report-error-toast-title = Impossible d'envoyer le rapport
-bug-report-error-toast-body = Veuillez réessayer dans un instant.
 
 # Contacter le support (Cloud uniquement).
 # MACHINE TRANSLATION, pending native review
@@ -2023,23 +2003,6 @@ admin-channels-held-result-nothing = Traité ; rien n'a été créé.
 admin-channels-held-error = Impossible de traiter le message
 # MT: pending native review (fr-FR)
 admin-nav-unrouted-inbound-title = Courrier entrant non routé
-# Machine-translated, pending native review (bug-reports admin view).
-admin-nav-bug-reports-title = Rapports de bogue
-admin-nav-bug-reports-description = Signalements « Signaler un problème » envoyés par les utilisateurs
-route-title-admin-bug-reports = Rapports de bogue
-admin-bug-reports-title = Rapports de bogue
-admin-bug-reports-description = Signalements envoyés depuis la fenêtre « Signaler un problème », les plus récents en premier, pour tous les espaces de travail.
-admin-bug-reports-forbidden = Cette vue est réservée aux opérateurs de la plateforme.
-admin-bug-reports-error-load = Échec du chargement des rapports de bogue
-admin-bug-reports-empty-title = Aucun rapport de bogue
-admin-bug-reports-empty-description = Aucun signalement pour le moment. Les envois depuis la fenêtre « Signaler un problème » apparaîtront ici.
-admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Reçu
-admin-bug-reports-col-workspace = Espace de travail
-admin-bug-reports-col-reporter = Auteur
-admin-bug-reports-col-description = Description
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Version
 # MT: pending native review (fr-FR)
 admin-nav-unrouted-inbound-description = Courrier transféré ne correspondant à aucune adresse
 # MT: pending native review (fr-FR)
@@ -13644,3 +13607,96 @@ admin-exchange-rates-rate-removed = Taux supprimé
 admin-exchange-rates-save-error = Les taux de change n'ont pas été enregistrés
 admin-exchange-rates-source-default = Valeur par défaut de ce serveur ({ $source })
 admin-exchange-rates-effect-ecb-stale = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }, non mis à jour depuis.
+# Aide : la page Aide, son formulaire, Vos demandes, l'e-mail de réponse et la liste de l'opérateur.
+nav-help = Aide
+help-page-title = Aide
+help-page-description = Trouvez une réponse, signalez un problème, demandez une fonctionnalité ou demandez de l'aide. Ce que vous envoyez apparaît ci-dessous avec sa réponse.
+help-row-docs-title = Rechercher dans la documentation
+help-row-docs-description = Les pages de cet espace de travail
+help-row-guide-title = Le guide Nosdesk
+help-row-problem-title = Signaler un problème
+help-row-problem-description = Quelque chose ne fonctionne pas ou semble incorrect
+help-row-feature-title = Demander une fonctionnalité
+help-row-feature-description = Quelque chose que Nosdesk ne fait pas encore
+help-row-help-title = Obtenir de l'aide
+help-row-help-description-hosted = Écrivez au support Nosdesk. La réponse arrive par e-mail et sur cette page.
+help-row-help-description-self-hosted = Demandez aux personnes qui gèrent ce serveur. La réponse arrive par e-mail et sur cette page.
+help-row-github-title = Nosdesk sur GitHub
+help-row-github-description = Les tickets publics, où vivent les demandes du projet
+help-terms = Nosdesk répond quand il le peut. Aucun délai de réponse n'est promis. Le support garanti est vendu séparément.
+help-terms-link = Offres de support
+help-account-questions = Pour votre compte, votre offre ou la facturation, écrivez à
+help-requests-title = Vos demandes
+help-requests-empty = Rien d'envoyé pour l'instant. Ce que vous envoyez depuis cette page apparaît ici, avec sa réponse.
+help-requests-error = Impossible de charger vos demandes.
+help-requests-sent = Envoyée le { $date }
+help-requests-answer-label = Réponse du { $date }
+help-requests-searched = Recherche : « { $query } »
+help-requests-link = En savoir plus
+help-requests-shipped-in = Livrée dans la version { $release }
+help-requests-planned-for = Prévue pour la version { $release }
+help-state-received = Reçue
+help-state-seen = Lue
+help-state-answered = Répondue
+help-state-planned = Prévue
+help-state-shipped = Livrée
+help-state-declined = Refusée
+help-kind-problem = Problème
+help-kind-feature = Demande de fonctionnalité
+help-kind-help = Aide
+feedback-form-title-problem = Signaler un problème
+feedback-form-title-feature = Demander une fonctionnalité
+feedback-form-title-help = Obtenir de l'aide
+feedback-form-label-problem = Que s'est-il passé ?
+feedback-form-label-feature = Qu'aimeriez-vous que Nosdesk fasse ?
+feedback-form-label-help = Pour quoi avez-vous besoin d'aide ?
+feedback-form-placeholder-problem = ex. j'ai essayé d'enregistrer un commentaire et j'ai vu une bannière rouge ; j'étais sur le menu de l'assigné juste avant.
+feedback-form-placeholder-feature = ex. envoyer un court questionnaire à la clôture d'un ticket
+feedback-form-placeholder-help = ex. les réponses d'un client n'arrivent pas sur son ticket
+feedback-form-hint = Une ou deux phrases suffisent.
+feedback-form-context-problem-hosted = Nous joignons la page d'où vous venez, la version du build, et les dernières navigations et appels API. Le tout est envoyé à l'équipe Nosdesk.
+feedback-form-context-problem-self-hosted = Nous joignons la page d'où vous venez, la version du build, et les dernières navigations et appels API. Le tout reste sur ce serveur, où ses administrateurs peuvent le lire.
+feedback-form-to-hosted = Votre message est envoyé à l'équipe Nosdesk.
+feedback-form-to-self-hosted = Votre message reste sur ce serveur, où ses administrateurs peuvent le lire.
+feedback-form-cancel = Annuler
+feedback-form-send = Envoyer
+feedback-form-error = Envoi impossible. Veuillez réessayer dans un instant.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk a répondu
+   *[other] Les administrateurs de ce serveur ont répondu
+} à votre { $kind ->
+    [problem] signalement de problème
+    [feature] demande de fonctionnalité
+   *[other] demande d'aide
+}
+feedback-answer-shipped-in = Livrée dans la version { $release }.
+feedback-answer-shipped = Livrée.
+feedback-answer-you-asked = Vous avez écrit :
+feedback-answer-view = Vos demandes et leurs réponses : { $url }
+admin-nav-bug-reports-title = Retours
+admin-nav-bug-reports-description = Signalements de problèmes, demandes de fonctionnalités et demandes d'aide envoyés depuis la page Aide
+route-title-admin-bug-reports = Retours
+admin-bug-reports-title = Retours
+admin-bug-reports-description = Ce que les personnes envoient depuis la page Aide, les plus récents en premier, pour tous les espaces de travail. Répondez à une demande pour définir son état ; la personne la voit dans Vos demandes et reçoit la réponse par e-mail.
+admin-bug-reports-forbidden = Cette vue est réservée aux opérateurs de la plateforme.
+admin-bug-reports-error-load = Échec du chargement des retours
+admin-bug-reports-empty-title = Rien pour l'instant
+admin-bug-reports-empty-description = Les signalements, demandes de fonctionnalités et demandes d'aide envoyés depuis la page Aide apparaîtront ici.
+admin-bug-reports-anonymous = anon
+admin-bug-reports-filter-label = Afficher
+admin-bug-reports-filter-all = Tout
+admin-bug-reports-filter-unread = Pas encore lus
+admin-bug-reports-workspace = Espace de travail { $id }
+admin-bug-reports-answered = Réponse : { $answer }
+admin-bug-reports-answer = Répondre
+admin-bug-reports-answer-title = Répondre à cette demande
+admin-bug-reports-answer-state = État
+admin-bug-reports-answer-text = Réponse
+admin-bug-reports-answer-hint = La personne qui l'a envoyée voit l'état et la réponse dans Vos demandes, et reçoit la réponse par e-mail.
+admin-bug-reports-answer-needs-state = Choisissez l'état répondue, prévue, livrée ou refusée pour écrire une réponse.
+admin-bug-reports-answer-link = Lien
+admin-bug-reports-answer-release = Version
+admin-bug-reports-answer-save = Enregistrer
+admin-bug-reports-answer-error = Impossible d'enregistrer la réponse.
+admin-bug-reports-send-to-nosdesk = Envoyer à Nosdesk
+admin-bug-reports-send-to-nosdesk-hint = Envoyer à Nosdesk ouvre un nouveau ticket public sur GitHub avec les mots de la demande et votre version de Nosdesk, rien d'autre. Relisez-le, puis publiez-le avec votre propre compte. Ce serveur n'envoie rien.
