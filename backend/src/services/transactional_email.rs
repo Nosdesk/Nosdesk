@@ -1317,4 +1317,49 @@ mod tests {
         );
         assert_ne!(row.idempotency_key, changed.idempotency_key);
     }
+
+    #[test]
+    fn feedback_answer_mail_renders_in_every_shipped_locale() {
+        for tag in ["en-US", "fr-FR", "nl-NL"] {
+            let locale = LanguageIdentifier::from_str(tag).unwrap();
+            for kind in ["problem", "feature", "help"] {
+                for hosted in [true, false] {
+                    let mut report = answered_feature();
+                    report.kind = kind.to_string();
+                    let row = prepare_feedback_answer(
+                        "dana@example.com",
+                        &report,
+                        &locale,
+                        "https://desk.example.com/help",
+                        hosted,
+                        None,
+                    );
+                    let at = format!("{tag} {kind} hosted={hosted}");
+                    if tag != "en-US" {
+                        let english = prepare_feedback_answer(
+                            "dana@example.com",
+                            &report,
+                            &en_us(),
+                            "https://desk.example.com/help",
+                            hosted,
+                            None,
+                        );
+                        assert_ne!(row.subject, english.subject, "{at} is translated");
+                    }
+                    assert!(
+                        !row.subject.is_empty()
+                            && !row.subject.contains('{')
+                            && !row.subject.starts_with("feedback-answer"),
+                        "{at} subject: {}",
+                        row.subject
+                    );
+                    assert!(
+                        !row.body_text.contains("feedback-answer-"),
+                        "{at} body: {}",
+                        row.body_text
+                    );
+                }
+            }
+        }
+    }
 }

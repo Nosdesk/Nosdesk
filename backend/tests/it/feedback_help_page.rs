@@ -196,22 +196,16 @@ async fn help_page_feedback_contract() {
     {
         use backend::schema::bug_reports::dsl as b;
         let mut conn = pool.get().expect("conn");
-        let rows: Vec<(String, Option<String>, Value, Option<Uuid>, i32)> = b::bug_reports
+        let rows: Vec<(String, Option<String>, Value, i32)> = b::bug_reports
             .filter(b::user_uuid.eq(alice))
             .order(b::id.asc())
-            .select((
-                b::kind,
-                b::url,
-                b::breadcrumbs,
-                b::user_uuid,
-                b::workspace_id,
-            ))
+            .select((b::kind, b::url, b::breadcrumbs, b::workspace_id))
             .load(&mut conn)
             .expect("rows");
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].1.as_deref(), Some("/tickets/42"));
         assert_eq!(rows[0].2.as_array().map(Vec::len), Some(1));
-        for (kind, url, crumbs, _, ws) in &rows[1..] {
+        for (kind, url, crumbs, ws) in &rows[1..] {
             assert!(url.is_none(), "{kind} keeps no page");
             assert_eq!(crumbs, &json!([]), "{kind} keeps no steps");
             assert_eq!(*ws, DEFAULT_WORKSPACE);
