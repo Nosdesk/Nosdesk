@@ -9016,6 +9016,8 @@ requester-sso-client-secret-hint = Needed to show the sign-in button on the port
 
 ## Requester portal layout
 portal-nav-label = Help portal
+# Someone a requester may not know of, named in a reply they can read.
+person-unseen = Someone
 portal-nav-approvals-short = Approvals
 portal-account-menu = Account
 # The portal's own account page.

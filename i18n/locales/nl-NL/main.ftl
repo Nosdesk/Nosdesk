@@ -9847,6 +9847,8 @@ requester-sso-client-secret-hint = Nodig om de aanmeldknop op het portaal te ton
 
 ## Indeling aanvragersportaal (machine, nog na te kijken door moedertaalspreker)
 portal-nav-label = Hulpportaal
+# Iemand die een aanvrager niet kent, genoemd in een antwoord dat die kan lezen.
+person-unseen = Iemand
 portal-nav-approvals-short = Goedkeuringen
 portal-account-menu = Account
 # Accountpagina van het portaal (machine, nog na te kijken door moedertaalspreker)

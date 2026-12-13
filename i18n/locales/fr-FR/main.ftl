@@ -9856,6 +9856,8 @@ requester-sso-client-secret-hint = Nécessaire pour afficher le bouton de connex
 
 ## Mise en page du portail (machine, à relire par un locuteur natif)
 portal-nav-label = Portail d'assistance
+# Une personne qu'un demandeur ne connaît pas, citée dans une réponse qu'il peut lire.
+person-unseen = Quelqu'un
 portal-nav-approvals-short = Approbations
 portal-account-menu = Compte
 # Page du compte dans le portail (machine, à relire par un locuteur natif)
