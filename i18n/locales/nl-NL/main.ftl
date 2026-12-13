@@ -1537,13 +1537,7 @@ admin-search-empty = Geen instellingen komen overeen met "{ $query }"
 admin-clear-search = Zoekopdracht wissen
 admin-index-subtitle = Beheer uw systeeminstellingen, integraties en werkruimteconfiguratie
 
-admin-nav-group-tickets = Tickets en workflow
 # Groep "Hulpportaal" (machine, pending native review)
-admin-nav-group-help-portal = Hulpportaal
-admin-nav-group-integrations = Integraties
-admin-nav-group-compliance = Naleving
-admin-nav-group-appearance = Uiterlijk en meldingen
-admin-nav-group-system = Systeem
 
 admin-nav-groups-title = Groepen
 admin-nav-groups-description = Beheer gebruikersgroepen en lidmaatschappen
@@ -1943,7 +1937,6 @@ admin-search-mgmt-rebuild-error-unexpected = Er is een onverwachte fout opgetred
 # Beheer: E-mailconfiguratie.
 # (machine, na te kijken door moedertaalspreker).
 # (machine, na te kijken door moedertaalspreker).
-admin-nav-group-communication = Communicatie
 admin-nav-email-delivery-title = E-mailbezorging
 admin-nav-email-delivery-description = Afzenderidentiteit, domein en bezorgactiviteit
 route-title-admin-email-delivery = E-mailbezorging
@@ -13546,3 +13539,45 @@ erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezor
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
 erasures-not-reached-backups = Back-ups, totdat ze verlopen
+
+# MACHINE TRANSLATION, pending native review
+## Instellingen: de groepen van het register, en regionale instellingen.
+settings-group-workspace = Werkruimte
+settings-group-people = Personen
+settings-group-tickets = Tickets
+settings-group-email = E-mail en meldingen
+settings-group-portal = Portaal
+settings-group-assets = Activa
+settings-group-data = Gegevens en integraties
+settings-group-server = Server
+settings-group-account = Nosdesk-account
+admin-nav-regional-title = Regionale instellingen
+admin-nav-regional-description = Tijdzone, land, taal en valuta
+admin-nav-team-title = Team
+admin-nav-team-description = Medewerkers in deze werkruimte en hun rollen
+route-title-admin-regional = Regionale instellingen
+admin-regional-title = Regionale instellingen
+admin-regional-description = De tijdzone, het land, de taal en de valuta van deze werkruimte.
+admin-regional-heading = Regio
+admin-regional-never-set = Nooit ingesteld. Dit zijn de waarden waarmee Nosdesk begon.
+admin-regional-time-zone = Tijdzone
+admin-regional-country = Land
+admin-regional-language = Taal
+admin-regional-currency = Valuta
+admin-regional-not-set = Niet ingesteld
+admin-regional-change = Wijzigen
+admin-regional-done = Klaar
+admin-regional-currency-follow = De valuta van het land
+admin-regional-effect-time-zone = Een vervaldatum zonder tijd eindigt om middernacht in deze tijdzone. { $count ->
+    [0] Geen open tickets hebben er een.
+    [one] 1 open ticket heeft er een.
+   *[other] { $count } open tickets hebben er een.
+}
+admin-regional-effect-sla = SLA-uren volgen hun eigen kalender: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA-instellingen
+admin-regional-effect-language = Gebruikt voor e-mail aan mensen die geen taal hebben gekozen, en voor nieuwe medewerkers tot ze er een kiezen.
+admin-regional-effect-currency = Gebruikt voor kosten die zonder valuta zijn ingevoerd.
+admin-regional-save = Opslaan
+admin-regional-saved = Regionale instellingen opgeslagen
+admin-regional-save-error = Regionale instellingen zijn niet opgeslagen
+admin-regional-load-error = Regionale instellingen konden niet worden geladen

@@ -1408,12 +1408,6 @@ admin-search-empty = No settings match "{ $query }"
 admin-clear-search = Clear search
 admin-index-subtitle = Manage your system settings, integrations, and workspace configuration
 
-admin-nav-group-tickets = Tickets & Workflow
-admin-nav-group-help-portal = Help portal
-admin-nav-group-integrations = Integrations
-admin-nav-group-compliance = Compliance
-admin-nav-group-appearance = Appearance & Notifications
-admin-nav-group-system = System
 
 admin-nav-groups-title = Groups
 admin-nav-groups-description = Manage user groups and memberships
@@ -1864,7 +1858,6 @@ admin-search-mgmt-rebuild-error-unexpected = An unexpected error occurred while 
 # of SMTP env vars plus a "send test" form.
 # Hosted only: shown instead of the platform SMTP relay (Nosdesk-managed infra).
 # Email delivery: the consolidated outbound-email admin page + its nav group.
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Email delivery
 admin-nav-email-delivery-description = Sending identity, domain, and delivery activity
 route-title-admin-email-delivery = Email delivery
@@ -11694,3 +11687,44 @@ erasures-not-reached-mail-already-delivered = Mail already delivered to other pe
 erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
 erasures-not-reached-downloaded-exports = Exports someone already downloaded
 erasures-not-reached-backups = Backups, until they age out
+
+## Settings: the registry's groups, and Regional settings.
+settings-group-workspace = Workspace
+settings-group-people = People
+settings-group-tickets = Tickets
+settings-group-email = Email and notifications
+settings-group-portal = Portal
+settings-group-assets = Assets
+settings-group-data = Data and integrations
+settings-group-server = Server
+settings-group-account = Nosdesk account
+admin-nav-regional-title = Regional settings
+admin-nav-regional-description = Time zone, country, language and currency
+admin-nav-team-title = Team
+admin-nav-team-description = Staff in this workspace and their roles
+route-title-admin-regional = Regional settings
+admin-regional-title = Regional settings
+admin-regional-description = The time zone, country, language and currency this workspace works in.
+admin-regional-heading = Region
+admin-regional-never-set = Never set. These are the values Nosdesk started with.
+admin-regional-time-zone = Time zone
+admin-regional-country = Country
+admin-regional-language = Language
+admin-regional-currency = Currency
+admin-regional-not-set = Not set
+admin-regional-change = Change
+admin-regional-done = Done
+admin-regional-currency-follow = The country's currency
+admin-regional-effect-time-zone = A due date with no time ends at midnight in this time zone. { $count ->
+    [0] No open tickets have one.
+    [one] 1 open ticket has one.
+   *[other] { $count } open tickets have one.
+}
+admin-regional-effect-sla = SLA hours use their own calendar: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA settings
+admin-regional-effect-language = Used for mail to people who have not chosen a language, and for new staff until they choose.
+admin-regional-effect-currency = Used for a cost entered with no currency.
+admin-regional-save = Save
+admin-regional-saved = Regional settings saved
+admin-regional-save-error = Regional settings were not saved
+admin-regional-load-error = Regional settings could not be loaded

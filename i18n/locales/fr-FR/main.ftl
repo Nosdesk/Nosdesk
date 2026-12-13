@@ -1541,13 +1541,7 @@ admin-search-empty = Aucun paramètre ne correspond à « { $query } »
 admin-clear-search = Effacer la recherche
 admin-index-subtitle = Gérez vos paramètres système, intégrations et la configuration de l'espace de travail
 
-admin-nav-group-tickets = Tickets et workflow
 # Groupe « Portail d'assistance » (machine, à relire par un locuteur natif).
-admin-nav-group-help-portal = Portail d'assistance
-admin-nav-group-integrations = Intégrations
-admin-nav-group-compliance = Conformité
-admin-nav-group-appearance = Apparence et notifications
-admin-nav-group-system = Système
 
 admin-nav-groups-title = Groupes
 admin-nav-groups-description = Gérez les groupes d'utilisateurs et leurs membres
@@ -1947,7 +1941,6 @@ admin-search-mgmt-rebuild-error-unexpected = Une erreur inattendue est survenue 
 # Admin : Configuration des e-mails.
 # (machine, à relire par un locuteur natif).
 # (machine, à relire par un locuteur natif).
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Distribution des e-mails
 admin-nav-email-delivery-description = Identité d'expéditeur, domaine et activité de distribution
 route-title-admin-email-delivery = Distribution des e-mails
@@ -13555,3 +13548,45 @@ erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres p
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
 erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration
+
+# MACHINE TRANSLATION, pending native review
+## Paramètres : les groupes du registre, et les paramètres régionaux.
+settings-group-workspace = Espace de travail
+settings-group-people = Personnes
+settings-group-tickets = Tickets
+settings-group-email = E-mail et notifications
+settings-group-portal = Portail
+settings-group-assets = Ressources matérielles
+settings-group-data = Données et intégrations
+settings-group-server = Serveur
+settings-group-account = Compte Nosdesk
+admin-nav-regional-title = Paramètres régionaux
+admin-nav-regional-description = Fuseau horaire, pays, langue et devise
+admin-nav-team-title = Équipe
+admin-nav-team-description = Le personnel de cet espace de travail et ses rôles
+route-title-admin-regional = Paramètres régionaux
+admin-regional-title = Paramètres régionaux
+admin-regional-description = Le fuseau horaire, le pays, la langue et la devise de cet espace de travail.
+admin-regional-heading = Région
+admin-regional-never-set = Jamais défini. Ce sont les valeurs de départ de Nosdesk.
+admin-regional-time-zone = Fuseau horaire
+admin-regional-country = Pays
+admin-regional-language = Langue
+admin-regional-currency = Devise
+admin-regional-not-set = Non défini
+admin-regional-change = Modifier
+admin-regional-done = Terminé
+admin-regional-currency-follow = La devise du pays
+admin-regional-effect-time-zone = Une échéance sans heure se termine à minuit dans ce fuseau horaire. { $count ->
+    [0] Aucun ticket ouvert n'en a une.
+    [one] 1 ticket ouvert en a une.
+   *[other] { $count } tickets ouverts en ont une.
+}
+admin-regional-effect-sla = Les heures SLA suivent leur propre calendrier : { $name }, { $zone }.
+admin-regional-effect-sla-link = Paramètres SLA
+admin-regional-effect-language = Utilisée pour les e-mails aux personnes qui n'ont pas choisi de langue, et pour le nouveau personnel jusqu'à ce qu'il en choisisse une.
+admin-regional-effect-currency = Utilisée pour un coût saisi sans devise.
+admin-regional-save = Enregistrer
+admin-regional-saved = Paramètres régionaux enregistrés
+admin-regional-save-error = Les paramètres régionaux n'ont pas été enregistrés
+admin-regional-load-error = Impossible de charger les paramètres régionaux

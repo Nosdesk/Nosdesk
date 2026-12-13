@@ -747,11 +747,6 @@ admin-search-empty = No settings match "{ $query }"
 admin-clear-search = Clear search
 admin-index-subtitle = Manage your system settings, integrations, and workspace configuration
 
-admin-nav-group-tickets = Tickets & Workflow
-admin-nav-group-integrations = Integrations
-admin-nav-group-compliance = Compliance
-admin-nav-group-appearance = Appearance & Notifications
-admin-nav-group-system = System
 
 admin-nav-groups-title = Groups
 admin-nav-groups-description = Manage user groups and memberships
