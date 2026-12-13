@@ -21,7 +21,7 @@ pub struct ToolCallRecord<'a> {
 }
 
 /// Record `call` as `data.mcp.tool_called` under the caller, in the pinned
-/// workspace. Admin audience, as every `data.*` event. Holds no argument text:
+/// workspace, read through the admin audit log. Holds no argument text:
 /// a search query or a note body would make the audit trail a copy of the
 /// content.
 pub fn record_tool_call(conn: &mut DbConnection, call: &ToolCallRecord<'_>) -> QueryResult<()> {
@@ -40,7 +40,9 @@ pub fn record_tool_call(conn: &mut DbConnection, call: &ToolCallRecord<'_>) -> Q
                 "ticket_number": call.ticket_number,
                 "page_id": call.page_id,
             }),
-            groups: groups::workspace(),
+            // In the ledger and the audit feed, but in no client's sync feed and
+            // no webhook: an agent can make a call every half second.
+            groups: groups::nobody(),
             causation_id: None,
         },
     )?;

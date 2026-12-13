@@ -86,7 +86,11 @@ struct Harness {
     pool: TestPool,
     search: Arc<SearchService>,
     storage: Arc<dyn Storage>,
-    resolver: Arc<OutboundEmailResolver>,
+    /// None leaves the comment handler's mail resolver out, so adding a
+    /// comment fails after a ticket is created.
+    resolver: Option<Arc<OutboundEmailResolver>>,
+    /// Some mounts the route with its per-token quota.
+    limiter: Option<web::Data<backend::middleware::RequestLimiter>>,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
@@ -103,7 +107,8 @@ impl Harness {
             pool,
             search,
             storage,
-            resolver,
+            resolver: Some(resolver),
+            limiter: None,
             _dirs: (search_dir, storage_dir),
         }
     }
@@ -116,13 +121,34 @@ impl Harness {
         bearer: Option<&str>,
         body: Value,
     ) -> (StatusCode, Value) {
+        let headers: Vec<(&str, String)> = bearer
+            .map(|b| vec![("Authorization", format!("Bearer {b}"))])
+            .unwrap_or_default();
+        self.send(seed, &headers, body.to_string().into_bytes())
+            .await
+    }
+
+    /// POST raw `body` with `headers`. The status, and the body when there is
+    /// one.
+    async fn send(
+        &self,
+        seed: &WorkspaceSeed,
+        headers: &[(&str, String)],
+        body: Vec<u8>,
+    ) -> (StatusCode, Value) {
         let workspace = context(seed);
+        let resolver = self.resolver.clone();
+        let limiter = self.limiter.clone();
         let app = http_test::init_service(
             App::new()
                 .app_data(web::Data::new(self.pool.clone()))
                 .app_data(web::Data::new(self.search.clone()))
                 .app_data(web::Data::new(self.storage.clone()))
-                .app_data(web::Data::new(self.resolver.clone()))
+                .configure(move |cfg| {
+                    if let Some(resolver) = resolver {
+                        cfg.app_data(web::Data::new(resolver));
+                    }
+                })
                 .service(
                     web::scope("/api")
                         .wrap(from_fn(backend::middleware::dual_auth_middleware))
@@ -130,16 +156,21 @@ impl Harness {
                             req.extensions_mut().insert(workspace.clone());
                             srv.call(req)
                         })
-                        .configure(backend::handlers::mcp::config),
+                        .configure(move |cfg| match limiter {
+                            Some(limiter) => backend::handlers::mcp::config_limited(limiter)(cfg),
+                            None => backend::handlers::mcp::config(cfg),
+                        }),
                 ),
         )
         .await;
         let mut req = http_test::TestRequest::post()
             .uri("/api/mcp")
             .insert_header(("Accept", "application/json, text/event-stream"))
-            .set_json(body);
-        if let Some(bearer) = bearer {
-            req = req.insert_header(("Authorization", format!("Bearer {bearer}")));
+            .insert_header(("Content-Type", "application/json"))
+            .peer_addr("203.0.113.9:4000".parse().expect("addr"))
+            .set_payload(body);
+        for (name, value) in headers {
+            req = req.insert_header((*name, value.clone()));
         }
         match http_test::try_call_service(&app, req.to_request()).await {
             Ok(resp) => {
@@ -783,4 +814,239 @@ async fn get_documentation_follows_page_access() {
         h.refused(a, &admin, "get_documentation", json!({})).await,
         "invalid_input"
     );
+}
+
+#[actix_web::test]
+async fn a_session_is_not_an_api_token() {
+    let (_db, h, seeded) = setup();
+    let a = &seeded.a;
+    let admin = backend::repository::users::get_user_by_uuid(
+        &a.admin_uuid,
+        &mut h.pool.get().expect("conn"),
+    )
+    .expect("load admin");
+    let jwt = common::session_bearer(&h.pool, &admin);
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })
+        .to_string()
+        .into_bytes();
+
+    // The app's session JWT as a bearer, as the mobile app sends it.
+    let (status, body) = h
+        .send(
+            a,
+            &[("Authorization", format!("Bearer {jwt}"))],
+            ping.clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "session bearer: {body}");
+    // The session authenticated; the endpoint itself turned it away.
+    assert_eq!(
+        body["error"], "The MCP endpoint takes an API token",
+        "session bearer"
+    );
+    // The browser's session cookie.
+    let (status, body) = h
+        .send(a, &[("Cookie", format!("access_token={jwt}"))], ping)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "session cookie: {body}");
+    // The session authenticated; the endpoint itself turned it away.
+    assert_eq!(
+        body["error"], "The MCP endpoint takes an API token",
+        "session cookie"
+    );
+}
+
+#[actix_web::test]
+async fn each_token_has_its_own_quota() {
+    let Ok(redis) = std::env::var("TEST_REDIS_URL") else {
+        return;
+    };
+    let (_db, mut h, seeded) = setup();
+    let a = &seeded.a;
+    h.limiter = Some(web::Data::new(
+        backend::middleware::RequestLimiter::build(
+            "mcp",
+            &redis,
+            3,
+            std::time::Duration::from_secs(60),
+            backend::handlers::mcp::rate_limit_key,
+        )
+        .expect("limiter"),
+    ));
+    let busy = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
+    let other = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    for n in 1..=3 {
+        let (status, _) = h.post(a, Some(&busy), ping.clone()).await;
+        assert_eq!(status, StatusCode::OK, "call {n}");
+    }
+    let (status, _) = h.post(a, Some(&busy), ping.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "call 4");
+    // Another token from the same address still has its allowance.
+    let (status, _) = h.post(a, Some(&other), ping).await;
+    assert_eq!(status, StatusCode::OK, "another token");
+}
+
+#[actix_web::test]
+async fn create_ticket_reports_the_ticket_when_its_description_fails() {
+    let (_db, mut h, seeded) = setup();
+    let a = &seeded.a;
+    // Without the mail resolver the comment handler can't run, so the
+    // description fails after the ticket commits.
+    h.resolver = None;
+    let writer = token(&h.pool, a, a.admin_uuid, &["mcp:write"]);
+    let created = h
+        .ok(
+            a,
+            &writer,
+            "create_ticket",
+            json!({ "title": "Badge reader offline", "description": "Front door" }),
+        )
+        .await;
+    let number = created["ticket_number"].as_i64().expect("a ticket number");
+    assert_eq!(created["description_saved"], false, "{created}");
+    assert!(created["warning"]
+        .as_str()
+        .is_some_and(|w| w.contains(&format!("#{number}"))));
+    let count: i64 = run_in_workspace(&h.pool, REF, a.workspace_id, |c| {
+        use backend::schema::tickets::dsl as t;
+        t::tickets
+            .filter(t::title.eq("Badge reader offline"))
+            .count()
+            .get_result(c)
+    })
+    .expect("count");
+    assert_eq!(count, 1);
+}
+
+#[actix_web::test]
+async fn the_protocol_version_header_and_batches() {
+    let (_db, h, seeded) = setup();
+    let a = &seeded.a;
+    let reader = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
+    let auth = ("Authorization", format!("Bearer {reader}"));
+    let ping = |id: i64| json!({ "jsonrpc": "2.0", "id": id, "method": "ping" });
+
+    // A 2024-11-05 client negotiates its own revision.
+    let init = h
+        .rpc(
+            a,
+            &reader,
+            "initialize",
+            json!({ "protocolVersion": "2024-11-05", "capabilities": {},
+                    "clientInfo": { "name": "old", "version": "1" } }),
+        )
+        .await;
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+
+    // A known header is fine; an unknown one is refused.
+    let (status, _) = h
+        .send(
+            a,
+            &[auth.clone(), ("MCP-Protocol-Version", "2025-06-18".into())],
+            ping(1).to_string().into_bytes(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = h
+        .send(
+            a,
+            &[auth.clone(), ("MCP-Protocol-Version", "1999-01-01".into())],
+            ping(1).to_string().into_bytes(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], -32600);
+
+    // Unparseable and malformed messages are 400 with a JSON-RPC error.
+    let (status, body) = h.send(a, &[auth.clone()], b"{nope".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], -32700);
+    let (status, body) = h
+        .send(
+            a,
+            &[auth.clone()],
+            br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#.to_vec(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], -32600);
+
+    // A batch from a client before 2025-06-18: each request answered, the
+    // notification not, a bad entry with its own error.
+    let batch = json!([
+        ping(1),
+        { "jsonrpc": "2.0", "method": "notifications/initialized" },
+        { "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+          "params": { "name": "search", "arguments": { "query": "x" } } },
+        7
+    ])
+    .to_string()
+    .into_bytes();
+    let (status, body) = h.send(a, &[auth.clone()], batch.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answers = body.as_array().expect("a batch answer");
+    assert_eq!(answers.len(), 3, "{body}");
+    assert_eq!(answers[0]["id"], 1);
+    assert_eq!(answers[1]["id"], 2);
+    assert!(answers[1]["result"].is_object());
+    assert_eq!(answers[2]["error"]["code"], -32600);
+    // A client on 2025-06-18 or later may not batch.
+    let (status, _) = h
+        .send(
+            a,
+            &[auth.clone(), ("MCP-Protocol-Version", "2025-06-18".into())],
+            batch,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A batch of notifications alone is accepted with no body.
+    let (status, _) = h
+        .send(
+            a,
+            &[auth],
+            json!([{ "jsonrpc": "2.0", "method": "notifications/initialized" }])
+                .to_string()
+                .into_bytes(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+}
+
+#[actix_web::test]
+async fn a_call_to_an_unknown_tool_is_audited_without_its_name() {
+    let (_db, h, seeded) = setup();
+    let a = &seeded.a;
+    let reader = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
+    let body = h
+        .rpc(
+            a,
+            &reader,
+            "tools/call",
+            json!({ "name": "drop_all_tables_probe", "arguments": {} }),
+        )
+        .await;
+    assert_eq!(body["error"]["code"], -32602);
+    let body = h
+        .rpc(a, &reader, "tools/call", json!({ "arguments": {} }))
+        .await;
+    assert_eq!(body["error"]["code"], -32602);
+
+    let rows: Vec<(Value, Vec<Option<String>>)> =
+        run_in_workspace(&h.pool, REF, a.workspace_id, |c| {
+            use backend::schema::sync_actions::dsl as s;
+            s::sync_actions
+                .filter(s::event_type.eq("data.mcp.tool_called"))
+                .select((s::data, s::groups))
+                .load(c)
+        })
+        .expect("load audit");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for (data, groups) in &rows {
+        assert_eq!(data["tool"], "unknown");
+        assert_eq!(data["outcome"], "unknown_tool");
+        assert!(!data.to_string().contains("drop_all_tables_probe"));
+        // Kept out of every client's sync feed and webhooks.
+        assert!(groups.is_empty(), "{groups:?}");
+    }
 }

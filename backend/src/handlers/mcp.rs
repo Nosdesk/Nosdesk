@@ -89,31 +89,72 @@ async fn mcp_post(req: HttpRequest, body: web::Bytes) -> HttpResponse {
         ctx.actor.reference = Some(format!("mcp:{}", token.token_uuid));
     }
 
-    let message = match mcp::parse(&body) {
-        Ok(message) => message,
-        Err(error) => return HttpResponse::Ok().json(error),
+    // A client on 2025-06-18 or later names its revision on every request.
+    // Absent means an earlier client, which is fine.
+    let version = match req.headers().get("mcp-protocol-version") {
+        None => None,
+        Some(v) => match v.to_str().ok().filter(|v| mcp::is_supported(v)) {
+            Some(v) => Some(v.to_string()),
+            None => {
+                return rpc_error(mcp::error_response(
+                    serde_json::Value::Null,
+                    mcp::code::INVALID_REQUEST,
+                    "Unsupported MCP-Protocol-Version",
+                ))
+            }
+        },
     };
-    let (id, method, params) = match message {
-        Message::Request { id, method, params } => (id, method, params),
-        Message::Notification { .. } | Message::Response => {
-            return HttpResponse::Accepted().finish()
+
+    let (batch, messages) = match mcp::parse(&body) {
+        Err(error) => return rpc_error(error),
+        Ok(mcp::Body::One(message)) => (false, vec![Ok(message)]),
+        Ok(mcp::Body::Batch(_)) if !mcp::allows_batch(version.as_deref()) => {
+            return rpc_error(mcp::error_response(
+                serde_json::Value::Null,
+                mcp::code::INVALID_REQUEST,
+                "Send one JSON-RPC message per request",
+            ))
         }
+        Ok(mcp::Body::Batch(items)) => (true, items),
     };
 
     let ctx = ToolCtx::new(req.clone(), &scope);
-    let started = Instant::now();
-    let (response, outcome) = mcp::handle_request(&ctx, id, &method, params).await;
-    if let Some(outcome) = outcome {
-        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        info!(
-            tool = outcome.tool,
-            outcome = outcome.outcome,
-            elapsed_ms = duration_ms,
-            "MCP tool call"
-        );
-        audit(&req, token, &outcome, duration_ms).await;
+    let mut responses = Vec::new();
+    for message in messages {
+        let (id, method, params) = match message {
+            Ok(Message::Request { id, method, params }) => (id, method, params),
+            // Notifications and responses are answered with nothing.
+            Ok(Message::Notification { .. } | Message::Response) => continue,
+            Err(error) => {
+                responses.push(error);
+                continue;
+            }
+        };
+        let started = Instant::now();
+        let (response, outcome) = mcp::handle_request(&ctx, id, &method, params).await;
+        if let Some(outcome) = outcome {
+            let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            info!(
+                tool = outcome.tool,
+                outcome = outcome.outcome,
+                elapsed_ms = duration_ms,
+                "MCP tool call"
+            );
+            audit(&req, token, &outcome, duration_ms).await;
+        }
+        responses.push(response);
     }
-    HttpResponse::Ok().json(response)
+    match (batch, responses.len()) {
+        (_, 0) => HttpResponse::Accepted().finish(),
+        (false, _) => HttpResponse::Ok().json(responses.swap_remove(0)),
+        (true, _) => HttpResponse::Ok().json(responses),
+    }
+}
+
+/// A message the server can't take at all: HTTP 400 with the JSON-RPC error
+/// as the body, which is what an MCP client reads.
+fn rpc_error(error: serde_json::Value) -> HttpResponse {
+    HttpResponse::build(actix_web::http::StatusCode::BAD_REQUEST).json(error)
 }
 
 /// Record the call in the workspace's audit trail. A failure is logged, not

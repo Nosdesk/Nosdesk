@@ -18,7 +18,24 @@ use crate::services::tools::{self, ToolCtx, ToolError};
 /// Protocol revisions this server speaks, newest first. All negotiate with
 /// `initialize`; a client on a later revision that finds no `server/discover`
 /// falls back to it.
-pub const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
+pub const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Revisions that allow a JSON-RPC batch (an array of messages) in one POST.
+/// 2025-06-18 removed batching.
+const BATCH_VERSIONS: &[&str] = &["2025-03-26", "2024-11-05"];
+
+/// Whether a client on `version` may send a batch. A client that sends no
+/// `MCP-Protocol-Version` header predates the header (2025-03-26 or
+/// earlier), so it may.
+pub fn allows_batch(version: Option<&str>) -> bool {
+    version.is_none_or(|v| BATCH_VERSIONS.contains(&v))
+}
+
+/// Whether this server speaks `version`, as named in a request's
+/// `MCP-Protocol-Version` header.
+pub fn is_supported(version: &str) -> bool {
+    SUPPORTED_VERSIONS.contains(&version)
+}
 
 /// What the server tells an agent about itself during `initialize`.
 const INSTRUCTIONS: &str = "Nosdesk helpdesk. Tools search and read tickets and documentation, \
@@ -51,16 +68,37 @@ pub enum Message {
     Response,
 }
 
-/// Parse a POST body into one message, or the error response to send.
-pub fn parse(body: &[u8]) -> Result<Message, Value> {
+/// A POST body: one message, or a batch of them (2025-03-26 and earlier).
+#[derive(Debug)]
+pub enum Body {
+    One(Message),
+    /// Each entry parsed on its own, so one bad entry answers with its own
+    /// error and the rest still run.
+    Batch(Vec<Result<Message, Value>>),
+}
+
+/// Parse a POST body, or the error response to send for it as a whole.
+pub fn parse(body: &[u8]) -> Result<Body, Value> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| error_response(Value::Null, code::PARSE_ERROR, "Parse error"))?;
+    match value {
+        Value::Array(items) if items.is_empty() => Err(error_response(
+            Value::Null,
+            code::INVALID_REQUEST,
+            "An empty batch",
+        )),
+        Value::Array(items) => Ok(Body::Batch(items.into_iter().map(parse_one).collect())),
+        other => parse_one(other).map(Body::One),
+    }
+}
+
+/// One JSON-RPC message, or the error response to send for it.
+fn parse_one(value: Value) -> Result<Message, Value> {
     let Value::Object(obj) = value else {
-        // A JSON-RPC batch is an array; MCP removed batching in 2025-06-18.
         return Err(error_response(
             Value::Null,
             code::INVALID_REQUEST,
-            "Send one JSON-RPC message per request",
+            "A JSON-RPC message is an object",
         ));
     };
     let id = obj.get("id").cloned();
@@ -160,16 +198,24 @@ pub async fn handle_request(
             (result_response(id, json!({ "tools": list })), None)
         }
         "tools/call" => {
+            // A call naming no tool, or one that doesn't exist, is audited
+            // too, under a fixed name: the agent's text isn't recorded.
+            let unknown = || CallOutcome {
+                tool: "unknown",
+                outcome: "unknown_tool",
+                ticket_number: None,
+                page_id: None,
+            };
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return (
                     error_response(id, code::INVALID_PARAMS, "name is required"),
-                    None,
+                    Some(unknown()),
                 );
             };
             let Some(tool) = tools::find(name) else {
                 return (
                     error_response(id, code::INVALID_PARAMS, &format!("Unknown tool: {name}")),
-                    None,
+                    Some(unknown()),
                 );
             };
             let args = params.get("arguments").cloned().unwrap_or(Value::Null);
@@ -254,21 +300,48 @@ mod tests {
         assert_eq!(negotiate(Some("2026-07-28")), "2025-11-25");
         assert_eq!(negotiate(Some("1999-01-01")), "2025-11-25");
         assert_eq!(negotiate(None), "2025-11-25");
+        assert_eq!(negotiate(Some("2024-11-05")), "2024-11-05");
+    }
+
+    #[test]
+    fn batches_are_for_clients_before_2025_06_18() {
+        assert!(allows_batch(None));
+        assert!(allows_batch(Some("2025-03-26")));
+        assert!(allows_batch(Some("2024-11-05")));
+        assert!(!allows_batch(Some("2025-06-18")));
+        assert!(!allows_batch(Some("2025-11-25")));
+        assert!(is_supported("2024-11-05"));
+        assert!(!is_supported("2026-07-28"));
     }
 
     #[test]
     fn parsing_sorts_requests_notifications_and_junk() {
-        let req = parse(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).unwrap();
+        let one = |b: &[u8]| match parse(b) {
+            Ok(Body::One(m)) => Ok(m),
+            Ok(Body::Batch(_)) => panic!("not a batch"),
+            Err(e) => Err(e),
+        };
+        let req = one(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).unwrap();
         assert!(matches!(req, Message::Request { ref method, .. } if method == "ping"));
-        let note = parse(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap();
+        let note = one(br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).unwrap();
         assert!(matches!(note, Message::Notification { .. }));
-        let resp = parse(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#).unwrap();
+        let resp = one(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#).unwrap();
         assert!(matches!(resp, Message::Response));
 
         let err = parse(b"not json").unwrap_err();
         assert_eq!(err["error"]["code"], code::PARSE_ERROR);
-        let err = parse(br#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#).unwrap_err();
+        let err = parse(b"[]").unwrap_err();
         assert_eq!(err["error"]["code"], code::INVALID_REQUEST);
+        match parse(br#"[{"jsonrpc":"2.0","id":1,"method":"ping"}, 7]"#).unwrap() {
+            Body::Batch(items) => {
+                assert!(matches!(items[0], Ok(Message::Request { .. })));
+                assert_eq!(
+                    items[1].as_ref().unwrap_err()["error"]["code"],
+                    code::INVALID_REQUEST
+                );
+            }
+            Body::One(_) => panic!("a batch"),
+        }
         let err = parse(br#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#).unwrap_err();
         assert_eq!(err["error"]["code"], code::INVALID_REQUEST);
         assert_eq!(err["id"], 7);
