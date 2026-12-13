@@ -983,6 +983,7 @@ fn admin_create(name: &str, email: &str, password_stdin: bool) -> Result<()> {
             name: trimmed_name,
             email: trimmed_email,
             password_hash: &hashed,
+            regional: None,
         },
     )
     .map_err(|e| match e {

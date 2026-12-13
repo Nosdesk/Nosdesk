@@ -14,6 +14,7 @@ import Button from '@/components/common/Button.vue'
 import BaseDropdown from '@/components/common/BaseDropdown.vue'
 import SearchableDropdown, { type DropdownOption } from '@/components/common/SearchableDropdown.vue'
 import { useTimezoneOptions } from '@/composables/useTimezoneOptions'
+import { regionOfLanguage } from '@nosdesk/core/utils/regionalPrefill'
 import { countryName, currencyOfCountry, type RegionalDraft } from './regionalDraft'
 
 type Row = keyof RegionalDraft
@@ -22,9 +23,6 @@ const props = defineProps<{
   modelValue: RegionalDraft
   options: RegionalSettings['options']
   disabled?: boolean
-  /** The country the workspace reads as while none is set (from its
-   * language), shown in a blank Country row and followed by the currency. */
-  resolvedCountry?: string | null
 }>()
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: RegionalDraft): void }>()
@@ -53,12 +51,24 @@ const zoneOptions = useTimezoneOptions()
 const languageOptions = computed<DropdownOption[]>(() =>
   props.options.languages.map((code) => ({ value: code, label: languageLabel(code) })),
 )
-const countryOptions = computed<DropdownOption[]>(() =>
-  props.options.countries
+// A blank country follows the language's region once saved (the server's
+// resolver, `services::regional`), so the rows show what the draft will
+// read as, not what the saved settings read as.
+const languageCountry = computed(() => {
+  const region = regionOfLanguage(props.modelValue.language)
+  return region && props.options.countries.some((c) => c.code === region) ? region : null
+})
+const country = computed(() => props.modelValue.country ?? languageCountry.value)
+const countryOptions = computed<DropdownOption[]>(() => [
+  {
+    value: '',
+    label: t('admin-regional-country-follow'),
+    description: languageCountry.value ? countryName(languageCountry.value) : t('admin-regional-not-set'),
+  },
+  ...props.options.countries
     .map((c) => ({ value: c.code, label: countryName(c.code), description: c.code }))
     .sort((a, b) => a.label.localeCompare(b.label)),
-)
-const country = computed(() => props.modelValue.country ?? props.resolvedCountry ?? null)
+])
 const countryCurrency = computed(() => currencyOfCountry(props.options, country.value))
 const currencyOptions = computed<DropdownOption[]>(() => [
   {

@@ -5,13 +5,15 @@
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::db::{DbConnection, Pool};
 use crate::errors::ApiError;
 use crate::extractors::{AuthContext, TenantConn};
-use crate::models::{SiteSettings, UpdateSiteSettings, WorkspaceRole};
+use crate::models::{
+    CountryOption, RegionalOptions, RegionalUpdate, SiteSettings, UpdateSiteSettings, WorkspaceRole,
+};
 use crate::services::regional::{self, CountrySource, CurrencySource};
 use crate::utils::rbac::require_workspace_role;
 use crate::utils::{countries, locale, money};
@@ -31,22 +33,6 @@ pub struct ResolvedCountry {
 pub struct ResolvedCurrency {
     pub code: String,
     pub source: CurrencySource,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CountryOption {
-    pub code: &'static str,
-    /// The currency the country uses, which it suggests.
-    pub currency: Option<&'static str>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RegionalOptions {
-    /// The languages Nosdesk ships.
-    pub languages: Vec<&'static str>,
-    pub countries: Vec<CountryOption>,
-    /// The currencies a workspace can pick.
-    pub currencies: Vec<&'static str>,
 }
 
 /// The calendar SLA targets are measured on, while SLA is on.
@@ -80,31 +66,16 @@ pub struct RegionalResponse {
     pub options: RegionalOptions,
 }
 
-/// A change to the settings: a field left out keeps its value; `null` clears
-/// the country or the currency, which then follow the resolver.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RegionalUpdate {
-    #[serde(default)]
-    pub language: Option<String>,
-    #[serde(default)]
-    pub time_zone: Option<String>,
-    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
-    pub country: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
-    pub currency: Option<Option<String>>,
-}
-
 /// The columns an update writes, or why it's refused.
 #[derive(Debug, Default, PartialEq)]
-struct Columns {
+pub struct Columns {
     default_locale: Option<String>,
     default_timezone: Option<String>,
     country_code: Option<Option<String>>,
     currency_code: Option<Option<String>>,
 }
 
-fn validate(u: RegionalUpdate) -> Result<Columns, ApiError> {
+pub fn validate(u: RegionalUpdate) -> Result<Columns, ApiError> {
     let default_locale = match u.language {
         Some(tag) => {
             let tag = tag.trim();
@@ -159,12 +130,30 @@ fn validate(u: RegionalUpdate) -> Result<Columns, ApiError> {
     })
 }
 
+impl Columns {
+    /// The settings update that saves these columns and confirms the
+    /// regional settings as `by`'s.
+    pub fn confirmed_by(self, by: Uuid) -> UpdateSiteSettings {
+        UpdateSiteSettings {
+            default_locale: self.default_locale,
+            default_timezone: self.default_timezone,
+            country_code: self.country_code,
+            currency_code: self.currency_code,
+            regional_confirmed_at: Some(Utc::now()),
+            regional_confirmed_by: Some(by),
+            updated_by: Some(by),
+            ..Default::default()
+        }
+    }
+}
+
 fn internal(e: diesel::result::Error, what: &str) -> ApiError {
     tracing::error!(error = ?e, "regional settings: {what} failed");
     ApiError::Internal(format!("Failed to {what}"))
 }
 
-fn options() -> RegionalOptions {
+/// What the regional settings may be set to.
+pub fn options() -> RegionalOptions {
     RegionalOptions {
         languages: locale::SUPPORTED_LOCALES.to_vec(),
         countries: countries::all()
@@ -239,20 +228,12 @@ pub async fn save_regional(
 ) -> Result<HttpResponse, ApiError> {
     require_workspace_role(&req, WorkspaceRole::Admin)?;
     let workspace_id = workspace_of(&tc)?;
-    let columns = validate(body.into_inner())?;
-    let update = UpdateSiteSettings {
-        default_locale: columns.default_locale,
-        default_timezone: columns.default_timezone,
-        country_code: columns.country_code,
-        currency_code: columns.currency_code,
-        regional_confirmed_at: Some(Utc::now()),
-        regional_confirmed_by: Some(auth.user_uuid),
-        updated_by: Some(auth.user_uuid),
-        ..Default::default()
-    };
+    let update = validate(body.into_inner())?.confirmed_by(auth.user_uuid);
     let (zone_changed, body) = tc
         .run(|conn| {
-            let before = crate::repository::site_settings::get_site_settings(conn)?;
+            // Locked, so two saves at once can't both read the old zone and
+            // both miss that it changed.
+            let before = crate::repository::site_settings::get_site_settings_for_update(conn)?;
             let saved = crate::repository::site_settings::update_site_settings(conn, update)?;
             let zone_changed = saved.default_timezone != before.default_timezone;
             Ok((zone_changed, read(conn, workspace_id, &saved)?))

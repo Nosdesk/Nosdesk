@@ -11,7 +11,6 @@ vi.mock('vue-router', () => ({
 vi.mock('@/composables/useAutoLogin', () => ({
   useAutoLogin: () => ({ attemptLogin: vi.fn() }),
 }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ fetchUserData: vi.fn(async () => {}) }) }))
 vi.mock('@/stores/theme', () => ({ useThemeStore: () => ({ resetToDefault: vi.fn() }) }))
 // The animated hero needs a 2D canvas, which jsdom lacks.
 vi.mock('@/components/auth/AuthLayout.vue', () => ({

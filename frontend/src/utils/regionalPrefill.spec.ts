@@ -10,9 +10,25 @@ import { ZONE_COUNTRIES } from '@nosdesk/core/utils/zoneCountries'
 const SHIPPED = ['en-AU', 'en-GB', 'en-US', 'fr-FR', 'nl-NL']
 
 describe('the zone table', () => {
-  it('maps a zone that belongs to one country', () => {
+  it('maps a zone to the country it is named for', () => {
     expect(countryOfZone('Australia/Sydney')).toBe('AU')
     expect(countryOfZone('America/Los_Angeles')).toBe('US')
+    expect(countryOfZone('America/Phoenix')).toBe('US')
+  })
+
+  it('maps zones other countries share or link to, to their own country', () => {
+    // Europe/Paris also covers MC, Europe/Zurich also DE and LI, and
+    // Europe/Amsterdam is now a link to Europe/Brussels.
+    expect(countryOfZone('Europe/London')).toBe('GB')
+    expect(countryOfZone('Pacific/Auckland')).toBe('NZ')
+    expect(countryOfZone('Europe/Paris')).toBe('FR')
+    expect(countryOfZone('Europe/Amsterdam')).toBe('NL')
+    expect(countryOfZone('Europe/Berlin')).toBe('DE')
+    expect(countryOfZone('Europe/Rome')).toBe('IT')
+    expect(countryOfZone('Europe/Zurich')).toBe('CH')
+    expect(countryOfZone('America/Toronto')).toBe('CA')
+    expect(countryOfZone('Asia/Singapore')).toBe('SG')
+    expect(countryOfZone('Asia/Tokyo')).toBe('JP')
   })
 
   it('maps the old names browsers still report', () => {
@@ -20,11 +36,9 @@ describe('the zone table', () => {
     expect(countryOfZone('Asia/Saigon')).toBe('VN')
   })
 
-  it('leaves out a zone shared by several countries', () => {
-    // Europe/Zurich covers CH, DE and LI; Europe/Paris covers FR and MC.
-    expect(countryOfZone('Europe/Zurich')).toBeNull()
-    expect(countryOfZone('Europe/Paris')).toBeNull()
+  it('maps no country for a zone that names none', () => {
     expect(countryOfZone('UTC')).toBeNull()
+    expect(countryOfZone('Etc/GMT+10')).toBeNull()
     expect(countryOfZone(null)).toBeNull()
   })
 
@@ -58,25 +72,31 @@ describe('the language', () => {
 })
 
 describe('the prefill', () => {
-  it('reads the country from a single-country zone before the language', () => {
+  it('reads the country from the zone before the language', () => {
     expect(regionalPrefill({ timeZone: 'Australia/Sydney', languages: ['en-GB'] }, SHIPPED)).toEqual({
       timeZone: 'Australia/Sydney',
       country: 'AU',
       language: 'en-GB',
     })
+    // An admin in New Zealand with an American English browser.
+    expect(regionalPrefill({ timeZone: 'Pacific/Auckland', languages: ['en-US'] }, SHIPPED)).toEqual({
+      timeZone: 'Pacific/Auckland',
+      country: 'NZ',
+      language: 'en-US',
+    })
   })
 
-  it('reads the region of the language when the zone is shared', () => {
-    expect(regionalPrefill({ timeZone: 'Europe/Paris', languages: ['fr-FR'] }, SHIPPED)).toEqual({
-      timeZone: 'Europe/Paris',
+  it('reads the region of the language when the zone names no country', () => {
+    expect(regionalPrefill({ timeZone: 'UTC', languages: ['fr-FR'] }, SHIPPED)).toEqual({
+      timeZone: 'UTC',
       country: 'FR',
       language: 'fr-FR',
     })
   })
 
   it('leaves the country blank when neither settles it', () => {
-    expect(regionalPrefill({ timeZone: 'Europe/Zurich', languages: ['de'] }, SHIPPED)).toEqual({
-      timeZone: 'Europe/Zurich',
+    expect(regionalPrefill({ timeZone: 'Etc/GMT-3', languages: ['de'] }, SHIPPED)).toEqual({
+      timeZone: 'Etc/GMT-3',
       country: null,
       language: null,
     })

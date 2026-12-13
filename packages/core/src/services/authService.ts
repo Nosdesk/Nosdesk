@@ -1,6 +1,7 @@
 import apiClient from '../apiClient';
 import { logger } from '../utils/logger';
 import type { User, LoginCredentials } from '../types/user';
+import type { RegionalSettings, RegionalUpdate } from './regionalService';
 
 export interface OnboardingStatus {
   requires_setup: boolean;
@@ -16,6 +17,9 @@ export interface OnboardingStatus {
    * (`REQUIRE_ADMIN_MFA`). Absent from older servers; read as true, the
    * server's default. */
   admin_mfa_required?: boolean;
+  /** While setup is required, what the first admin may set the workspace's
+   * region to on the setup form. Absent from older servers. */
+  regional_options?: RegionalSettings['options'];
   /** Set on the stand-in answer used when the server couldn't be asked; the
    * server never sends it. */
   assumed?: boolean;
@@ -50,6 +54,9 @@ export interface AdminSetupRequest {
   name: string;
   email: string;
   password: string;
+  /** The workspace's region as the setup form showed it; saved with the
+   * admin and confirmed as theirs. */
+  regional?: RegionalUpdate;
 }
 
 export interface AdminSetupResponse {

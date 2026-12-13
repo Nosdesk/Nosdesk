@@ -359,3 +359,36 @@ impl From<&SiteSettings> for PublicSiteSettings {
         }
     }
 }
+
+/// What a workspace's regional settings may be set to (`GET /api/admin/regional`,
+/// and the first admin's setup form).
+#[derive(Debug, Serialize)]
+pub struct RegionalOptions {
+    /// The languages Nosdesk ships.
+    pub languages: Vec<&'static str>,
+    pub countries: Vec<CountryOption>,
+    /// The currencies a workspace can pick.
+    pub currencies: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CountryOption {
+    pub code: &'static str,
+    /// The currency the country uses, which it suggests.
+    pub currency: Option<&'static str>,
+}
+
+/// A change to the settings: a field left out keeps its value; `null` clears
+/// the country or the currency, which then follow the resolver.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionalUpdate {
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub country: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub currency: Option<Option<String>>,
+}

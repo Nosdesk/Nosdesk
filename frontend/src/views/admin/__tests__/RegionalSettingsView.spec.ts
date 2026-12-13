@@ -5,7 +5,6 @@ import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import type { RegionalSettings } from '@nosdesk/core/services/regionalService'
 import {
-  draftFromPrefill,
   draftFromSettings,
   updateFromDraft,
 } from '@/components/admin/regional/regionalDraft'
@@ -80,8 +79,9 @@ describe('a workspace nobody has saved', () => {
     const page = await open(settings())
     expect(page.find('[data-test="regional-never-set"]').exists()).toBe(true)
     expect(value(page, 'timeZone')).toBe('UTC')
-    expect(value(page, 'country')).toBe('admin-regional-not-set')
-    expect(value(page, 'currency')).toBe('admin-regional-not-set')
+    // The rows show what saving gives: a blank country follows the language.
+    expect(value(page, 'country')).toBe('United States')
+    expect(value(page, 'currency')).toContain('(USD)')
   })
 
   it('loses the line once saved with nothing changed, sending all four', async () => {
@@ -115,6 +115,40 @@ describe('a country the workspace only reads as', () => {
     await page.find('[data-test="regional-save"]').trigger('click')
     await flushPromises()
     expect(service.save).toHaveBeenCalledWith(expect.objectContaining({ country: null, currency: null }))
+  })
+})
+
+describe('the country row', () => {
+  it('follows the language the draft has, before it is saved', async () => {
+    const page = await open(settings({ confirmed_at: '2026-12-14T00:00:00Z' }))
+    // en-US, no country set: it reads as the United States.
+    expect(value(page, 'country')).toBe('United States')
+    expect(value(page, 'currency')).toContain('(USD)')
+
+    const rows = page.findComponent({ name: 'RegionalRows' })
+    rows.vm.$emit('update:modelValue', { timeZone: 'UTC', country: null, language: 'en-AU', currency: null })
+    await flushPromises()
+    expect(value(page, 'country')).toBe('Australia')
+    expect(value(page, 'currency')).toContain('(AUD)')
+  })
+
+  it('offers going back to the language once a country is chosen', async () => {
+    const page = await open(
+      settings({ confirmed_at: '2026-12-14T00:00:00Z', country: { code: 'NZ', source: 'set' } }),
+    )
+    expect(value(page, 'country')).toBe('New Zealand')
+    await page.find('[data-test="regional-row-country"] [data-test="regional-change"]').trigger('click')
+    const picker = page.findAllComponents({ name: 'SearchableDropdown' }).at(-1)!
+    const options = picker.props('options') as { value: string; label: string }[]
+    expect(options[0]).toMatchObject({ value: '', label: 'admin-regional-country-follow' })
+
+    picker.vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(value(page, 'country')).toBe('United States')
+    service.save.mockResolvedValue(settings({ confirmed_at: '2026-12-14T00:00:00Z' }))
+    await page.find('[data-test="regional-save"]').trigger('click')
+    await flushPromises()
+    expect(service.save).toHaveBeenCalledWith(expect.objectContaining({ country: null }))
   })
 })
 
@@ -180,17 +214,6 @@ describe('the draft', () => {
       draftFromSettings(settings({ currency: { code: 'EUR', source: 'set' }, country: { code: 'AU', source: 'set' } })),
     ).toEqual({ timeZone: 'UTC', country: 'AU', language: 'en-US', currency: 'EUR' })
     expect(draftFromSettings(settings({ currency: { code: 'AUD', source: 'country' } })).currency).toBeNull()
-  })
-
-  it('takes the browser values over the workspace defaults for the first admin', () => {
-    const draft = draftFromPrefill({ timeZone: 'Australia/Sydney', country: 'AU', language: null }, settings())
-    expect(draft).toEqual({ timeZone: 'Australia/Sydney', country: 'AU', language: 'en-US', currency: null })
-    expect(updateFromDraft(draft)).toEqual({
-      time_zone: 'Australia/Sydney',
-      language: 'en-US',
-      country: 'AU',
-      currency: null,
-    })
   })
 
   it('leaves a blank time zone or language out of the save', () => {

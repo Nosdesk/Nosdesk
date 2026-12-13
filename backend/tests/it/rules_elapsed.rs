@@ -887,8 +887,6 @@ async fn a_removed_agents_reply_stays_staff_and_list_mail_is_no_customer_reply()
     );
 }
 
-/// A due time is the moment `until_due_at` counts down to, in the
-/// workspace's timezone, and setting or clearing it moves the clock.
 /// A new workspace time zone, saved on the regional settings, moves the
 /// countdown to a bare due date: it ends at midnight in the new zone.
 #[actix_rt::test]
@@ -927,6 +925,8 @@ async fn a_new_workspace_time_zone_moves_the_countdown_to_a_bare_due_date() {
     .await;
 }
 
+/// A due time is the moment `until_due_at` counts down to, in the
+/// workspace's timezone, and setting or clearing it moves the clock.
 #[actix_rt::test]
 async fn a_due_time_moves_the_countdown() {
     use chrono::TimeZone;

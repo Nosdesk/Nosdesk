@@ -1,7 +1,7 @@
 /**
  * The regional values a new workspace starts from, read from the browser:
- * the time zone it reports, the country that zone belongs to (only when it
- * belongs to one country), else the region of the browser's language, and
+ * the time zone it reports, the country the zone is named for (tz zone.tab),
+ * else the region of the browser's language, and
  * the first language Nosdesk ships. A value the browser doesn't settle is
  * left blank for the person to choose; nothing is guessed past the zone
  * table. The currency follows the country and is looked up by the caller,

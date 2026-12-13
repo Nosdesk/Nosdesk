@@ -42,6 +42,13 @@ pub fn get_site_settings(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
     site_settings::table.first(conn)
 }
 
+/// [`get_site_settings`], the row locked until the transaction ends, for a
+/// read that decides what a write in the same transaction does.
+pub fn get_site_settings_for_update(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
+    ensure_row(conn)?;
+    site_settings::table.for_update().first(conn)
+}
+
 /// The current workspace's site settings, if it has a row, without creating
 /// one. For reads that may run with no workspace resolved (the public
 /// branding route on an origin that names none), where an insert would fail

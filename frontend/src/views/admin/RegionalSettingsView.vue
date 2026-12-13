@@ -92,7 +92,6 @@ async function save(): Promise<void> {
             v-model="draft"
             :options="settings.options"
             :disabled="saving"
-            :resolved-country="settings.country?.code"
           >
             <template #effect="{ row }">
               <div v-if="row === 'timeZone'" class="flex flex-col gap-1 text-xs text-secondary">

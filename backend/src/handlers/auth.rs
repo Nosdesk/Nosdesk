@@ -1726,6 +1726,7 @@ pub async fn check_setup_status(
                 oidc_display_name,
                 local_auth_disabled: hosted_local_auth_disabled(),
                 admin_mfa_required: crate::utils::mfa::admin_mfa_required(),
+                regional_options: requires_setup.then(crate::handlers::regional::options),
             };
 
             // Security headers now applied globally by SecurityHeaders middleware
@@ -1823,6 +1824,13 @@ pub async fn setup_initial_admin(
     if !validation_errors.is_empty() {
         return Ok(errors::validation_failed(validation_errors));
     }
+    // The region the form showed, checked as Regional settings checks it.
+    let mut admin_data = admin_data.into_inner();
+    let regional = admin_data
+        .regional
+        .take()
+        .map(crate::handlers::regional::validate)
+        .transpose()?;
 
     let password_hash = match hash_password(&admin_data.password) {
         Ok(hash) => hash,
@@ -1838,6 +1846,7 @@ pub async fn setup_initial_admin(
             name: &admin_data.name,
             email: &admin_data.email,
             password_hash: &password_hash,
+            regional,
         },
     ) {
         Ok(v) => v,

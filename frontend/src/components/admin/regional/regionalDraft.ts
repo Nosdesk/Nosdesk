@@ -4,7 +4,6 @@
  * the server's resolver gives an amount without one the country's currency.
  */
 import type { RegionalSettings, RegionalUpdate } from '@nosdesk/core/services/regionalService'
-import type { RegionalPrefill } from '@nosdesk/core/utils/regionalPrefill'
 import { getDateConfig } from '@nosdesk/core/utils/dateUtils'
 
 export interface RegionalDraft {
@@ -25,18 +24,6 @@ export function draftFromSettings(s: RegionalSettings): RegionalDraft {
     country: s.country?.source === 'set' ? s.country.code : null,
     language: s.language,
     currency: s.currency?.source === 'set' ? s.currency.code : null,
-  }
-}
-
-/** The first admin's draft: the browser's values where it has them, the
- * workspace's own otherwise. */
-export function draftFromPrefill(prefill: RegionalPrefill, s: RegionalSettings): RegionalDraft {
-  const base = draftFromSettings(s)
-  return {
-    timeZone: prefill.timeZone ?? base.timeZone,
-    country: prefill.country ?? base.country,
-    language: prefill.language ?? base.language,
-    currency: base.currency,
   }
 }
 

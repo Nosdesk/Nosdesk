@@ -15,17 +15,12 @@ import authService, {
   type AdminSetupRequest,
 } from '@nosdesk/core/services/authService';
 import { useThemeStore } from '@/stores/theme';
-import { useAuthStore } from '@/stores/auth';
 import { initialsFrom } from '@/utils/monogram';
-import { regionalService, type RegionalSettings } from '@nosdesk/core/services/regionalService';
+import type { RegionalSettings } from '@nosdesk/core/services/regionalService';
 import { regionalPrefill } from '@nosdesk/core/utils/regionalPrefill';
 import { browserRegion } from '@/utils/browserRegion';
 import RegionalRows from '@/components/admin/regional/RegionalRows.vue';
-import {
-  draftFromPrefill,
-  updateFromDraft,
-  type RegionalDraft,
-} from '@/components/admin/regional/regionalDraft';
+import { updateFromDraft, type RegionalDraft } from '@/components/admin/regional/regionalDraft';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -134,31 +129,20 @@ watch(isComplete, async (done) => {
 
 const adminInitials = computed(() => initialsFrom(adminData.value.name));
 
-// The workspace's regional values, read from this browser and shown before
-// anything is saved; "Go to your workspace" confirms them. Read once the admin
-// is signed in, since the settings are an admin's. If they can't be read the
-// rows stay away and the workspace opens as before.
-const regional = ref<RegionalSettings | null>(null);
+// The workspace's region, read from this browser and shown on the setup form
+// with Change on each row; setup saves it with the admin and confirms it as
+// theirs, so it holds whatever follows sign-in (a required second factor
+// included). A server that doesn't offer the options shows no rows.
+const regionalOptions = ref<RegionalSettings['options'] | null>(null);
 const regionalDraft = ref<RegionalDraft | null>(null);
-const regionalError = ref('');
-let regionalRead: Promise<void> | null = null;
-watch(isComplete, (done) => {
-  if (!done || regionalRead) return;
-  regionalRead = readRegional();
-});
-async function readRegional(): Promise<void> {
-  try {
-    const settings = await regionalService.get();
-    const prefill = regionalPrefill(
-      browserRegion(),
-      settings.options.languages,
-      settings.options.countries.map((c) => c.code),
-    );
-    regional.value = settings;
-    regionalDraft.value = draftFromPrefill(prefill, settings);
-  } catch (error) {
-    console.error('Failed to read the regional settings:', error);
-  }
+function prefillRegion(options: RegionalSettings['options']) {
+  const prefill = regionalPrefill(
+    browserRegion(),
+    options.languages,
+    options.countries.map((c) => c.code),
+  );
+  regionalOptions.value = options;
+  regionalDraft.value = { ...prefill, currency: null };
 }
 
 // Entering the workspace runs the sync bootstrap, a few seconds on a fresh
@@ -168,24 +152,6 @@ const isOpeningWorkspace = ref(false);
 const openWorkspace = async () => {
   if (isOpeningWorkspace.value) return;
   isOpeningWorkspace.value = true;
-  // A press before the rows have loaded still saves what they will show.
-  await regionalRead;
-  if (regionalDraft.value) {
-    try {
-      await regionalService.save(updateFromDraft(regionalDraft.value));
-      // The session was read before the save; read the zone and language
-      // the workspace now has before it opens.
-      await useAuthStore().fetchUserData({ force: true }).catch(() => {});
-    } catch (error) {
-      // Not saved: say so and stay. The rows go, so a second press opens
-      // the workspace, where Regional settings still reads as never set.
-      console.error('Failed to save the regional settings:', error);
-      regionalError.value = t('onboarding-complete-regional-error');
-      regionalDraft.value = null;
-      isOpeningWorkspace.value = false;
-      return;
-    }
-  }
   try {
     await router.push('/');
   } catch (error) {
@@ -264,6 +230,7 @@ onMounted(async () => {
   try {
     const status = await authService.checkSetupStatus();
     adminMfaRequired.value = status.admin_mfa_required !== false;
+    if (status.regional_options) prefillRegion(status.regional_options);
     if (!status.requires_setup) {
       router.push('/login');
     } else {
@@ -317,7 +284,13 @@ const handleSetup = async () => {
   currentStep.value = 'setup';
 
   try {
-    const response = await authService.setupInitialAdmin(adminData.value, bootstrapToken.value.trim());
+    const response = await authService.setupInitialAdmin(
+      {
+        ...adminData.value,
+        ...(regionalDraft.value ? { regional: updateFromDraft(regionalDraft.value) } : {}),
+      },
+      bootstrapToken.value.trim(),
+    );
 
     if (response.success) {
       authService.clearSetupStatusCache();
@@ -427,19 +400,6 @@ onUnmounted(() => {
         </div>
         <span class="shrink-0 text-xs text-tertiary">{{ $t('onboarding-complete-role') }}</span>
       </div>
-
-      <!-- The workspace's region, read from this browser. Saved by the
-           button below; each row can be changed first. -->
-      <div
-        v-if="regional && regionalDraft"
-        class="flex flex-col gap-3 rounded-lg border border-default px-4 py-3"
-        data-test="onboarding-regional"
-      >
-        <RegionalRows v-model="regionalDraft" :options="regional.options" :disabled="isOpeningWorkspace" />
-      </div>
-      <p v-if="regionalError" role="alert" class="text-sm text-status-error" data-test="onboarding-regional-error">
-        {{ regionalError }}
-      </p>
 
       <div class="flex flex-col gap-3">
         <Button
@@ -580,6 +540,15 @@ onUnmounted(() => {
             :disabled="isLoading"
             :placeholder="$t('onboarding-confirm-password-placeholder')"
           />
+        </div>
+
+        <!-- The workspace's region, read from this browser. -->
+        <div
+          v-if="regionalOptions && regionalDraft"
+          class="flex flex-col gap-3 rounded-lg border border-default px-4 py-3"
+          data-test="onboarding-regional"
+        >
+          <RegionalRows v-model="regionalDraft" :options="regionalOptions" :disabled="isLoading" />
         </div>
 
         <Button type="submit" variant="primary" block :disabled="!canSubmit" :loading="isLoading">

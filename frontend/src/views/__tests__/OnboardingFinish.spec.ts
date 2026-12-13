@@ -139,129 +139,113 @@ describe('signing in elsewhere', () => {
   })
 })
 
-/** The regional settings a fresh workspace reads as. */
-const freshRegional = {
-  language: 'en-US',
-  time_zone: 'UTC',
-  country: null,
-  currency: null,
-  confirmed_at: null,
-  confirmed_by: null,
-  effects: { open_bare_due_dates: 0, sla_calendar: null },
-  options: {
-    languages: ['en-AU', 'en-GB', 'en-US', 'fr-FR', 'nl-NL'],
-    countries: [
-      { code: 'AU', currency: 'AUD' },
-      { code: 'US', currency: 'USD' },
-    ],
-    currencies: ['AUD', 'USD'],
-  },
+/** What the server offers the first admin for the workspace's region. */
+const regionalOptions = {
+  languages: ['en-AU', 'en-GB', 'en-US', 'fr-FR', 'nl-NL'],
+  countries: [
+    { code: 'AU', currency: 'AUD' },
+    { code: 'US', currency: 'USD' },
+  ],
+  currencies: ['AUD', 'USD'],
 }
 
-describe('the region on the finish screen', () => {
+describe('the region on the setup form', () => {
   beforeEach(() => {
-    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
-    get.mockImplementation(async (url: string) => {
-      if (url === '/admin/regional') return { data: freshRegional }
-      throw new Error(`unexpected GET ${url}`)
-    })
+    authService.checkSetupStatus.mockResolvedValue({ requires_setup: true, regional_options: regionalOptions })
   })
 
   const row = (view: VueWrapper, name: string) =>
     view.find(`[data-test="regional-row-${name}"] [data-test="regional-value"]`).text()
 
-  it('shows the four rows read from the browser, each with Change', async () => {
-    const view = await createAdministrator()
+  async function openForm() {
+    wrapper = mountWithProviders(OnboardingView)
+    await flushPromises()
+    return wrapper
+  }
 
-    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(true)
+  it('shows the four rows read from the browser, each with Change', async () => {
+    const view = await openForm()
+
+    expect(view.find('form [data-test="onboarding-regional"]').exists()).toBe(true)
     expect(row(view, 'timeZone')).toBe('Australia/Sydney')
     expect(row(view, 'country')).toBe('Australia')
     // No catalogue is loaded here, so the language shows as its tag.
     expect(row(view, 'language')).toBe('en-AU')
     expect(row(view, 'currency')).toContain('(AUD)')
     expect(view.findAll('[data-test="regional-change"]')).toHaveLength(4)
-    expect(patch).not.toHaveBeenCalled()
   })
 
-  it('saves them with Go to your workspace, then opens it', async () => {
-    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
+  it('sends them with the administrator, and the finished screen asks again for nothing', async () => {
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
     const view = await createAdministrator()
 
+    expect(authService.setupInitialAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: admin.email,
+        regional: { time_zone: 'Australia/Sydney', language: 'en-AU', country: 'AU', currency: null },
+      }),
+      'setup-token',
+    )
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
     await view.find('[data-test="onboarding-open"]').trigger('click')
     await flushPromises()
+    expect(patch).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalledWith('/admin/regional', expect.anything())
+  })
 
-    expect(patch).toHaveBeenCalledWith('/admin/regional', {
+  it('sends them before sign-in, so a required second factor loses nothing', async () => {
+    // REQUIRE_ADMIN_MFA: sign-in answers that a second factor comes first,
+    // and the next stop is its setup page, not the finished screen.
+    post.mockResolvedValue({
+      data: { success: false, mfa_setup_required: true, user_uuid: admin.uuid },
+    })
+    await createAdministrator()
+
+    const sent = authService.setupInitialAdmin.mock.calls[0][0]
+    expect(sent.regional).toEqual({
       time_zone: 'Australia/Sydney',
       language: 'en-AU',
       country: 'AU',
       currency: null,
     })
-    expect(push).toHaveBeenLastCalledWith('/')
-  })
-
-  it('reads the session again after the save, so the zone and language it opens with are the saved ones', async () => {
-    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
-    const view = await createAdministrator()
-    const refetch = vi.spyOn(useAuthStore(), 'fetchUserData').mockResolvedValue(undefined as never)
-
-    await view.find('[data-test="onboarding-open"]').trigger('click')
-    await flushPromises()
-
-    expect(refetch).toHaveBeenCalledWith({ force: true })
-    expect(patch.mock.invocationCallOrder[0]).toBeLessThan(refetch.mock.invocationCallOrder[0])
-    expect(refetch.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder.at(-1)!)
-  })
-
-  it('still saves them when Go to your workspace is pressed before they load', async () => {
-    let release: (v: unknown) => void = () => {}
-    get.mockImplementation(
-      (url: string) =>
-        new Promise((resolve, reject) =>
-          url === '/admin/regional'
-            ? (release = () => resolve({ data: freshRegional }))
-            : reject(new Error(`unexpected GET ${url}`)),
-        ),
+    expect(authService.setupInitialAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      post.mock.invocationCallOrder[0],
     )
-    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
-    const view = await createAdministrator()
-    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
-
-    await view.find('[data-test="onboarding-open"]').trigger('click')
-    release(undefined)
-    await flushPromises()
-
-    expect(patch).toHaveBeenCalledWith('/admin/regional', expect.objectContaining({ country: 'AU' }))
-    expect(push).toHaveBeenLastCalledWith('/')
-  })
-
-  it('says so when they were not saved, and a second press goes in', async () => {
-    patch.mockRejectedValueOnce(new Error('offline'))
-    const view = await createAdministrator()
-
-    await view.find('[data-test="onboarding-open"]').trigger('click')
-    await flushPromises()
-    expect(view.find('[data-test="onboarding-regional-error"]').text()).toBe('onboarding-complete-regional-error')
-    expect(push).not.toHaveBeenCalledWith('/')
-
-    await view.find('[data-test="onboarding-open"]').trigger('click')
-    await flushPromises()
-    expect(patch).toHaveBeenCalledTimes(1)
-    expect(push).toHaveBeenLastCalledWith('/')
-  })
-
-  it('saves nothing on the way to an import', async () => {
-    const view = await createAdministrator()
-    await view.find('[data-test="onboarding-import"]').trigger('click')
     expect(patch).not.toHaveBeenCalled()
   })
 
-  it('stays away when the settings cannot be read', async () => {
-    get.mockRejectedValue(new Error('forbidden'))
-    const view = await createAdministrator()
-    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
-    await view.find('[data-test="onboarding-open"]').trigger('click')
+  it('sends what the admin changed', async () => {
+    const view = await openForm()
+    const rows = view.findComponent({ name: 'RegionalRows' })
+    rows.vm.$emit('update:modelValue', {
+      timeZone: 'Pacific/Auckland',
+      country: null,
+      language: 'en-US',
+      currency: 'USD',
+    })
     await flushPromises()
-    expect(patch).not.toHaveBeenCalled()
-    expect(push).toHaveBeenLastCalledWith('/')
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    await view.find('input[autocomplete="name"]').setValue(admin.name)
+    await view.find('input[autocomplete="email"]').setValue(admin.email)
+    await view.find('#admin-password').setValue('correct horse')
+    await view.find('#confirm-password').setValue('correct horse')
+    await view.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(authService.setupInitialAdmin.mock.calls[0][0].regional).toEqual({
+      time_zone: 'Pacific/Auckland',
+      language: 'en-US',
+      country: null,
+      currency: 'USD',
+    })
+  })
+
+  it('stays away, and sends nothing, on a server that offers no options', async () => {
+    authService.checkSetupStatus.mockResolvedValue({ requires_setup: true })
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    const view = await createAdministrator()
+
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
+    expect(authService.setupInitialAdmin.mock.calls[0][0]).not.toHaveProperty('regional')
   })
 })
