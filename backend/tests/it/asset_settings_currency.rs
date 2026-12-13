@@ -237,7 +237,7 @@ async fn currency_and_requester_visibility_save_apart() {
 async fn the_suggestion_follows_the_workspace_country() {
     let db = common::TestDb::new();
     let f = seed(&db);
-    let bare_amounts_take = |ws: Uuid| {
+    let bare_amounts_take = |ws: i32| {
         run_in_workspace(&f.pool, REF, ws, |c| {
             backend::repository::site_settings::workspace_currency(c)
         })
