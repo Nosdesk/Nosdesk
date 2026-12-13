@@ -536,11 +536,36 @@ fn resolve_asset_user(u: &User, conn: &mut crate::db::DbConnection) -> UserInfo 
     asset_user_info(u, role, email)
 }
 
+/// The people `auth` may know of (`directory::roster`): everyone for staff.
+/// A failed read knows of no one but the caller.
+fn known_people(tc: &mut TenantConn, auth: &AuthContext) -> crate::repository::directory::Roster {
+    use crate::repository::directory::{self, Roster};
+    if auth.can_handle_tickets() {
+        return Roster::Everyone;
+    }
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(auth);
+    let Some(workspace_id) = tc.workspace_id() else {
+        return Roster::Only([auth.user_uuid].into_iter().collect());
+    };
+    tc.run(|conn| directory::roster(conn, workspace_id, &viewer))
+        .unwrap_or_else(|e| {
+            error!(error = ?e, "assets: the people a requester may know of couldn't be read");
+            Roster::Only([auth.user_uuid].into_iter().collect())
+        })
+}
+
 /// Assets as `auth` may see them. Staff get them whole. Anyone else gets no
-/// notes, and the embedded primary user goes through `sync::user_projection`,
-/// as the user routes do: of someone else, the name and avatar. `body` is one
-/// asset, a list of them, or a page (`data`).
-fn assets_for_viewer(body: impl Serialize, auth: &AuthContext) -> serde_json::Value {
+/// notes, and the people an asset names reach them only when `known` holds
+/// them (`directory::roster`): the embedded primary user then goes through
+/// `sync::user_projection`, as the user routes do (of someone else, the name
+/// and avatar), and an open loan keeps its borrower's name. Anyone else
+/// stays a key (`primary_user_uuid`, `borrower_user_uuid`) with no name.
+/// `body` is one asset, a list of them, or a page (`data`).
+fn assets_for_viewer(
+    body: impl Serialize,
+    auth: &AuthContext,
+    known: &crate::repository::directory::Roster,
+) -> serde_json::Value {
     let mut body = serde_json::to_value(body).unwrap_or(serde_json::Value::Null);
     if auth.can_handle_tickets() {
         return body;
@@ -557,12 +582,27 @@ fn assets_for_viewer(body: impl Serialize, auth: &AuthContext) -> serde_json::Va
         } else {
             vec![&mut body]
         };
+    let admitted = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .and_then(|u| Uuid::parse_str(u).ok())
+            .is_some_and(|u| known.admits(&u))
+    };
     for asset in assets {
         if let Some(fields) = asset.as_object_mut() {
             fields.remove("notes");
         }
         if let Some(user) = asset.get_mut("primary_user") {
-            crate::sync::user_projection::value_for_viewer(user, viewer);
+            if admitted(&user["uuid"]) {
+                crate::sync::user_projection::value_for_viewer(user, viewer);
+            } else {
+                *user = serde_json::Value::Null;
+            }
+        }
+        if let Some(loan) = asset.get_mut("current_loan").filter(|l| l.is_object()) {
+            if !admitted(&loan["borrower_user_uuid"]) {
+                loan["borrower_name"] = serde_json::Value::Null;
+            }
         }
     }
     body
@@ -913,7 +953,11 @@ pub async fn get_all_devices(mut tc: TenantConn, auth: AuthContext) -> impl Resp
     });
 
     match result {
-        Ok(device_responses) => HttpResponse::Ok().json(assets_for_viewer(device_responses, &auth)),
+        Ok(device_responses) => HttpResponse::Ok().json(assets_for_viewer(
+            device_responses,
+            &auth,
+            &known_people(&mut tc, &auth),
+        )),
         Err(e) => {
             error!(error = ?e, "Database error getting all devices");
             errors::internal("Failed to get devices")
@@ -1253,7 +1297,11 @@ pub async fn get_paginated_devices(
                 page_size,
                 total_pages,
             };
-            HttpResponse::Ok().json(assets_for_viewer(response, &auth))
+            HttpResponse::Ok().json(assets_for_viewer(
+                response,
+                &auth,
+                &known_people(&mut tc, &auth),
+            ))
         }
         Err(e) => {
             error!(error = ?e, "Database error getting paginated devices");
@@ -1293,7 +1341,11 @@ pub async fn get_device_by_id(
     });
 
     match result {
-        Ok(device_response) => HttpResponse::Ok().json(assets_for_viewer(device_response, &auth)),
+        Ok(device_response) => HttpResponse::Ok().json(assets_for_viewer(
+            device_response,
+            &auth,
+            &known_people(&mut tc, &auth),
+        )),
         Err(e) => match e {
             Error::NotFound => errors::not_found_msg(format!("Asset {device_id} not found")),
             _ => {
@@ -1327,7 +1379,11 @@ pub async fn get_user_devices(
     });
 
     match result {
-        Ok(device_responses) => HttpResponse::Ok().json(assets_for_viewer(device_responses, &auth)),
+        Ok(device_responses) => HttpResponse::Ok().json(assets_for_viewer(
+            device_responses,
+            &auth,
+            &known_people(&mut tc, &auth),
+        )),
         Err(e) => {
             error!(user_uuid = %user_uuid_str, error = ?e, "Error getting devices for user");
             errors::internal(format!("Failed to get devices for user {user_uuid_str}"))
@@ -1840,7 +1896,11 @@ pub async fn get_paginated_devices_excluding(
                 total: total_count,
                 total_pages,
             };
-            HttpResponse::Ok().json(assets_for_viewer(response, &auth))
+            HttpResponse::Ok().json(assets_for_viewer(
+                response,
+                &auth,
+                &known_people(&mut tc, &auth),
+            ))
         }
         Err(e) => {
             error!(error = ?e, "Error getting paginated devices");
