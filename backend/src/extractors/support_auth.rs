@@ -471,6 +471,52 @@ impl OpsContext {
         .map_err(|_| ApiError::Internal("Ops read failed".into()))?;
         outcome.map_err(ApiError::from)
     }
+
+    /// The ops surface's one write: an operator sets the state and answer of
+    /// a request someone sent Nosdesk from the token's workspace
+    /// (`services::feedback`). Pinned as a system actor named for the
+    /// operator; 404 when `{slug}` isn't the token's workspace or the request
+    /// isn't in it. Ops reads stay read-only through [`Self::run`].
+    pub async fn answer_feedback(
+        &self,
+        request_id: i64,
+        answer: crate::services::feedback::AnswerRequest,
+        fallback_base: String,
+    ) -> Result<crate::services::feedback::Answered, ApiError> {
+        let pool = self
+            .pool
+            .clone()
+            .ok_or_else(|| ApiError::Internal("Database unavailable".into()))?;
+        let slug = self.slug.clone();
+        let expected = self.ops.workspace_uuid;
+        let actor = ActorContext::system(format!("ops:{}", self.act.operator));
+        use crate::services::feedback::FeedbackError;
+        let outcome = web::block(move || -> Result<_, FeedbackError> {
+            let mut conn = pool.get().map_err(|e| {
+                FeedbackError::Db(diesel::result::Error::QueryBuilderError(
+                    format!("pool acquire: {e}").into(),
+                ))
+            })?;
+            // A token for another workspace finds no request here.
+            let workspace = workspaces::find_by_slug(&mut conn, &slug)?
+                .filter(|w| w.uuid == expected)
+                .ok_or(FeedbackError::NotFound)?;
+            let actor = actor.with_workspace(workspace.id);
+            let ws = workspace.id;
+            with_actor_context(&mut conn, &actor, |c| {
+                crate::services::feedback::set_state_and_answer(
+                    c,
+                    ws,
+                    request_id,
+                    answer,
+                    &fallback_base,
+                )
+            })
+        })
+        .await
+        .map_err(|_| ApiError::Internal("Ops write failed".into()))?;
+        outcome.map_err(ApiError::from)
+    }
 }
 
 #[cfg(test)]
