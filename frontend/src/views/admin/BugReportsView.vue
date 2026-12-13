@@ -5,6 +5,11 @@
  * across every workspace. Each can be answered here: its state, an answer,
  * a link and a release, which the sender sees in Your requests and gets by
  * email. Requests are also pushed to NOSDESK_OPS_EMAIL when that is set.
+ *
+ * Self-hosted, a feature request can be passed on to Nosdesk: "Send to
+ * Nosdesk" opens a new public GitHub issue in the browser, prefilled with
+ * the request's words and the version. The admin posts it under their own
+ * account; this server sends nothing.
  */
 import { computed, ref } from 'vue';
 import { useFluent } from 'fluent-vue';
@@ -14,21 +19,25 @@ import {
   type BugReportRow,
   type FeedbackState,
 } from '@nosdesk/core/services/bugReportsService';
+import { getServerVersion, isHostedDeploymentRef } from '@nosdesk/core/services/instanceConfig';
 import { formatDateTime } from '@nosdesk/core/utils/dateUtils';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery';
 import EmptyState from '@/components/common/EmptyState.vue';
 import AlertMessage from '@/components/common/AlertMessage.vue';
 import Button from '@/components/common/Button.vue';
+import Icon from '@/components/common/Icon.vue';
 import StatusPill from '@/components/common/StatusPill.vue';
 import SegmentedControl from '@/components/common/SegmentedControl.vue';
 import AnswerFeedbackModal from '@/components/help/AnswerFeedbackModal.vue';
 import { feedbackStateLabel, feedbackStateTone } from '@/components/help/feedbackState';
+import { feedbackIssueUrl } from '@/utils/feedbackIssue';
 
 const fluent = useFluent();
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args);
 
 const authStore = useAuthStore();
+const hosted = isHostedDeploymentRef;
 
 type Filter = 'all' | 'received';
 const filter = ref<Filter>('all');
@@ -63,6 +72,10 @@ function onSaved() {
 
 function shortId(uuid: string | null): string {
   return uuid ? uuid.slice(0, 8) : t('admin-bug-reports-anonymous');
+}
+
+function issueUrl(row: BugReportRow): string {
+  return feedbackIssueUrl({ body: row.description, query: row.query }, getServerVersion());
 }
 </script>
 
@@ -132,9 +145,23 @@ function shortId(uuid: string | null): string {
               <Button size="sm" variant="secondary" @click="answering = row">
                 {{ t('admin-bug-reports-answer') }}
               </Button>
+              <a
+                v-if="!hosted && row.kind === 'feature'"
+                :href="issueUrl(row)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                data-testid="send-to-nosdesk"
+              >
+                {{ t('admin-bug-reports-send-to-nosdesk') }}
+                <Icon name="openExternal" size="xs" />
+              </a>
             </div>
           </li>
         </ul>
+        <p v-if="!hosted && rows.some((r) => r.kind === 'feature')" class="text-xs text-tertiary">
+          {{ t('admin-bug-reports-send-to-nosdesk-hint') }}
+        </p>
       </template>
     </div>
 
