@@ -3,8 +3,8 @@
  * The currency the signed-in person reads totals in. Unset follows the
  * workspace currency. Display only: amounts always show in their own
  * currency, and a new amount starts in the workspace's whatever is chosen
- * here. Until exchange rates exist, totals list each currency on its own,
- * so the choice has nothing to convert yet.
+ * here. While the workspace converts with exchange rates, totals in
+ * several currencies also show an approximate total in this one.
  */
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'

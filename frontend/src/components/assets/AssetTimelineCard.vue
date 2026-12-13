@@ -57,6 +57,7 @@ import AssetRecordDetail from './AssetRecordDetail.vue'
 import AssetRecordFormModal from './AssetRecordFormModal.vue'
 import AssetTimelineEntryRow from './AssetTimelineEntry.vue'
 import { dayOf, formatDay, typeName } from './assetTimeline'
+import { useApproxTotal } from '@/composables/useExchangeRates'
 
 const props = defineProps<{
   asset: Asset
@@ -400,6 +401,13 @@ const inviteFirst = computed(
   () => props.canEdit && loaded.value && summaryAll.value !== null && summaryAll.value.count === 0 && scope.value === 'all',
 )
 
+/** The records' costs in the reader's currency, approximate and dated. */
+const { about } = useApproxTotal(() => props.canEdit)
+const aboutCosts = computed(() => {
+  const s = summaryShown.value
+  return s && s.count > 0 && showsRecords.value ? about(s.costs) : null
+})
+
 /** What the records add up to, as one sentence. */
 const sentence = computed(() => {
   const s = summaryShown.value
@@ -715,6 +723,7 @@ defineExpose({ openAdd, openRecord, reload })
         <!-- What the records add up to, in a sentence. -->
         <p v-if="sentence" class="timeline-grid pt-2.5 pb-1 text-xs leading-5 text-secondary">
           <span class="tl-full">{{ sentence }}</span>
+          <span v-if="aboutCosts" class="tl-full text-tertiary" data-timeline-about>{{ aboutCosts }}</span>
         </p>
 
         <!-- Work still open leads the list. Each row says so itself. -->

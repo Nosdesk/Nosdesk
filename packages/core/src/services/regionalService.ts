@@ -1,4 +1,5 @@
 import apiClient from '../apiClient'
+import type { ExchangeRatesState } from './exchangeRatesService'
 
 /** Where the workspace's country came from: an admin chose it, the region
  *  of the confirmed language, or the only country with location packs. */
@@ -26,6 +27,8 @@ export interface RegionalSettings {
     countries: { code: string; currency: string | null }[]
     currencies: string[]
   }
+  /** Which rates totals convert with, and the rates entered here. */
+  exchange_rates: ExchangeRatesState
 }
 
 /** A change: a field left out keeps its value; `null` clears the country or

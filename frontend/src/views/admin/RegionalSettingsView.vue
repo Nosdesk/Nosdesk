@@ -17,6 +17,8 @@ import SectionCard from '@/components/common/SectionCard.vue'
 import AlertMessage from '@/components/common/AlertMessage.vue'
 import Button from '@/components/common/Button.vue'
 import RegionalRows from '@/components/admin/regional/RegionalRows.vue'
+import ExchangeRatesCard from '@/components/admin/regional/ExchangeRatesCard.vue'
+import type { ExchangeRatesState } from '@nosdesk/core/services/exchangeRatesService'
 import { draftFromSettings, updateFromDraft, type RegionalDraft } from '@/components/admin/regional/regionalDraft'
 
 const fluent = useFluent()
@@ -41,6 +43,11 @@ watch(
   },
   { immediate: true },
 )
+
+/** Exchange rates save on their own; keep the cached settings in step. */
+function setRates(next: ExchangeRatesState): void {
+  if (settings.value) queryCache.setQueryData(REGIONAL_KEY, { ...settings.value, exchange_rates: next })
+}
 
 const neverSet = computed(() => settings.value != null && settings.value.confirmed_at == null)
 const saving = ref(false)
@@ -125,6 +132,16 @@ async function save(): Promise<void> {
             </Button>
           </div>
         </div>
+      </SectionCard>
+
+      <SectionCard v-if="settings?.exchange_rates" content-padding="p-4 sm:p-5">
+        <template #title>{{ $t('admin-exchange-rates-heading') }}</template>
+        <ExchangeRatesCard
+          :state="settings.exchange_rates"
+          :workspace-currency="settings.currency?.code ?? null"
+          :currencies="settings.options.currencies"
+          @update:state="setRates"
+        />
       </SectionCard>
     </div>
   </div>

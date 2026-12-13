@@ -24,6 +24,11 @@ vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   activeWorkspaceSlug: () => null,
 }))
 
+const fx = vi.hoisted(() => ({
+  get: vi.fn(async () => ({ source: 'off', rates: [], stale_after_days: 7 })),
+}))
+vi.mock('@nosdesk/core/services/exchangeRatesService', () => ({ exchangeRatesService: fx }))
+
 const sync = vi.hoisted(() => ({ handler: null as null | ((actions: unknown[]) => void) }))
 vi.mock('@/composables/useSyncActions', () => ({
   useSyncActions: (handler: (actions: unknown[]) => void) => {
@@ -33,6 +38,8 @@ vi.mock('@/composables/useSyncActions', () => ({
 
 import AssetRecordsView from '@/views/AssetRecordsView.vue'
 import { useToastStore } from '@nosdesk/core/stores/toast'
+import { useAuthStore } from '@/stores/auth'
+import type { User } from '@nosdesk/core/types/user'
 
 function row(id: number, vendor: string | null, group?: string): AssetRecordListRow {
   return {
@@ -142,6 +149,28 @@ describe('AssetRecordsView', () => {
     expect(summary).toMatch(/USD.*320\.00.*AUD.*1,500\.00/s)
     expect(summary).not.toContain('$')
     expect(wrapper!.text()).toContain('asset-records-show-more')
+  })
+
+  it('adds the totals up in the reader\'s currency only while rates are on', async () => {
+    records.listAll.mockResolvedValue(list())
+    await mountAt('/assets/records')
+    useAuthStore().user = { effective_currency: 'AUD' } as User
+    await flushPromises()
+    expect(wrapper!.find('[data-records-about]').exists()).toBe(false)
+
+    wrapper!.unmount()
+    fx.get.mockResolvedValueOnce({
+      source: 'manual',
+      rates: [{ base: 'USD', quote: 'AUD', rate: 1.5, date: '2026-12-10', source: 'manual' }],
+      stale_after_days: 7,
+    } as never)
+    await mountAt('/assets/records')
+    useAuthStore().user = { effective_currency: 'AUD' } as User
+    await flushPromises()
+    const about = wrapper!.get('[data-records-about]').text()
+    expect(about).toBe('exchange-rates-about-dated')
+    // The totals themselves still list each currency.
+    expect(wrapper!.get('[data-records-summary]').text()).toMatch(/USD.*320\.00.*AUD.*1,500\.00/s)
   })
 
   it('shows the server groups in its order, each with its own totals', async () => {
