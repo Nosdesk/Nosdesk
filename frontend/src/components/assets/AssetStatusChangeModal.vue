@@ -19,8 +19,9 @@ import { computed, ref, watch } from 'vue';
 import { useFluent } from 'fluent-vue';
 import { useQueryCache } from '@pinia/colada';
 import { formatDate } from '@nosdesk/core/utils/dateUtils';
-import { readAmountInput, type AmountInputError } from '@nosdesk/core/utils/money';
+import { currencyCodes, currencyName, readAmountInput, type AmountInputError } from '@nosdesk/core/utils/money';
 import BaseDropdown from '@/components/common/BaseDropdown.vue';
+import SearchableDropdown from '@/components/common/SearchableDropdown.vue';
 import Button from '@/components/common/Button.vue';
 import Checkbox from '@/components/common/Checkbox.vue';
 import FormInput from '@/components/common/FormInput.vue';
@@ -263,9 +264,19 @@ const COST_ERRORS: Record<AmountInputError, string> = {
   negative: 'asset-lifecycle-record-cost-negative',
   too_many_decimals: 'asset-lifecycle-record-cost-invalid',
 };
-const costError = computed(() =>
-  costInput.value && !costInput.value.ok ? t(COST_ERRORS[costInput.value.error]) : '',
+// While the workspace has no currency, the cost names its own.
+const pickedCurrency = ref('');
+const costCurrency = computed(() => currency.value || pickedCurrency.value);
+const currencyOptions = computed(() =>
+  currency.value
+    ? []
+    : currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code })),
 );
+const costError = computed(() => {
+  if (costInput.value && !costInput.value.ok) return t(COST_ERRORS[costInput.value.error]);
+  if (costInput.value?.ok && !costCurrency.value) return t('money-currency-needed');
+  return '';
+});
 
 const statusOptions = computed(() =>
   manualTargets(statusesQuery.data.value ?? null, props.currentStatus, props.hasActiveLoan),
@@ -375,7 +386,7 @@ function buildCompletion(): LifecycleTransitionBody['complete_record'] {
   return {
     record_id: completing.value?.id ?? completeRecordId.value,
     outcome: completeOutcome.value || null,
-    cost: cost?.ok ? { amount: cost.amount, currency: currency.value || null } : null,
+    cost: cost?.ok ? { amount: cost.amount, currency: costCurrency.value || null } : null,
     completed_on:
       completedOn.value && completedOn.value !== completedOnDefault.value
         ? completedOn.value
@@ -517,10 +528,20 @@ async function submitTransition() {
           <FormInput
             v-if="shown(leavingType, 'cost')"
             v-model="completeCost"
-            :label="$t('asset-lifecycle-record-cost', { currency })"
+            :label="$t('asset-lifecycle-record-cost', { currency: costCurrency })"
             inputmode="decimal"
             :required="required(leavingType, 'cost')"
             :error="costError"
+          />
+          <SearchableDropdown
+            v-if="shown(leavingType, 'cost') && !currency"
+            :model-value="pickedCurrency"
+            :options="currencyOptions"
+            :label="$t('money-currency-pick')"
+            :description="$t('money-currency-pick-hint')"
+            size="sm"
+            data-testid="complete-cost-currency"
+            @update:model-value="pickedCurrency = String($event)"
           />
           <DatePicker
             v-model="completedOn"
@@ -564,7 +585,7 @@ async function submitTransition() {
             :key="formRound"
             v-model="recordAttributes"
             :schema="orderedSchema(enteringType)"
-            :currency="currency || null"
+            :currency="recordTypesQuery.data.value ? currency || null : undefined"
             eager
             :show-errors="attributesTried"
             @update:invalid="(v: boolean) => (attributesInvalid = v)"

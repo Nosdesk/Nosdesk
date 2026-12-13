@@ -334,6 +334,13 @@ async fn agents_write_records_with_warnings_and_edits_hold_to_their_version() {
     body["cost"] = json!({ "amount": "10" });
     let (status, refused) = call(&f, f.agent, Method::POST, &uri, Some(body.clone())).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // An older client that sends no currency learns where to set one.
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Regional settings")),
+        "{refused}"
+    );
     in_ws(&f, |c| {
         site_settings::update_site_settings(
             c,

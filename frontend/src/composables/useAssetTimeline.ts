@@ -125,7 +125,13 @@ export function useAssetRecordTypes(enabled: MaybeRefOrGetter<boolean>) {
   const suggestedCurrency = computed(() => query.data.value?.suggested_currency ?? null)
   /** The workspace timezone, which the server reads a record's day in. */
   const timezone = computed(() => query.data.value?.timezone ?? null)
-  return { query, types, currency, suggestedCurrency, timezone }
+  /** The currency an amount without one is in: the workspace's, else the
+   *  one its country suggests; null when it has none (a money field then
+   *  asks), undefined until it's known. */
+  const workspaceCurrency = computed<string | null | undefined>(() =>
+    query.data.value ? (query.data.value.currency ?? query.data.value.suggested_currency ?? null) : undefined,
+  )
+  return { query, types, currency, suggestedCurrency, workspaceCurrency, timezone }
 }
 
 /** Refetch the asset's timeline when a record, status change, loan, ticket

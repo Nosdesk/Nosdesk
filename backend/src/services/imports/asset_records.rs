@@ -1889,7 +1889,7 @@ fn plan_row(
                 None => {
                     errors.push(error(
                         Some("cost"),
-                        "no currency for this cost: add a currency column or set the workspace currency under Settings, Assets",
+                        "no currency for this cost: add a currency column or set the workspace currency under Admin, Regional settings",
                     ));
                     None
                 }

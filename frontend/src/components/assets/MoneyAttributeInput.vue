@@ -13,6 +13,10 @@
  * reason shows only on blur, Enter or `showErrors` (a save was tried), not
  * halfway through typing `1,250`.
  *
+ * A workspace with no currency of its own (nobody set its region) gives an
+ * amount that names none nothing to fall back on, so the field asks for the
+ * currency next to the amount and sends it.
+ *
  * It reports only what someone typed. A stored value that isn't an amount
  * (`N/A` from before the field held money) shows as it is, with its error,
  * and stays until someone changes it.
@@ -28,6 +32,8 @@ import {
   type MoneyInput,
   type MoneyWrite,
 } from '@/utils/moneyAttribute'
+import { currencyCodes, currencyName } from '@nosdesk/core/utils/money'
+import SearchableDropdown, { type DropdownOption } from '@/components/common/SearchableDropdown.vue'
 
 const props = defineProps<{
   modelValue: unknown
@@ -35,7 +41,8 @@ const props = defineProps<{
   pinned?: string | null
   /** The workspace currency: shown for a value that names none, and left
    *  for the server to fill, so a change of workspace currency is never
-   *  written with the old one. */
+   *  written with the old one. `null`: the workspace has none, so the field
+   *  asks; left out: not known here, and the amount goes without one. */
   currency?: string | null
   minimum?: number
   maximum?: number
@@ -60,8 +67,26 @@ const fluent = useFluent()
 const generatedId = useId()
 const inputId = computed(() => props.id ?? generatedId)
 
+/** The code chosen here, when nothing else names one. */
+const picked = ref<string | null>(null)
+/** Nothing names a currency: not the property, the stored value or the
+ *  workspace. The field asks for one. */
+const asks = computed(
+  () => props.currency === null && !props.pinned && !moneyAmountOf(props.modelValue)?.currency,
+)
 /** The code the amount is sent in, when it names one. */
-const sent = computed(() => props.pinned || moneyAmountOf(props.modelValue)?.currency || null)
+const sent = computed(
+  () => props.pinned || moneyAmountOf(props.modelValue)?.currency || (asks.value ? picked.value : null),
+)
+const currencyOptions = computed<DropdownOption[]>(() =>
+  asks.value ? currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code })) : [],
+)
+function pick(code: string | number) {
+  picked.value = String(code) || null
+  // An amount typed before the currency goes now, in it.
+  reported = ''
+  commit()
+}
 /** The code shown and checked against. */
 const shown = computed(() => sent.value ?? (props.currency || null))
 
@@ -96,6 +121,12 @@ function check(): MoneyInput {
     minimum: props.minimum,
     maximum: props.maximum,
   })
+  // An amount with no currency to send it in waits for one to be chosen.
+  if (result.ok && result.value && asks.value && !picked.value) {
+    invalid.value = true
+    problem.value = fluent.$t('money-currency-needed')
+    return { ok: false, error: 'invalid' }
+  }
   invalid.value = !result.ok
   problem.value = result.ok
     ? undefined
@@ -195,6 +226,18 @@ const describedBy = computed(
         {{ shown }}
       </span>
     </div>
+    <SearchableDropdown
+      v-if="asks"
+      class="pt-1.5"
+      :model-value="picked ?? ''"
+      :options="currencyOptions"
+      :placeholder="$t('money-currency-pick')"
+      :description="$t('money-currency-pick-hint')"
+      :disabled="disabled"
+      size="sm"
+      data-testid="money-currency-pick"
+      @update:model-value="pick"
+    />
     <!-- Always present, so a screen reader hears the error when it comes. -->
     <p
       :id="`${inputId}-error`"

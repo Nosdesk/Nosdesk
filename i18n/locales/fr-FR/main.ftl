@@ -13577,6 +13577,7 @@ admin-regional-not-set = Non défini
 admin-regional-change = Modifier
 admin-regional-done = Terminé
 admin-regional-currency-follow = La devise du pays
+admin-regional-country-follow = D’après la langue
 admin-regional-effect-time-zone = Une échéance sans heure se termine à minuit dans ce fuseau horaire. { $count ->
     [0] Aucun ticket ouvert n'en a une.
     [one] 1 ticket ouvert en a une.
@@ -13590,4 +13591,6 @@ admin-regional-save = Enregistrer
 admin-regional-saved = Paramètres régionaux enregistrés
 admin-regional-save-error = Les paramètres régionaux n'ont pas été enregistrés
 admin-regional-load-error = Impossible de charger les paramètres régionaux
-onboarding-complete-regional-error = La région n’a pas été enregistrée. « Aller à votre espace de travail » l’ouvre quand même ; définissez la région plus tard dans les paramètres régionaux.
+money-currency-pick = Devise
+money-currency-pick-hint = Cet espace de travail n’a pas encore de devise. Un administrateur peut en définir une dans les paramètres régionaux.
+money-currency-needed = Choisissez la devise de ce montant

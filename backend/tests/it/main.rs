@@ -230,6 +230,7 @@ mod rate_limit_middleware;
 mod rebuild_search_index;
 mod recurring_tickets;
 mod refusals_reach_the_client;
+mod regional_currency_backfill_migration;
 mod regional_settings;
 mod reply_sent_twice;
 mod requester_asset_visibility;

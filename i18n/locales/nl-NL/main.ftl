@@ -13568,6 +13568,7 @@ admin-regional-not-set = Niet ingesteld
 admin-regional-change = Wijzigen
 admin-regional-done = Klaar
 admin-regional-currency-follow = De valuta van het land
+admin-regional-country-follow = Op basis van de taal
 admin-regional-effect-time-zone = Een vervaldatum zonder tijd eindigt om middernacht in deze tijdzone. { $count ->
     [0] Geen open tickets hebben er een.
     [one] 1 open ticket heeft er een.
@@ -13581,4 +13582,6 @@ admin-regional-save = Opslaan
 admin-regional-saved = Regionale instellingen opgeslagen
 admin-regional-save-error = Regionale instellingen zijn niet opgeslagen
 admin-regional-load-error = Regionale instellingen konden niet worden geladen
-onboarding-complete-regional-error = De regio is niet opgeslagen. „Naar uw werkruimte” opent hem toch; stel de regio later in bij Regionale instellingen.
+money-currency-pick = Valuta
+money-currency-pick-hint = Deze werkruimte heeft nog geen valuta. Een beheerder kan er een instellen bij Regionale instellingen.
+money-currency-needed = Kies de valuta van dit bedrag

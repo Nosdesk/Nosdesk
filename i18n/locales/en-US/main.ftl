@@ -11715,6 +11715,7 @@ admin-regional-not-set = Not set
 admin-regional-change = Change
 admin-regional-done = Done
 admin-regional-currency-follow = The country's currency
+admin-regional-country-follow = From the language
 admin-regional-effect-time-zone = A due date with no time ends at midnight in this time zone. { $count ->
     [0] No open tickets have one.
     [one] 1 open ticket has one.
@@ -11728,4 +11729,6 @@ admin-regional-save = Save
 admin-regional-saved = Regional settings saved
 admin-regional-save-error = Regional settings were not saved
 admin-regional-load-error = Regional settings could not be loaded
-onboarding-complete-regional-error = The region was not saved. “Go to your workspace” opens it anyway; set the region later in Regional settings.
+money-currency-pick = Currency
+money-currency-pick-hint = This workspace has no currency yet. An admin can set one in Regional settings.
+money-currency-needed = Choose the currency this amount is in
