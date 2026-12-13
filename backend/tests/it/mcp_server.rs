@@ -959,13 +959,15 @@ async fn the_protocol_version_header_and_batches() {
     assert_eq!(body["error"]["code"], -32600);
 
     // Unparseable and malformed messages are 400 with a JSON-RPC error.
-    let (status, body) = h.send(a, &[auth.clone()], b"{nope".to_vec()).await;
+    let (status, body) = h
+        .send(a, std::slice::from_ref(&auth), b"{nope".to_vec())
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], -32700);
     let (status, body) = h
         .send(
             a,
-            &[auth.clone()],
+            std::slice::from_ref(&auth),
             br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#.to_vec(),
         )
         .await;
@@ -983,7 +985,7 @@ async fn the_protocol_version_header_and_batches() {
     ])
     .to_string()
     .into_bytes();
-    let (status, body) = h.send(a, &[auth.clone()], batch.clone()).await;
+    let (status, body) = h.send(a, std::slice::from_ref(&auth), batch.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let answers = body.as_array().expect("a batch answer");
     assert_eq!(answers.len(), 3, "{body}");
