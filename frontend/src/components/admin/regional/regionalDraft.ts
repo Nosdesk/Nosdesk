@@ -15,13 +15,14 @@ export interface RegionalDraft {
   currency: string | null
 }
 
-/** The draft a saved workspace starts from: what it reads as now. A currency
- * an admin chose stays chosen; one that came from the country keeps
- * following it. */
+/** The draft a saved workspace starts from. A country or currency an admin
+ * chose stays chosen; one the workspace only reads as (a country from its
+ * language, a currency from its country) stays derived, so saving doesn't
+ * pin it. */
 export function draftFromSettings(s: RegionalSettings): RegionalDraft {
   return {
     timeZone: s.time_zone,
-    country: s.country?.code ?? null,
+    country: s.country?.source === 'set' ? s.country.code : null,
     language: s.language,
     currency: s.currency?.source === 'set' ? s.currency.code : null,
   }

@@ -237,6 +237,15 @@ async fn currency_and_requester_visibility_save_apart() {
 async fn the_suggestion_follows_the_workspace_country() {
     let db = common::TestDb::new();
     let f = seed(&db);
+    let bare_amounts_take = |ws: Uuid| {
+        run_in_workspace(&f.pool, REF, ws, |c| {
+            backend::repository::site_settings::workspace_currency(c)
+        })
+        .expect("read the workspace currency")
+    };
+    // A workspace nobody has set a region for has no currency for an amount
+    // written without one, so that amount is refused rather than guessed.
+    assert_eq!(bare_amounts_take(f.ws.workspace_id), None);
 
     run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
         backend::repository::site_settings::update_site_settings(
@@ -251,6 +260,8 @@ async fn the_suggestion_follows_the_workspace_country() {
     let now = get(&f, &f.ws, f.ws.admin_uuid).await;
     assert_eq!(now["currency"], Value::Null);
     assert_eq!(now["suggested_currency"], json!("NZD"));
+    assert_eq!(bare_amounts_take(f.ws.workspace_id).as_deref(), Some("NZD"));
+    assert_eq!(bare_amounts_take(f.other.workspace_id), None);
     assert_eq!(
         get(&f, &f.other, f.other.admin_uuid).await["suggested_currency"],
         Value::Null

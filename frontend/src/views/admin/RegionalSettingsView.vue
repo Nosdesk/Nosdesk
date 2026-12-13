@@ -11,6 +11,7 @@ import { RouterLink } from 'vue-router'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { regionalService, type RegionalSettings } from '@nosdesk/core/services/regionalService'
 import { useToastStore } from '@nosdesk/core/stores/toast'
+import { useAuthStore } from '@/stores/auth'
 import { extractErrorMessage } from '@/utils/errors'
 import SectionCard from '@/components/common/SectionCard.vue'
 import AlertMessage from '@/components/common/AlertMessage.vue'
@@ -48,8 +49,14 @@ async function save(): Promise<void> {
   if (!draft.value) return
   saving.value = true
   try {
+    const before = settings.value
     const saved: RegionalSettings = await regionalService.save(updateFromDraft(draft.value))
     queryCache.setQueryData(REGIONAL_KEY, saved)
+    // Dates and wording here follow the workspace's zone and language for
+    // anyone who hasn't chosen their own; read them again.
+    if (saved.time_zone !== before?.time_zone || saved.language !== before?.language) {
+      void useAuthStore().fetchUserData({ force: true }).catch(() => {})
+    }
     draft.value = draftFromSettings(saved)
     toast.success(t('admin-regional-saved'))
   } catch (err) {
@@ -81,7 +88,12 @@ async function save(): Promise<void> {
             {{ $t('admin-regional-never-set') }}
           </p>
 
-          <RegionalRows v-model="draft" :options="settings.options" :disabled="saving">
+          <RegionalRows
+            v-model="draft"
+            :options="settings.options"
+            :disabled="saving"
+            :resolved-country="settings.country?.code"
+          >
             <template #effect="{ row }">
               <div v-if="row === 'timeZone'" class="flex flex-col gap-1 text-xs text-secondary">
                 <p data-test="regional-effect-time-zone">

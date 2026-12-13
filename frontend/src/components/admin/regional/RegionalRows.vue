@@ -22,6 +22,9 @@ const props = defineProps<{
   modelValue: RegionalDraft
   options: RegionalSettings['options']
   disabled?: boolean
+  /** The country the workspace reads as while none is set (from its
+   * language), shown in a blank Country row and followed by the currency. */
+  resolvedCountry?: string | null
 }>()
 
 const emit = defineEmits<{ (e: 'update:modelValue', value: RegionalDraft): void }>()
@@ -55,7 +58,8 @@ const countryOptions = computed<DropdownOption[]>(() =>
     .map((c) => ({ value: c.code, label: countryName(c.code), description: c.code }))
     .sort((a, b) => a.label.localeCompare(b.label)),
 )
-const countryCurrency = computed(() => currencyOfCountry(props.options, props.modelValue.country))
+const country = computed(() => props.modelValue.country ?? props.resolvedCountry ?? null)
+const countryCurrency = computed(() => currencyOfCountry(props.options, country.value))
 const currencyOptions = computed<DropdownOption[]>(() => [
   {
     value: '',
@@ -75,7 +79,7 @@ const shown = computed<Record<Row, string | null>>(() => {
   const currency = v.currency ?? countryCurrency.value
   return {
     timeZone: v.timeZone,
-    country: v.country ? countryName(v.country) : null,
+    country: country.value ? countryName(country.value) : null,
     language: v.language ? languageLabel(v.language) : null,
     currency: currency ? `${currencyName(currency)} (${currency})` : null,
   }

@@ -22,6 +22,8 @@ vi.mock('vue-router', () => ({
 vi.mock('@nosdesk/core/stores/toast', () => ({
   useToastStore: () => ({ success: vi.fn(), error: vi.fn() }),
 }))
+const auth = vi.hoisted(() => ({ fetchUserData: vi.fn(async () => {}) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/activeWorkspace')>()),
   workspaceReady: () => true,
@@ -95,6 +97,39 @@ describe('a workspace nobody has saved', () => {
       currency: null,
     })
     expect(page.find('[data-test="regional-never-set"]').exists()).toBe(false)
+  })
+})
+
+describe('a country the workspace only reads as', () => {
+  it('is shown but not pinned by a save', async () => {
+    const derived = settings({
+      language: 'en-AU',
+      confirmed_at: '2026-12-14T00:00:00Z',
+      country: { code: 'AU', source: 'language' },
+      currency: { code: 'AUD', source: 'country' },
+    })
+    const page = await open(derived)
+    expect(value(page, 'country')).not.toBe('admin-regional-not-set')
+    expect(value(page, 'currency')).toContain('AUD')
+    service.save.mockResolvedValue(derived)
+    await page.find('[data-test="regional-save"]').trigger('click')
+    await flushPromises()
+    expect(service.save).toHaveBeenCalledWith(expect.objectContaining({ country: null, currency: null }))
+  })
+})
+
+describe('after a save', () => {
+  it('reads the session again when the zone or language changed, and not otherwise', async () => {
+    const page = await open(settings())
+    service.save.mockResolvedValue(settings({ confirmed_at: '2026-12-14T00:00:00Z' }))
+    await page.find('[data-test="regional-save"]').trigger('click')
+    await flushPromises()
+    expect(auth.fetchUserData).not.toHaveBeenCalled()
+
+    service.save.mockResolvedValue(settings({ time_zone: 'Australia/Sydney', confirmed_at: '2026-12-14T00:00:00Z' }))
+    await page.find('[data-test="regional-save"]').trigger('click')
+    await flushPromises()
+    expect(auth.fetchUserData).toHaveBeenCalledWith({ force: true })
   })
 })
 

@@ -874,7 +874,7 @@ struct Lookups {
     tickets: HashMap<i32, i32>,
     /// Ticket numbers by id, for the tickets records being updated link.
     ticket_numbers: HashMap<i32, i32>,
-    /// The workspace currency, or the one its locale suggests.
+    /// The workspace currency, or the one its country uses.
     currency: Option<String>,
 }
 

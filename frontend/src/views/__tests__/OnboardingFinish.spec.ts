@@ -199,6 +199,41 @@ describe('the region on the finish screen', () => {
     expect(push).toHaveBeenLastCalledWith('/')
   })
 
+  it('reads the session again after the save, so the zone and language it opens with are the saved ones', async () => {
+    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
+    const view = await createAdministrator()
+    const refetch = vi.spyOn(useAuthStore(), 'fetchUserData').mockResolvedValue(undefined as never)
+
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+
+    expect(refetch).toHaveBeenCalledWith({ force: true })
+    expect(patch.mock.invocationCallOrder[0]).toBeLessThan(refetch.mock.invocationCallOrder[0])
+    expect(refetch.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder.at(-1)!)
+  })
+
+  it('still saves them when Go to your workspace is pressed before they load', async () => {
+    let release: (v: unknown) => void = () => {}
+    get.mockImplementation(
+      (url: string) =>
+        new Promise((resolve, reject) =>
+          url === '/admin/regional'
+            ? (release = () => resolve({ data: freshRegional }))
+            : reject(new Error(`unexpected GET ${url}`)),
+        ),
+    )
+    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
+    const view = await createAdministrator()
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
+
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    release(undefined)
+    await flushPromises()
+
+    expect(patch).toHaveBeenCalledWith('/admin/regional', expect.objectContaining({ country: 'AU' }))
+    expect(push).toHaveBeenLastCalledWith('/')
+  })
+
   it('says so when they were not saved, and a second press goes in', async () => {
     patch.mockRejectedValueOnce(new Error('offline'))
     const view = await createAdministrator()

@@ -15,6 +15,7 @@ import authService, {
   type AdminSetupRequest,
 } from '@nosdesk/core/services/authService';
 import { useThemeStore } from '@/stores/theme';
+import { useAuthStore } from '@/stores/auth';
 import { initialsFrom } from '@/utils/monogram';
 import { regionalService, type RegionalSettings } from '@nosdesk/core/services/regionalService';
 import { regionalPrefill } from '@nosdesk/core/utils/regionalPrefill';
@@ -140,8 +141,12 @@ const adminInitials = computed(() => initialsFrom(adminData.value.name));
 const regional = ref<RegionalSettings | null>(null);
 const regionalDraft = ref<RegionalDraft | null>(null);
 const regionalError = ref('');
-watch(isComplete, async (done) => {
-  if (!done || regional.value) return;
+let regionalRead: Promise<void> | null = null;
+watch(isComplete, (done) => {
+  if (!done || regionalRead) return;
+  regionalRead = readRegional();
+});
+async function readRegional(): Promise<void> {
   try {
     const settings = await regionalService.get();
     const prefill = regionalPrefill(
@@ -154,7 +159,7 @@ watch(isComplete, async (done) => {
   } catch (error) {
     console.error('Failed to read the regional settings:', error);
   }
-});
+}
 
 // Entering the workspace runs the sync bootstrap, a few seconds on a fresh
 // install, so the button says so rather than appearing to do nothing. The
@@ -163,9 +168,14 @@ const isOpeningWorkspace = ref(false);
 const openWorkspace = async () => {
   if (isOpeningWorkspace.value) return;
   isOpeningWorkspace.value = true;
+  // A press before the rows have loaded still saves what they will show.
+  await regionalRead;
   if (regionalDraft.value) {
     try {
       await regionalService.save(updateFromDraft(regionalDraft.value));
+      // The session was read before the save; read the zone and language
+      // the workspace now has before it opens.
+      await useAuthStore().fetchUserData({ force: true }).catch(() => {});
     } catch (error) {
       // Not saved: say so and stay. The rows go, so a second press opens
       // the workspace, where Regional settings still reads as never set.
