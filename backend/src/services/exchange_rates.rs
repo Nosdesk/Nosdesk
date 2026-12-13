@@ -351,6 +351,8 @@ where
     let published = parse_ecb(&body).map_err(|e| anyhow::anyhow!("reference rates: {e}"))?;
     let keep_from = published.date - chrono::Duration::days(KEEP_FETCHED_DAYS);
     let count = published.rates.len();
+    // cross-tenant: the reference rates belong to the deployment, not to any
+    // workspace, and only the owner writes them.
     crate::sync::session::background_run(pool, "scheduler:exchange_rates", |conn| {
         repo::store_fetched(conn, &published, now)?;
         repo::prune_fetched(conn, keep_from)
