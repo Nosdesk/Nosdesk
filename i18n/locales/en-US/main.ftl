@@ -530,6 +530,7 @@ feedback-form-to-self-hosted = It stays on this server, for its administrators t
 feedback-form-cancel = Cancel
 feedback-form-send = Send
 feedback-form-error = Couldn't send. Try again in a moment.
+feedback-form-too-long = This is too long to send. Shorten it a little.
 # The email that brings a person the answer to what they sent.
 feedback-answer-subject = { $from ->
     [hosted] Nosdesk

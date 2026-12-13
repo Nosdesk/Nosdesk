@@ -20,6 +20,7 @@
         :description="$t('feedback-form-hint')"
         :rows="5"
         :maxlength="4000"
+        :error="tooLong ? $t('feedback-form-too-long') : undefined"
         :disabled="loading"
         required
       />
@@ -91,7 +92,11 @@ const destination = computed(() => {
     : fluent.$t(`feedback-form-to-${where}`)
 })
 
-const canSubmit = computed(() => body.value.trim().length > 0 && !loading.value)
+// The server stores under 4096 bytes; accented and non-Latin text reaches
+// that before the 4000 characters the box allows.
+const MAX_BODY_BYTES = 4095
+const tooLong = computed(() => new TextEncoder().encode(body.value.trim()).length > MAX_BODY_BYTES)
+const canSubmit = computed(() => body.value.trim().length > 0 && !tooLong.value && !loading.value)
 
 watch(
   () => props.isOpen,

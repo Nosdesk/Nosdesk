@@ -43,9 +43,7 @@ ALTER TABLE public.bug_reports
     ADD CONSTRAINT bug_reports_link_size CHECK (octet_length(link) <= 2048),
     ADD CONSTRAINT bug_reports_release_size CHECK (octet_length(release_version) <= 64);
 
--- A person's own requests, newest first.
-CREATE INDEX bug_reports_user_received_idx ON public.bug_reports (user_uuid, received_at DESC)
-    WHERE user_uuid IS NOT NULL;
+-- A person's own requests are found by bug_reports_user_occurred_idx.
 -- The operator list of requests nobody has read yet.
 CREATE INDEX bug_reports_received_state_idx ON public.bug_reports (received_at DESC)
     WHERE state = 'received';

@@ -7,7 +7,6 @@ DELETE FROM public.data_class_column_entries
 WHERE table_name = 'bug_reports'
   AND column_name IN ('kind', 'query', 'state', 'answer', 'link', 'release_version');
 DROP INDEX IF EXISTS public.bug_reports_received_state_idx;
-DROP INDEX IF EXISTS public.bug_reports_user_received_idx;
 DELETE FROM public.bug_reports WHERE url IS NULL;
 ALTER TABLE public.bug_reports
     DROP CONSTRAINT IF EXISTS bug_reports_kind_check,
