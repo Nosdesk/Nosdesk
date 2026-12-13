@@ -17,8 +17,9 @@
 //!   * a `view` grant can't change anything, and a read route can't write;
 //!   * unbilled: no member, user or session row appears;
 //!   * the ops route takes an ops token and nothing else;
-//!   * Help page feedback: the console's list takes a provisioning token,
-//!     and an answer takes an ops token for the request's own workspace.
+//!   * Help page feedback: the console's list takes an operator token naming
+//!     no workspace, and an answer takes an ops token for the request's own
+//!     workspace and mails the sender.
 
 use actix_web::{web, App, HttpResponse};
 use diesel::prelude::*;
@@ -107,6 +108,11 @@ fn support_token(workspace_uuid: Uuid, scope: &str) -> String {
         60,
         60,
     ))
+}
+
+/// A fresh operator token naming no workspace, for `/ops/*`.
+fn operator_token() -> String {
+    sign(&operator_claims("platform:ops", Some(act()), None, 60, 60))
 }
 
 /// A fresh, valid ops token naming `workspace_uuid`.
@@ -1043,15 +1049,40 @@ fn feedback_row(pool: &backend::db::Pool, workspace_id: i32, person: Uuid, body:
 }
 
 #[actix_web::test]
-async fn feedback_is_listed_with_a_provisioning_token_and_answered_with_an_ops_token() {
+async fn feedback_is_listed_by_an_operator_and_answered_with_an_ops_token() {
     let w = world().await;
     let person = common::insert_plain_user(&mut w.pool.get().expect("conn"), "Asker");
+    // A staff member of A who reads French: the answer mail is theirs.
+    diesel::sql_query(
+        "INSERT INTO user_emails (user_uuid, email, email_type, is_primary, is_verified) \
+         VALUES ($1, 'asker@sup-a.example', 'personal', true, true)",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(person)
+    .execute(&mut w.pool.get().expect("conn"))
+    .expect("address");
+    backend::repository::workspaces::add_membership(
+        &mut w.pool.get().expect("conn"),
+        w.a.0,
+        person,
+        "agent",
+        SeatWriteAuthority::ControlPlane,
+    )
+    .expect("seat");
+    diesel::sql_query(
+        "INSERT INTO user_preferences (user_uuid, locale) VALUES ($1, 'fr-FR') \
+         ON CONFLICT (user_uuid) DO UPDATE SET locale = EXCLUDED.locale",
+    )
+    .bind::<diesel::sql_types::Uuid, _>(person)
+    .execute(&mut w.pool.get().expect("conn"))
+    .expect("French");
     let in_a = feedback_row(&w.pool, w.a.0, person, "Replies go missing in A");
     let in_b = feedback_row(&w.pool, w.b.0, person, "A question from B");
 
-    // The console's list: every workspace's, with where each came from.
+    // The console's list: every workspace's, with where each came from,
+    // read by a named operator.
     let provision = common::mint_platform_jwt("platform:provision", 300);
-    let (status, body) = w.get("/api/internal/v1/feedback", Some(&provision)).await;
+    let list = "/api/internal/v1/ops/feedback";
+    let (status, body) = w.get(list, Some(&operator_token())).await;
     assert_eq!(status, 200, "{body}");
     let listed: Vec<(i64, String)> = body["requests"]
         .as_array()
@@ -1067,14 +1098,19 @@ async fn feedback_is_listed_with_a_provisioning_token_and_answered_with_an_ops_t
     assert!(listed.contains(&(in_a, A.to_string())), "{body}");
     assert!(listed.contains(&(in_b, B.to_string())), "{body}");
     assert_eq!(body["unread"], 2);
-    assert_eq!(w.get("/api/internal/v1/feedback", None).await.0, 401);
+    assert_eq!(w.get(list, None).await.0, 401, "no token");
     assert_eq!(
-        w.get("/api/internal/v1/feedback", Some(&ops_token(w.a.1)))
-            .await
-            .0,
-        403,
-        "an ops token does not list"
+        w.get(list, Some(&provision)).await.0,
+        401,
+        "a provisioning token names no operator"
     );
+    assert_eq!(
+        w.get(list, Some(&ops_token(w.a.1))).await.0,
+        403,
+        "a token bound to one workspace does not list them all"
+    );
+    let no_act = sign(&operator_claims("platform:ops", None, None, 60, 60));
+    assert_eq!(w.get(list, Some(&no_act)).await.0, 401, "no operator");
 
     let put = |slug: &str, id: i64, token: Option<String>| {
         let mut req = w
@@ -1093,6 +1129,28 @@ async fn feedback_is_listed_with_a_provisioning_token_and_answered_with_an_ops_t
     assert_eq!(resp.status(), 200, "{body}");
     assert_eq!(body["state"], "answered");
     assert_eq!(body["answer"], "Check the forwarding rule.");
+    let mails: Vec<(String, String, String)> = {
+        use backend::schema::outbound_emails::dsl as o;
+        o::outbound_emails
+            .filter(o::idempotency_key.like(format!("feedback_answer:{in_a}:%")))
+            .select((o::recipient, o::subject, o::body_text))
+            .load(&mut w.pool.get().expect("conn"))
+            .expect("mails")
+    };
+    assert_eq!(mails.len(), 1, "the answer mail is queued");
+    assert_eq!(mails[0].0, "asker@sup-a.example");
+    assert!(
+        mails[0].1.contains("Nosdesk a répondu") && mails[0].1.contains("demande d'aide"),
+        "in the sender's language: {}",
+        mails[0].1
+    );
+    assert!(
+        mails[0]
+            .2
+            .contains(&format!("/help-and-feedback/requests/{in_a}")),
+        "{}",
+        mails[0].2
+    );
 
     // Unauthenticated, provisioning-scoped, another workspace's token and
     // another workspace's request are all refused, and change nothing.

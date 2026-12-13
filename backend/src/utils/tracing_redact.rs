@@ -88,6 +88,7 @@ const ALLOWED_FIELDS: &[&str] = &[
     "state_id",
     "sync_id",
     "bug_report_id",
+    "bug_report_ids",
     "client_session_id",
     "ticket_id",
     "ticket_number",
