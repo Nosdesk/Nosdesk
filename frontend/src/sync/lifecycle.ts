@@ -18,6 +18,7 @@ import * as idb from './idb'
 import * as queue from './queue'
 import { noteServerEcho } from './optimisticCreates'
 import { setReferenceFetcher } from '@nosdesk/core/sync/composables'
+import { noteUserFetch, resetUnresolvedUsers } from './unresolvedUsers'
 import { notifySyncActions } from '@nosdesk/core/sync/observers'
 import { applyWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { purgeAllCollabDocs } from '@/utils/collabLocalCache'
@@ -285,7 +286,7 @@ const SCHEMA_VERSIONS: Partial<Record<SyncAggregate, number>> = {
   assignment: 1,
   group_membership: 1,
   plugin: 1,
-  user: 2,
+  user: 3,
   asset: 1,
   asset_media: 2,
   asset_lifecycle_event: 1,
@@ -639,6 +640,7 @@ async function resyncFromScratch(newWorkspaceEpoch?: string): Promise<void> {
     // the hash: runBootstrap compares the server's against it and would
     // otherwise warn on a mismatch against an empty string every resync.
     pool.reset()
+    resetUnresolvedUsers()
     pool.setSchemaHash(state.schemaHash)
     for (const g of groups) pool.subscribe(g)
     if (groups.length > 0) await runBootstrap(groups)
@@ -1123,7 +1125,11 @@ async function fetchMissingTickets(ids: string[]): Promise<void> {
  * Lazy reference fetcher for the `user` aggregate. Bootstrap loads
  * the full workspace user set up-front, so this only fires when an
  * unknown uuid is referenced (e.g. a comment whose author was
- * created mid-session before that user.created SSE arrived).
+ * created mid-session before that user.created SSE arrived, or someone
+ * just added to a requester's ticket). A requester's bootstrap holds only
+ * the staff and the people their records name; a uuid the server doesn't
+ * return is someone they may not know of, and renders as "Someone"
+ * (`unresolvedUsers`).
  *
  * Lives in lifecycle.ts (rather than the directory composable) so
  * it's installed once at hydrate-time, before any UserCell mounts.
@@ -1135,6 +1141,10 @@ async function fetchMissingUsers(uuids: string[]): Promise<void> {
   const { default: userService } = await import('@/services/userService')
   try {
     const users = await userService.getUsersBatch(uuids)
+    noteUserFetch(
+      uuids,
+      users.map((u) => String(u.uuid)),
+    )
     for (const user of users) {
       pool.upsert('user', user.uuid, {
         uuid: user.uuid,
@@ -1276,6 +1286,7 @@ export async function tearDown(): Promise<void> {
   queue.setIdbHandle(null)
   setReferenceFetcher(null)
   pool.reset()
+  resetUnresolvedUsers()
   state.schemaHash = ''
   state.memoryOnly = false
   state.openArgs = null

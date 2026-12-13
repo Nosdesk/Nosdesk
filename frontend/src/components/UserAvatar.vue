@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useReference } from '@nosdesk/core/sync/composables'
+import { translate } from '@nosdesk/core/i18n'
+import { isUnresolvedUser } from '@/sync/unresolvedUsers'
 import { assetUrl } from '@nosdesk/core/transport'
 import type { User } from '@nosdesk/core/types/user'
 
@@ -41,9 +43,14 @@ const router = useRouter()
 // lazy fetch when a referenced uuid isn't already in the pool.
 const liveUser = useReference<User>('user', () => props.uuid ?? null)
 
-const displayName = computed<string>(
-  () => liveUser.value?.name ?? props.fallbackName ?? '',
-)
+// A key the server won't resolve for this viewer (someone a requester may
+// not know of) reads "Someone", never a blank name or a skeleton that never
+// settles.
+const displayName = computed<string>(() => {
+  const name = liveUser.value?.name || props.fallbackName || ''
+  if (name) return name
+  return isUnresolvedUser(props.uuid) ? translate('person-unseen', undefined, 'Someone') : ''
+})
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200
 // `avatar_url`. Small chips upscale the thumb cleanly; the
