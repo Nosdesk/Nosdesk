@@ -52,7 +52,7 @@ impl std::error::Error for LocalKeyError {}
 /// scheme bump is a clean break. NEVER reuse this string for any
 /// other encryption purpose, and don't change it without a
 /// migration — changing it invalidates all existing ciphertexts.
-const AAD_CONTEXT: &[u8] = b"nosdesk.plugin.local_sk.v1";
+pub(crate) const AAD_CONTEXT: &[u8] = b"nosdesk.plugin.local_sk.v1";
 
 /// Return the existing local key's fingerprint + base64 pubkey, or
 /// generate a fresh keypair, persist it encrypted, and return the
@@ -78,6 +78,7 @@ pub fn ensure_local_signing_key(conn: &mut DbConnection) -> Result<LocalKeyInfo,
     let fingerprint = signing::fingerprint(&pubkey);
 
     let kr = encryption::keyring();
+    // encrypted-column: plugin_local_signing_key.encrypted_sk
     let encrypted = kr
         .encrypt(&pkcs8, AAD_CONTEXT)
         .map_err(|e| LocalKeyError::Encrypt(e.to_string()))?;

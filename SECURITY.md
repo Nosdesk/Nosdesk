@@ -46,9 +46,32 @@ Rotating `JWT_SECRET` signs everyone out. Before rotating it, run
 The erasure ledger keeps hashes of erased people's addresses under that key,
 which is derived from `JWT_SECRET` until you set it, so it must never change.
 
-`MFA_KEK_V1` encrypts MFA secrets, channel credentials and plugin secrets at
-rest. To rotate it, add `MFA_KEK_V2` and set `MFA_KEK_VERSION=2`. Keep `MFA_KEK_V1` set as well: existing rows are
-re-encrypted only when they're next written.
+`MFA_KEK_V1` encrypts stored secrets at rest: MFA secrets, mailbox, SMTP, LDAP
+and SSO credentials, DKIM keys, widget and plugin secrets, the plugin signing
+key and the stored licence.
+
+### Rotating the encryption key
+
+Each stored secret records which key encrypted it, so old and new keys can be
+loaded side by side while you move to a new one.
+
+1. Generate a new key with `openssl rand -hex 32` and set it as `MFA_KEK_V2`.
+   Keep `MFA_KEK_V1` set.
+2. Set `MFA_KEK_VERSION=2` and restart Nosdesk. New secrets are now encrypted
+   with V2, and secrets under V1 still open.
+3. Re-encrypt the stored secrets under V2:
+   `docker compose exec nosdesk nosdesk-cli secrets rewrap`. It runs while
+   Nosdesk is up, prints a line per kind of secret, and can be run again
+   safely. Add `--dry-run` to see what would change first.
+4. Confirm with `nosdesk-cli secrets rewrap --check`. It counts stored secrets
+   per key version and should show only `v2`.
+5. Keep `MFA_KEK_V1` until every backup taken before step 3 has aged out,
+   since restoring one of those brings back secrets that need V1. Then remove
+   `MFA_KEK_V1` and restart. Keep a copy of V1 offline in case an old backup
+   ever has to be restored.
+
+If `--check` reports a version as not loaded, a secret is under a key this
+server doesn't have. Find that key before removing any other.
 
 ### Reverse proxy
 

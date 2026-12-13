@@ -216,6 +216,7 @@ pub(crate) fn encrypt_plugin_secret(
     plugin_uuid: &Uuid,
     setting_key: &str,
 ) -> Result<String, encryption::CryptoError> {
+    // encrypted-column: plugin_data.value
     let blob = encryption::keyring().encrypt(
         plaintext.as_bytes(),
         &plugin_secret_aad(plugin_uuid, setting_key),
