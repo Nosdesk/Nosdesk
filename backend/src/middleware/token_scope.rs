@@ -86,6 +86,13 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
         return ScopeRequirement::Capability(Domain::Tickets, Action::Write);
     }
 
+    // The MCP endpoint: every call is a POST whatever the tool does, so the
+    // route asks only whether the token may use MCP at all. The tool registry
+    // checks `mcp:write` for each write tool (`services::tools`).
+    if rest.split(['/', '?']).next() == Some("mcp") {
+        return ScopeRequirement::Capability(Domain::Mcp, Action::Read);
+    }
+
     let action = action_for(method, rest);
     // The workspace's feature map is what a ticket integration reads to know
     // whether SLA runs; its writes live under /admin/ and need `admin`.
@@ -309,6 +316,28 @@ mod tests {
             );
             assert!(claims_may_call(&full, &Method::POST, path));
         }
+    }
+
+    #[test]
+    fn the_mcp_endpoint_needs_an_mcp_scope() {
+        for scope in ["mcp:read", "mcp:write", "*:read", "full"] {
+            let claims = claims_scoped(scope);
+            assert!(
+                claims_may_call(&claims, &Method::POST, "/api/mcp"),
+                "{scope} should reach the MCP endpoint"
+            );
+        }
+        for scope in ["tickets:write", "docs:read", "analytics:read", "admin"] {
+            let claims = claims_scoped(scope);
+            assert!(
+                !claims_may_call(&claims, &Method::POST, "/api/mcp"),
+                "{scope} must not reach the MCP endpoint"
+            );
+        }
+        // The MCP scope opens nothing else.
+        let mcp = claims_scoped("mcp:write");
+        assert!(!claims_may_call(&mcp, &Method::GET, "/api/tickets/5"));
+        assert!(!claims_may_call(&mcp, &Method::POST, "/api/tickets"));
     }
 
     #[test]

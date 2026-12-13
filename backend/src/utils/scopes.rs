@@ -24,6 +24,9 @@ pub enum Domain {
     Notifications,
     Audit,
     Admin,
+    /// The MCP endpoint's tools (`services::tools`): read tools need
+    /// `mcp:read`, write tools `mcp:write`.
+    Mcp,
 }
 
 impl Domain {
@@ -40,6 +43,7 @@ impl Domain {
             "notifications" => Self::Notifications,
             "audit" => Self::Audit,
             "admin" => Self::Admin,
+            "mcp" => Self::Mcp,
             _ => return None,
         })
     }
@@ -72,6 +76,8 @@ pub const VALID_TOKEN_SCOPES: &[&str] = &[
     "notifications:write",
     "audit:read",
     "admin",
+    "mcp:read",
+    "mcp:write",
 ];
 
 /// True if `scope` is a recognised, mintable scope string.
@@ -232,6 +238,23 @@ mod tests {
         assert!(s.grants(Domain::Assets, Action::Read));
         assert!(!s.grants(Domain::Assets, Action::Write));
         assert!(!s.grants(Domain::Docs, Action::Read));
+    }
+
+    #[test]
+    fn mcp_scopes_grant_the_mcp_domain_only() {
+        let read = ScopeSet::parse("mcp:read");
+        assert!(read.grants(Domain::Mcp, Action::Read));
+        assert!(!read.grants(Domain::Mcp, Action::Write));
+        assert!(!read.grants(Domain::Tickets, Action::Read));
+        let write = ScopeSet::parse("mcp:write");
+        assert!(write.grants(Domain::Mcp, Action::Read));
+        assert!(write.grants(Domain::Mcp, Action::Write));
+        assert!(!write.grants(Domain::Tickets, Action::Write));
+        // A read-everything token reads through MCP too; a ticket token doesn't.
+        assert!(ScopeSet::parse("*:read").grants(Domain::Mcp, Action::Read));
+        assert!(!ScopeSet::parse("*:read").grants(Domain::Mcp, Action::Write));
+        assert!(!ScopeSet::parse("tickets:write").grants(Domain::Mcp, Action::Read));
+        assert!(is_valid_token_scope("mcp:read") && is_valid_token_scope("mcp:write"));
     }
 
     #[test]
