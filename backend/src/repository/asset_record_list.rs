@@ -14,7 +14,7 @@ use diesel::pg::Pg;
 use diesel::prelude::*;
 use diesel::query_builder::{BoxedSqlQuery, SqlQuery};
 use diesel::serialize::ToSql;
-use diesel::sql_types::{Array, BigInt, Date, HasSqlType, Integer, Nullable, Text};
+use diesel::sql_types::{Array, BigInt, Date, Double, HasSqlType, Integer, Nullable, Text};
 use diesel::QueryResult;
 
 use crate::db::DbConnection;
@@ -397,11 +397,19 @@ struct IdRow {
 /// A page of `filter`'s records sorted by `sort`, with their assets: from
 /// `offset`, at most `limit` of them (every one without a limit). Grouped,
 /// the rows run group by group in `groups`' order, sorted within each.
+///
+/// By cost, `cost_factors` (a currency and what one minor unit of it is
+/// worth in one common currency) sort the costs by what they convert to;
+/// costs in a currency without a factor follow, by currency. Without
+/// factors costs sort by their minor units. The factors only order the rows:
+/// no converted figure leaves the query.
+#[allow(clippy::too_many_arguments)]
 pub fn page(
     conn: &mut DbConnection,
     filter: &ListFilter,
     sort: Sort,
     descending: bool,
+    cost_factors: &[(String, f64)],
     grouped: Option<(GroupAxis, &[Group])>,
     offset: i64,
     limit: Option<i64>,
@@ -414,6 +422,18 @@ pub fn page(
         query = query.sql("array_position(");
         query = query.bind::<Array<Text>, _>(keys);
         query = query.sql(format!(", {}), ", axis.key_sql()));
+    }
+    if sort == Sort::Cost && !cost_factors.is_empty() {
+        let (codes, factors): (Vec<String>, Vec<f64>) = cost_factors.iter().cloned().unzip();
+        let dir = if descending { "DESC" } else { "ASC" };
+        query = query.sql("(r.cost_minor * (SELECT fx.f FROM unnest(");
+        query = query.bind::<Array<Text>, _>(codes);
+        query = query.sql("::text[], ");
+        query = query.bind::<Array<Double>, _>(factors);
+        query = query.sql(format!(
+            "::float8[]) AS fx(code, f) WHERE fx.code = r.cost_currency::text)) {dir} NULLS LAST, \
+             r.cost_currency ASC NULLS LAST, "
+        ));
     }
     query = query.sql(order_sql(sort, descending));
     if let Some(limit) = limit {

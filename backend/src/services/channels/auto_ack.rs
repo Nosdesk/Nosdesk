@@ -441,6 +441,7 @@ pub(crate) mod tests {
             country_code: None,
             regional_confirmed_at: None,
             regional_confirmed_by: None,
+            exchange_rates: None,
         }
     }
 

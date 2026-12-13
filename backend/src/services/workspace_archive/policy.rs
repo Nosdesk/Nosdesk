@@ -223,6 +223,9 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     // The workspace's shape: an admin's choices, carried like the settings.
     // A target's seeded SLA-off row gives way to the source's choices.
     t("workspace_features", Replace),
+    // Exchange rates an admin entered. The fetched reference rates are not
+    // workspace data and stay with the deployment.
+    t("workspace_exchange_rates", Replace),
     t("user_field_schema", Replace),
     t("workspace_notification_defaults", Replace),
     t("documentation_collections", Replace),

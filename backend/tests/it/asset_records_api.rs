@@ -479,6 +479,113 @@ async fn the_currency_a_person_reads_totals_in_never_changes_what_is_stored() {
 }
 
 #[actix_web::test]
+async fn costs_sort_by_what_they_convert_to_while_rates_are_on_and_nothing_converted_leaves() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    add_repair(&f).await;
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                currency_code: Some(Some("AUD".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
+    let cost = |day: &str, amount: &str, currency: &str| {
+        let mut body = repair(day);
+        body["cost"] = json!({ "amount": amount, "currency": currency });
+        body
+    };
+    let aud_100 = create(&f, f.agent, cost("2024-01-01", "100", "AUD")).await;
+    let usd_80 = create(&f, f.agent, cost("2024-01-02", "80", "USD")).await;
+    let aud_90 = create(&f, f.agent, cost("2024-01-03", "90", "AUD")).await;
+    let jpy = create(&f, f.agent, cost("2024-01-04", "50000", "JPY")).await;
+
+    let order = |list: &Value| -> Vec<i64> {
+        list["records"]
+            .as_array()
+            .expect("records")
+            .iter()
+            .map(|r| r["id"].as_i64().expect("id"))
+            .collect()
+    };
+    let uri = "/api/assets/records?sort=cost&dir=desc";
+    let (status, before) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    // Without rates, by minor units.
+    assert_eq!(order(&before), [jpy, aud_100, aud_90, usd_80]);
+
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                exchange_rates: Some(Some("manual".to_string())),
+                ..Default::default()
+            },
+        )?;
+        backend::repository::exchange_rates::set_manual(
+            c,
+            "USD",
+            "AUD",
+            &"1.5".parse().expect("rate"),
+            f.agent,
+        )
+    });
+    let (status, after) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    // US$80 is A$120; the yen has no rate, so it follows.
+    assert_eq!(order(&after), [usd_80, aud_100, aud_90, jpy]);
+    let (_, ascending) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/assets/records?sort=cost&dir=asc",
+        None,
+    )
+    .await;
+    assert_eq!(order(&ascending), [aud_90, aud_100, usd_80, jpy]);
+
+    // The rates order the rows and change nothing the list says.
+    let strip = |mut v: Value| {
+        for r in v["records"].as_array_mut().expect("records") {
+            r.as_object_mut().expect("record").remove("id");
+        }
+        v["records"] = json!(v["records"].as_array().map(Vec::len));
+        v
+    };
+    assert_eq!(
+        strip(before.clone())["totals"],
+        strip(after.clone())["totals"]
+    );
+    let keys = |v: &Value| {
+        let mut k: Vec<String> = v.as_object().expect("list").keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&before), keys(&after));
+    let record_keys = |v: &Value| {
+        let mut k: Vec<String> = v["records"][0]
+            .as_object()
+            .expect("record")
+            .keys()
+            .cloned()
+            .collect();
+        k.sort();
+        k
+    };
+    assert_eq!(record_keys(&before), record_keys(&after));
+    let stored: Vec<Value> = after["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .map(|r| r["cost"].clone())
+        .collect();
+    assert!(stored.contains(&json!({ "amount": "80.00", "currency": "USD", "amount_minor": 8000 })));
+}
+
+#[actix_web::test]
 async fn a_source_reference_answers_a_second_post_with_the_existing_record() {
     let db = common::TestDb::new();
     let f = seed(&db);

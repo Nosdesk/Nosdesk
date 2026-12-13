@@ -994,6 +994,19 @@ diesel::table! {
 }
 
 diesel::table! {
+    exchange_rates (source, rate_date, base, quote) {
+        rate_date -> Date,
+        #[max_length = 3]
+        base -> Bpchar,
+        #[max_length = 3]
+        quote -> Bpchar,
+        rate -> Numeric,
+        source -> Text,
+        fetched_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     group_includes (parent_group_id, child_group_id) {
         parent_group_id -> Int4,
         child_group_id -> Int4,
@@ -1833,6 +1846,7 @@ diesel::table! {
         country_code -> Nullable<Bpchar>,
         regional_confirmed_at -> Nullable<Timestamptz>,
         regional_confirmed_by -> Nullable<Uuid>,
+        exchange_rates -> Nullable<Text>,
     }
 }
 
@@ -2543,6 +2557,19 @@ diesel::table! {
 }
 
 diesel::table! {
+    workspace_exchange_rates (workspace_id, base, quote) {
+        workspace_id -> Int4,
+        #[max_length = 3]
+        base -> Bpchar,
+        #[max_length = 3]
+        quote -> Bpchar,
+        rate -> Numeric,
+        updated_at -> Timestamptz,
+        updated_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
     workspace_export_jobs (id) {
         id -> Uuid,
         workspace_id -> Int4,
@@ -2952,6 +2979,8 @@ diesel::joinable!(working_calendar_holidays -> workspaces (workspace_id));
 diesel::joinable!(working_calendars -> users (created_by));
 diesel::joinable!(working_calendars -> workspaces (workspace_id));
 diesel::joinable!(workspace_email_settings -> workspaces (workspace_id));
+diesel::joinable!(workspace_exchange_rates -> users (updated_by));
+diesel::joinable!(workspace_exchange_rates -> workspaces (workspace_id));
 diesel::joinable!(workspace_export_jobs -> workspaces (workspace_id));
 diesel::joinable!(workspace_features -> users (updated_by));
 diesel::joinable!(workspace_features -> workspaces (workspace_id));
@@ -3023,6 +3052,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     documentation_subscriptions,
     email_suppressions,
     erasure_ledger,
+    exchange_rates,
     group_includes,
     groups,
     idempotency_keys,
@@ -3105,6 +3135,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     working_calendar_holidays,
     working_calendars,
     workspace_email_settings,
+    workspace_exchange_rates,
     workspace_export_jobs,
     workspace_features,
     workspace_file_purges,
