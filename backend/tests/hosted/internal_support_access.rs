@@ -16,7 +16,9 @@
 //!     reads the row back; a replayed token and a failed log insert fail;
 //!   * a `view` grant can't change anything, and a read route can't write;
 //!   * unbilled: no member, user or session row appears;
-//!   * the ops route takes an ops token and nothing else.
+//!   * the ops route takes an ops token and nothing else;
+//!   * Help page feedback: the console's list takes a provisioning token,
+//!     and an answer takes an ops token for the request's own workspace.
 
 use actix_web::{web, App, HttpResponse};
 use diesel::prelude::*;
@@ -25,7 +27,7 @@ use uuid::Uuid;
 
 use backend::extractors::support_auth::{support_route, SupportClass, SupportRoute};
 use backend::extractors::SupportContext;
-use backend::handlers::{internal_support, internal_workspaces};
+use backend::handlers::{internal_feedback, internal_support, internal_workspaces};
 use backend::middleware::idempotency_middleware;
 use backend::repository::workspaces::SeatWriteAuthority;
 use backend::sync::actor::ActorContext;
@@ -284,7 +286,8 @@ async fn world() -> World {
                             .configure(test_support_routes),
                     )
                     .configure(internal_workspaces::config)
-                    .configure(internal_support::config),
+                    .configure(internal_support::config)
+                    .configure(internal_feedback::config),
             )
     });
     let client = awc::Client::new();
@@ -349,6 +352,7 @@ impl World {
             "GET" => self.client.get(url),
             "POST" => self.client.post(url),
             "PATCH" => self.client.patch(url),
+            "PUT" => self.client.put(url),
             "DELETE" => self.client.delete(url),
             other => panic!("method {other}"),
         };
@@ -413,6 +417,7 @@ async fn no_standing_access_without_a_grant_and_a_grant_opens_nothing_else() {
     let others: Vec<(&str, &str)> = internal_workspaces::ROUTES
         .iter()
         .chain(internal_support::ROUTES)
+        .chain(internal_feedback::ROUTES)
         .copied()
         .collect();
     assert!(
@@ -1015,6 +1020,112 @@ async fn ops_setup_takes_an_ops_token_only() {
         0,
         "aggregates are not logged per record"
     );
+}
+
+/// A request sent from the Help page in `workspace_id`, as the superuser.
+fn feedback_row(pool: &backend::db::Pool, workspace_id: i32, person: Uuid, body: &str) -> i64 {
+    #[derive(QueryableByName)]
+    struct Id {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        id: i64,
+    }
+    diesel::sql_query(
+        "INSERT INTO bug_reports \
+           (workspace_id, user_uuid, session_id, kind, description, build_sha, occurred_at) \
+         VALUES ($1, $2, gen_random_uuid(), 'help', $3, 'abc1234', now()) RETURNING id",
+    )
+    .bind::<diesel::sql_types::Integer, _>(workspace_id)
+    .bind::<diesel::sql_types::Uuid, _>(person)
+    .bind::<diesel::sql_types::Text, _>(body)
+    .get_result::<Id>(&mut pool.get().expect("conn"))
+    .expect("feedback row")
+    .id
+}
+
+#[actix_web::test]
+async fn feedback_is_listed_with_a_provisioning_token_and_answered_with_an_ops_token() {
+    let w = world().await;
+    let person = common::insert_plain_user(&mut w.pool.get().expect("conn"), "Asker");
+    let in_a = feedback_row(&w.pool, w.a.0, person, "Replies go missing in A");
+    let in_b = feedback_row(&w.pool, w.b.0, person, "A question from B");
+
+    // The console's list: every workspace's, with where each came from.
+    let provision = common::mint_platform_jwt("platform:provision", 300);
+    let (status, body) = w.get("/api/internal/v1/feedback", Some(&provision)).await;
+    assert_eq!(status, 200, "{body}");
+    let listed: Vec<(i64, String)> = body["requests"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_i64().expect("id"),
+                r["workspace_slug"].as_str().expect("slug").to_string(),
+            )
+        })
+        .collect();
+    assert!(listed.contains(&(in_a, A.to_string())), "{body}");
+    assert!(listed.contains(&(in_b, B.to_string())), "{body}");
+    assert_eq!(body["unread"], 2);
+    assert_eq!(w.get("/api/internal/v1/feedback", None).await.0, 401);
+    assert_eq!(
+        w.get("/api/internal/v1/feedback", Some(&ops_token(w.a.1)))
+            .await
+            .0,
+        403,
+        "an ops token does not list"
+    );
+
+    let put = |slug: &str, id: i64, token: Option<String>| {
+        let mut req = w
+            .client
+            .put(w.srv.url(&format!(
+                "/api/internal/v1/workspaces/{slug}/ops/feedback/{id}"
+            )))
+            .insert_header(("Idempotency-Key", Uuid::new_v4().to_string()));
+        if let Some(t) = token {
+            req = req.insert_header(("Authorization", format!("Bearer {t}")));
+        }
+        req.send_json(&json!({"state": "answered", "answer": "Check the forwarding rule."}))
+    };
+    let mut resp = put(A, in_a, Some(ops_token(w.a.1))).await.expect("send");
+    let body: Value = serde_json::from_slice(&resp.body().await.expect("body")).expect("json");
+    assert_eq!(resp.status(), 200, "{body}");
+    assert_eq!(body["state"], "answered");
+    assert_eq!(body["answer"], "Check the forwarding rule.");
+
+    // Unauthenticated, provisioning-scoped, another workspace's token and
+    // another workspace's request are all refused, and change nothing.
+    assert_eq!(put(A, in_b, None).await.expect("send").status(), 401);
+    assert_eq!(
+        put(A, in_b, Some(provision.clone()))
+            .await
+            .expect("send")
+            .status(),
+        401
+    );
+    assert_eq!(
+        put(A, in_a, Some(ops_token(w.b.1)))
+            .await
+            .expect("send")
+            .status(),
+        404,
+        "B's token on A's slug"
+    );
+    assert_eq!(
+        put(A, in_b, Some(ops_token(w.a.1)))
+            .await
+            .expect("send")
+            .status(),
+        404,
+        "B's request through A"
+    );
+    let state_of_b: String = backend::schema::bug_reports::table
+        .find(in_b)
+        .select(backend::schema::bug_reports::state)
+        .first(&mut w.pool.get().expect("conn"))
+        .expect("state");
+    assert_eq!(state_of_b, "received");
 }
 
 #[actix_web::test]
