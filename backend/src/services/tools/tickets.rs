@@ -167,9 +167,12 @@ fn create_schema() -> Value {
 async fn access(ctx: &ToolCtx, number: i32) -> Result<TicketAccess, ToolError> {
     match TicketAccess::for_number(ctx.req(), number).await {
         Ok(access) => Ok(access),
+        // A refusal maps to its kind; a refusal that somehow reads as a
+        // success is still no access.
         Err(e) => Err(handler_result_json(Err(e))
             .await
-            .expect_err("an access refusal is an error")),
+            .err()
+            .unwrap_or_else(ToolError::unavailable)),
     }
 }
 
@@ -571,15 +574,28 @@ fn create_ticket(ctx: &ToolCtx, args: Value) -> ToolFuture<'_> {
             .and_then(|n| i32::try_from(n).ok())
             .ok_or_else(ToolError::unavailable)?;
 
-        if let Some(text) = description {
-            let access = access(ctx, number).await?;
-            add_comment(ctx, access, text, staff).await?;
-        }
-        Ok(json!({
+        let mut out = json!({
             "ticket_number": number,
             "title": ticket["title"],
             "priority": ticket["priority"],
-        }))
+        });
+        // The ticket and its first comment commit separately. Once the ticket
+        // exists the call reports it, so an agent that retries doesn't open a
+        // second one; a description that didn't save is said so plainly.
+        if let Some(text) = description {
+            let saved = match access(ctx, number).await {
+                Ok(access) => add_comment(ctx, access, text, staff).await,
+                Err(e) => Err(e),
+            };
+            out["description_saved"] = json!(saved.is_ok());
+            if saved.is_err() {
+                out["warning"] = json!(format!(
+                    "Ticket #{number} was created, but its description wasn't saved. \
+                     Add it with add_internal_note; don't create the ticket again."
+                ));
+            }
+        }
+        Ok(out)
     })
 }
 
