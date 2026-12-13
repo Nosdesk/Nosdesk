@@ -16,3 +16,5 @@ ALTER TABLE public.site_settings
 
 INSERT INTO public.data_class_column_entries (table_name, column_name, class) VALUES
     ('site_settings', 'country_code', 'content');
+-- Every user column of a workspace table keeps a contact in its home.
+SELECT public.address_install_contact_guards();

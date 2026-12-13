@@ -328,10 +328,22 @@ async fn agents_write_records_with_warnings_and_edits_hold_to_their_version() {
         .any(|w| w["code"] == "before_purchase"));
     let id = record["id"].as_i64().expect("id");
 
-    // A cost without a code is in the workspace currency (none set: the
-    // default locale's suggestion).
+    // A cost without a code is in the workspace currency: refused while the
+    // workspace has none, else the one its country uses.
     let mut body = repair("2024-02-01");
     body["cost"] = json!({ "amount": "10" });
+    let (status, refused) = call(&f, f.agent, Method::POST, &uri, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                country_code: Some(Some("US".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
     let (status, created) = call(&f, f.agent, Method::POST, &uri, Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["record"]["cost"]["currency"], "USD");
