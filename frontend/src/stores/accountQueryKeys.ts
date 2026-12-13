@@ -12,4 +12,11 @@
 /** `GET /api/me/workspaces`: the workspaces the account belongs to. */
 export const MY_WORKSPACES_KEY = ['my-workspaces'] as const;
 
-export const ACCOUNT_SCOPED_QUERY_KEYS: ReadonlyArray<readonly string[]> = [MY_WORKSPACES_KEY];
+/** `GET /api/admin/bug-reports`: the platform admin's list of Help page
+ *  requests from every workspace, the same whichever workspace is open. */
+export const PLATFORM_FEEDBACK_KEY = ['platform-feedback'] as const;
+
+export const ACCOUNT_SCOPED_QUERY_KEYS: ReadonlyArray<readonly string[]> = [
+  MY_WORKSPACES_KEY,
+  PLATFORM_FEEDBACK_KEY,
+];

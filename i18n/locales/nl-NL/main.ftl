@@ -13652,6 +13652,7 @@ feedback-form-to-self-hosted = Het blijft op deze server, waar de beheerders het
 feedback-form-cancel = Annuleren
 feedback-form-send = Versturen
 feedback-form-error = Versturen is niet gelukt. Probeer het zo opnieuw.
+feedback-form-too-long = Dit is te lang om te versturen. Maak het wat korter.
 feedback-answer-subject = { $from ->
     [hosted] Nosdesk heeft
    *[other] De beheerders van deze server hebben

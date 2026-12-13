@@ -31,6 +31,9 @@ use crate::services::feedback::{self, AnswerRequest};
 use crate::utils::rbac;
 
 const MAX_DESCRIPTION_LEN: usize = 4000;
+/// The stored text's size limit (`bug_reports_description_size`, under 4096
+/// bytes). Accented and non-Latin text reaches it before 4000 characters.
+const MAX_DESCRIPTION_BYTES: usize = 4095;
 const MAX_QUERY_LEN: usize = 256;
 const MAX_URL_LEN: usize = 2048;
 const MAX_USER_AGENT_LEN: usize = 512;
@@ -415,8 +418,8 @@ fn normalise_description(raw: String) -> Result<String, &'static str> {
     if cleaned.is_empty() {
         return Err("Description is required");
     }
-    if cleaned.chars().count() > MAX_DESCRIPTION_LEN {
-        return Err("Description is too long");
+    if cleaned.chars().count() > MAX_DESCRIPTION_LEN || cleaned.len() > MAX_DESCRIPTION_BYTES {
+        return Err("Description is too long. Shorten it and send again.");
     }
     Ok(cleaned)
 }
@@ -542,6 +545,17 @@ mod tests {
     fn description_requires_non_empty() {
         assert!(normalise_description("   ".into()).is_err());
         assert_eq!(normalise_description("  hi  ".into()).unwrap(), "hi");
+    }
+
+    #[test]
+    fn description_is_capped_by_its_stored_size_as_well_as_characters() {
+        // 2100 accented characters are under 4000 characters but over the
+        // 4096 bytes the table holds; 1400 CJK characters are 4200 bytes.
+        assert!(normalise_description("é".repeat(2100)).is_err());
+        assert!(normalise_description("漢".repeat(1400)).is_err());
+        assert!(normalise_description("é".repeat(2000)).is_ok());
+        assert!(normalise_description("a".repeat(4000)).is_ok());
+        assert!(normalise_description("a".repeat(4001)).is_err());
     }
 
     #[test]

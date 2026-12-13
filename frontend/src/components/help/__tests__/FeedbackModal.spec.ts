@@ -94,4 +94,13 @@ describe('the feedback form', () => {
     expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Replies go missing')
     expect(wrapper?.findComponent(FeedbackModal).emitted('sent')).toBeUndefined()
   })
+
+  it('stops a request too large to store, counting bytes, not characters', async () => {
+    await open({ kind: 'help' })
+    // 2100 accented characters fit the 4000-character box but not the
+    // 4096 bytes the server stores.
+    await typeAndSend('é'.repeat(2100))
+    expect(document.body.textContent).toContain('feedback-form-too-long')
+    expect(send).not.toHaveBeenCalled()
+  })
 })

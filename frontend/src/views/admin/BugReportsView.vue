@@ -22,7 +22,8 @@ import {
 import { getServerVersion, isHostedDeploymentRef } from '@nosdesk/core/services/instanceConfig';
 import { formatDateTime } from '@nosdesk/core/utils/dateUtils';
 import { useAuthStore } from '@/stores/auth';
-import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery';
+import { useQuery, useQueryCache } from '@pinia/colada';
+import { PLATFORM_FEEDBACK_KEY } from '@/stores/accountQueryKeys';
 import EmptyState from '@/components/common/EmptyState.vue';
 import AlertMessage from '@/components/common/AlertMessage.vue';
 import Button from '@/components/common/Button.vue';
@@ -48,8 +49,9 @@ const filterOptions = computed(() => [
 
 // Backend gates with require_platform_admin; skip the call for anyone else and
 // show the forbidden notice instead of a 403 error flash.
-const query = useWorkspaceQuery({
-  key: () => ['admin-bug-reports', filter.value],
+// Platform-wide, so a workspace switch keeps it rather than refetching.
+const query = useQuery({
+  key: () => [...PLATFORM_FEEDBACK_KEY, filter.value],
   query: () =>
     bugReportsService.list({
       limit: 50,
@@ -64,10 +66,10 @@ const loadError = computed(() => {
   return e instanceof Error ? e.message : t('admin-bug-reports-error-load');
 });
 
-const queryCache = useWorkspaceQueryCache();
+const queryCache = useQueryCache();
 const answering = ref<BugReportRow | null>(null);
 function onSaved() {
-  queryCache.invalidateQueries({ key: ['admin-bug-reports'] });
+  queryCache.invalidateQueries({ key: [...PLATFORM_FEEDBACK_KEY] });
 }
 
 function shortId(uuid: string | null): string {

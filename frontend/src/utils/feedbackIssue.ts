@@ -13,9 +13,10 @@ export const NOSDESK_ISSUES_NEW_URL = 'https://github.com/Nosdesk/Nosdesk/issues
 
 /** Longest title, in characters. */
 const MAX_TITLE = 80
-/** Longest body, in characters, so the URL stays well inside what browsers
- *  and GitHub accept. */
-const MAX_BODY = 4000
+/** Longest body once URL-encoded, so the URL stays well inside what
+ *  browsers and GitHub accept. Non-Latin text encodes to many times its
+ *  length, so the limit is on the encoded form. */
+const MAX_ENCODED_BODY = 6000
 
 export interface IssueRequest {
   body: string
@@ -27,6 +28,22 @@ function clip(text: string, max: number): string {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join('').trimEnd()}…`
 }
 
+/** `text` cut to fit `maxEncoded` once URL-encoded, ending in an ellipsis
+ *  when cut. Cuts whole characters, never inside one. */
+function clipEncoded(text: string, maxEncoded: number): string {
+  if (encodeURIComponent(text).length <= maxEncoded) return text
+  const room = maxEncoded - encodeURIComponent('…').length
+  let used = 0
+  let out = ''
+  for (const ch of text) {
+    const cost = encodeURIComponent(ch).length
+    if (used + cost > room) break
+    used += cost
+    out += ch
+  }
+  return `${out.trimEnd()}…`
+}
+
 /** The issue title: the request's first line. */
 export function issueTitle(request: IssueRequest): string {
   const firstLine = request.body.trim().split('\n')[0]?.trim() ?? ''
@@ -35,7 +52,7 @@ export function issueTitle(request: IssueRequest): string {
 
 /** The issue body, in English for the maintainers who read it. */
 export function issueBody(request: IssueRequest, version: string): string {
-  const lines = [clip(request.body.trim(), MAX_BODY), '']
+  const lines = [clipEncoded(request.body.trim(), MAX_ENCODED_BODY), '']
   if (request.query?.trim()) {
     lines.push(`Searched for: ${clip(request.query.trim(), 200)}`)
   }

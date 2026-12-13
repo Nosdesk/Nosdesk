@@ -13661,6 +13661,7 @@ feedback-form-to-self-hosted = Votre message reste sur ce serveur, où ses admin
 feedback-form-cancel = Annuler
 feedback-form-send = Envoyer
 feedback-form-error = Envoi impossible. Veuillez réessayer dans un instant.
+feedback-form-too-long = Ce texte est trop long pour être envoyé. Raccourcissez-le un peu.
 feedback-answer-subject = { $from ->
     [hosted] Nosdesk a répondu
    *[other] Les administrateurs de ce serveur ont répondu

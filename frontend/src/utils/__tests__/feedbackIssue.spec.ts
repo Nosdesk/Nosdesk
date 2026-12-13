@@ -24,7 +24,17 @@ describe('the prefilled issue', () => {
   it('keeps the title and body short enough for a URL', () => {
     const long = 'x'.repeat(10_000)
     expect(Array.from(issueTitle({ body: long })).length).toBeLessThanOrEqual(100)
-    expect(feedbackIssueUrl({ body: long }, '1.2.0').length).toBeLessThan(6000)
+    expect(feedbackIssueUrl({ body: long }, '1.2.0').length).toBeLessThan(7000)
+  })
+
+  it('keeps a non-Latin request short enough for a URL GitHub accepts', () => {
+    // 4000 CJK characters are 36 KB once encoded.
+    const url = feedbackIssueUrl({ body: '漢'.repeat(4000) }, '1.2.0')
+    expect(url.length).toBeLessThan(7000)
+    const body = new URL(url).searchParams.get('body') ?? ''
+    expect(body.startsWith('漢漢漢')).toBe(true)
+    expect(body).toContain('…')
+    expect(body).toContain('Nosdesk version: 1.2.0')
   })
 
   it('names an unknown version rather than leaving it blank', () => {
