@@ -1294,6 +1294,7 @@ fn customer_thread(
     conn: &mut DbConnection,
     ticket_id: i32,
     viewer: Uuid,
+    vis: &VisibilityContext,
 ) -> QueryResult<Vec<CustomerComment>> {
     let mut comments =
         crate::repository::comments::get_public_comments_by_ticket_id(conn, ticket_id)?;
@@ -1305,6 +1306,37 @@ fn customer_thread(
     authors.dedup();
     let users = crate::repository::users::get_user_map_by_uuids_with_persona(&authors, conn)?;
     let roles = crate::repository::user_helpers::workspace_roles_batch(&authors, conn);
+    // A mention carries the name and photo it was written with. The reader
+    // may know of only some people (`directory::roster`): anyone else a reply
+    // mentions reads "@Someone", keeping their key.
+    use crate::services::notifications::mentions;
+    let mut mentioned: Vec<Uuid> = comments
+        .iter()
+        .flat_map(|c| {
+            [
+                Some(&c.content),
+                c.new_content.as_ref(),
+                c.quoted_content.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .flat_map(|text| mentions::parse_mentions(text))
+        })
+        .collect();
+    mentioned.sort();
+    mentioned.dedup();
+    let unseen = crate::repository::directory::unseen_among_here(conn, vis, &mentioned)?;
+    let someone = crate::utils::i18n::tr(
+        &crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE)
+            .unwrap_or_default(),
+        "person-unseen",
+    );
+    let named = |text: String| -> String {
+        match mentions::without_unseen_names(&text, &unseen, &someone) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(out) => out,
+        }
+    };
     Ok(comments
         .into_iter()
         .map(|c| {
@@ -1328,11 +1360,11 @@ fn customer_thread(
                     })
                     .collect(),
                 id: c.id,
-                content: c.content,
+                content: named(c.content),
                 content_format: c.content_format,
                 render_kind: c.render_kind,
-                new_content: c.new_content,
-                quoted_content: c.quoted_content,
+                new_content: c.new_content.map(&named),
+                quoted_content: c.quoted_content.map(&named),
                 created_at: c.created_at,
             }
         })
@@ -1418,7 +1450,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
         let can_reply = can_view_ticket(conn, &own, ticket_id)?;
         let ticket = crate::repository::tickets::get_ticket_by_id(conn, ticket_id)?;
         let states = state_map(conn)?;
-        let comments = customer_thread(conn, ticket_id, viewer)?;
+        let comments = customer_thread(conn, ticket_id, viewer, &vis)?;
         // The requester's own answer to "is it fixed?", if they gave one.
         let rating = crate::repository::ticket_ratings::for_ticket(conn, ticket_id)?
             .filter(|r| r.rater_uuid == viewer)

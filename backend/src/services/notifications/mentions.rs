@@ -78,6 +78,54 @@ pub fn parse_ticket_references(content: &str) -> Vec<i32> {
     ids
 }
 
+/// `content` with each mention of someone in `unseen` naming them as
+/// `label` instead: a span loses its stored name and photo and reads
+/// `@label`, and `@[Name](uuid)` becomes `@[label](uuid)`. The person's key
+/// stays. For a reader who may not know of everyone a reply mentions (the
+/// portal: `repository::directory::roster`).
+pub fn without_unseen_names<'a>(
+    content: &'a str,
+    unseen: &std::collections::HashSet<Uuid>,
+    label: &str,
+) -> std::borrow::Cow<'a, str> {
+    if unseen.is_empty() {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    let unseen_uuid = |text: &str, re: &Regex| {
+        re.captures(text)
+            .and_then(|c| c.get(1))
+            .and_then(|m| Uuid::parse_str(m.as_str()).ok())
+            .filter(|u| unseen.contains(u))
+    };
+    let label = escape_text(label);
+    let spans = SPAN_ELEMENT_RE.replace_all(content, |caps: &regex::Captures| {
+        match unseen_uuid(&caps[0], &SPAN_UUID_RE) {
+            Some(uuid) => format!(
+                r#"<span data-mention="true" data-uuid="{uuid}" data-name="{label}" class="mention-chip" contenteditable="false">@{label}</span>"#
+            ),
+            None => caps[0].to_string(),
+        }
+    });
+    let markdown =
+        MARKDOWN_UUID_RE.replace_all(&spans, |caps: &regex::Captures| {
+            match unseen_uuid(&caps[0], &MARKDOWN_UUID_RE) {
+                Some(uuid) => format!("@[{label}]({uuid})"),
+                None => caps[0].to_string(),
+            }
+        });
+    match markdown {
+        std::borrow::Cow::Borrowed(_) => spans,
+        std::borrow::Cow::Owned(out) => std::borrow::Cow::Owned(out),
+    }
+}
+
+fn escape_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// Plain text for a notification body: mentions reduced to `@Name`, tags
 /// stripped, whitespace collapsed.
 pub fn strip_html_for_preview(content: &str) -> String {
@@ -113,6 +161,26 @@ mod tests {
 
     const A: &str = "0192aaaa-0000-7000-8000-000000000001";
     const B: &str = "0192aaaa-0000-7000-8000-000000000002";
+
+    #[test]
+    fn an_unseen_mention_reads_the_label_and_keeps_its_key() {
+        let a = Uuid::parse_str(A).unwrap();
+        let html = format!(
+            r#"<p><span data-mention="true" data-uuid="{A}" data-name="Alex Example" data-avatar-url="/a.png" class="mention-chip" contenteditable="false">@Alex Example</span> and <span data-mention="true" data-uuid="{B}" data-name="Bo" class="mention-chip">@Bo</span> @[Alex Example]({A}) @[Bo]({B})</p>"#
+        );
+        let out = without_unseen_names(&html, &[a].into_iter().collect(), "Someone");
+        assert!(!out.contains("Alex"), "{out}");
+        assert!(!out.contains("/a.png"), "{out}");
+        assert!(out.contains(&format!(r#"data-uuid="{A}" data-name="Someone""#)));
+        assert!(out.contains(">@Someone</span>"));
+        assert!(out.contains(&format!("@[Someone]({A})")));
+        assert!(out.contains(">@Bo</span>") && out.contains(&format!("@[Bo]({B})")));
+        assert_eq!(parse_mentions(&out), parse_mentions(&html));
+        assert_eq!(
+            without_unseen_names(&html, &Default::default(), "Someone"),
+            html
+        );
+    }
 
     #[test]
     fn markdown_form() {
