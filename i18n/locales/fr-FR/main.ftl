@@ -13590,3 +13590,4 @@ admin-regional-save = Enregistrer
 admin-regional-saved = Paramètres régionaux enregistrés
 admin-regional-save-error = Les paramètres régionaux n'ont pas été enregistrés
 admin-regional-load-error = Impossible de charger les paramètres régionaux
+onboarding-complete-regional-error = La région n’a pas été enregistrée. « Aller à votre espace de travail » l’ouvre quand même ; définissez la région plus tard dans les paramètres régionaux.

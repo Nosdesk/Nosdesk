@@ -16,10 +16,13 @@ vi.mock('@/router', () => ({
   landAfterLogin,
 }))
 const post = vi.hoisted(() => vi.fn())
+const get = vi.hoisted(() => vi.fn())
+const patch = vi.hoisted(() => vi.fn())
 vi.mock('@nosdesk/core/apiClient', () => ({
   default: {
     post,
-    get: vi.fn(),
+    get,
+    patch,
     defaults: { headers: { common: {} } },
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
@@ -30,6 +33,10 @@ const authService = vi.hoisted(() => ({
   clearSetupStatusCache: vi.fn(),
 }))
 vi.mock('@nosdesk/core/services/authService', () => ({ default: authService }))
+// The browser this admin set up from: Sydney, Australian English.
+vi.mock('@/utils/browserRegion', () => ({
+  browserRegion: () => ({ timeZone: 'Australia/Sydney', languages: ['en-AU', 'en'] }),
+}))
 // The animated hero needs a 2D canvas, which jsdom lacks.
 vi.mock('@/components/auth/AuthLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
 
@@ -129,5 +136,97 @@ describe('signing in elsewhere', () => {
 
     expect(await useAuthStore().login({ email: admin.email, password: 'secret' })).toBe(true)
     expect(landAfterLogin).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** The regional settings a fresh workspace reads as. */
+const freshRegional = {
+  language: 'en-US',
+  time_zone: 'UTC',
+  country: null,
+  currency: null,
+  confirmed_at: null,
+  confirmed_by: null,
+  effects: { open_bare_due_dates: 0, sla_calendar: null },
+  options: {
+    languages: ['en-AU', 'en-GB', 'en-US', 'fr-FR', 'nl-NL'],
+    countries: [
+      { code: 'AU', currency: 'AUD' },
+      { code: 'US', currency: 'USD' },
+    ],
+    currencies: ['AUD', 'USD'],
+  },
+}
+
+describe('the region on the finish screen', () => {
+  beforeEach(() => {
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    get.mockImplementation(async (url: string) => {
+      if (url === '/admin/regional') return { data: freshRegional }
+      throw new Error(`unexpected GET ${url}`)
+    })
+  })
+
+  const row = (view: VueWrapper, name: string) =>
+    view.find(`[data-test="regional-row-${name}"] [data-test="regional-value"]`).text()
+
+  it('shows the four rows read from the browser, each with Change', async () => {
+    const view = await createAdministrator()
+
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(true)
+    expect(row(view, 'timeZone')).toBe('Australia/Sydney')
+    expect(row(view, 'country')).toBe('Australia')
+    // No catalogue is loaded here, so the language shows as its tag.
+    expect(row(view, 'language')).toBe('en-AU')
+    expect(row(view, 'currency')).toContain('(AUD)')
+    expect(view.findAll('[data-test="regional-change"]')).toHaveLength(4)
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('saves them with Go to your workspace, then opens it', async () => {
+    patch.mockResolvedValue({ data: { ...freshRegional, confirmed_at: '2026-12-14T00:00:00Z' } })
+    const view = await createAdministrator()
+
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+
+    expect(patch).toHaveBeenCalledWith('/admin/regional', {
+      time_zone: 'Australia/Sydney',
+      language: 'en-AU',
+      country: 'AU',
+      currency: null,
+    })
+    expect(push).toHaveBeenLastCalledWith('/')
+  })
+
+  it('says so when they were not saved, and a second press goes in', async () => {
+    patch.mockRejectedValueOnce(new Error('offline'))
+    const view = await createAdministrator()
+
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-test="onboarding-regional-error"]').text()).toBe('onboarding-complete-regional-error')
+    expect(push).not.toHaveBeenCalledWith('/')
+
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+    expect(patch).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenLastCalledWith('/')
+  })
+
+  it('saves nothing on the way to an import', async () => {
+    const view = await createAdministrator()
+    await view.find('[data-test="onboarding-import"]').trigger('click')
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('stays away when the settings cannot be read', async () => {
+    get.mockRejectedValue(new Error('forbidden'))
+    const view = await createAdministrator()
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+    expect(patch).not.toHaveBeenCalled()
+    expect(push).toHaveBeenLastCalledWith('/')
   })
 })

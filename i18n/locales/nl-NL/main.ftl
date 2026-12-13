@@ -13581,3 +13581,4 @@ admin-regional-save = Opslaan
 admin-regional-saved = Regionale instellingen opgeslagen
 admin-regional-save-error = Regionale instellingen zijn niet opgeslagen
 admin-regional-load-error = Regionale instellingen konden niet worden geladen
+onboarding-complete-regional-error = De regio is niet opgeslagen. „Naar uw werkruimte” opent hem toch; stel de regio later in bij Regionale instellingen.

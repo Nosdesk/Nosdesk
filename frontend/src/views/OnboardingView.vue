@@ -16,6 +16,15 @@ import authService, {
 } from '@nosdesk/core/services/authService';
 import { useThemeStore } from '@/stores/theme';
 import { initialsFrom } from '@/utils/monogram';
+import { regionalService, type RegionalSettings } from '@nosdesk/core/services/regionalService';
+import { regionalPrefill } from '@nosdesk/core/utils/regionalPrefill';
+import { browserRegion } from '@/utils/browserRegion';
+import RegionalRows from '@/components/admin/regional/RegionalRows.vue';
+import {
+  draftFromPrefill,
+  updateFromDraft,
+  type RegionalDraft,
+} from '@/components/admin/regional/regionalDraft';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -124,6 +133,29 @@ watch(isComplete, async (done) => {
 
 const adminInitials = computed(() => initialsFrom(adminData.value.name));
 
+// The workspace's regional values, read from this browser and shown before
+// anything is saved; "Go to your workspace" confirms them. Read once the admin
+// is signed in, since the settings are an admin's. If they can't be read the
+// rows stay away and the workspace opens as before.
+const regional = ref<RegionalSettings | null>(null);
+const regionalDraft = ref<RegionalDraft | null>(null);
+const regionalError = ref('');
+watch(isComplete, async (done) => {
+  if (!done || regional.value) return;
+  try {
+    const settings = await regionalService.get();
+    const prefill = regionalPrefill(
+      browserRegion(),
+      settings.options.languages,
+      settings.options.countries.map((c) => c.code),
+    );
+    regional.value = settings;
+    regionalDraft.value = draftFromPrefill(prefill, settings);
+  } catch (error) {
+    console.error('Failed to read the regional settings:', error);
+  }
+});
+
 // Entering the workspace runs the sync bootstrap, a few seconds on a fresh
 // install, so the button says so rather than appearing to do nothing. The
 // view unmounts on arrival; the flag only resets if the navigation fails.
@@ -131,6 +163,19 @@ const isOpeningWorkspace = ref(false);
 const openWorkspace = async () => {
   if (isOpeningWorkspace.value) return;
   isOpeningWorkspace.value = true;
+  if (regionalDraft.value) {
+    try {
+      await regionalService.save(updateFromDraft(regionalDraft.value));
+    } catch (error) {
+      // Not saved: say so and stay. The rows go, so a second press opens
+      // the workspace, where Regional settings still reads as never set.
+      console.error('Failed to save the regional settings:', error);
+      regionalError.value = t('onboarding-complete-regional-error');
+      regionalDraft.value = null;
+      isOpeningWorkspace.value = false;
+      return;
+    }
+  }
   try {
     await router.push('/');
   } catch (error) {
@@ -372,6 +417,19 @@ onUnmounted(() => {
         </div>
         <span class="shrink-0 text-xs text-tertiary">{{ $t('onboarding-complete-role') }}</span>
       </div>
+
+      <!-- The workspace's region, read from this browser. Saved by the
+           button below; each row can be changed first. -->
+      <div
+        v-if="regional && regionalDraft"
+        class="flex flex-col gap-3 rounded-lg border border-default px-4 py-3"
+        data-test="onboarding-regional"
+      >
+        <RegionalRows v-model="regionalDraft" :options="regional.options" :disabled="isOpeningWorkspace" />
+      </div>
+      <p v-if="regionalError" role="alert" class="text-sm text-status-error" data-test="onboarding-regional-error">
+        {{ regionalError }}
+      </p>
 
       <div class="flex flex-col gap-3">
         <Button

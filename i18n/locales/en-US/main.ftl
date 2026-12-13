@@ -11728,3 +11728,4 @@ admin-regional-save = Save
 admin-regional-saved = Regional settings saved
 admin-regional-save-error = Regional settings were not saved
 admin-regional-load-error = Regional settings could not be loaded
+onboarding-complete-regional-error = The region was not saved. “Go to your workspace” opens it anyway; set the region later in Regional settings.
