@@ -2234,6 +2234,10 @@ admin-api-tokens-scope-domain-notifications = Notifications
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-mcp = Agents IA (MCP)
+admin-api-tokens-mcp-endpoint = Point de terminaison MCP
+admin-api-tokens-mcp-endpoint-hint = Donnez à un agent IA cette adresse et un jeton avec l'autorisation Agents IA. La lecture lui permet de rechercher et de lire ; l'écriture lui permet aussi d'ajouter des notes internes et de modifier ou d'ouvrir des tickets.
 admin-api-tokens-scope-custom-empty = Sélectionnez au moins une autorisation.
 admin-api-tokens-scope-chip-full = Accès complet
 admin-api-tokens-scope-chip-readonly = Lecture seule

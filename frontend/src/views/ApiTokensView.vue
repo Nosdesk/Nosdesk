@@ -114,6 +114,7 @@ const SCOPE_DOMAINS: ScopeDomainCfg[] = [
   { key: 'analytics', options: ['none', 'read'] },
   { key: 'audit', options: ['none', 'read'] },
   { key: 'admin', options: ['none', 'manage'] },
+  { key: 'mcp', options: ['none', 'read', 'write'] },
 ];
 const ACCESS_LEVELS = ['full', 'read', 'custom'] as const;
 type AccessLevel = (typeof ACCESS_LEVELS)[number];
@@ -244,6 +245,19 @@ const copyToken = async () => {
   }
 };
 
+// The address an AI agent's MCP host connects to with one of these tokens.
+const mcpEndpoint = `${window.location.origin}/api/mcp`;
+const copiedEndpoint = ref(false);
+const copyEndpoint = async () => {
+  try {
+    await navigator.clipboard.writeText(mcpEndpoint);
+    copiedEndpoint.value = true;
+    setTimeout(() => copiedEndpoint.value = false, 2000);
+  } catch (error) {
+    console.error('Failed to copy the MCP endpoint:', error);
+  }
+};
+
 // Confirm revoke
 const confirmRevoke = (token: ApiToken) => {
   tokenToRevoke.value = token;
@@ -290,6 +304,24 @@ const revokeToken = async () => {
           <span class="hidden xs:inline">{{ $t('admin-api-tokens-create') }}</span>
           <span class="xs:hidden">{{ $t('admin-api-tokens-create-short') }}</span>
         </Button>
+      </div>
+
+      <!-- Where AI agents connect with a token -->
+      <div class="flex flex-col gap-1 p-3 bg-surface-alt border border-default rounded-lg">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-medium text-primary">{{ $t('admin-api-tokens-mcp-endpoint') }}</span>
+          <code class="font-mono text-sm text-primary break-all" data-testid="mcp-endpoint">{{ mcpEndpoint }}</code>
+          <button
+            type="button"
+            @click="copyEndpoint"
+            class="ml-auto p-1.5 text-secondary hover:text-primary hover:bg-surface-hover rounded transition-colors"
+            :title="copiedEndpoint ? $t('admin-api-tokens-copied') : $t('admin-api-tokens-copy-title')"
+          >
+            <Icon v-if="!copiedEndpoint" name="copy" />
+            <Icon v-else name="check" class="text-status-success-ui" />
+          </button>
+        </div>
+        <p class="text-xs text-tertiary">{{ $t('admin-api-tokens-mcp-endpoint-hint') }}</p>
       </div>
 
       <!-- Success message -->

@@ -2230,6 +2230,10 @@ admin-api-tokens-scope-domain-notifications = Meldingen
 admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-mcp = AI-agents (MCP)
+admin-api-tokens-mcp-endpoint = MCP-eindpunt
+admin-api-tokens-mcp-endpoint-hint = Geef een AI-agent dit adres en een token met de machtiging AI-agents. Lezen laat het zoeken en lezen; schrijven laat het ook interne notities toevoegen en tickets wijzigen of openen.
 admin-api-tokens-scope-custom-empty = Selecteer ten minste één machtiging.
 admin-api-tokens-scope-chip-full = Volledige toegang
 admin-api-tokens-scope-chip-readonly = Alleen-lezen
