@@ -383,4 +383,85 @@ async fn help_page_feedback_contract() {
     assert!(answer_mails(&mut pool.get().expect("conn"), bob_id).is_empty());
     let (_, bob_mine) = call!(mine(&bob_auth));
     assert_eq!(bob_mine["requests"][0]["state"], "declined");
+
+    // Going back to an earlier answer is a new change, and mails again.
+    let first = json!({"state": "answered", "answer": "Check the forwarding rule in Settings."});
+    let second = json!({"state": "answered", "answer": "Check the mailbox rules too."});
+    assert_eq!(call!(answer(&operator_auth, help_id, second)).0, 200);
+    assert_eq!(call!(answer(&operator_auth, help_id, first)).0, 200);
+    assert_eq!(
+        answer_mails(&mut pool.get().expect("conn"), help_id).len(),
+        3,
+        "A, then B, then A again: three mails"
+    );
+
+    // The released apps' route is staff only too.
+    assert_eq!(
+        call!(http_test::TestRequest::post()
+            .uri("/api/bug-reports")
+            .insert_header(("Authorization", reggie_auth.clone()))
+            .set_json(json!({
+                "session_id": Uuid::new_v4(),
+                "build_sha": "abc1234",
+                "description": "From a requester",
+                "url": "/inbox",
+                "occurred_at": "2026-12-14T00:00:00Z"
+            })))
+        .0,
+        403,
+        "a requester seat is refused on the legacy route"
+    );
+
+    // Only a current staff member of the workspace is mailed: someone who
+    // left, was made a requester, or closed their account keeps the answer
+    // on the request, unmailed.
+    let (left, demoted, closed) = {
+        let mut conn = pool.get().expect("conn");
+        let mut person = |name: &str, email: &str| {
+            let p = common::insert_plain_user(&mut conn, name);
+            common::seat(&mut conn, DEFAULT_WORKSPACE, p, "agent");
+            give_mail_address(&mut conn, DEFAULT_WORKSPACE, p, email);
+            p
+        };
+        (
+            person("Lee Left", "lee@example.test"),
+            person("Dee Demoted", "dee@example.test"),
+            person("Cal Closed", "cal@example.test"),
+        )
+    };
+    let mut requests = Vec::new();
+    for who in [left, demoted, closed] {
+        let auth = bearer(who);
+        let (status, sent) = call!(send(&auth, &request("help", "Still there?", None)));
+        assert_eq!(status, 201, "{sent}");
+        requests.push(sent["id"].as_i64().expect("id"));
+    }
+    {
+        let mut conn = pool.get().expect("conn");
+        diesel::sql_query(
+            "UPDATE workspace_members SET removed_at = now() WHERE workspace_id = $1 AND user_uuid = $2",
+        )
+        .bind::<diesel::sql_types::Integer, _>(DEFAULT_WORKSPACE)
+        .bind::<diesel::sql_types::Uuid, _>(left)
+        .execute(&mut conn)
+        .expect("leave");
+        common::seat(&mut conn, DEFAULT_WORKSPACE, demoted, "member");
+        diesel::sql_query("UPDATE users SET deleted_at = now() WHERE uuid = $1")
+            .bind::<diesel::sql_types::Uuid, _>(closed)
+            .execute(&mut conn)
+            .expect("close");
+    }
+    for id in requests {
+        let (status, body) = call!(answer(
+            &operator_auth,
+            id,
+            json!({"state": "answered", "answer": "Yes."})
+        ));
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["state"], "answered");
+        assert!(
+            answer_mails(&mut pool.get().expect("conn"), id).is_empty(),
+            "request {id} is not mailed"
+        );
+    }
 }

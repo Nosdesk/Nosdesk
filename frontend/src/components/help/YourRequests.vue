@@ -14,7 +14,10 @@
       <li
         v-for="request in requests"
         :key="request.id"
+        :id="`request-${request.id}`"
         class="flex flex-col gap-2 px-3 py-3"
+        :class="{ 'bg-accent/5': request.id === focusId }"
+        :aria-current="request.id === focusId ? 'true' : undefined"
         data-testid="your-request"
       >
         <div class="flex flex-wrap items-center gap-2">
@@ -58,6 +61,7 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
@@ -67,10 +71,22 @@ import { formatDate } from '@nosdesk/core/utils/dateUtils'
 import type { OwnFeedback } from '@nosdesk/core/services/bugReportsService'
 import { feedbackStateLabel, feedbackStateTone } from './feedbackState'
 
-defineProps<{
+const props = defineProps<{
   requests: OwnFeedback[]
   error?: string
+  /** The request a link opened (the answer mail's), brought into view. */
+  focusId?: number | null
 }>()
+
+watch(
+  () => [props.focusId, props.requests.length] as const,
+  async ([id]) => {
+    if (!id) return
+    await nextTick()
+    document.getElementById(`request-${id}`)?.scrollIntoView({ block: 'center' })
+  },
+  { immediate: true },
+)
 
 const fluent = useFluent()
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args)

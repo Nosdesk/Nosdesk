@@ -63,4 +63,15 @@ describe('Your requests', () => {
     )
     expect(row.querySelector('a[href="https://nosdesk.com/roadmap/surveys"]')).toBeTruthy()
   })
+
+  it('marks the request a link opened', () => {
+    wrapper = mountWithProviders(YourRequests, {
+      requests: [request({ id: 1 }), request({ id: 2 })],
+      focusId: 2,
+    })
+    const [first, second] = rows()
+    expect(first.getAttribute('aria-current')).toBeNull()
+    expect(second.getAttribute('aria-current')).toBe('true')
+    expect(second.id).toBe('request-2')
+  })
 })

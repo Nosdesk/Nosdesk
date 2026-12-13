@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RouteLocationNormalized } from 'vue-router'
 
-// Two pages share the bare /help: the guest help centre and the app's Help
-// page. Signed in, the app's links go to the Help page by name, with the
-// workspace slug on Cloud, and a typed /help is sent on to it.
+// The app's links go to the Help page by name, with the workspace slug on
+// Cloud. The guest help centre keeps /help.
 
 let routing: 'host' | 'path' = 'host'
 let slug: string | null = null
@@ -14,9 +12,7 @@ vi.mock('@/services/activeWorkspace', () => ({
   activeWorkspaceSlug: () => slug,
 }))
 
-import { dispatchHelp, helpLocation } from '@/router/helpRoute'
-
-const typed = { query: { q: 'mail' }, hash: '#top' } as unknown as RouteLocationNormalized
+import { helpLocation } from '@/router/helpRoute'
 
 describe('the Help page location', () => {
   beforeEach(() => {
@@ -32,21 +28,5 @@ describe('the Help page location', () => {
     routing = 'path'
     slug = 'acme'
     expect(helpLocation()).toEqual({ name: 'help', params: { workspace: 'acme' } })
-  })
-
-  it('keeps a guest on the help centre', () => {
-    expect(dispatchHelp(typed, false)).toBe(true)
-  })
-
-  it('sends a signed-in person on to the Help page, keeping the query and hash', () => {
-    routing = 'path'
-    slug = 'acme'
-    expect(dispatchHelp(typed, true)).toEqual({
-      name: 'help',
-      params: { workspace: 'acme' },
-      query: { q: 'mail' },
-      hash: '#top',
-      replace: true,
-    })
   })
 })

@@ -311,7 +311,7 @@ pub fn prepare_bug_report_alert(
         .unwrap_or_else(|| "-".to_string());
 
     let body_text = format!(
-        "A user sent a {kind} request.\n\n\
+        "{lead}\n\n\
          Report:      #{id}\n\
          Workspace:   {ws}\n\
          Reporter:    {reporter}\n\
@@ -329,7 +329,11 @@ pub fn prepare_bug_report_alert(
         id = report.id,
         ws = report.workspace_id,
         build = report.build_sha,
-        kind = report.kind,
+        lead = match report.kind.as_str() {
+            crate::models::feedback_kind::FEATURE => "Someone requested a feature.",
+            crate::models::feedback_kind::HELP => "Someone asked for help.",
+            _ => "Someone reported a problem.",
+        },
         url = report.url.as_deref().unwrap_or("-"),
         query = report.query.as_deref().unwrap_or("-"),
         occurred = report.occurred_at.to_rfc3339(),
@@ -437,11 +441,21 @@ pub fn prepare_feedback_answer(
     }
     let body_text = parts.join("\n\n");
 
+    // The change's own times are in it, so going back to an earlier state
+    // and answer is a new change that mails again.
     let fingerprint = hash16(&format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}|{}",
         report.state,
         report.answer.as_deref().unwrap_or_default(),
-        report.release_version.as_deref().unwrap_or_default()
+        report.release_version.as_deref().unwrap_or_default(),
+        report
+            .state_changed_at
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default(),
+        report
+            .answered_at
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default()
     ));
 
     NewOutboundEmail {
