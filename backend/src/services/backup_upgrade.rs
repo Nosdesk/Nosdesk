@@ -127,6 +127,11 @@ const RELEASED_SCHEMA_POINTS: &[ReleasedSchemaPoint] = &[
         migration: "20261109092241",
         prefix_sha256: "10bd026138f698294ecc862ca759361148a1c4e54180c8d9b8a4b2d2bb675c6e",
     },
+    ReleasedSchemaPoint {
+        release: "1.1.12",
+        migration: "20261110000000",
+        prefix_sha256: "c616fd9e896f0ab46f5de93f2486fe2adb26fc3a9c42738e5c8c0bbda7ce966b",
+    },
 ];
 
 /// Where a backup's schema sits relative to this build's.
@@ -610,7 +615,25 @@ mod tests {
         assert_eq!(release_at("20261010203343"), Some("1.1.0"));
         assert_eq!(release_at("20261016150000"), Some("1.1.2"));
         assert_eq!(release_at("20261021071014"), Some("1.1.3"));
+        assert_eq!(release_at("20261109092241"), Some("1.1.7"));
+        assert_eq!(release_at("20261110000000"), Some("1.1.12"));
         assert_eq!(release_at("20260618100000"), None);
+    }
+
+    /// A backup 1.1.12 to 1.1.14 made, with the manifest those releases
+    /// wrote, is at this build's schema: 1.1.x has shipped no migration
+    /// since 1.1.12.
+    #[test]
+    fn a_1_1_12_backup_is_at_this_builds_schema() {
+        let m = manifest(
+            "1.1.14",
+            "ignored",
+            Some((
+                "20261110000000",
+                "c616fd9e896f0ab46f5de93f2486fe2adb26fc3a9c42738e5c8c0bbda7ce966b",
+            )),
+        );
+        assert_eq!(schema_point(&m), Ok(SchemaPoint::Current));
     }
 
     #[test]
