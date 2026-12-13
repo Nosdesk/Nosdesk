@@ -41,9 +41,13 @@ Generate fresh values for every deployment: `JWT_SECRET`
 provider you connect. In production the server refuses to start with the
 example values.
 
-Rotating `JWT_SECRET` signs everyone out. `MFA_KEK_V1` encrypts MFA secrets,
-channel credentials and plugin secrets at rest. To rotate it, add `MFA_KEK_V2`
-and set `MFA_KEK_VERSION=2`. Keep `MFA_KEK_V1` set as well: existing rows are
+Rotating `JWT_SECRET` signs everyone out. Before rotating it, run
+`nosdesk-cli secrets ledger-key` and set the output as `ERASURE_LEDGER_KEY`.
+The erasure ledger keeps hashes of erased people's addresses under that key,
+which is derived from `JWT_SECRET` until you set it, so it must never change.
+
+`MFA_KEK_V1` encrypts MFA secrets, channel credentials and plugin secrets at
+rest. To rotate it, add `MFA_KEK_V2` and set `MFA_KEK_VERSION=2`. Keep `MFA_KEK_V1` set as well: existing rows are
 re-encrypted only when they're next written.
 
 ### Reverse proxy

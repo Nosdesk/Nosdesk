@@ -119,6 +119,7 @@ impl Config {
         info!("Environment: {}", environment);
 
         validate_jwt_secret(get, is_production)?;
+        validate_erasure_ledger_key(get)?;
         validate_default_credentials(get, is_production)?;
         warn_insecure_production_urls(get, is_production);
 
@@ -323,6 +324,19 @@ fn validate_jwt_secret(get: EnvGet, is_production: bool) -> Result<(), std::io::
     Ok(())
 }
 
+/// `ERASURE_LEDGER_KEY`, when set, must be 64 hex characters. Unset, the
+/// ledger key is derived from `JWT_SECRET`
+/// (`repository::person_erasure::ledger_key_bytes`).
+fn validate_erasure_ledger_key(get: EnvGet) -> Result<(), std::io::Error> {
+    use crate::repository::person_erasure::{ledger_key_bytes, LEDGER_KEY_ENV};
+    if let Err(reason) = ledger_key_bytes(get(LEDGER_KEY_ENV).as_deref(), None) {
+        error!("{reason}");
+        error!("Print the key in use with: nosdesk-cli secrets ledger-key");
+        return Err(fatal(&format!("{LEDGER_KEY_ENV} is malformed")));
+    }
+    Ok(())
+}
+
 /// docker.env.example default credentials must never ship to production.
 fn validate_default_credentials(get: EnvGet, is_production: bool) -> Result<(), std::io::Error> {
     if !is_production {
@@ -405,6 +419,16 @@ mod tests {
 
     // A valid, non-placeholder, >=32 char secret for the happy paths.
     const GOOD_JWT: &str = "0123456789abcdef0123456789abcdef01";
+
+    #[test]
+    fn a_malformed_erasure_ledger_key_is_fatal() {
+        let err =
+            build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", "not-hex")]).unwrap_err();
+        assert_eq!(err.to_string(), "ERASURE_LEDGER_KEY is malformed");
+        let good = "a88e52d3c06e2d4d7acf10f67e4112001a8bed784c8eea5965bdb43c9a456ea9";
+        assert!(build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", good)]).is_ok());
+        assert!(build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", "")]).is_ok());
+    }
 
     #[test]
     fn dev_defaults_are_accepted() {
