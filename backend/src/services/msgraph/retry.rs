@@ -206,7 +206,7 @@ mod tests {
                 if n < 3 {
                     Err(MsGraphSyncError::HttpTransient {
                         status: 429,
-                        source: Box::new(std::io::Error::new(std::io::ErrorKind::Other, "rate")),
+                        source: Box::new(std::io::Error::other("rate")),
                     })
                 } else {
                     Ok(())
@@ -232,7 +232,7 @@ mod tests {
                     attempts.fetch_add(1, Ordering::SeqCst);
                     Err(MsGraphSyncError::HttpPermanent {
                         status: 404,
-                        source: Box::new(std::io::Error::new(std::io::ErrorKind::Other, "gone")),
+                        source: Box::new(std::io::Error::other("gone")),
                     })
                 }
             },

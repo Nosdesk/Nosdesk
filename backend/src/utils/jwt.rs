@@ -43,6 +43,25 @@ pub const CONNECTION_TOKEN_TTL_SECS: usize = 120;
 /// the client's cache never hits and every connect re-mints.
 pub const CONNECTION_TOKEN_REFRESH_BUFFER_SECS: usize = 30;
 
+// The URL-borne connection tokens stay short-lived. They are the only
+// credentials Nosdesk puts in a query string (EventSource and WebSocket cannot
+// set headers), and query strings land in proxy, CDN and load-balancer access
+// logs by default. The collab variant is write-capable, so the TTL is the
+// whole exposure window for a token recovered from a log. A guard rather than
+// a comment, because "just bump the TTL" is the natural fix for an unrelated
+// reconnect bug.
+const _: () = assert!(
+    CONNECTION_TOKEN_TTL_SECS <= 300,
+    "connection tokens travel in the URL; a longer TTL is too long a replay window. \
+     Make the token single-use instead of lengthening it."
+);
+// Below the 30s validation leeway the token could expire before it is usable;
+// below the client buffer the cache never hits.
+const _: () = assert!(
+    CONNECTION_TOKEN_TTL_SECS > CONNECTION_TOKEN_REFRESH_BUFFER_SECS * 2,
+    "TTL must leave useful room above the refresh buffer, else every connect re-mints"
+);
+
 /// How long a session access token (and the cookie that carries it) lasts.
 pub const ACCESS_TOKEN_TTL_SECS: usize = 15 * 60;
 
@@ -932,29 +951,6 @@ mod tests {
             Err(JwtError::UserNotFound) => {}
             other => panic!("expected UserNotFound for soft-deleted user, got {other:?}"),
         }
-    }
-
-    /// The URL-borne connection tokens must stay short-lived.
-    ///
-    /// These are the only credentials Nosdesk puts in a query string (EventSource
-    /// and WebSocket cannot set headers), and query strings land in proxy, CDN,
-    /// and load-balancer access logs by default. The collab variant is
-    /// write-capable, so the TTL is the whole exposure window for a token
-    /// recovered from a log. Guard rather than a comment, because "just bump the
-    /// TTL" is the natural fix for an unrelated reconnect bug.
-    #[test]
-    fn connection_token_ttl_stays_short_and_above_its_buffer() {
-        assert!(
-            CONNECTION_TOKEN_TTL_SECS <= 300,
-            "connection tokens travel in the URL; a {CONNECTION_TOKEN_TTL_SECS}s TTL is too long \
-             a replay window. Make the token single-use instead of lengthening it."
-        );
-        // Below the 30s validation leeway the token could expire before it is
-        // usable; below the client buffer the cache never hits.
-        assert!(
-            CONNECTION_TOKEN_TTL_SECS > CONNECTION_TOKEN_REFRESH_BUFFER_SECS * 2,
-            "TTL must leave useful room above the refresh buffer, else every connect re-mints"
-        );
     }
 
     /// A file token is presented on every range request while a video plays,
