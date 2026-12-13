@@ -449,8 +449,6 @@ user-menu-administration = Administration
 user-menu-team = Team
 user-menu-plan-billing = Plan and billing
 user-menu-help = Help
-user-menu-contact-support = Contact support
-user-menu-report-problem = Report a problem
 user-menu-sign-out = Sign out
 user-menu-guest-name = Guest
 
@@ -477,22 +475,74 @@ trial-notice-manage-billing-aria = Manage billing, opens your Nosdesk account in
 trial-notice-opens-account = Opens your Nosdesk account in a new tab
 trial-notice-dismiss = Dismiss trial reminder
 
-# In-app bug report modal. Workspace-local diagnostics; the data
-# never leaves the operator's deployment.
-bug-report-modal-title = Report a problem
-bug-report-modal-description-label = What happened?
-bug-report-modal-description-placeholder = e.g. tried to save a comment and saw a red banner; was on the assignee dropdown just before.
-bug-report-modal-description-hint = A sentence or two is plenty.
-bug-report-modal-attachments-hint-self-hosted = We attach the current page, build version, and the last few navigations and API calls. The report stays on this server, for its administrators to read.
-bug-report-modal-attachments-hint-hosted = We attach the current page, build version, and the last few navigations and API calls. The report goes to the Nosdesk team.
-bug-report-modal-support-hint = For account or billing questions, contact support:
-bug-report-modal-cancel = Cancel
-bug-report-modal-submit = Send report
-bug-report-success-toast-title = Report sent
-bug-report-success-toast-body-self-hosted = Thanks. This server's administrators can read it.
-bug-report-success-toast-body-hosted = Thanks. It's on its way to the Nosdesk team.
-bug-report-error-toast-title = Couldn't send report
-bug-report-error-toast-body = Try again in a moment.
+# Help: the one place for help, problem reports, feature requests and the
+# person's own requests (the Help page, its form and Your requests).
+nav-help = Help
+help-page-title = Help
+help-page-description = Find an answer, report a problem, ask for a feature or ask for help. What you send shows below with its answer.
+help-row-docs-title = Search the documentation
+help-row-docs-description = This workspace's own pages
+help-row-guide-title = The Nosdesk guide
+help-row-problem-title = Report a problem
+help-row-problem-description = Something broke or looks wrong
+help-row-feature-title = Ask for a feature
+help-row-feature-description = Something Nosdesk doesn't do yet
+help-row-help-title = Get help
+help-row-help-description-hosted = Write to Nosdesk support. The answer comes by email and on this page.
+help-row-help-description-self-hosted = Ask the people who run this server. The answer comes by email and on this page.
+help-row-github-title = Nosdesk on GitHub
+help-row-github-description = Public issues, where the project's requests live
+help-terms = Nosdesk answers when it can. There is no promised response time. Guaranteed support is sold separately.
+help-terms-link = Support plans
+help-account-questions = For your account, plan or billing, email
+help-requests-title = Your requests
+help-requests-empty = Nothing sent yet. What you send from this page shows here, with its answer.
+help-requests-error = Couldn't load your requests.
+help-requests-sent = Sent { $date }
+help-requests-answer-label = Answered { $date }
+help-requests-searched = Searched for "{ $query }"
+help-requests-link = More about this
+help-requests-shipped-in = Shipped in { $release }
+help-requests-planned-for = Planned for { $release }
+help-state-received = Received
+help-state-seen = Seen
+help-state-answered = Answered
+help-state-planned = Planned
+help-state-shipped = Shipped
+help-state-declined = Declined
+help-kind-problem = Problem
+help-kind-feature = Feature request
+help-kind-help = Help
+feedback-form-title-problem = Report a problem
+feedback-form-title-feature = Ask for a feature
+feedback-form-title-help = Get help
+feedback-form-label-problem = What happened?
+feedback-form-label-feature = What would you like Nosdesk to do?
+feedback-form-label-help = What do you need help with?
+feedback-form-placeholder-problem = e.g. tried to save a comment and saw a red banner; was on the assignee dropdown just before.
+feedback-form-placeholder-feature = e.g. send a short survey when a ticket is closed
+feedback-form-placeholder-help = e.g. replies from one customer don't reach their ticket
+feedback-form-hint = A sentence or two is plenty.
+feedback-form-context-problem-hosted = We attach the page you came from, the build version, and the last few navigations and API calls. It goes to the Nosdesk team.
+feedback-form-context-problem-self-hosted = We attach the page you came from, the build version, and the last few navigations and API calls. It stays on this server, for its administrators to read.
+feedback-form-to-hosted = It goes to the Nosdesk team.
+feedback-form-to-self-hosted = It stays on this server, for its administrators to read.
+feedback-form-cancel = Cancel
+feedback-form-send = Send
+feedback-form-error = Couldn't send. Try again in a moment.
+# The email that brings a person the answer to what they sent.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk
+   *[other] This server's administrators
+} answered your { $kind ->
+    [problem] problem report
+    [feature] feature request
+   *[other] request for help
+}
+feedback-answer-shipped-in = Shipped in { $release }.
+feedback-answer-shipped = Shipped.
+feedback-answer-you-asked = You wrote:
+feedback-answer-view = Your requests and their answers: { $url }
 
 # Contact support (Cloud only).
 contact-support-title = Contact support
@@ -1917,22 +1967,33 @@ admin-channels-held-result-nothing = Processed; nothing was created.
 admin-channels-held-error = Could not process the message
 admin-nav-unrouted-inbound-title = Unrouted inbound
 admin-nav-unrouted-inbound-description = Forwarded mail that matched no address
-admin-nav-bug-reports-title = Bug reports
-admin-nav-bug-reports-description = User-submitted "Report a problem" reports
-route-title-admin-bug-reports = Bug reports
-admin-bug-reports-title = Bug reports
-admin-bug-reports-description = Reports submitted from the in-app "Report a problem" modal, newest first, across every workspace.
+admin-nav-bug-reports-title = Feedback
+admin-nav-bug-reports-description = Problem reports, feature requests and requests for help from the Help page
+route-title-admin-bug-reports = Feedback
+admin-bug-reports-title = Feedback
+admin-bug-reports-description = What people send from the Help page, newest first, across every workspace. Answer one to set its state; the person sees it in Your requests and gets the answer by email.
 admin-bug-reports-forbidden = This view is available to platform operators only.
-admin-bug-reports-error-load = Failed to load bug reports
-admin-bug-reports-empty-title = No bug reports
-admin-bug-reports-empty-description = Nothing has been reported yet. Submissions from the "Report a problem" modal will appear here.
+admin-bug-reports-error-load = Failed to load feedback
+admin-bug-reports-empty-title = Nothing here
+admin-bug-reports-empty-description = Problem reports, feature requests and requests for help from the Help page will appear here.
 admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Received
-admin-bug-reports-col-workspace = Workspace
-admin-bug-reports-col-reporter = Reporter
-admin-bug-reports-col-description = Description
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Build
+admin-bug-reports-filter-label = Show
+admin-bug-reports-filter-all = All
+admin-bug-reports-filter-unread = Not read yet
+admin-bug-reports-workspace = Workspace { $id }
+admin-bug-reports-answered = Answer: { $answer }
+admin-bug-reports-answer = Answer
+admin-bug-reports-answer-title = Answer this request
+admin-bug-reports-answer-state = State
+admin-bug-reports-answer-text = Answer
+admin-bug-reports-answer-hint = The person who sent it sees the state and answer in Your requests, and gets the answer by email.
+admin-bug-reports-answer-needs-state = Set the state to answered, planned, shipped or declined to write an answer.
+admin-bug-reports-answer-link = Link
+admin-bug-reports-answer-release = Release
+admin-bug-reports-answer-save = Save
+admin-bug-reports-answer-error = Couldn't save the answer.
+admin-bug-reports-send-to-nosdesk = Send to Nosdesk
+admin-bug-reports-send-to-nosdesk-hint = Send to Nosdesk opens a new public issue on GitHub with the request's words and your Nosdesk version, nothing else. Read it, then post it under your own account. This server sends nothing.
 admin-unrouted-title = Unrouted inbound mail
 admin-unrouted-description = Forwarded mail that passed spam and virus scans but matched no active forwarding address, usually a mistyped or stale forward target.
 admin-unrouted-count-label = in the last 7 days

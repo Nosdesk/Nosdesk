@@ -114,6 +114,7 @@ mod email_quote_corpus;
 mod email_suppression_scoping;
 mod email_verification_round_trip;
 mod error_envelope_lint;
+mod feedback_help_page;
 mod file_ranges;
 mod file_token;
 mod foreign_references_refused;

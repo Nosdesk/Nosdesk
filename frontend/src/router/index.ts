@@ -13,6 +13,7 @@ import ErrorView from '../views/ErrorView.vue'
 import { legacyPdfViewerRedirect } from '@/utils/pdfSource'
 import authService from '@nosdesk/core/services/authService'
 import { preloadDocumentationPage } from './documentationPreload'
+import { dispatchHelp } from './helpRoute'
 import { canonicalTicketListEntry, DEFAULT_TICKET_VIEW, TICKET_LIST_PATH, ticketListQuery } from '@/utils/ticketListLink'
 // The app's views load with their route, so a signed-out visitor's first
 // screen (sign-in, set-up, an error) doesn't wait for the editor, the
@@ -189,10 +190,18 @@ const router = createRouter({
       meta: { layout: 'blank', requiresAuth: false, titleKey: 'route-title-documentation' }
     },
     {
+      // The public help centre at the bare path, for guests. Someone signed in
+      // gets the app's Help page instead (`help` below), so `/help` is the one
+      // address for both. Navigating by name keeps the guard from matching this
+      // record again.
       path: '/help',
       name: 'public-help',
       component: () => import('@/views/public/HelpView.vue'),
-      meta: { layout: 'blank', requiresAuth: false, titleKey: 'route-title-help' }
+      meta: { layout: 'blank', requiresAuth: false, titleKey: 'route-title-help' },
+      beforeEnter: async (to) => {
+        const { useAuthStore } = await import('@/stores/auth');
+        return dispatchHelp(to, useAuthStore().isAuthenticated);
+      },
     },
     {
       path: '/',
@@ -203,6 +212,16 @@ const router = createRouter({
         titleKey: 'route-title-dashboard',
         createButtonTextKey: 'header-create-ticket',
         createButtonIcon: 'ticket',
+      }
+    },
+    {
+      // Help, problem reports, feature requests and Your requests.
+      path: '/help',
+      name: 'help',
+      component: () => import('@/views/HelpAndFeedbackView.vue'),
+      meta: {
+        requiresAuth: true,
+        titleKey: 'route-title-help',
       }
     },
     {
