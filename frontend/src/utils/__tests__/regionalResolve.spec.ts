@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  displayCurrency,
   resolveIn,
   type RegionalContext,
   type RegionalSettings,
@@ -17,9 +18,17 @@ interface Case {
   currency: RegionalSettings['currency']
 }
 
+interface Display {
+  name: string
+  preference: string | null
+  workspace: string | null
+  display: string | null
+}
+
 const table = JSON.parse(tableJson) as {
   countries: Record<string, string | null>
   cases: Case[]
+  display: Display[]
 }
 const COUNTRIES = new Map(Object.entries(table.countries))
 
@@ -33,5 +42,15 @@ describe('resolveIn', () => {
       country: c.country,
       currency: c.currency,
     })
+  })
+})
+
+describe('displayCurrency', () => {
+  it('has cases to check', () => {
+    expect(table.display.length).toBeGreaterThan(0)
+  })
+
+  it.each(table.display.map((d) => [d.name, d] as const))('%s', (_name, d) => {
+    expect(displayCurrency(d.preference, d.workspace)).toBe(d.display)
   })
 })

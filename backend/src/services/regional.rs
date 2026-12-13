@@ -155,6 +155,18 @@ pub fn workspace_currency(settings: &SiteSettings) -> Option<String> {
     resolve(settings).currency.map(|(c, _)| c)
 }
 
+/// The currency a person reads totals in: their preference, else the
+/// workspace currency. Display only: it never decides the currency an
+/// amount is entered or stored in.
+pub fn display_currency(preference: Option<&str>, workspace: Option<&str>) -> Option<String> {
+    [preference, workspace]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|c| !c.is_empty())
+        .map(str::to_string)
+}
+
 /// The assigned country a BCP 47 tag names as its region (`en-AU` AU).
 fn locale_region(locale: &str) -> Option<String> {
     let id = crate::utils::locale::parse_bcp47(locale).ok()?;
@@ -256,11 +268,20 @@ mod tests {
         }
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
+        struct Display {
+            name: String,
+            preference: Option<String>,
+            workspace: Option<String>,
+            display: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Table {
             #[allow(dead_code)]
             about: String,
             countries: std::collections::BTreeMap<String, Option<String>>,
             cases: Vec<Case>,
+            display: Vec<Display>,
         }
         let table: Table =
             serde_json::from_str(include_str!("../../tests/fixtures/regional_resolve.json"))
@@ -312,6 +333,15 @@ mod tests {
                 .map(|(code, source)| (code, serde_json::to_value(source).unwrap()));
             assert_eq!(answer(country), c.country, "{}: country", c.name);
             assert_eq!(answer(currency), c.currency, "{}: currency", c.name);
+        }
+        assert!(!table.display.is_empty());
+        for d in table.display {
+            assert_eq!(
+                display_currency(d.preference.as_deref(), d.workspace.as_deref()),
+                d.display,
+                "{}",
+                d.name
+            );
         }
     }
 

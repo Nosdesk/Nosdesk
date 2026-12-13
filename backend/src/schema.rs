@@ -2304,6 +2304,8 @@ diesel::table! {
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
         interrupt_human_only -> Bool,
+        #[max_length = 3]
+        currency_code -> Nullable<Bpchar>,
     }
 }
 

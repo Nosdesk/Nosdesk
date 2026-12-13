@@ -105,6 +105,19 @@ export function resolveIn(
   return { country, currency }
 }
 
+/**
+ * The currency a person reads totals in: their preference, else the
+ * workspace currency, else none. Display only: it never decides the
+ * currency an amount is entered or stored in. Mirrors `display_currency`
+ * in `backend/src/services/regional.rs`, through the same case table.
+ */
+export function displayCurrency(
+  preference: string | null | undefined,
+  workspace: string | null | undefined,
+): string | null {
+  return [preference, workspace].map((c) => c?.trim()).find((c) => !!c) ?? null
+}
+
 export const regionalService = {
   async get(): Promise<RegionalSettings> {
     const { data } = await apiClient.get<RegionalSettings>('/admin/regional')

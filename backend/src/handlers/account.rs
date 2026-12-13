@@ -273,6 +273,9 @@ pub struct AccountUpdate {
     pub locale: Option<String>,
     /// Empty string clears it back to the workspace default.
     pub timezone: Option<String>,
+    /// The currency totals are shown in. Empty string follows the workspace.
+    #[serde(default)]
+    pub currency_code: Option<String>,
 }
 
 /// `PATCH /account`: the caller's own profile, through the same update as
@@ -300,6 +303,7 @@ pub async fn update_account(
         dashboard_layout: None,
         locale: body.locale,
         timezone: body.timezone,
+        currency_code: body.currency_code,
     };
     Ok(crate::handlers::users::update_user_by_uuid(
         tc,

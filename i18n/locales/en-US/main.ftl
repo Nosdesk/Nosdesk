@@ -662,6 +662,17 @@ settings-saving = Saving...
 settings-localization-saved = Language and timezone preferences saved
 settings-localization-save-failed = Failed to save preferences
 
+# The currency a person reads totals in (display only).
+settings-display-currency-title = Currency
+settings-display-currency-label = Show totals in
+settings-display-currency-follow = Workspace currency
+settings-display-currency-workspace-none = Not set for this workspace
+settings-display-currency-effect = Amounts always show in their own currency, and new amounts start in the workspace's. Until exchange rates are set up, totals list each currency on its own.
+settings-display-currency-search-placeholder = Search currencies
+settings-display-currency-no-matches = No currencies match that search
+settings-display-currency-saved = Currency preference saved
+settings-display-currency-save-failed = Failed to save the currency preference
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Replies to this email don't reach us. To reply, open your request:
 reply-email-view-request = View your request

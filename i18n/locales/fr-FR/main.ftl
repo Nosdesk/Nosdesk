@@ -654,6 +654,17 @@ settings-saving = Enregistrement...
 settings-localization-saved = Préférences de langue et de fuseau enregistrées
 settings-localization-save-failed = Échec de l'enregistrement des préférences
 
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Devise
+settings-display-currency-label = Afficher les totaux en
+settings-display-currency-follow = Devise de l'espace de travail
+settings-display-currency-workspace-none = Non définie pour cet espace de travail
+settings-display-currency-effect = Les montants s'affichent toujours dans leur propre devise, et les nouveaux montants commencent dans celle de l'espace de travail. Tant que les taux de change ne sont pas configurés, les totaux indiquent chaque devise séparément.
+settings-display-currency-search-placeholder = Rechercher une devise
+settings-display-currency-no-matches = Aucune devise ne correspond à cette recherche
+settings-display-currency-saved = Préférence de devise enregistrée
+settings-display-currency-save-failed = Échec de l'enregistrement de la préférence de devise
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Les réponses à cet e-mail ne nous parviennent pas. Pour répondre, ouvrez votre demande :
 reply-email-view-request = Voir votre demande

@@ -125,6 +125,7 @@ const NOT_SEEDED: &[(&str, &str)] = &[
     ("user_preferences.theme", "a fixed vocabulary"),
     ("user_preferences.locale", "a fixed vocabulary"),
     ("user_preferences.timezone", "a fixed vocabulary"),
+    ("user_preferences.currency_code", "a fixed vocabulary"),
     (
         "user_preferences.dashboard_layout",
         "a layout, names no one",

@@ -1,5 +1,5 @@
 {
-  "about": "Which country and currency a workspace resolves to. Read by services/regional.rs (resolve_in) and by frontend/src/utils/__tests__/regionalResolve.spec.ts (resolveIn in packages/core/src/services/regionalService.ts), so both sides give the same answer. `countries` holds every assigned country the cases name, with its currency; the server's test checks it against its own table. A code missing from it is no country.",
+  "about": "Which country and currency a workspace resolves to. Read by services/regional.rs (resolve_in) and by frontend/src/utils/__tests__/regionalResolve.spec.ts (resolveIn in packages/core/src/services/regionalService.ts), so both sides give the same answer. `display` is the currency a person reads totals in (displayCurrency), which never decides the currency an amount is stored in. `countries` holds every assigned country the cases name, with its currency; the server's test checks it against its own table. A code missing from it is no country.",
   "countries": {
     "AQ": null,
     "AU": "AUD",
@@ -123,5 +123,12 @@
       "country": { "code": "AQ", "source": "set" },
       "currency": null
     }
+  ],
+  "display": [
+    { "name": "no preference follows the workspace", "preference": null, "workspace": "AUD", "display": "AUD" },
+    { "name": "a preference wins over the workspace", "preference": "USD", "workspace": "AUD", "display": "USD" },
+    { "name": "a preference stands while the workspace has none", "preference": "EUR", "workspace": null, "display": "EUR" },
+    { "name": "an empty preference follows the workspace", "preference": "", "workspace": "NZD", "display": "NZD" },
+    { "name": "neither is none, and no USD", "preference": null, "workspace": null, "display": null }
   ]
 }

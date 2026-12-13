@@ -415,6 +415,70 @@ async fn agents_write_records_with_warnings_and_edits_hold_to_their_version() {
 }
 
 #[actix_web::test]
+async fn the_currency_a_person_reads_totals_in_never_changes_what_is_stored() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    add_repair(&f).await;
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                country_code: Some(Some("AU".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
+    with_actor_bypass_context(
+        &mut f.pool.get().expect("conn"),
+        &ActorContext::system(REF),
+        |c| {
+            backend::repository::user_preferences::update(
+                c,
+                f.agent,
+                backend::models::UpdateUserPreferences {
+                    currency_code: Some(Some("USD".to_string())),
+                    ..Default::default()
+                },
+            )
+        },
+    )
+    .expect("prefer USD");
+
+    // An amount without a code takes the workspace's currency, not the one
+    // the person reads in.
+    let uri = format!("/api/assets/{}/records", f.asset);
+    let mut body = repair("2024-02-01");
+    body["cost"] = json!({ "amount": "10" });
+    let (status, created) = call(&f, f.agent, Method::POST, &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["record"]["cost"],
+        json!({ "amount": "10.00", "currency": "AUD", "amount_minor": 1000 })
+    );
+
+    // Totals stay in their own currencies, and none is converted.
+    let mut body = repair("2024-03-01");
+    body["cost"] = json!({ "amount": "5", "currency": "USD" });
+    create(&f, f.agent, body).await;
+    let (status, list) = call(&f, f.agent, Method::GET, "/api/assets/records", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["currency"], "AUD", "{list}");
+    let totals: Vec<(&str, i64)> = list["totals"]
+        .as_array()
+        .expect("totals")
+        .iter()
+        .map(|t| {
+            (
+                t["currency"].as_str().expect("code"),
+                t["amount_minor"].as_i64().expect("minor"),
+            )
+        })
+        .collect();
+    assert_eq!(totals, [("USD", 500), ("AUD", 1000)]);
+}
+
+#[actix_web::test]
 async fn a_source_reference_answers_a_second_post_with_the_existing_record() {
     let db = common::TestDb::new();
     let f = seed(&db);

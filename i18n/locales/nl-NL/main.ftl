@@ -650,6 +650,17 @@ settings-saving = Opslaan...
 settings-localization-saved = Taal- en tijdzonevoorkeuren opgeslagen
 settings-localization-save-failed = Opslaan van voorkeuren mislukt
 
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Valuta
+settings-display-currency-label = Totalen tonen in
+settings-display-currency-follow = Valuta van de werkruimte
+settings-display-currency-workspace-none = Niet ingesteld voor deze werkruimte
+settings-display-currency-effect = Bedragen worden altijd in hun eigen valuta getoond, en nieuwe bedragen beginnen in die van de werkruimte. Zolang er geen wisselkoersen zijn ingesteld, tonen totalen elke valuta apart.
+settings-display-currency-search-placeholder = Valuta zoeken
+settings-display-currency-no-matches = Geen valuta gevonden voor deze zoekopdracht
+settings-display-currency-saved = Valutavoorkeur opgeslagen
+settings-display-currency-save-failed = Opslaan van de valutavoorkeur mislukt
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Antwoorden op deze e-mail komen niet bij ons aan. Open je verzoek om te antwoorden:
 reply-email-view-request = Je verzoek bekijken
