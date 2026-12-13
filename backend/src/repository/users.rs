@@ -274,8 +274,16 @@ pub fn get_paginated_users(
     assignable: bool,
     deleted: DeletedFilter,
     workspace_id: i32,
+    roster: &crate::repository::directory::Roster,
 ) -> Result<(Vec<User>, i64), Error> {
     use crate::schema::user_emails;
+
+    // Of the workspace's people, those the caller may know of
+    // (`directory::roster`): a restriction on both the page and its total.
+    let seen: Option<Vec<Uuid>> = match roster {
+        crate::repository::directory::Roster::Everyone => None,
+        crate::repository::directory::Roster::Only(seen) => Some(seen.iter().copied().collect()),
+    };
 
     // Resolve search UUIDs once (if search is active)
     let search_uuids: Option<Vec<Uuid>> = match search.as_deref() {
@@ -439,6 +447,9 @@ pub fn get_paginated_users(
     if let Some(ref uuids) = search_uuids {
         count_query = count_query.filter(users::uuid.eq_any(uuids.clone()));
     }
+    if let Some(ref seen) = seen {
+        count_query = count_query.filter(users::uuid.eq_any(seen.clone()));
+    }
     if let Some(ref filter) = role_sql_filter {
         count_query = count_query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
     }
@@ -461,6 +472,9 @@ pub fn get_paginated_users(
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         query = query.filter(users::uuid.eq_any(uuids.clone()));
+    }
+    if let Some(seen) = seen {
+        query = query.filter(users::uuid.eq_any(seen));
     }
     if let Some(ref filter) = population_sql {
         query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
@@ -1343,6 +1357,7 @@ mod tests {
             false,
             DeletedFilter::Active,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1370,6 +1385,7 @@ mod tests {
             false,
             DeletedFilter::Only,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1401,6 +1417,7 @@ mod tests {
                 false,
                 DeletedFilter::Active,
                 ws,
+                &crate::repository::directory::Roster::Everyone,
             )
             .unwrap()
             .0

@@ -1,6 +1,6 @@
 {
   "name": "user",
-  "schema_version": 2,
+  "schema_version": 3,
   "audience": "all",
   "fields": {
     "uuid": { "rust": "Uuid", "ts": "string", "primary": true },
