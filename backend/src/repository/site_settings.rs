@@ -23,12 +23,11 @@ pub(crate) fn ensure_row(conn: &mut DbConnection) -> QueryResult<()> {
 }
 
 /// The currency an amount written without one is in: the workspace
-/// currency, else the one its default locale suggests.
+/// currency, else the one its country uses
+/// ([`crate::services::regional::workspace_currency`]).
 pub fn workspace_currency(conn: &mut DbConnection) -> QueryResult<Option<String>> {
     let settings = get_site_settings(conn)?;
-    Ok(settings.currency_code.or_else(|| {
-        crate::utils::money::suggested_currency(&settings.default_locale).map(str::to_string)
-    }))
+    Ok(crate::services::regional::workspace_currency(&settings))
 }
 
 /// Get the current workspace's site settings, creating the default row on

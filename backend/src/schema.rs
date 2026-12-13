@@ -1829,6 +1829,10 @@ diesel::table! {
         requester_ack_template -> Nullable<Text>,
         organisation_domains -> Array<Nullable<Text>>,
         erasure_requested_tickets -> Text,
+        #[max_length = 2]
+        country_code -> Nullable<Bpchar>,
+        regional_confirmed_at -> Nullable<Timestamptz>,
+        regional_confirmed_by -> Nullable<Uuid>,
     }
 }
 
@@ -2898,7 +2902,6 @@ diesel::joinable!(saved_views -> workspaces (workspace_id));
 diesel::joinable!(search_query_log -> users (user_uuid));
 diesel::joinable!(search_query_log -> workspaces (workspace_id));
 diesel::joinable!(security_events -> users (user_uuid));
-diesel::joinable!(site_settings -> users (updated_by));
 diesel::joinable!(site_settings -> workspaces (workspace_id));
 diesel::joinable!(sla_policies -> users (created_by));
 diesel::joinable!(sla_policies -> workspaces (workspace_id));

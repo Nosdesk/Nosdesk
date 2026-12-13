@@ -188,6 +188,15 @@ async fn asset_settings_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn regional_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::regional::config,
+        &[("GET", "/admin/regional"), ("PATCH", "/admin/regional")],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn requester_sso_config_routes_registered() {
     assert_config_registers(
         crate::handlers::requester_sso::config,

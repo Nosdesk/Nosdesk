@@ -220,25 +220,21 @@ pub fn currency(code: &str) -> Option<&'static Currency> {
         .map(|i| &CURRENCIES[i])
 }
 
+/// `code` as a currency a workspace can pick, read without regard to case
+/// and surrounding space, or the refusal to show.
+pub fn pickable_currency(code: &str) -> Result<String, String> {
+    let code = code.trim().to_ascii_uppercase();
+    match currency(&code) {
+        Some(c) if !c.withdrawn => Ok(code),
+        _ => Err(format!(
+            "'{code}' is not a currency a workspace can use; use a current ISO 4217 code such as AUD"
+        )),
+    }
+}
+
 /// Currencies a workspace can pick, by code.
 pub fn current_currencies() -> impl Iterator<Item = &'static Currency> {
     CURRENCIES.iter().filter(|c| !c.withdrawn)
-}
-
-/// The currency suggested for a workspace that hasn't set one, from the
-/// region of its default locale (`en-AU` AUD, `nl-NL` EUR).
-pub fn suggested_currency(locale: &str) -> Option<&'static str> {
-    let region = locale.rsplit(['-', '_']).next()?;
-    let code = match region.to_ascii_uppercase().as_str() {
-        "AU" => "AUD",
-        "GB" => "GBP",
-        "US" => "USD",
-        "CA" => "CAD",
-        "NZ" => "NZD",
-        "IE" | "FR" | "NL" | "BE" | "DE" | "AT" | "ES" | "IT" | "PT" | "FI" | "LU" => "EUR",
-        _ => return None,
-    };
-    Some(code)
 }
 
 /// The decimal mark of a typed or imported number.
@@ -546,20 +542,6 @@ mod tests {
         assert!(currency("HRK").is_some_and(|c| c.withdrawn));
         assert!(current_currencies().all(|c| c.code != "HRK"));
         assert!(current_currencies().any(|c| c.code == "EUR"));
-    }
-
-    #[test]
-    fn locales_suggest_their_region_s_currency() {
-        assert_eq!(suggested_currency("en-AU"), Some("AUD"));
-        assert_eq!(suggested_currency("en-GB"), Some("GBP"));
-        assert_eq!(suggested_currency("en-US"), Some("USD"));
-        assert_eq!(suggested_currency("fr-FR"), Some("EUR"));
-        assert_eq!(suggested_currency("nl-NL"), Some("EUR"));
-        assert_eq!(suggested_currency("en"), None);
-        assert_eq!(suggested_currency(""), None);
-        for code in ["AUD", "GBP", "USD", "CAD", "NZD", "EUR"] {
-            assert!(currency(code).is_some_and(|c| !c.withdrawn), "{code}");
-        }
     }
 
     #[test]

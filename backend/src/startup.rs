@@ -1325,6 +1325,7 @@ pub fn configure_app(
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)
                     .configure(crate::handlers::asset_settings::config)
+                    .configure(crate::handlers::regional::config)
                     // Erasing a person: preview, erase, holds, the Erasures
                     // list and the requested-tickets setting (workspace admins).
                     .configure(crate::handlers::person_erasure::config)

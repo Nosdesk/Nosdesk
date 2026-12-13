@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -105,6 +105,14 @@ pub struct SiteSettings {
     /// What an erasure does with the tickets the person requested: `keep`
     /// (the default; their requester shows as an erased person) or `delete`.
     pub erasure_requested_tickets: String,
+    /// The workspace's country, ISO 3166-1 alpha-2; `None` until an admin
+    /// picks one. Read through [`crate::services::regional`], never directly.
+    pub country_code: Option<String>,
+    /// When an admin last saved the regional settings. `None` means never
+    /// set: `default_locale` and `default_timezone` still hold what Nosdesk
+    /// started with.
+    pub regional_confirmed_at: Option<DateTime<Utc>>,
+    pub regional_confirmed_by: Option<Uuid>,
 }
 
 impl SiteSettings {
@@ -191,6 +199,10 @@ pub struct UpdateSiteSettings {
     /// Cleaned by [`crate::utils::email_domains::clean_domains`] first.
     pub organisation_domains: Option<Vec<Option<String>>>,
     pub erasure_requested_tickets: Option<String>,
+    /// `Some(None)` clears the country.
+    pub country_code: Option<Option<String>>,
+    pub regional_confirmed_at: Option<DateTime<Utc>>,
+    pub regional_confirmed_by: Option<Uuid>,
 }
 
 // API response for site settings (without internal fields)

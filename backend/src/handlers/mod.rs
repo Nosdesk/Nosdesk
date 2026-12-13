@@ -82,6 +82,7 @@ pub mod portal;
 pub mod portal_events;
 pub mod portal_sso;
 pub mod projects;
+pub mod regional;
 pub mod requester_sso;
 pub mod rules;
 pub mod saved_views;

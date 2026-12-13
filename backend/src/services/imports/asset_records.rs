@@ -975,11 +975,9 @@ impl Lookups {
         ticket_numbers.extend(found.iter().map(|(number, id)| (*id, *number)));
 
         let settings = crate::repository::site_settings::find_site_settings(conn)?;
-        let currency = settings.and_then(|s| {
-            s.currency_code
-                .clone()
-                .or_else(|| money::suggested_currency(&s.default_locale).map(String::from))
-        });
+        let currency = settings
+            .as_ref()
+            .and_then(crate::services::regional::workspace_currency);
 
         Ok(Self {
             tz,

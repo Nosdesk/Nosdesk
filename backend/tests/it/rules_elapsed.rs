@@ -889,6 +889,44 @@ async fn a_removed_agents_reply_stays_staff_and_list_mail_is_no_customer_reply()
 
 /// A due time is the moment `until_due_at` counts down to, in the
 /// workspace's timezone, and setting or clearing it moves the clock.
+/// A new workspace time zone, saved on the regional settings, moves the
+/// countdown to a bare due date: it ends at midnight in the new zone.
+#[actix_rt::test]
+async fn a_new_workspace_time_zone_moves_the_countdown_to_a_bare_due_date() {
+    use chrono::TimeZone;
+    let h = Harness::new();
+    let a = &h.seeded.a;
+    let ticket = h.ticket(a, "Visit the Hendersons");
+    let day = Utc.with_ymd_and_hms(2036, 11, 21, 0, 0, 0).unwrap();
+    h.update(
+        a,
+        ticket,
+        TicketUpdate {
+            due_date: Some(Some(day.naive_utc())),
+            ..Default::default()
+        },
+    );
+    let rule = h.time_rule(a, "until_due_at", 60, set_priority("high"));
+    let utc_end = Utc.with_ymd_and_hms(2036, 11, 22, 0, 0, 0).unwrap();
+    assert_eq!(h.row(a, ticket, rule).expect("a countdown").3, utc_end);
+
+    let (status, body) = crate::regional_settings::call(
+        &h.pool,
+        a,
+        a.admin_uuid,
+        actix_web::http::Method::PATCH,
+        Some(json!({ "time_zone": "Australia/Sydney" })),
+    )
+    .await;
+    assert_eq!(status, actix_web::http::StatusCode::OK, "{body}");
+    // Midnight at the end of the 21st in Sydney (UTC+11) is 13:00 UTC.
+    let sydney_end = Utc.with_ymd_and_hms(2036, 11, 21, 13, 0, 0).unwrap();
+    h.eventually(a, ticket, rule, |row| {
+        row.is_some_and(|r| r.3 == sydney_end)
+    })
+    .await;
+}
+
 #[actix_rt::test]
 async fn a_due_time_moves_the_countdown() {
     use chrono::TimeZone;

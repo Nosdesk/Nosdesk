@@ -28,6 +28,7 @@ pub mod person_erasure;
 pub mod plugins;
 pub mod presence;
 pub mod recurrence;
+pub mod regional;
 pub mod remembered_sign_ins;
 pub mod rules;
 pub mod scheduled_jobs;
