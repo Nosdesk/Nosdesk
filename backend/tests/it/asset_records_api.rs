@@ -514,8 +514,18 @@ async fn costs_sort_by_what_they_convert_to_while_rates_are_on_and_nothing_conve
     let uri = "/api/assets/records?sort=cost&dir=desc";
     let (status, before) = call(&f, f.agent, Method::GET, uri, None).await;
     assert_eq!(status, StatusCode::OK, "{before}");
-    // Without rates, by minor units.
-    assert_eq!(order(&before), [jpy, aud_100, aud_90, usd_80]);
+    // Without rates minor units only compare within a currency, so costs
+    // group by currency, the workspace's first, then the rest by code.
+    assert_eq!(order(&before), [aud_100, aud_90, jpy, usd_80]);
+    let (_, before_ascending) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/assets/records?sort=cost&dir=asc",
+        None,
+    )
+    .await;
+    assert_eq!(order(&before_ascending), [aud_90, aud_100, jpy, usd_80]);
 
     in_ws(&f, |c| {
         site_settings::update_site_settings(

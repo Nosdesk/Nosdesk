@@ -385,6 +385,20 @@ fn order_sql(sort: Sort, descending: bool) -> String {
     }
 }
 
+/// How [`page`] sorts by cost across currencies.
+///
+/// With `factors` (a currency and what one minor unit of it is worth in one
+/// common currency) costs sort by what they convert to, and costs in a
+/// currency without a factor follow, by currency. Without factors they group
+/// by currency, `home` (the workspace currency) first, and sort by minor
+/// units within each. The factors only order the rows: no converted figure
+/// leaves the query.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CostOrder {
+    pub factors: Vec<(String, f64)>,
+    pub home: Option<String>,
+}
+
 #[derive(QueryableByName)]
 struct IdRow {
     #[diesel(sql_type = Integer)]
@@ -398,18 +412,14 @@ struct IdRow {
 /// `offset`, at most `limit` of them (every one without a limit). Grouped,
 /// the rows run group by group in `groups`' order, sorted within each.
 ///
-/// By cost, `cost_factors` (a currency and what one minor unit of it is
-/// worth in one common currency) sort the costs by what they convert to;
-/// costs in a currency without a factor follow, by currency. Without
-/// factors costs sort by their minor units. The factors only order the rows:
-/// no converted figure leaves the query.
+/// By cost, see [`CostOrder`].
 #[allow(clippy::too_many_arguments)]
 pub fn page(
     conn: &mut DbConnection,
     filter: &ListFilter,
     sort: Sort,
     descending: bool,
-    cost_factors: &[(String, f64)],
+    cost: &CostOrder,
     grouped: Option<(GroupAxis, &[Group])>,
     offset: i64,
     limit: Option<i64>,
@@ -423,8 +433,17 @@ pub fn page(
         query = query.bind::<Array<Text>, _>(keys);
         query = query.sql(format!(", {}), ", axis.key_sql()));
     }
-    if sort == Sort::Cost && !cost_factors.is_empty() {
-        let (codes, factors): (Vec<String>, Vec<f64>) = cost_factors.iter().cloned().unzip();
+    if sort == Sort::Cost && cost.factors.is_empty() {
+        // Minor units only compare within a currency: group by currency,
+        // the workspace's first, then the rest by code.
+        if let Some(home) = &cost.home {
+            query = query.sql("(r.cost_currency::text IS DISTINCT FROM ");
+            query = query.bind::<Text, _>(home.clone());
+            query = query.sql(") ASC, ");
+        }
+        query = query.sql("r.cost_currency ASC NULLS LAST, ");
+    } else if sort == Sort::Cost {
+        let (codes, factors): (Vec<String>, Vec<f64>) = cost.factors.iter().cloned().unzip();
         let dir = if descending { "DESC" } else { "ASC" };
         query = query.sql("(r.cost_minor * (SELECT fx.f FROM unnest(");
         query = query.bind::<Array<Text>, _>(codes);
