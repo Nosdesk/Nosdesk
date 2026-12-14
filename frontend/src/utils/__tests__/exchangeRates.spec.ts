@@ -51,6 +51,7 @@ describe('approxTotal', () => {
     expect(total!.currency).toBe('AUD')
     expect(total!.date).toBe('2026-12-01')
     expect(total!.stale).toBe(false)
+    expect(total!.missing).toEqual([])
   })
 
   it('says a fetched rate older than the limit is not updated', () => {
@@ -61,7 +62,29 @@ describe('approxTotal', () => {
     expect(entered!.stale).toBe(false)
   })
 
-  it('gives nothing when a currency has no rate, rather than a partial sum', () => {
+  it('sums what converts and lists what no rate converts', () => {
+    const total = approxTotal(
+      [
+        { currency: 'AUD', amount: '100' },
+        { currency: 'USD', amount: '80' },
+        { currency: 'JPY', amount: '5000' },
+        { currency: 'CHF', amount: null },
+      ],
+      rates,
+      'AUD',
+      7,
+      '2026-12-12',
+    )
+    expect(total).not.toBeNull()
+    expect(total!.value).toBeCloseTo(220, 9)
+    expect(total!.missing).toEqual([
+      { currency: 'JPY', amount: '5000' },
+      { currency: 'CHF', amount: null },
+    ])
+  })
+
+  it('gives nothing when no other currency converts', () => {
+    // Only the target's own total would be left, which the list shows.
     expect(
       approxTotal(
         [

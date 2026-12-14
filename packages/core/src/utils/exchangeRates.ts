@@ -59,6 +59,9 @@ export interface ApproxTotal {
   date: string | null
   /** A fetched rate it rests on is older than the stale limit. */
   stale: boolean
+  /** Totals left out of `value`, in their own currency: no rate converts
+   *  them, or the server sent no amount. */
+  missing: CurrencyAmount[]
 }
 
 /** Whole days from `date` to `today`, both YYYY-MM-DD. */
@@ -73,9 +76,11 @@ export function isStale(date: string, today: string, staleAfterDays: number): bo
 }
 
 /**
- * `totals` summed in `target`, or null when there is nothing to convert
- * (every total is already in `target`) or any currency has no rate: a
- * partial sum would be a wrong total, so the per-currency list stands alone.
+ * `totals` summed in `target`, with the totals no rate converts listed in
+ * `missing` so the reader sees what the sum leaves out. Null when nothing
+ * in another currency converts: every total is already in `target`, or
+ * none of the others has a rate, where the sum would only repeat a total
+ * already listed.
  */
 export function approxTotal(
   totals: readonly CurrencyAmount[],
@@ -84,20 +89,26 @@ export function approxTotal(
   staleAfterDays: number,
   today: string,
 ): ApproxTotal | null {
-  if (!target || totals.length === 0 || totals.every((t) => t.currency === target)) return null
+  if (!target) return null
   let value = 0
   let date: string | null = null
   let stale = false
+  let converted = 0
+  const missing: CurrencyAmount[] = []
   for (const total of totals) {
     const amount = total.amount === null ? NaN : Number(total.amount)
-    if (!Number.isFinite(amount)) return null
     const f = factor(rates, total.currency, target)
-    if (!f) return null
+    if (!Number.isFinite(amount) || !f) {
+      missing.push(total)
+      continue
+    }
     value += amount * f.factor
+    if (total.currency !== target) converted += 1
     if (f.date && (date === null || f.date < date)) date = f.date
     if (f.fetched && f.date && isStale(f.date, today, staleAfterDays)) stale = true
   }
-  return { value, currency: target, date, stale }
+  if (converted === 0) return null
+  return { value, currency: target, date, stale, missing }
 }
 
 /** An approximate amount: whole units from 100 up, else up to two decimals. */

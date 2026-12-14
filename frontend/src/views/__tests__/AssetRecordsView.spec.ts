@@ -174,6 +174,20 @@ describe('AssetRecordsView', () => {
     expect(wrapper!.get('[data-records-summary]').text()).toMatch(/USD.*320\.00.*AUD.*1,500\.00/s)
   })
 
+  it('adds up what converts and says which totals it leaves out', async () => {
+    records.listAll.mockResolvedValue(list())
+    // A rate turns USD into EUR; nothing converts AUD.
+    fx.get.mockResolvedValueOnce({
+      source: 'manual',
+      rates: [{ base: 'USD', quote: 'EUR', rate: 0.9, date: '2026-12-10', source: 'manual' }],
+      stale_after_days: 7,
+    } as never)
+    await mountAt('/assets/records')
+    useAuthStore().user = { effective_currency: 'EUR' } as User
+    await flushPromises()
+    expect(wrapper!.get('[data-records-about]').text()).toBe('exchange-rates-about-not-counting')
+  })
+
   it('converts with the rates the bootstrap carried until the rates query answers', async () => {
     records.listAll.mockResolvedValue(list())
     fx.get.mockImplementationOnce(() => new Promise(() => {}))
