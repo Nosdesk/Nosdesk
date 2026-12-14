@@ -5,7 +5,9 @@
 //!   A staff bootstrap carries the same in `__meta__.exchange_rates`, so
 //!   pooled rollups convert with the server's numbers from the start.
 //! - `PUT /api/admin/exchange-rates`: which rates the workspace converts with
-//!   (`off`, `ecb`, `manual`, or `null` to follow the deployment).
+//!   (`off`, `ecb`, `manual`, or `null` to follow the deployment). On a
+//!   self-hosted server only a platform admin chooses `ecb`, since the
+//!   whole server then fetches the reference rates.
 //! - `PUT` and `DELETE /api/admin/exchange-rates/manual/{base}/{quote}`: a
 //!   rate an admin enters, 1 `base` = `rate` `quote`.
 //!
@@ -66,6 +68,14 @@ pub struct RatesState {
     pub fetched_at: Option<DateTime<Utc>>,
     pub manual: Vec<ManualRate>,
     pub stale_after_days: i64,
+    /// Whether only a platform admin can choose `ecb` here: on a self-hosted
+    /// server, where choosing it makes the whole server fetch the rates.
+    pub ecb_needs_platform_admin: bool,
+}
+
+/// Whether choosing `ecb` needs a platform admin on this deployment.
+pub fn ecb_needs_platform_admin() -> bool {
+    !crate::middleware::workspace_context::is_hosted()
 }
 
 /// The workspace's exchange rates state, read in the pinned workspace.
@@ -83,6 +93,7 @@ pub fn state(conn: &mut DbConnection, settings: &SiteSettings) -> diesel::QueryR
         fetched_at: repo::last_fetched_at(conn)?,
         manual: repo::manual_rates(conn)?,
         stale_after_days: STALE_AFTER_DAYS,
+        ecb_needs_platform_admin: ecb_needs_platform_admin(),
     })
 }
 
@@ -129,20 +140,23 @@ pub async fn set_source(
     body: web::Json<SourceBody>,
 ) -> Result<HttpResponse, ApiError> {
     require_workspace_role(&req, WorkspaceRole::Admin)?;
-    let column = match body.into_inner().source {
+    let source = match body.into_inner().source {
         None => None,
-        Some(raw) => Some(
-            Source::parse(raw.trim())
-                .ok_or_else(|| {
-                    ApiError::BadRequest(format!(
-                        "'{}' is not a rates source; use off, ecb or manual",
-                        raw.trim()
-                    ))
-                })?
-                .key()
-                .to_string(),
-        ),
+        Some(raw) => Some(Source::parse(raw.trim()).ok_or_else(|| {
+            ApiError::BadRequest(format!(
+                "'{}' is not a rates source; use off, ecb or manual",
+                raw.trim()
+            ))
+        })?),
     };
+    if source == Some(Source::Ecb) && ecb_needs_platform_admin() && !auth.is_platform_admin() {
+        return Err(ApiError::Forbidden(
+            "On this server only its owner turns on the European Central Bank's rates, \
+             because the whole server then fetches them"
+                .into(),
+        ));
+    }
+    let column = source.map(|s| s.key().to_string());
     let update = UpdateSiteSettings {
         exchange_rates: Some(column),
         updated_by: Some(auth.user_uuid),

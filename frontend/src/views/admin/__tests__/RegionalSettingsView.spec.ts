@@ -22,7 +22,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@nosdesk/core/stores/toast', () => ({
   useToastStore: () => ({ success: vi.fn(), error: vi.fn() }),
 }))
-const auth = vi.hoisted(() => ({ fetchUserData: vi.fn(async () => {}) }))
+const auth = vi.hoisted(() => ({ fetchUserData: vi.fn(async () => {}), isPlatformAdmin: false }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/activeWorkspace')>()),
@@ -47,6 +47,7 @@ const RATES_OFF: ExchangeRatesState = {
   fetched_at: null,
   manual: [],
   stale_after_days: 7,
+  ecb_needs_platform_admin: false,
 }
 
 function settings(overrides: Partial<RegionalSettings> = {}): RegionalSettings {
@@ -75,6 +76,7 @@ let wrapper: VueWrapper | null = null
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  auth.isPlatformAdmin = false
   vi.clearAllMocks()
 })
 
@@ -294,6 +296,47 @@ describe('the exchange rates card', () => {
     await card.find('form').trigger('submit')
     await flushPromises()
     expect(rates.setManual).toHaveBeenCalledWith('NZD', 'AUD', '0.91')
+  })
+
+  it('offers every current currency but the workspace one for an entered rate', async () => {
+    const state: ExchangeRatesState = { ...RATES_OFF, source: 'manual', chosen: true }
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' }, exchange_rates: state }))
+    const picker = page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'SearchableDropdown' })
+    const codes = (picker.props('options') as { value: string }[]).map((o) => o.value)
+    expect(codes).toContain('NZD')
+    expect(codes).toContain('JPY')
+    expect(codes).not.toContain('AUD')
+    // Withdrawn codes are never offered.
+    expect(codes).not.toContain('HRK')
+    expect(codes).not.toContain('DEM')
+  })
+
+  const ecbOption = (page: VueWrapper) =>
+    (
+      page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' }).props('options') as {
+        value: string
+        disabled?: boolean
+        description?: string
+      }[]
+    ).find((o) => o.value === 'ecb')!
+
+  it('on a self-hosted server, leaves the reference rates to its owner', async () => {
+    const selfHosted: ExchangeRatesState = { ...RATES_OFF, ecb_needs_platform_admin: true }
+    const page = await open(settings({ exchange_rates: selfHosted }))
+    expect(ecbOption(page).disabled).toBe(true)
+    expect(ecbOption(page).description).toBe('admin-exchange-rates-source-ecb-owner-only')
+  })
+
+  it('lets the server owner pick the reference rates on a self-hosted server', async () => {
+    auth.isPlatformAdmin = true
+    const page = await open(settings({ exchange_rates: { ...RATES_OFF, ecb_needs_platform_admin: true } }))
+    expect(ecbOption(page).disabled).toBeFalsy()
+  })
+
+  it('lets a workspace admin pick the reference rates on Cloud', async () => {
+    const page = await open(settings())
+    expect(ecbOption(page).disabled).toBeFalsy()
+    expect(ecbOption(page).description).toBeUndefined()
   })
 
   it('asks for a workspace currency before a rate can be entered', async () => {

@@ -1,5 +1,5 @@
-//! Exchange rates: a self-hosted workspace converts with nothing until an
-//! admin turns rates on, the scheduled fetch then stores the reference rates
+//! Exchange rates: a self-hosted workspace converts with nothing until the
+//! server's owner (a platform admin) turns the reference rates on, the scheduled fetch then stores the reference rates
 //! once a day (from a fixture here: no test reaches the network), rates an
 //! admin enters win and stay in their workspace, and only staff read them.
 
@@ -31,6 +31,8 @@ struct Fixture {
     ws: WorkspaceSeed,
     other: WorkspaceSeed,
     agent: Uuid,
+    /// A platform admin seated as an admin of `ws`: the server's owner.
+    owner: Uuid,
 }
 
 fn seed(db: &common::TestDb) -> Fixture {
@@ -47,11 +49,23 @@ fn seed(db: &common::TestDb) -> Fixture {
         )
     })
     .expect("add the agent");
+    let owner = common::insert_user(&mut pool.get().expect("conn"), "Owner").uuid;
+    run_in_workspace(&pool, REF, seeded.a.workspace_id, |c| {
+        add_membership(
+            c,
+            seeded.a.workspace_id,
+            owner,
+            "admin",
+            SeatWriteAuthority::ControlPlane,
+        )
+    })
+    .expect("add the owner");
     Fixture {
         pool,
         ws: seeded.a,
         other: seeded.b,
         agent,
+        owner,
     }
 }
 
@@ -134,6 +148,21 @@ async fn admin(f: &Fixture, method: Method, uri: &str, body: Option<Value>) -> (
     call(f, &f.ws, f.ws.admin_uuid, method, uri, body).await
 }
 
+/// The server's owner chooses the reference rates for `f.ws`.
+async fn owner_turns_on_ecb(f: &Fixture) -> Value {
+    let (status, state) = call(
+        f,
+        &f.ws,
+        f.owner,
+        Method::PUT,
+        "/api/admin/exchange-rates",
+        Some(json!({ "source": "ecb" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{state}");
+    state
+}
+
 /// Refresh with the fixture, counting the fetches.
 async fn refresh_at(
     f: &Fixture,
@@ -156,7 +185,7 @@ fn stored_rows(f: &Fixture) -> i64 {
 }
 
 #[actix_web::test]
-async fn a_self_hosted_workspace_converts_with_nothing_until_an_admin_turns_rates_on() {
+async fn a_self_hosted_workspace_converts_with_nothing_until_the_servers_owner_turns_rates_on() {
     let db = common::TestDb::new();
     let f = seed(&db);
     let fetches = AtomicUsize::new(0);
@@ -209,14 +238,34 @@ async fn a_self_hosted_workspace_converts_with_nothing_until_an_admin_turns_rate
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (status, state) = admin(
+    // A workspace admin chooses no rates or entered ones, but the reference
+    // rates make the whole server fetch, so only its owner turns them on.
+    assert_eq!(state["ecb_needs_platform_admin"], true, "{regional}");
+    let (status, body) = admin(
         &f,
         Method::PUT,
         "/api/admin/exchange-rates",
         Some(json!({ "source": "ecb" })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{state}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for source in [json!("manual"), json!("off")] {
+        let (status, body) = admin(
+            &f,
+            Method::PUT,
+            "/api/admin/exchange-rates",
+            Some(json!({ "source": source })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["source"], source);
+    }
+    assert_eq!(
+        refresh_at(&f, now, &fetches).await.expect("refresh"),
+        Refreshed::NotWanted
+    );
+
+    let state = owner_turns_on_ecb(&f).await;
     assert_eq!(state["source"], "ecb");
     assert_eq!(state["chosen"], true);
 
@@ -279,13 +328,7 @@ async fn a_self_hosted_workspace_converts_with_nothing_until_an_admin_turns_rate
 async fn a_failed_fetch_stores_nothing() {
     let db = common::TestDb::new();
     let f = seed(&db);
-    admin(
-        &f,
-        Method::PUT,
-        "/api/admin/exchange-rates",
-        Some(json!({ "source": "ecb" })),
-    )
-    .await;
+    owner_turns_on_ecb(&f).await;
 
     let err = fx::refresh(&f.pool, Utc::now(), || async {
         Err(anyhow::anyhow!("connection refused"))

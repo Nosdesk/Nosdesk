@@ -139,7 +139,6 @@ async function save(): Promise<void> {
         <ExchangeRatesCard
           :state="settings.exchange_rates"
           :workspace-currency="settings.currency?.code ?? null"
-          :currencies="settings.options.currencies"
           @update:state="setRates"
         />
       </SectionCard>

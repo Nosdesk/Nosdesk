@@ -43,6 +43,9 @@ export interface ExchangeRatesState {
   fetched_at: string | null
   manual: ManualExchangeRate[]
   stale_after_days: number
+  /** Whether only a platform admin can choose `ecb` here: on a self-hosted
+   *  server, where it makes the whole server fetch the rates. */
+  ecb_needs_platform_admin: boolean
 }
 
 export const exchangeRatesService = {

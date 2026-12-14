@@ -4,7 +4,10 @@
  * Central Bank's daily reference rates, or only rates entered here), when
  * the reference rates were last fetched, and the rates an admin entered.
  * A converted total is approximate and display only; stored amounts never
- * change. Each change saves at once.
+ * change. Each change saves at once. On a self-hosted server only its
+ * owner (a platform admin) picks the reference rates, since the whole
+ * server then fetches them; a workspace admin sees that option disabled
+ * with the reason.
  */
 import { computed, ref } from 'vue'
 import { useFluent } from 'fluent-vue'
@@ -14,11 +17,13 @@ import {
   type ExchangeRatesState,
 } from '@nosdesk/core/services/exchangeRatesService'
 import { currencyName } from '@nosdesk/core/utils/money'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 import { formatDate } from '@nosdesk/core/utils/dateUtils'
 import { isStale } from '@nosdesk/core/utils/exchangeRates'
 import { useToastStore } from '@nosdesk/core/stores/toast'
 import { extractErrorMessage } from '@/utils/errors'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
+import { useAuthStore } from '@/stores/auth'
 import { exchangeRatesKey } from '@/composables/useExchangeRates'
 import Button from '@/components/common/Button.vue'
 import BaseDropdown from '@/components/common/BaseDropdown.vue'
@@ -29,7 +34,6 @@ const props = defineProps<{
   state: ExchangeRatesState
   /** The workspace currency, which entered rates convert into. */
   workspaceCurrency: string | null
-  currencies: string[]
 }>()
 
 const emit = defineEmits<{ (e: 'update:state', value: ExchangeRatesState): void }>()
@@ -38,6 +42,11 @@ const fluent = useFluent()
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args)
 const toast = useToastStore()
 const queryCache = useWorkspaceQueryCache()
+const auth = useAuthStore()
+
+/** Whether this reader can't pick the reference rates: on a self-hosted
+ *  server only a platform admin can. The server refuses it too. */
+const ecbLocked = computed(() => props.state.ecb_needs_platform_admin && !auth.isPlatformAdmin)
 
 const saving = ref(false)
 
@@ -51,10 +60,14 @@ const sourceOptions = computed(() => [
       source: t(`admin-exchange-rates-source-${props.state.default_source}`),
     }),
   },
-  ...(['off', 'ecb', 'manual'] as ExchangeRatesSource[]).map((value) => ({
-    value,
-    label: t(`admin-exchange-rates-source-${value}`),
-  })),
+  ...(['off', 'ecb', 'manual'] as ExchangeRatesSource[]).map((value) => {
+    const locked = value === 'ecb' && ecbLocked.value
+    return {
+      value,
+      label: t(`admin-exchange-rates-source-${value}`),
+      ...(locked ? { disabled: true, description: t('admin-exchange-rates-source-ecb-owner-only') } : {}),
+    }
+  }),
 ])
 
 const selectedSource = computed(() => (props.state.chosen ? props.state.source : FOLLOW))
@@ -102,8 +115,7 @@ function setSource(value: string): void {
 const newBase = ref('')
 const newRate = ref('')
 const baseOptions = computed<DropdownOption[]>(() =>
-  props.currencies
-    .filter((code) => code !== props.workspaceCurrency)
+  CURRENCY_CODES.filter((code) => code !== props.workspaceCurrency)
     .map((code) => ({ value: code, label: currencyName(code), description: code })),
 )
 const canAdd = computed(() => !!props.workspaceCurrency && !!newBase.value && newRate.value.trim() !== '')
@@ -159,10 +171,12 @@ function removeRate(base: string, quote: string): void {
           :key="`${rate.base}-${rate.quote}`"
           class="flex items-center gap-3 py-2 text-sm"
         >
-          <span class="min-w-0 flex-1 tabular-nums text-primary">
-            {{ $t('admin-exchange-rates-pair', { base: rate.base, rate: String(rate.rate), quote: rate.quote }) }}
-          </span>
-          <span class="text-xs text-tertiary">{{ day(rate.updated_at.slice(0, 10)) }}</span>
+          <div class="flex min-w-0 flex-1 flex-col">
+            <span class="tabular-nums text-primary">
+              {{ $t('admin-exchange-rates-pair', { base: rate.base, rate: String(rate.rate), quote: rate.quote }) }}
+            </span>
+            <span class="text-xs text-tertiary">{{ day(rate.updated_at.slice(0, 10)) }}</span>
+          </div>
           <Button size="sm" variant="ghost" :disabled="saving" @click="removeRate(rate.base, rate.quote)">
             {{ $t('admin-exchange-rates-remove') }}
           </Button>
