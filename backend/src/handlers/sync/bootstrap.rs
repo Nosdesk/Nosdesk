@@ -221,6 +221,18 @@ fn stream_bootstrap_inner(
     // one policy.
     let capabilities = super::capability_flags(conn, &viewer);
 
+    // The rates the workspace converts with, for staff: requesters see no
+    // converted totals and never read the rates. In a savepoint, so a failed
+    // read leaves them out (the client asks `GET /api/exchange-rates`)
+    // without aborting the snapshot.
+    let exchange_rates = if viewer.sees_all() {
+        conn.transaction(crate::handlers::exchange_rates::rates_response)
+            .inspect_err(|e| tracing::warn!(error = ?e, "bootstrap: exchange rates read failed"))
+            .ok()
+    } else {
+        None
+    };
+
     // Header: schema hash, cursor, granted groups, capability flags and
     // how old a snapshot may grow before the client takes a fresh one.
     // Clients read this once at the start of every bootstrap and cache
@@ -239,6 +251,7 @@ fn stream_bootstrap_inner(
                 "assets_visible": capabilities.assets_visible,
                 "features": capabilities.features,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
+                "exchange_rates": exchange_rates,
             }
         }),
     )?;

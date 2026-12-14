@@ -10,18 +10,24 @@ import { approxTotal, formatApprox, type CurrencyAmount } from '@nosdesk/core/ut
 import { formatDate } from '@nosdesk/core/utils/dateUtils'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
 import { useAuthStore } from '@/stores/auth'
+import { metaExchangeRates } from '@/composables/exchangeRatesMeta'
 
 export const exchangeRatesKey = ['exchange-rates'] as const
 
-/** The rates the workspace converts with. Staff only, so `enabled` is false
- *  for anyone else. */
+/** The rates the workspace converts with: the query's answer, else the
+ *  ones the bootstrap carried, so a total converts from the first render.
+ *  Staff only, so `enabled` is false for anyone else. */
 export function useExchangeRates(enabled: MaybeRefOrGetter<boolean> = true) {
-  return useWorkspaceQuery({
+  const query = useWorkspaceQuery({
     key: [...exchangeRatesKey],
     query: () => exchangeRatesService.get(),
     enabled: () => toValue(enabled),
     staleTime: 10 * 60 * 1000,
   })
+  const rates = computed(() =>
+    toValue(enabled) ? (query.data.value ?? metaExchangeRates.value ?? null) : null,
+  )
+  return { ...query, rates }
 }
 
 /** Today in UTC, as YYYY-MM-DD, which rate dates are counted from. */
@@ -38,7 +44,7 @@ export function useApproxTotal(enabled: MaybeRefOrGetter<boolean> = true) {
   const target = computed(() => auth.user?.effective_currency ?? null)
 
   function about(totals: readonly CurrencyAmount[]): string | null {
-    const r = rates.data.value
+    const r = rates.rates.value
     if (!r || r.source === 'off') return null
     const total = approxTotal(totals, r.rates, target.value, r.stale_after_days, today())
     if (!total) return null

@@ -39,6 +39,7 @@ vi.mock('@/composables/useSyncActions', () => ({
 import AssetRecordsView from '@/views/AssetRecordsView.vue'
 import { useToastStore } from '@nosdesk/core/stores/toast'
 import { useAuthStore } from '@/stores/auth'
+import { applyMetaExchangeRates, resetMetaExchangeRates } from '@/composables/exchangeRatesMeta'
 import type { User } from '@nosdesk/core/types/user'
 
 function row(id: number, vendor: string | null, group?: string): AssetRecordListRow {
@@ -171,6 +172,24 @@ describe('AssetRecordsView', () => {
     expect(about).toBe('exchange-rates-about-dated')
     // The totals themselves still list each currency.
     expect(wrapper!.get('[data-records-summary]').text()).toMatch(/USD.*320\.00.*AUD.*1,500\.00/s)
+  })
+
+  it('converts with the rates the bootstrap carried until the rates query answers', async () => {
+    records.listAll.mockResolvedValue(list())
+    fx.get.mockImplementationOnce(() => new Promise(() => {}))
+    applyMetaExchangeRates({
+      source: 'manual',
+      rates: [{ base: 'USD', quote: 'AUD', rate: 1.5, date: '2026-12-10', source: 'manual' }],
+      stale_after_days: 7,
+    })
+    try {
+      await mountAt('/assets/records')
+      useAuthStore().user = { effective_currency: 'AUD' } as User
+      await flushPromises()
+      expect(wrapper!.get('[data-records-about]').text()).toBe('exchange-rates-about-dated')
+    } finally {
+      resetMetaExchangeRates()
+    }
   })
 
   it('shows the server groups in its order, each with its own totals', async () => {

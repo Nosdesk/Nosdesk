@@ -63,6 +63,18 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    let (status, body) = call_raw(f, ws, viewer, method, uri, body).await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn call_raw(
+    f: &Fixture,
+    ws: &WorkspaceSeed,
+    viewer: Uuid,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, actix_web::web::Bytes) {
     let claims = Claims {
         sub: viewer.to_string(),
         name: "Viewer".to_string(),
@@ -98,7 +110,8 @@ async fn call(
             .service(
                 web::scope("/api")
                     .configure(backend::handlers::regional::config)
-                    .configure(backend::handlers::exchange_rates::config),
+                    .configure(backend::handlers::exchange_rates::config)
+                    .configure(backend::handlers::sync::config),
             ),
     )
     .await;
@@ -108,8 +121,7 @@ async fn call(
     }
     let resp = http_test::call_service(&app, req.to_request()).await;
     let status = resp.status();
-    let body = http_test::read_body(resp).await;
-    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    (status, http_test::read_body(resp).await)
 }
 
 async fn rates(f: &Fixture, ws: &WorkspaceSeed, viewer: Uuid) -> Value {
@@ -379,4 +391,92 @@ async fn rates_an_admin_enters_win_and_stay_in_their_workspace() {
     assert_eq!(state["manual"], json!([]));
     let (status, _) = admin(&f, Method::DELETE, uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Each audit row names its pair.
+    #[derive(diesel::QueryableByName)]
+    struct Audited {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        pk_text: String,
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        op: String,
+    }
+    let audited: Vec<(String, String)> = background_run(&f.pool, REF, |c| {
+        use diesel::prelude::*;
+        diesel::sql_query(
+            "SELECT pk_text, op::text AS op FROM audit_log \
+             WHERE table_name = 'workspace_exchange_rates' AND workspace_id = $1 ORDER BY id",
+        )
+        .bind::<diesel::sql_types::Integer, _>(f.ws.workspace_id)
+        .load::<Audited>(c)
+    })
+    .expect("read audit rows")
+    .into_iter()
+    .map(|a| (a.pk_text, a.op))
+    .collect();
+    let audited: Vec<(&str, &str)> = audited
+        .iter()
+        .map(|(pk, op)| (pk.as_str(), op.as_str()))
+        .collect();
+    assert_eq!(
+        audited,
+        [
+            ("USD/AUD", "I"),
+            ("USD/AUD", "D"),
+            ("AUD/USD", "I"),
+            ("AUD/USD", "D"),
+        ]
+    );
+}
+
+#[actix_web::test]
+async fn a_staff_bootstrap_carries_the_rates_and_a_requesters_does_not() {
+    common::ensure_test_keyring();
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    admin(
+        &f,
+        Method::PUT,
+        "/api/admin/exchange-rates",
+        Some(json!({ "source": "manual" })),
+    )
+    .await;
+    let (status, _) = admin(
+        &f,
+        Method::PUT,
+        "/api/admin/exchange-rates/manual/USD/AUD",
+        Some(json!({ "rate": "1.52" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let meta = |viewer: Uuid| {
+        let f = &f;
+        async move {
+            let uri = format!(
+                "/api/sync/bootstrap?groups=workspace:{}&schema=test",
+                f.ws.workspace_id
+            );
+            let (status, body) = call_raw(f, &f.ws, viewer, Method::GET, &uri, None).await;
+            assert_eq!(status, StatusCode::OK);
+            String::from_utf8(body.to_vec())
+                .expect("utf8 body")
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .find_map(|l| l.get("__meta__").cloned())
+                .expect("a __meta__ header")
+        }
+    };
+
+    // Staff read the same rates `GET /api/exchange-rates` serves.
+    let staff = meta(f.agent).await;
+    assert_eq!(
+        staff["exchange_rates"],
+        rates(&f, &f.ws, f.agent).await,
+        "{staff}"
+    );
+    assert_eq!(staff["exchange_rates"]["source"], "manual");
+    assert_eq!(staff["exchange_rates"]["rates"][0]["rate"], 1.52);
+
+    let requester = meta(f.ws.member_uuid).await;
+    assert_eq!(requester["exchange_rates"], Value::Null, "{requester}");
 }
