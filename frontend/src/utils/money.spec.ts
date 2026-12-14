@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { currencyName, formatMoney, readAmountInput } from '@nosdesk/core/utils/money'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  currencyName,
+  formatMoney,
+  readAmountInput,
+  setWorkspaceCurrency,
+} from '@nosdesk/core/utils/money'
 
 // Expectations come from the runtime's own Intl, so the specs hold whatever
 // ICU data the Node version ships; they pin what our code decides: the
@@ -50,6 +55,68 @@ describe('formatMoney', () => {
   it('falls back to the amount and code', () => {
     expect(formatMoney('12.5', 'NOT A CODE', 'en-US')).toBe('12.5 NOT A CODE')
     expect(formatMoney('1e5', 'USD', 'en-US')).toBe('1e5 USD')
+  })
+})
+
+describe('formatMoney beside the workspace currency', () => {
+  afterEach(() => setWorkspaceCurrency(null))
+
+  it('shows the workspace currency by its plain symbol', () => {
+    setWorkspaceCurrency('AUD')
+    expect(formatMoney('140.00', 'AUD', 'en-AU')).toBe('$140.00')
+    expect(formatMoney('140.00', 'AUD', 'en-US')).toBe('$140.00')
+  })
+
+  it('tells another dollar apart from the workspace dollar', () => {
+    setWorkspaceCurrency('AUD')
+    expect(formatMoney('140.00', 'USD', 'en-AU')).toBe('US$140.00')
+    expect(formatMoney('140.00', 'USD', 'en-US')).toBe('US$140.00')
+    expect(formatMoney('-1250.50', 'USD', 'en-US')).toBe('-US$1,250.50')
+    expect(formatMoney('140.00', 'NZD', 'en-AU')).toBe('NZ$140.00')
+
+    setWorkspaceCurrency('USD')
+    expect(formatMoney('140.00', 'AUD', 'en-US')).toBe('A$140.00')
+    expect(formatMoney('140.00', 'USD', 'en-US')).toBe('$140.00')
+  })
+
+  it('keeps a locale symbol that already tells them apart', () => {
+    setWorkspaceCurrency('CAD')
+    expect(formatMoney('140.00', 'USD', 'fr-FR')).toBe(intl(140, 'USD', 'fr-FR', 2))
+    expect(formatMoney('140.00', 'USD', 'fr-FR')).toContain('$US')
+  })
+
+  it('tells yen and yuan apart', () => {
+    setWorkspaceCurrency('CNY')
+    expect(formatMoney('1250', 'JPY', 'en-US')).toBe('JP¥1,250')
+  })
+
+  it('shows the code where no symbol tells a shared one apart', () => {
+    // en-AU writes both the pound and the Egyptian pound as a bare £.
+    setWorkspaceCurrency('EGP')
+    expect(formatMoney('12.00', 'EGP', 'en-AU')).toBe('£12.00')
+    expect(formatMoney('12.00', 'GBP', 'en-AU')).toMatch(/^GBP\s12\.00$/)
+
+    setWorkspaceCurrency('SEK')
+    expect(formatMoney('12.00', 'NOK', 'en-US')).toMatch(/^NOK\s12\.00$/)
+  })
+
+  it('leaves a currency with no shared symbol as the locale has it', () => {
+    setWorkspaceCurrency('AUD')
+    expect(formatMoney('12.50', 'EUR', 'en-AU')).toBe(intl(12.5, 'EUR', 'en-AU', 2))
+    expect(formatMoney('12.50', 'EUR', 'en-US')).toBe('€12.50')
+    expect(formatMoney('1250', 'JPY', 'en-US')).toBe(intl(1250, 'JPY', 'en-US', 0))
+  })
+
+  it('formats as the locale has it while the workspace currency is unknown', () => {
+    expect(formatMoney('140.00', 'USD', 'en-US')).toBe('$140.00')
+    expect(formatMoney('140.00', 'AUD', 'en-US')).toBe('A$140.00')
+  })
+
+  it('keeps every digit beside the workspace currency', () => {
+    setWorkspaceCurrency('AUD')
+    const formatted = formatMoney('92233720368547758.07', 'USD', 'en-US')
+    expect(formatted.startsWith('US$')).toBe(true)
+    expect(formatted.replace(/\D/g, '')).toBe('9223372036854775807')
   })
 })
 
