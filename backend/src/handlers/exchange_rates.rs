@@ -2,6 +2,8 @@
 //!
 //! - `GET /api/exchange-rates` (staff): the rates the workspace converts
 //!   with, each with its date, for the client to convert totals for display.
+//!   A staff bootstrap carries the same in `__meta__.exchange_rates`, so
+//!   pooled rollups convert with the server's numbers from the start.
 //! - `PUT /api/admin/exchange-rates`: which rates the workspace converts with
 //!   (`off`, `ecb`, `manual`, or `null` to follow the deployment).
 //! - `PUT` and `DELETE /api/admin/exchange-rates/manual/{base}/{quote}`: a
@@ -84,6 +86,18 @@ pub fn state(conn: &mut DbConnection, settings: &SiteSettings) -> diesel::QueryR
     })
 }
 
+/// The rates the pinned workspace converts with, as `GET /api/exchange-rates`
+/// and the staff bootstrap `__meta__` carry them.
+pub fn rates_response(conn: &mut DbConnection) -> diesel::QueryResult<RatesResponse> {
+    let settings = crate::repository::site_settings::get_site_settings(conn)?;
+    let source = rates::source_of(&settings);
+    Ok(RatesResponse {
+        source,
+        rates: repo::rates_for(conn, source)?,
+        stale_after_days: STALE_AFTER_DAYS,
+    })
+}
+
 fn internal(e: diesel::result::Error, what: &str) -> ApiError {
     tracing::error!(error = ?e, "exchange rates: {what} failed");
     ApiError::Internal(format!("Failed to {what}"))
@@ -95,15 +109,7 @@ pub async fn get_rates(mut tc: TenantConn, auth: AuthContext) -> Result<HttpResp
         return Err(ApiError::Forbidden("Exchange rates are for staff".into()));
     }
     let body = tc
-        .run(|conn| {
-            let settings = crate::repository::site_settings::get_site_settings(conn)?;
-            let source = rates::source_of(&settings);
-            Ok(RatesResponse {
-                source,
-                rates: repo::rates_for(conn, source)?,
-                stale_after_days: STALE_AFTER_DAYS,
-            })
-        })
+        .run(rates_response)
         .map_err(|e| internal(e, "load exchange rates"))?;
     Ok(HttpResponse::Ok().json(body))
 }
@@ -173,7 +179,8 @@ fn pair(base: &str, quote: &str) -> Result<(String, String), ApiError> {
     Ok((base, quote))
 }
 
-/// A rate as entered: a positive decimal with `.` as the mark.
+/// A rate as entered: a positive decimal with `.` as the mark, rounded half
+/// to even to the 10 places a rate keeps.
 pub fn read_rate(raw: &serde_json::Value) -> Result<BigDecimal, ApiError> {
     let text = match raw {
         serde_json::Value::String(s) => s.trim().to_string(),
@@ -193,11 +200,7 @@ pub fn read_rate(raw: &serde_json::Value) -> Result<BigDecimal, ApiError> {
     if !rates::is_positive(&rate) || too_large {
         return Err(refused());
     }
-    let rate = rate.with_scale(10);
-    if !rates::is_positive(&rate) {
-        return Err(refused());
-    }
-    Ok(rate)
+    rates::stored_rate(&rate).ok_or_else(refused)
 }
 
 /// `PUT /api/admin/exchange-rates/manual/{base}/{quote}`.
@@ -261,6 +264,10 @@ mod tests {
         assert_eq!(
             read_rate(&json!(" 160 ")).unwrap().to_string(),
             "160.0000000000"
+        );
+        assert_eq!(
+            read_rate(&json!("0.00012345678999")).unwrap().to_string(),
+            "0.0001234568"
         );
         for bad in [
             json!("0"),

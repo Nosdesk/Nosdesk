@@ -36,6 +36,8 @@ CREATE TABLE public.workspace_exchange_rates (
                  CONSTRAINT workspace_exchange_rates_quote_check CHECK (quote ~ '^[A-Z]{3}$'),
     rate         numeric(24, 10) NOT NULL
                  CONSTRAINT workspace_exchange_rates_rate_check CHECK (rate > 0),
+    -- The pair as one key, `USD/AUD`, which the audit rows name.
+    pair         text        GENERATED ALWAYS AS (base::text || '/' || quote::text) STORED NOT NULL,
     updated_at   timestamptz NOT NULL DEFAULT now(),
     updated_by   uuid        REFERENCES public.users(uuid) ON DELETE SET NULL,
     PRIMARY KEY (workspace_id, base, quote),
@@ -53,7 +55,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.workspace_exchange_rates TO
 
 CREATE TRIGGER tr_audit_workspace_exchange_rates AFTER INSERT OR DELETE OR UPDATE
     ON public.workspace_exchange_rates
-    FOR EACH ROW EXECUTE FUNCTION public.audit_log_trigger('base');
+    FOR EACH ROW EXECUTE FUNCTION public.audit_log_trigger('pair');
 
 -- Which rates a workspace converts with: `off`, `ecb` (the European Central
 -- Bank's daily reference rates, with any entered by hand winning) or
@@ -74,6 +76,7 @@ INSERT INTO public.data_class_column_entries (table_name, column_name, class) VA
     ('exchange_rates', 'source', 'content'),
     ('workspace_exchange_rates', 'base', 'content'),
     ('workspace_exchange_rates', 'quote', 'content'),
+    ('workspace_exchange_rates', 'pair', 'content'),
     ('site_settings', 'exchange_rates', 'content');
 
 -- Every user column of a workspace table keeps a contact in its home.

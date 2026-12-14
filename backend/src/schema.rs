@@ -2564,6 +2564,7 @@ diesel::table! {
         #[max_length = 3]
         quote -> Bpchar,
         rate -> Numeric,
+        pair -> Text,
         updated_at -> Timestamptz,
         updated_by -> Nullable<Uuid>,
     }

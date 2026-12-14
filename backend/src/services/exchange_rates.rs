@@ -192,6 +192,15 @@ pub fn is_positive(rate: &BigDecimal) -> bool {
     rate.sign() == bigdecimal::num_bigint::Sign::Plus
 }
 
+/// A rate as the `numeric(24, 10)` columns hold it: rounded half to even to
+/// 10 places. `None` when that is zero, or 10^14 or more, which the column
+/// can't hold.
+pub fn stored_rate(rate: &BigDecimal) -> Option<BigDecimal> {
+    let scaled = rate.with_scale_round(10, bigdecimal::RoundingMode::HalfEven);
+    let fits = scaled < BigDecimal::from(100_000_000_000_000_i64);
+    (is_positive(&scaled) && fits).then_some(scaled)
+}
+
 /// A stored rate as a float for display arithmetic.
 pub fn rate_value(rate: &BigDecimal) -> f64 {
     rate.to_f64().unwrap_or(0.0)
@@ -262,10 +271,10 @@ pub fn parse_ecb(xml: &[u8]) -> Result<Published, String> {
                     let known = crate::utils::money::currency(&code).is_some();
                     let parsed = BigDecimal::from_str(&rate)
                         .ok()
-                        .filter(|r| is_positive(r) && r.to_f64().is_some_and(f64::is_finite));
+                        .and_then(|r| stored_rate(&r));
                     if let (true, Some(parsed)) = (known && code != ECB_BASE, parsed) {
                         if !rates.iter().any(|(c, _)| *c == code) {
-                            rates.push((code, parsed.with_scale(10)));
+                            rates.push((code, parsed));
                         }
                     }
                 }
@@ -408,6 +417,8 @@ mod tests {
             <Cube currency='ZZZ' rate='2'/>
             <Cube currency='JPY' rate='abc'/>
             <Cube currency='EUR' rate='1'/>
+            <Cube currency='CHF' rate='0.00000000004'/>
+            <Cube currency='INR' rate='100000000000000'/>
             <Cube currency='NZD' rate='1.8'/>
             <Cube currency='NZD' rate='9'/>
         </Cube></Cube>"#;
@@ -415,6 +426,20 @@ mod tests {
         assert_eq!(p.rates.len(), 1);
         assert_eq!(p.rates[0].0, "NZD");
         assert_eq!(rate_value(&p.rates[0].1), 1.8);
+    }
+
+    #[test]
+    fn stored_rates_round_half_even_and_fit_the_column() {
+        let stored = |raw: &str| stored_rate(&raw.parse().unwrap()).map(|r| r.to_plain_string());
+        assert_eq!(stored("0.00012345678999").as_deref(), Some("0.0001234568"));
+        assert_eq!(stored("0.00000000005").as_deref(), None);
+        assert_eq!(stored("0.00000000015").as_deref(), Some("0.0000000002"));
+        assert_eq!(
+            stored("99999999999999.9999999999").as_deref(),
+            Some("99999999999999.9999999999")
+        );
+        assert_eq!(stored("100000000000000"), None);
+        assert_eq!(stored("-1"), None);
     }
 
     #[test]
