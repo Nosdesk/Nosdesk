@@ -32,7 +32,8 @@ import {
   type MoneyInput,
   type MoneyWrite,
 } from '@/utils/moneyAttribute'
-import { currencyCodes, currencyName } from '@nosdesk/core/utils/money'
+import { currencyName } from '@nosdesk/core/utils/money'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 import SearchableDropdown, { type DropdownOption } from '@/components/common/SearchableDropdown.vue'
 
 const props = defineProps<{
@@ -79,7 +80,7 @@ const sent = computed(
   () => props.pinned || moneyAmountOf(props.modelValue)?.currency || (asks.value ? picked.value : null),
 )
 const currencyOptions = computed<DropdownOption[]>(() =>
-  asks.value ? currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code })) : [],
+  asks.value ? CURRENCY_CODES.map((code) => ({ value: code, label: currencyName(code), description: code })) : [],
 )
 function pick(code: string | number) {
   picked.value = String(code) || null

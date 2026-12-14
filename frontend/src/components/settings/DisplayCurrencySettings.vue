@@ -4,7 +4,7 @@
  * workspace currency. Display only: amounts always show in their own
  * currency, and a new amount starts in the workspace's whatever is chosen
  * here. While the workspace converts with exchange rates, totals in
- * several currencies also show an approximate total in this one.
+ * other currencies also show an approximate total in this one.
  */
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
@@ -15,7 +15,8 @@ import SectionCard from '@/components/common/SectionCard.vue'
 import Icon from '@/components/common/Icon.vue'
 import Button from '@/components/common/Button.vue'
 import SearchableDropdown, { type DropdownOption } from '@/components/common/SearchableDropdown.vue'
-import { currencyCodes, currencyName } from '@nosdesk/core/utils/money'
+import { currencyName } from '@nosdesk/core/utils/money'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 
 const authStore = useAuthStore()
 const fluent = useFluent()
@@ -38,7 +39,7 @@ const options = computed<DropdownOption[]>(() => [
     label: fluent.$t('settings-display-currency-follow'),
     description: authStore.user?.workspace_currency ?? fluent.$t('settings-display-currency-workspace-none'),
   },
-  ...currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code })),
+  ...CURRENCY_CODES.map((code) => ({ value: code, label: currencyName(code), description: code })),
 ])
 
 const isUpdating = ref(false)

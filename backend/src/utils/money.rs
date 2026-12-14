@@ -531,6 +531,33 @@ mod tests {
         }
     }
 
+    /// The client's static picker list (`packages/core/src/constants/
+    /// currencies.ts`) is exactly the codes a workspace can pick here, so
+    /// no picker offers a code the server refuses or leaves one out.
+    #[test]
+    fn the_clients_currency_list_is_the_pickable_list() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../packages/core/src/constants/currencies.ts"
+        );
+        let source = std::fs::read_to_string(path).expect("read the client's currency list");
+        let list = &source[source.find("= [").expect("the list opens")..];
+        let client: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+        let server: Vec<&str> = current_currencies().map(|c| c.code).collect();
+        assert_eq!(client, server);
+        for code in &client {
+            assert_eq!(pickable_currency(code).as_deref(), Ok(*code));
+        }
+        for (country, currency) in crate::utils::countries::all() {
+            if let Some(code) = currency {
+                assert!(client.contains(&code), "{country} uses {code}");
+            }
+        }
+        for withdrawn in ["DEM", "FRF", "HRK", "VEF", "ZWL"] {
+            assert!(!client.contains(&withdrawn), "{withdrawn}");
+        }
+    }
+
     #[test]
     fn currencies_know_their_exponent() {
         assert_eq!(currency("AUD").map(|c| c.exponent), Some(2));

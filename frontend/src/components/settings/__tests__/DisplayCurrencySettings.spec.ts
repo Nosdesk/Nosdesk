@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 
 const users = vi.hoisted(() => ({ updateUser: vi.fn() }))
 vi.mock('@/services/userService', () => ({ default: users }))
@@ -39,6 +40,13 @@ describe('DisplayCurrencySettings', () => {
     const options = dropdown.props('options') as { value: string; description?: string }[]
     expect(options[0]).toMatchObject({ value: '', description: 'AUD' })
     expect(card.findComponent(Button).props('disabled')).toBe(true)
+  })
+
+  it('offers the current ISO 4217 codes and no withdrawn ones', () => {
+    const card = mountAs({ currency_code: null, workspace_currency: 'AUD' })
+    const codes = (card.findComponent(SearchableDropdown).props('options') as { value: string }[]).map((o) => o.value)
+    expect(codes.slice(1)).toEqual([...CURRENCY_CODES])
+    for (const withdrawn of ['DEM', 'FRF', 'HRK', 'VEF']) expect(codes).not.toContain(withdrawn)
   })
 
   it('says so when the workspace has no currency, and offers no USD in its place', () => {
