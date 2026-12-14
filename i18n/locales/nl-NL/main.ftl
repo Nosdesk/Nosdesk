@@ -2212,9 +2212,11 @@ admin-api-tokens-revoking = Intrekken...
 # API-token-scopes (machine, na te kijken door moedertaalspreker).
 admin-api-tokens-modal-scopes-label = Machtigingen
 admin-api-tokens-scope-access-full = Volledige toegang
-admin-api-tokens-scope-access-full-desc = Alles wat de geselecteerde gebruiker kan doen.
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-access-full-desc = Alles wat de geselecteerde gebruiker via de API kan doen. Omvat geen MCP-toegang.
 admin-api-tokens-scope-access-read = Alleen-lezen
-admin-api-tokens-scope-access-read-desc = Lees elk gebied behalve het auditlogboek.
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-access-read-desc = Lees elk gebied behalve het auditlogboek. Omvat geen MCP-toegang.
 admin-api-tokens-scope-access-custom = Aangepast
 admin-api-tokens-scope-access-custom-desc = Verleen alleen specifieke gebieden.
 admin-api-tokens-scope-level-none = Geen
@@ -2231,9 +2233,10 @@ admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
 # MACHINE TRANSLATION, pending native review
-admin-api-tokens-scope-domain-mcp = AI-agents (MCP)
+admin-api-tokens-mcp-access = MCP-toegang
 admin-api-tokens-mcp-endpoint = MCP-eindpunt
-admin-api-tokens-mcp-endpoint-hint = Geef een AI-agent dit adres en een token met de machtiging AI-agents. Lezen laat het zoeken en lezen; schrijven laat het ook interne notities toevoegen en tickets wijzigen of openen.
+admin-api-tokens-mcp-endpoint-hint = Geef een AI-agent dit adres en een token met MCP-toegang. Lezen laat het zoeken en lezen; schrijven laat het ook interne notities toevoegen en tickets wijzigen of openen. Volledige toegang omvat geen MCP-toegang.
+admin-api-tokens-scope-mcp-desc = Laat een AI-agent dit token gebruiken via het MCP-eindpunt. Los van API-toegang, dus volledige toegang omvat het niet.
 admin-api-tokens-scope-custom-empty = Selecteer ten minste één machtiging.
 admin-api-tokens-scope-chip-full = Volledige toegang
 admin-api-tokens-scope-chip-readonly = Alleen-lezen

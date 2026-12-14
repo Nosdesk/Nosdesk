@@ -181,7 +181,17 @@ impl Harness {
                     serde_json::from_slice(&bytes).unwrap_or(Value::Null),
                 )
             }
-            Err(e) => (e.as_response_error().status_code(), Value::Null),
+            Err(e) => {
+                let resp = e.error_response();
+                let status = resp.status();
+                let bytes = actix_web::body::to_bytes(resp.into_body())
+                    .await
+                    .unwrap_or_default();
+                (
+                    status,
+                    serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+                )
+            }
         }
     }
 
@@ -349,11 +359,6 @@ async fn the_endpoint_takes_only_a_live_token_with_an_mcp_scope() {
     let (status, _) = h.post(a, Some(&tickets_only), ping.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "no mcp scope");
 
-    // An un-narrowed token does.
-    let full = token(&h.pool, a, a.admin_uuid, &["full"]);
-    let (status, body) = h.post(a, Some(&full), ping.clone()).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
     // A revoked token stops at the next call.
     let reader = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
     let (status, _) = h.post(a, Some(&reader), ping.clone()).await;
@@ -370,6 +375,81 @@ async fn the_endpoint_takes_only_a_live_token_with_an_mcp_scope() {
     let b_token = token(&h.pool, b, b.admin_uuid, &["mcp:read"]);
     let (status, _) = h.post(a, Some(&b_token), ping).await;
     assert_ne!(status, StatusCode::OK, "another workspace's token");
+}
+
+/// What the auth funnel answers a credential without an MCP scope.
+const MCP_SCOPE_REFUSAL: &str =
+    "The MCP endpoint needs a token with the mcp:read or mcp:write scope";
+
+/// The API and MCP are separate permission models: `full` is the whole API
+/// and no MCP, and only an explicit MCP scope opens the endpoint.
+#[actix_web::test]
+async fn mcp_takes_an_explicit_mcp_scope_and_full_is_not_one() {
+    let (_db, h, seeded) = setup();
+    let a = &seeded.a;
+    let t = ticket(&h.pool, a.workspace_id, "Monitor flickers", None);
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+
+    // A full token, as every token minted before MCP carries, is refused.
+    let full = token(&h.pool, a, a.admin_uuid, &["full"]);
+    let (status, body) = h.post(a, Some(&full), ping.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "full token: {body}");
+    assert_eq!(body["error"], MCP_SCOPE_REFUSAL, "full token");
+    assert_eq!(body["code"], "FORBIDDEN", "full token");
+    // So is a read-everything token.
+    let star = token(&h.pool, a, a.admin_uuid, &["*:read"]);
+    let (status, body) = h.post(a, Some(&star), ping.clone()).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "read-everything token: {body}"
+    );
+
+    // mcp:read reads.
+    let reader = token(&h.pool, a, a.admin_uuid, &["mcp:read"]);
+    let read = h
+        .ok(
+            a,
+            &reader,
+            "get_ticket",
+            json!({ "ticket_number": t.number }),
+        )
+        .await;
+    assert_eq!(read["title"], "Monitor flickers", "{read}");
+
+    // mcp:write writes.
+    let writer = token(&h.pool, a, a.admin_uuid, &["mcp:write"]);
+    h.ok(
+        a,
+        &writer,
+        "add_internal_note",
+        json!({ "ticket_number": t.number, "text": "Swapped the cable" }),
+    )
+    .await;
+
+    // full beside mcp:write reads and writes through MCP.
+    let both = token(&h.pool, a, a.admin_uuid, &["full", "mcp:write"]);
+    let read = h
+        .ok(a, &both, "get_ticket", json!({ "ticket_number": t.number }))
+        .await;
+    assert_eq!(read["title"], "Monitor flickers", "{read}");
+    h.ok(
+        a,
+        &both,
+        "add_internal_note",
+        json!({ "ticket_number": t.number, "text": "Still flickers" }),
+    )
+    .await;
+
+    let notes = run_in_workspace(&h.pool, REF, a.workspace_id, |c| {
+        backend::repository::comments::get_comments_by_ticket_id(
+            c,
+            t.id,
+            backend::repository::ticket_visibility::CommentAudience::All,
+        )
+    })
+    .expect("load comments");
+    assert_eq!(notes.len(), 2, "both writers added a note");
 }
 
 #[actix_web::test]
@@ -838,22 +918,15 @@ async fn a_session_is_not_an_api_token() {
             ping.clone(),
         )
         .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "session bearer: {body}");
-    // The session authenticated; the endpoint itself turned it away.
-    assert_eq!(
-        body["error"], "The MCP endpoint takes an API token",
-        "session bearer"
-    );
+    // The session authenticated; its `full` scope isn't an MCP scope.
+    assert_eq!(status, StatusCode::FORBIDDEN, "session bearer: {body}");
+    assert_eq!(body["error"], MCP_SCOPE_REFUSAL, "session bearer");
     // The browser's session cookie.
     let (status, body) = h
         .send(a, &[("Cookie", format!("access_token={jwt}"))], ping)
         .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "session cookie: {body}");
-    // The session authenticated; the endpoint itself turned it away.
-    assert_eq!(
-        body["error"], "The MCP endpoint takes an API token",
-        "session cookie"
-    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "session cookie: {body}");
+    assert_eq!(body["error"], MCP_SCOPE_REFUSAL, "session cookie");
 }
 
 #[actix_web::test]

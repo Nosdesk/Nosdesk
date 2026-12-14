@@ -3,10 +3,11 @@
 //!
 //! Mounted inside the authenticated `/api` scope, so the request has already
 //! passed the auth funnel: the token is valid, its holder is seated in its
-//! workspace, the workspace is pinned, and the route's scope check
-//! (`mcp:read` or wider) has run. This handler adds what is particular to
-//! MCP: the credential must be an API token, the token's writes are marked as
-//! made through MCP, and each tool call is audited. The protocol is
+//! workspace, the workspace is pinned, and the route's scope check (an
+//! explicit `mcp:read` or `mcp:write`; `full` is not enough) has run. This
+//! handler adds what is particular to MCP: the credential must be an API
+//! token, the token's writes are marked as made through MCP, and each tool
+//! call is audited. The protocol is
 //! `services::mcp`; the tools are `services::tools`.
 
 use std::time::Instant;
