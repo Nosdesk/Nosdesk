@@ -1663,13 +1663,16 @@ pub(crate) fn current_user_response(
     // other repo calls in this handler share the same conn),
     // read site_settings through with_actor_context with a
     // workspace pin from the request's RequestContext.
-    let (default_locale, default_timezone) = {
+    let (default_locale, default_timezone, workspace_currency) = {
         let actor = crate::handlers::helpers::actor_for(req, "handler:auth_me");
         match crate::sync::session::with_actor_context(conn, &actor, |c| {
             crate::repository::site_settings::get_site_settings(c)
         }) {
-            Ok(s) => (s.default_locale, s.default_timezone),
-            Err(_) => (String::new(), String::new()),
+            Ok(s) => {
+                let currency = crate::services::regional::workspace_currency(&s);
+                (s.default_locale, s.default_timezone, currency)
+            }
+            Err(_) => (String::new(), String::new(), None),
         }
     };
     let eff_locale =
@@ -1678,6 +1681,11 @@ pub(crate) fn current_user_response(
         crate::utils::locale::effective_timezone(response.timezone.as_deref(), &default_timezone);
     response.effective_locale = Some(eff_locale.to_string());
     response.effective_timezone = Some(eff_timezone.name().to_string());
+    response.effective_currency = crate::services::regional::display_currency(
+        response.currency_code.as_deref(),
+        workspace_currency.as_deref(),
+    );
+    response.workspace_currency = workspace_currency;
 
     Ok(response)
 }

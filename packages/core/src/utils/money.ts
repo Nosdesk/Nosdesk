@@ -66,17 +66,6 @@ export function currencyName(currency: string, locale?: string): string {
   }
 }
 
-/** The ISO 4217 codes this runtime knows, for a currency picker when the
- * workspace has no currency of its own. */
-export function currencyCodes(): string[] {
-  try {
-    const intl = Intl as unknown as { supportedValuesOf?: (key: 'currency') => string[] }
-    return intl.supportedValuesOf?.('currency') ?? []
-  } catch {
-    return []
-  }
-}
-
 /** Why typed text isn't an amount. */
 export type AmountInputError =
   /** Not a number in the reader's locale. */

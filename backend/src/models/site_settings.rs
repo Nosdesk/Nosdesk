@@ -113,6 +113,10 @@ pub struct SiteSettings {
     /// started with.
     pub regional_confirmed_at: Option<DateTime<Utc>>,
     pub regional_confirmed_by: Option<Uuid>,
+    /// Which rates the workspace converts totals with: `off`, `ecb` or
+    /// `manual`. `None` follows the deployment. Read through
+    /// [`crate::services::exchange_rates::source_of`], never directly.
+    pub exchange_rates: Option<String>,
 }
 
 impl SiteSettings {
@@ -203,6 +207,7 @@ pub struct UpdateSiteSettings {
     pub country_code: Option<Option<String>>,
     pub regional_confirmed_at: Option<DateTime<Utc>>,
     pub regional_confirmed_by: Option<Uuid>,
+    pub exchange_rates: Option<Option<String>>,
 }
 
 // API response for site settings (without internal fields)

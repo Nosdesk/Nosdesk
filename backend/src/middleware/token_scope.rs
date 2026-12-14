@@ -520,6 +520,10 @@ mod tests {
             req(Method::PATCH, "/api/admin/regional"),
             Capability(Domain::Admin, Action::Write)
         );
+        assert_eq!(
+            req(Method::PUT, "/api/admin/exchange-rates/manual/USD/AUD"),
+            Capability(Domain::Admin, Action::Write)
+        );
     }
 
     #[test]

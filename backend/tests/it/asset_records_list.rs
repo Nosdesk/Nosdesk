@@ -433,9 +433,10 @@ async fn filters_narrow_the_list() {
     );
     assert_eq!(list(format!("record={}", all[2])).await, vec![all[2]]);
 
-    // Sorted by cost, dearest first; work without a cost last.
+    // Sorted by cost, dearest first; work without a cost last. Without
+    // rates the workspace's currency (AUD) comes first, then US$320.
     let by_cost = get(&f, "/api/assets/records?sort=cost").await;
-    assert_eq!(ids(&by_cost)[..4], [all[0], all[3], all[1], all[5]]);
+    assert_eq!(ids(&by_cost)[..4], [all[0], all[1], all[5], all[3]]);
 
     let (status, _) = call(
         &f,

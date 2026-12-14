@@ -176,6 +176,17 @@ export interface User {
   /** Server-resolved timezone after walking the same chain. Only
    * present on /auth/me responses. */
   effective_timezone?: string | null;
+  /** ISO 4217 code the person reads totals in. `null` / absent follows
+   * the workspace currency. Display only: amounts are entered and stored
+   * in their own currency. */
+  currency_code?: string | null;
+  /** The workspace currency, which an amount sent without one takes.
+   * Only present on /auth/me responses, and absent while the workspace
+   * has none. */
+  workspace_currency?: string | null;
+  /** The currency totals are shown in: `currency_code`, else the
+   * workspace currency. Only present on /auth/me responses. */
+  effective_currency?: string | null;
   /** Absent on someone else's row for a requester-role member, and on
    * sync pool rows. */
   created_at?: string;

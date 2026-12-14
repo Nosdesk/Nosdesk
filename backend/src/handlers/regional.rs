@@ -64,6 +64,8 @@ pub struct RegionalResponse {
     pub confirmed_by: Option<Uuid>,
     pub effects: RegionalEffects,
     pub options: RegionalOptions,
+    /// Which rates totals convert with, and the rates entered here.
+    pub exchange_rates: crate::handlers::exchange_rates::RatesState,
 }
 
 /// The columns an update writes, or why it's refused.
@@ -195,6 +197,7 @@ fn read(
             sla_calendar,
         },
         options: options(),
+        exchange_rates: crate::handlers::exchange_rates::state(conn, settings)?,
     })
 }
 

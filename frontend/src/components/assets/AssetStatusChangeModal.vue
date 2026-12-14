@@ -19,7 +19,8 @@ import { computed, ref, watch } from 'vue';
 import { useFluent } from 'fluent-vue';
 import { useQueryCache } from '@pinia/colada';
 import { formatDate } from '@nosdesk/core/utils/dateUtils';
-import { currencyCodes, currencyName, readAmountInput, type AmountInputError } from '@nosdesk/core/utils/money';
+import { currencyName, readAmountInput, type AmountInputError } from '@nosdesk/core/utils/money';
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies';
 import BaseDropdown from '@/components/common/BaseDropdown.vue';
 import SearchableDropdown from '@/components/common/SearchableDropdown.vue';
 import Button from '@/components/common/Button.vue';
@@ -270,7 +271,7 @@ const costCurrency = computed(() => currency.value || pickedCurrency.value);
 const currencyOptions = computed(() =>
   currency.value
     ? []
-    : currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code })),
+    : CURRENCY_CODES.map((code) => ({ value: code, label: currencyName(code), description: code })),
 );
 const costError = computed(() => {
   if (costInput.value && !costInput.value.ok) return t(COST_ERRORS[costInput.value.error]);

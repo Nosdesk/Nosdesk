@@ -42,7 +42,8 @@ import { fetchEligibleUsers } from '@/services/eligibleUsers'
 import { getAssetById, getPaginatedAssetsExcluding } from '@/services/assetService'
 import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import { getDateConfig } from '@nosdesk/core/utils/dateUtils'
-import { currencyCodes, currencyName, readAmountInput } from '@nosdesk/core/utils/money'
+import { currencyName, readAmountInput } from '@nosdesk/core/utils/money'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 import { AMOUNT_ERROR_KEYS, localAmount } from '@/utils/moneyAttribute'
 import {
   assetRecordKeys,
@@ -535,7 +536,7 @@ const pickedCurrency = ref('')
 const asksCurrency = computed(() => !effectiveCurrency.value)
 const currencyOptions = computed(() =>
   asksCurrency.value
-    ? currencyCodes().map((code) => ({ value: code, label: currencyName(code), description: code }))
+    ? CURRENCY_CODES.map((code) => ({ value: code, label: currencyName(code), description: code }))
     : [],
 )
 const costHint = computed(() => {

@@ -457,6 +457,17 @@ pub fn scheduled_jobs(
         move || jobs::fire_elapsed_rules(p.clone(), s.clone()),
     ));
 
+    // Hourly: fetch the reference exchange rates once a day where they are
+    // wanted (Cloud, or a workspace that turned them on); the hourly tick
+    // retries a failed fetch and picks up a workspace that just turned them
+    // on. Single-machine via lock.
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "exchange_rates.refresh",
+        Duration::from_secs(60 * 60),
+        move || jobs::refresh_exchange_rates(p.clone()),
+    ));
+
     // Daily: rebuild the time-elapsed rules' clock queue from the tickets,
     // so a missed event or a deleted reply can't leave a clock wrong for long.
     let p = pool.clone();

@@ -4,6 +4,7 @@ import { PiniaColada } from '@pinia/colada'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import type { RegionalSettings } from '@nosdesk/core/services/regionalService'
+import type { ExchangeRatesState } from '@nosdesk/core/services/exchangeRatesService'
 import {
   draftFromSettings,
   updateFromDraft,
@@ -21,7 +22,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@nosdesk/core/stores/toast', () => ({
   useToastStore: () => ({ success: vi.fn(), error: vi.fn() }),
 }))
-const auth = vi.hoisted(() => ({ fetchUserData: vi.fn(async () => {}) }))
+const auth = vi.hoisted(() => ({ fetchUserData: vi.fn(async () => {}), isPlatformAdmin: false }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/services/activeWorkspace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/activeWorkspace')>()),
@@ -38,6 +39,17 @@ const OPTIONS: RegionalSettings['options'] = {
   currencies: ['AUD', 'NZD', 'USD'],
 }
 
+const RATES_OFF: ExchangeRatesState = {
+  source: 'off',
+  chosen: false,
+  default_source: 'off',
+  fetched_on: null,
+  fetched_at: null,
+  manual: [],
+  stale_after_days: 7,
+  ecb_needs_platform_admin: false,
+}
+
 function settings(overrides: Partial<RegionalSettings> = {}): RegionalSettings {
   return {
     language: 'en-US',
@@ -48,12 +60,15 @@ function settings(overrides: Partial<RegionalSettings> = {}): RegionalSettings {
     confirmed_by: null,
     effects: { open_bare_due_dates: 14, sla_calendar: null },
     options: OPTIONS,
+    exchange_rates: RATES_OFF,
     ...overrides,
   }
 }
 
 const service = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }))
 vi.mock('@nosdesk/core/services/regionalService', () => ({ regionalService: service }))
+const rates = vi.hoisted(() => ({ setSource: vi.fn(), setManual: vi.fn(), deleteManual: vi.fn() }))
+vi.mock('@nosdesk/core/services/exchangeRatesService', () => ({ exchangeRatesService: rates }))
 
 import RegionalSettingsView from '../RegionalSettingsView.vue'
 
@@ -61,6 +76,7 @@ let wrapper: VueWrapper | null = null
 afterEach(() => {
   wrapper?.unmount()
   wrapper = null
+  auth.isPlatformAdmin = false
   vi.clearAllMocks()
 })
 
@@ -221,5 +237,111 @@ describe('the draft', () => {
       country: null,
       currency: null,
     })
+  })
+})
+
+describe('the exchange rates card', () => {
+  it('fetches nothing while off, and saves a source at once', async () => {
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' } }))
+    const card = page.find('[data-test="exchange-rates"]')
+    expect(card.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-off')
+    expect(card.find('[data-test="exchange-rates-manual"]').exists()).toBe(false)
+
+    const today = new Date().toISOString().slice(0, 10)
+    rates.setSource.mockResolvedValue({ ...RATES_OFF, source: 'ecb', chosen: true, fetched_on: today })
+    page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' }).vm.$emit('update:modelValue', 'ecb')
+    await flushPromises()
+    expect(rates.setSource).toHaveBeenCalledWith('ecb')
+    expect(page.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-ecb')
+    // The regional settings were not saved, so not confirmed by this.
+    expect(service.save).not.toHaveBeenCalled()
+  })
+
+  it('follows this server again, and says when the fetched rates stopped updating', async () => {
+    const chosen: ExchangeRatesState = { ...RATES_OFF, source: 'ecb', chosen: true, fetched_on: '2000-01-03' }
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' }, exchange_rates: chosen }))
+    expect(page.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-ecb-stale')
+    const dropdown = page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' })
+    expect(dropdown.props('modelValue')).toBe('ecb')
+    expect((dropdown.props('options') as { value: string }[]).map((o) => o.value)).toEqual([
+      'default',
+      'off',
+      'ecb',
+      'manual',
+    ])
+
+    rates.setSource.mockResolvedValue(RATES_OFF)
+    dropdown.vm.$emit('update:modelValue', 'default')
+    await flushPromises()
+    expect(rates.setSource).toHaveBeenCalledWith(null)
+    expect(dropdown.props('modelValue')).toBe('default')
+  })
+
+  it('lists entered rates into the workspace currency and adds one', async () => {
+    const state: ExchangeRatesState = {
+      ...RATES_OFF,
+      source: 'manual',
+      chosen: true,
+      manual: [
+        { base: 'USD', quote: 'AUD', rate: 1.52, updated_at: '2026-12-10T03:00:00Z', updated_by: null },
+      ],
+    }
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' }, exchange_rates: state }))
+    expect(page.findAll('[data-test="exchange-rates-manual"] li')).toHaveLength(1)
+
+    rates.setManual.mockResolvedValue(state)
+    const card = page.findComponent({ name: 'ExchangeRatesCard' })
+    card.findComponent({ name: 'SearchableDropdown' }).vm.$emit('update:modelValue', 'NZD')
+    await card.find('input').setValue('0.91')
+    await card.find('form').trigger('submit')
+    await flushPromises()
+    expect(rates.setManual).toHaveBeenCalledWith('NZD', 'AUD', '0.91')
+  })
+
+  it('offers every current currency but the workspace one for an entered rate', async () => {
+    const state: ExchangeRatesState = { ...RATES_OFF, source: 'manual', chosen: true }
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' }, exchange_rates: state }))
+    const picker = page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'SearchableDropdown' })
+    const codes = (picker.props('options') as { value: string }[]).map((o) => o.value)
+    expect(codes).toContain('NZD')
+    expect(codes).toContain('JPY')
+    expect(codes).not.toContain('AUD')
+    // Withdrawn codes are never offered.
+    expect(codes).not.toContain('HRK')
+    expect(codes).not.toContain('DEM')
+  })
+
+  const ecbOption = (page: VueWrapper) =>
+    (
+      page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' }).props('options') as {
+        value: string
+        disabled?: boolean
+        description?: string
+      }[]
+    ).find((o) => o.value === 'ecb')!
+
+  it('on a self-hosted server, leaves the reference rates to its owner', async () => {
+    const selfHosted: ExchangeRatesState = { ...RATES_OFF, ecb_needs_platform_admin: true }
+    const page = await open(settings({ exchange_rates: selfHosted }))
+    expect(ecbOption(page).disabled).toBe(true)
+    expect(ecbOption(page).description).toBe('admin-exchange-rates-source-ecb-owner-only')
+  })
+
+  it('lets the server owner pick the reference rates on a self-hosted server', async () => {
+    auth.isPlatformAdmin = true
+    const page = await open(settings({ exchange_rates: { ...RATES_OFF, ecb_needs_platform_admin: true } }))
+    expect(ecbOption(page).disabled).toBeFalsy()
+  })
+
+  it('lets a workspace admin pick the reference rates on Cloud', async () => {
+    const page = await open(settings())
+    expect(ecbOption(page).disabled).toBeFalsy()
+    expect(ecbOption(page).description).toBeUndefined()
+  })
+
+  it('asks for a workspace currency before a rate can be entered', async () => {
+    const page = await open(settings({ exchange_rates: { ...RATES_OFF, source: 'manual', chosen: true } }))
+    expect(page.find('[data-test="exchange-rates-no-currency"]').exists()).toBe(true)
+    expect(page.find('[data-test="exchange-rates-add"]').exists()).toBe(false)
   })
 })
