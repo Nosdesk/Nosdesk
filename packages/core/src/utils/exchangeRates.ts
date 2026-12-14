@@ -66,6 +66,12 @@ function daysBetween(date: string, today: string): number {
   return Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86_400_000)
 }
 
+/** Whether a fetched rate dated `date` reads as not updated by `today`
+ *  (both YYYY-MM-DD): older than `staleAfterDays`, as the server counts. */
+export function isStale(date: string, today: string, staleAfterDays: number): boolean {
+  return daysBetween(date, today) > staleAfterDays
+}
+
 /**
  * `totals` summed in `target`, or null when there is nothing to convert
  * (every total is already in `target`) or any currency has no rate: a
@@ -89,7 +95,7 @@ export function approxTotal(
     if (!f) return null
     value += amount * f.factor
     if (f.date && (date === null || f.date < date)) date = f.date
-    if (f.fetched && f.date && daysBetween(f.date, today) > staleAfterDays) stale = true
+    if (f.fetched && f.date && isStale(f.date, today, staleAfterDays)) stale = true
   }
   return { value, currency: target, date, stale }
 }

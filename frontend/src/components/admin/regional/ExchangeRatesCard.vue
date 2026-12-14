@@ -15,6 +15,7 @@ import {
 } from '@nosdesk/core/services/exchangeRatesService'
 import { currencyName } from '@nosdesk/core/utils/money'
 import { formatDate } from '@nosdesk/core/utils/dateUtils'
+import { isStale } from '@nosdesk/core/utils/exchangeRates'
 import { useToastStore } from '@nosdesk/core/stores/toast'
 import { extractErrorMessage } from '@/utils/errors'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
@@ -40,12 +41,23 @@ const queryCache = useWorkspaceQueryCache()
 
 const saving = ref(false)
 
-const sourceOptions = computed(() =>
-  (['off', 'ecb', 'manual'] as ExchangeRatesSource[]).map((value) => ({
+/** The dropdown's value for following this server's default. */
+const FOLLOW = 'default'
+
+const sourceOptions = computed(() => [
+  {
+    value: FOLLOW,
+    label: t('admin-exchange-rates-source-default', {
+      source: t(`admin-exchange-rates-source-${props.state.default_source}`),
+    }),
+  },
+  ...(['off', 'ecb', 'manual'] as ExchangeRatesSource[]).map((value) => ({
     value,
     label: t(`admin-exchange-rates-source-${value}`),
   })),
-)
+])
+
+const selectedSource = computed(() => (props.state.chosen ? props.state.source : FOLLOW))
 
 const day = (d: string) => formatDate(`${d}T12:00:00Z`, 'date', 'UTC')
 
@@ -54,9 +66,12 @@ const sourceEffect = computed(() => {
   const s = props.state
   if (s.source === 'off') return t('admin-exchange-rates-effect-off')
   if (s.source === 'manual') return t('admin-exchange-rates-effect-manual')
-  return s.fetched_on
-    ? t('admin-exchange-rates-effect-ecb', { date: day(s.fetched_on) })
-    : t('admin-exchange-rates-effect-ecb-pending')
+  if (!s.fetched_on) return t('admin-exchange-rates-effect-ecb-pending')
+  const today = new Date().toISOString().slice(0, 10)
+  const key = isStale(s.fetched_on, today, s.stale_after_days)
+    ? 'admin-exchange-rates-effect-ecb-stale'
+    : 'admin-exchange-rates-effect-ecb'
+  return t(key, { date: day(s.fetched_on) })
 })
 
 async function apply(run: () => Promise<ExchangeRatesState>, done?: string): Promise<boolean> {
@@ -75,9 +90,11 @@ async function apply(run: () => Promise<ExchangeRatesState>, done?: string): Pro
   }
 }
 
-function setSource(value: ExchangeRatesSource): void {
-  if (value === props.state.source && props.state.chosen) return
-  void apply(() => exchangeRatesService.setSource(value), t('admin-exchange-rates-saved'))
+/** A source, or `FOLLOW` to follow this server's default again (`null`). */
+function setSource(value: string): void {
+  if (value === selectedSource.value) return
+  const source = value === FOLLOW ? null : (value as ExchangeRatesSource)
+  void apply(() => exchangeRatesService.setSource(source), t('admin-exchange-rates-saved'))
 }
 
 // --- Entered rates -------------------------------------------------------
@@ -114,12 +131,12 @@ function removeRate(base: string, quote: string): void {
   <div class="flex flex-col gap-4" data-test="exchange-rates">
     <div class="flex flex-col gap-2">
       <BaseDropdown
-        :model-value="state.source"
+        :model-value="selectedSource"
         :options="sourceOptions"
         :label="$t('admin-exchange-rates-source')"
         :disabled="saving"
         data-test="exchange-rates-source"
-        @update:model-value="setSource($event as ExchangeRatesSource)"
+        @update:model-value="setSource(String($event))"
       />
       <p class="text-xs text-secondary" data-test="exchange-rates-effect">{{ sourceEffect }}</p>
     </div>

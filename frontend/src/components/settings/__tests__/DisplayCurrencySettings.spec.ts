@@ -68,4 +68,29 @@ describe('DisplayCurrencySettings', () => {
     await flushPromises()
     expect(users.updateUser).toHaveBeenCalledWith('me', { currency_code: '' })
   })
+
+  it('shows the server message when a save is refused, and keeps the saved choice', async () => {
+    users.updateUser.mockRejectedValue({
+      message: 'Request failed with status code 400',
+      response: { status: 400, data: { message: "'HRK' is no longer a current currency" } },
+    })
+    const card = mountAs({ currency_code: null, workspace_currency: 'AUD' })
+    const dropdown = card.findComponent(SearchableDropdown)
+    dropdown.vm.$emit('update:modelValue', 'USD')
+    await flushPromises()
+    await card.findComponent(Button).trigger('click')
+    await flushPromises()
+    expect(card.emitted('error')).toEqual([["'HRK' is no longer a current currency"]])
+    expect(dropdown.props('modelValue')).toBe('')
+  })
+
+  it('reads the save failed line when the save comes back empty', async () => {
+    users.updateUser.mockResolvedValue(null)
+    const card = mountAs({ currency_code: null, workspace_currency: 'AUD' })
+    card.findComponent(SearchableDropdown).vm.$emit('update:modelValue', 'USD')
+    await flushPromises()
+    await card.findComponent(Button).trigger('click')
+    await flushPromises()
+    expect(card.emitted('error')).toEqual([['settings-display-currency-save-failed']])
+  })
 })

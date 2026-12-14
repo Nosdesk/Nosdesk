@@ -245,13 +245,34 @@ describe('the exchange rates card', () => {
     expect(card.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-off')
     expect(card.find('[data-test="exchange-rates-manual"]').exists()).toBe(false)
 
-    rates.setSource.mockResolvedValue({ ...RATES_OFF, source: 'ecb', chosen: true, fetched_on: '2026-12-11' })
+    const today = new Date().toISOString().slice(0, 10)
+    rates.setSource.mockResolvedValue({ ...RATES_OFF, source: 'ecb', chosen: true, fetched_on: today })
     page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' }).vm.$emit('update:modelValue', 'ecb')
     await flushPromises()
     expect(rates.setSource).toHaveBeenCalledWith('ecb')
     expect(page.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-ecb')
     // The regional settings were not saved, so not confirmed by this.
     expect(service.save).not.toHaveBeenCalled()
+  })
+
+  it('follows this server again, and says when the fetched rates stopped updating', async () => {
+    const chosen: ExchangeRatesState = { ...RATES_OFF, source: 'ecb', chosen: true, fetched_on: '2000-01-03' }
+    const page = await open(settings({ currency: { code: 'AUD', source: 'set' }, exchange_rates: chosen }))
+    expect(page.find('[data-test="exchange-rates-effect"]').text()).toBe('admin-exchange-rates-effect-ecb-stale')
+    const dropdown = page.findComponent({ name: 'ExchangeRatesCard' }).findComponent({ name: 'BaseDropdown' })
+    expect(dropdown.props('modelValue')).toBe('ecb')
+    expect((dropdown.props('options') as { value: string }[]).map((o) => o.value)).toEqual([
+      'default',
+      'off',
+      'ecb',
+      'manual',
+    ])
+
+    rates.setSource.mockResolvedValue(RATES_OFF)
+    dropdown.vm.$emit('update:modelValue', 'default')
+    await flushPromises()
+    expect(rates.setSource).toHaveBeenCalledWith(null)
+    expect(dropdown.props('modelValue')).toBe('default')
   })
 
   it('lists entered rates into the workspace currency and adds one', async () => {

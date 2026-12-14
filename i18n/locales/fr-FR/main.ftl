@@ -13633,3 +13633,5 @@ admin-exchange-rates-saved = Taux de change enregistrés
 admin-exchange-rates-rate-saved = Taux enregistré
 admin-exchange-rates-rate-removed = Taux supprimé
 admin-exchange-rates-save-error = Les taux de change n'ont pas été enregistrés
+admin-exchange-rates-source-default = Valeur par défaut de ce serveur ({ $source })
+admin-exchange-rates-effect-ecb-stale = Les totaux en plusieurs devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }, non mis à jour depuis.

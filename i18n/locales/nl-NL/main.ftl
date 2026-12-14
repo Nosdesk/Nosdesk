@@ -13624,3 +13624,5 @@ admin-exchange-rates-saved = Wisselkoersen opgeslagen
 admin-exchange-rates-rate-saved = Koers opgeslagen
 admin-exchange-rates-rate-removed = Koers verwijderd
 admin-exchange-rates-save-error = De wisselkoersen zijn niet opgeslagen
+admin-exchange-rates-source-default = Standaard van deze server ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totalen in meerdere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. Laatste koersen: { $date }, sindsdien niet bijgewerkt.

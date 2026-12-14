@@ -9,6 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
+import { extractErrorMessage } from '@/utils/errors'
 import userService from '@/services/userService'
 import SectionCard from '@/components/common/SectionCard.vue'
 import Icon from '@/components/common/Icon.vue'
@@ -49,13 +50,14 @@ async function save() {
   isUpdating.value = true
   try {
     const updated = await userService.updateUser(uuid, { currency_code: selected.value })
-    if (!updated) throw new Error('updateUser returned null')
+    // No message of its own, so the person reads the save failed line.
+    if (!updated) throw new Error()
     // /auth/me resolves the currency totals show in.
     await authStore.fetchUserData({ force: true })
     emit('success', fluent.$t('settings-display-currency-saved'))
   } catch (e) {
     selected.value = saved.value
-    emit('error', e instanceof Error ? e.message : fluent.$t('settings-display-currency-save-failed'))
+    emit('error', extractErrorMessage(e, fluent.$t('settings-display-currency-save-failed')))
   } finally {
     isUpdating.value = false
   }

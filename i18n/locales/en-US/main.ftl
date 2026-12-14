@@ -11771,3 +11771,5 @@ admin-exchange-rates-saved = Exchange rates saved
 admin-exchange-rates-rate-saved = Rate saved
 admin-exchange-rates-rate-removed = Rate removed
 admin-exchange-rates-save-error = Exchange rates were not saved
+admin-exchange-rates-source-default = This server's default ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totals in several currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }, not updated since.
