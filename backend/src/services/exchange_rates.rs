@@ -197,7 +197,7 @@ pub fn is_positive(rate: &BigDecimal) -> bool {
 /// can't hold.
 pub fn stored_rate(rate: &BigDecimal) -> Option<BigDecimal> {
     let scaled = rate.with_scale_round(10, bigdecimal::RoundingMode::HalfEven);
-    let fits = scaled < BigDecimal::from(100_000_000_000_000_i64);
+    let fits = scaled < 100_000_000_000_000_i64;
     (is_positive(&scaled) && fits).then_some(scaled)
 }
 
