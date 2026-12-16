@@ -202,6 +202,7 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("workspace_email_settings", Move),
     t("workspace_identity_providers", Move),
     t("workspace_ldap_settings", Move),
+    t("workspace_graph_role_mappings", Move),
     t("workspace_widget_settings", Move),
     // Seeded configuration.
     t("workflow_states", Replace),

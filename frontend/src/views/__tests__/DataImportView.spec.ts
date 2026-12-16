@@ -109,7 +109,7 @@ describe('DataImportView: groups and tiles', () => {
     await mountHub()
     expect(tile('hub-documentation').attributes('href')).toBe('/admin/data-import/documentation')
     expect(tile('hub-spreadsheet').attributes('href')).toBe('/admin/data-import/csv')
-    expect(tile('hub-microsoft').attributes('href')).toBe('/admin/data-import/microsoft-graph')
+    expect(tile('hub-microsoft').attributes('href')).toBe('/admin/microsoft-graph')
     expect(tile('hub-directory').attributes('href')).toBe('/admin/ldap')
     expect(tile('hub-directory').text()).toContain('admin-data-import-ad-description')
     expect(tile('hub-directory').text()).not.toContain('admin-data-import-ad-description-cloud')

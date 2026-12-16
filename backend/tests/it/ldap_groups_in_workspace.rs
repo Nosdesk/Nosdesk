@@ -89,9 +89,13 @@ fn another_workspaces_group_doesnt_raise_a_role() {
     // Workspace A maps "Admins" to admin; reconcile A as the nightly job does.
     let mut conn = pool.get().expect("conn");
     elevate_session_role(&mut conn, &ActorContext::system(REF).with_workspace(a)).expect("elevate");
-    let stats =
-        backend::services::ldap::role_mapping::apply_role_mappings(&mut conn, &settings(a), a)
-            .expect("role mapping");
+    let stats = backend::services::directory_roles::apply_role_mappings(
+        &mut conn,
+        backend::services::directory_roles::DirectorySource::Ldap,
+        &settings(a).group_config["role_mappings"],
+        a,
+    )
+    .expect("role mapping");
     let role =
         backend::repository::workspaces::get_membership_role(&mut conn, a, user).expect("role");
     reset_session_role(&mut conn);
@@ -137,9 +141,13 @@ fn the_workspaces_own_group_raises_a_role_without_elevation() {
 
     let mut conn = pool.get().expect("conn");
     pin_session_actor(&mut conn, &ActorContext::system(REF).with_workspace(a)).expect("pin");
-    let stats =
-        backend::services::ldap::role_mapping::apply_role_mappings(&mut conn, &settings(a), a)
-            .expect("role mapping");
+    let stats = backend::services::directory_roles::apply_role_mappings(
+        &mut conn,
+        backend::services::directory_roles::DirectorySource::Ldap,
+        &settings(a).group_config["role_mappings"],
+        a,
+    )
+    .expect("role mapping");
     let role =
         backend::repository::workspaces::get_membership_role(&mut conn, a, user).expect("role");
     reset_session_role(&mut conn);

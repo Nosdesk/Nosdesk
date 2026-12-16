@@ -1494,6 +1494,8 @@ admin-nav-data-import-title = Data Import
 admin-nav-data-import-description = Import from spreadsheets, documentation exports or another Nosdesk, and sync with a directory
 admin-nav-ldap-title = LDAP / Active Directory
 admin-nav-ldap-description = Sync users and groups from an LDAP or Active Directory server
+admin-nav-msgraph-title = Entra ID / Microsoft Graph
+admin-nav-msgraph-description = Sync users, groups and devices from Microsoft Entra ID, and set roles from groups
 admin-nav-audit-log-title = Audit Log
 admin-nav-audit-log-description = Forensic record of who changed what, drawn from per-table triggers
 admin-nav-branding-title = Branding
@@ -11694,3 +11696,40 @@ erasures-not-reached-mail-already-delivered = Mail already delivered to other pe
 erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
 erasures-not-reached-downloaded-exports = Exports someone already downloaded
 erasures-not-reached-backups = Backups, until they age out
+admin-msgraph-roles-heading = Group roles
+admin-msgraph-roles-help = Highest role wins when someone is in several groups. Owners are never changed.
+admin-msgraph-roles-admin-desc = Can manage workspace settings and members.
+admin-msgraph-roles-agent-desc = Can work on tickets and use agent tools.
+admin-msgraph-roles-member-title = Everyone else
+admin-msgraph-roles-member-desc = Anyone not in a mapped group is a Member. Owners are never changed.
+admin-msgraph-roles-group-empty = No groups yet.
+admin-msgraph-roles-add-group = Add a group…
+admin-msgraph-roles-no-groups = No synced groups yet. Run a sync first.
+admin-msgraph-roles-already-mapped = Already mapped to { $role }
+admin-msgraph-roles-members =
+    { $count ->
+        [one] 1 member
+       *[other] { $count } members
+    }
+admin-msgraph-roles-remove-group = Remove { $group } from { $role }
+admin-msgraph-roles-owner-only = Only an owner can map a group to Admin.
+admin-msgraph-roles-saving = Saving…
+admin-msgraph-roles-saved = Saved
+admin-msgraph-roles-load-failed = Failed to load group mappings.
+admin-msgraph-roles-save-failed = Failed to save group mappings.
+admin-msgraph-roles-preview-title = Next sync
+admin-msgraph-roles-preview-loading = Checking what a sync would change…
+admin-msgraph-roles-preview-off = No groups are mapped, so a sync won't change anyone's role.
+admin-msgraph-roles-preview-nobody = No directory users yet. Run a sync first.
+admin-msgraph-roles-preview-summary = { $promoted } promoted · { $demoted } demoted · { $unchanged } unchanged
+admin-msgraph-roles-preview-resulting = After the sync: { $admin } Admin, { $agent } Agent, { $member } Member
+admin-msgraph-roles-preview-owners =
+    { $count ->
+        [one] 1 owner is left unchanged
+       *[other] { $count } owners are left unchanged
+    }
+admin-msgraph-roles-preview-demote-warning =
+    { $count ->
+        [one] 1 person will be moved to a lower role at the next sync.
+       *[other] { $count } people will be moved to a lower role at the next sync.
+    }

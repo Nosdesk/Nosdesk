@@ -39,6 +39,22 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             .route("/test", web::post().to(test_connection))
             .route("/sync", web::post().to(sync_data))
             .route(
+                "/groups",
+                web::get().to(super::msgraph_role_mappings::get_synced_group_names),
+            )
+            .route(
+                "/role-mappings",
+                web::get().to(super::msgraph_role_mappings::get_role_mappings),
+            )
+            .route(
+                "/role-mappings",
+                web::put().to(super::msgraph_role_mappings::set_role_mappings),
+            )
+            .route(
+                "/role-mappings/preview",
+                web::get().to(super::msgraph_role_mappings::preview_role_mappings),
+            )
+            .route(
                 "/progress/{session_id}",
                 web::get().to(get_sync_progress_endpoint),
             )
@@ -55,7 +71,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 /// The Microsoft Graph sync runs on the instance's own Entra app, so on
 /// hosted it would sync the operator's directory into a customer workspace.
 /// Every route refuses there, before reading anything.
-fn refused_on_hosted() -> Option<HttpResponse> {
+pub(crate) fn refused_on_hosted() -> Option<HttpResponse> {
     crate::middleware::workspace_context::is_hosted().then(|| {
         crate::errors::forbidden_with_code(
             "Microsoft Entra ID sync is available on self-hosted Nosdesk only.",
@@ -1725,6 +1741,15 @@ async fn perform_sync(
         }
     }
 
+    // Roles follow the groups only after a complete groups sync, so a failed or
+    // partial one can't apply roles from stale memberships.
+    if results
+        .iter()
+        .any(|r| r.entity == "groups" && r.status == "completed" && r.errors.is_empty())
+    {
+        apply_graph_role_mappings(conn);
+    }
+
     Ok(SyncResult {
         success: total_errors == 0 && !was_cancelled,
         message: if was_cancelled {
@@ -1738,6 +1763,35 @@ async fn perform_sync(
         total_processed,
         total_errors,
     })
+}
+
+/// Applies the saved Graph group -> role mappings in the sync's workspace. A
+/// failure is logged, not returned: the membership sync has already succeeded.
+fn apply_graph_role_mappings(conn: &mut DbConnection) {
+    let Ok(workspace_id) = sync_workspace(conn) else {
+        warn!("graph role mapping skipped: no sync workspace");
+        return;
+    };
+    let rules = match crate::repository::workspace_graph_role_mappings::get_role_mappings(conn) {
+        Ok(rules) => rules,
+        Err(e) => {
+            warn!(error = %e, "graph role mapping skipped: loading the mappings failed");
+            return;
+        }
+    };
+    match crate::services::directory_roles::apply_role_mappings(
+        conn,
+        crate::services::directory_roles::DirectorySource::Microsoft,
+        &rules,
+        workspace_id,
+    ) {
+        Ok(stats) => info!(
+            changed = stats.changed,
+            errors = stats.errors,
+            "graph role mapping applied"
+        ),
+        Err(e) => warn!(error = %e, "graph role mapping failed"),
+    }
 }
 
 /// Sync users from Microsoft Graph (optimized with concurrent processing)

@@ -435,13 +435,17 @@ pub fn ldap_primary_group_members(
         .collect())
 }
 
-/// All `user_uuid`s that have an `ldap` identity in the workspace. Used by the
-/// group->role mapper to scope role management to directory-sourced users (a
-/// locally-created account, with no ldap identity, is never touched).
-pub fn ldap_user_uuids(conn: &mut DbConnection, workspace_id: i32) -> Result<Vec<Uuid>, Error> {
+/// All `user_uuid`s that have a `provider_type` identity in the workspace. Used by
+/// the group->role mapper to scope role management to directory-sourced users (a
+/// locally-created account, with no directory identity, is never touched).
+pub fn directory_user_uuids(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    provider_type: &str,
+) -> Result<Vec<Uuid>, Error> {
     user_auth_identities::table
         .filter(user_auth_identities::workspace_id.eq(workspace_id))
-        .filter(user_auth_identities::provider_type.eq("ldap"))
+        .filter(user_auth_identities::provider_type.eq(provider_type))
         .select(user_auth_identities::user_uuid)
         .load(conn)
 }

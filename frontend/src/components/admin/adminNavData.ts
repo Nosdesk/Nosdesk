@@ -214,6 +214,14 @@ export const adminNavGroups: AdminNavGroup[] = [
         keywords: ['ldap', 'active directory', 'directory', 'ad', 'sync', 'sso', 'entra', 'openldap'],
         selfHostedOnly: true
       },
+      {
+        titleKey: 'admin-nav-msgraph-title',
+        descriptionKey: 'admin-nav-msgraph-description',
+        icon: 'microsoft',
+        route: '/admin/microsoft-graph',
+        keywords: ['microsoft', 'graph', 'entra', 'azure', 'directory', 'sync', 'groups', 'roles', 'intune'],
+        selfHostedOnly: true
+      },
     ]
   },
   {

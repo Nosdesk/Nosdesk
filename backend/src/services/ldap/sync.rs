@@ -619,9 +619,14 @@ pub async fn run_recorded_sync(
                         // Role mapping runs ONLY on a COMPLETE group sync, so a
                         // failed/partial sync can't apply authoritative roles off
                         // stale memberships. No-op unless role_mappings are set.
-                        match crate::services::ldap::role_mapping::apply_role_mappings(
+                        let rules = settings
+                            .group_config
+                            .get("role_mappings")
+                            .unwrap_or(&serde_json::Value::Null);
+                        match crate::services::directory_roles::apply_role_mappings(
                             conn,
-                            settings,
+                            crate::services::directory_roles::DirectorySource::Ldap,
+                            rules,
                             workspace_id,
                         ) {
                             Ok(r) if r.changed > 0 || r.errors > 0 => {

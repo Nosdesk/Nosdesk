@@ -985,10 +985,14 @@ const router = createRouter({
           meta: { titleKey: 'route-title-admin-data-import' }
         },
         {
-          path: 'data-import/microsoft-graph',
+          path: 'microsoft-graph',
           name: 'admin-microsoft-graph',
           component: () => import('../views/MicrosoftGraphView.vue'),
           meta: { titleKey: 'route-title-admin-microsoft-graph' }
+        },
+        {
+          path: 'data-import/microsoft-graph',
+          redirect: { name: 'admin-microsoft-graph' }
         },
         {
           path: 'ldap',
