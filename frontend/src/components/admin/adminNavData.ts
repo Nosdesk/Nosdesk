@@ -323,7 +323,7 @@ export const adminNavGroups: AdminNavGroup[] = [
         descriptionKey: 'admin-nav-bug-reports-description',
         icon: 'warning',
         route: '/admin/bug-reports',
-        keywords: ['bug', 'report', 'report a problem', 'feedback', 'issue', 'problem'],
+        keywords: ['bug', 'report', 'report a problem', 'feedback', 'issue', 'problem', 'feature request', 'help'],
         platformAdminOnly: true
       }
     ]

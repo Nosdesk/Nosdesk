@@ -88,6 +88,7 @@ const ALLOWED_FIELDS: &[&str] = &[
     "state_id",
     "sync_id",
     "bug_report_id",
+    "bug_report_ids",
     "client_session_id",
     "ticket_id",
     "ticket_number",
@@ -135,6 +136,10 @@ const ALLOWED_FIELDS: &[&str] = &[
     // What held a request form's confirmation: suppressed | per_address |
     // new_addresses (handlers::users::confirmation_hold). Never the address.
     "hold",
+    // A feedback request's state (received | seen | answered | planned |
+    // shipped | declined) and whether its answer was mailed. Never the text.
+    "feedback_state",
+    "mailed",
     "kind",
     "mode",
     "op",

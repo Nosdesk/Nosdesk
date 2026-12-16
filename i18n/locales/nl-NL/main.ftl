@@ -422,9 +422,6 @@ user-menu-team = Team
 # MACHINE TRANSLATION, pending native review
 user-menu-plan-billing = Abonnement en facturering
 user-menu-help = Help
-# MACHINE TRANSLATION, pending native review
-user-menu-contact-support = Contact met support
-user-menu-report-problem = Probleem melden
 user-menu-sign-out = Afmelden
 user-menu-guest-name = Gast
 
@@ -450,23 +447,6 @@ trial-notice-manage-billing = Facturering beheren
 trial-notice-manage-billing-aria = Facturering beheren, opent uw Nosdesk-account in een nieuw tabblad
 trial-notice-opens-account = Opent uw Nosdesk-account in een nieuw tabblad
 trial-notice-dismiss = Herinnering over proefperiode sluiten
-
-bug-report-modal-title = Probleem melden
-bug-report-modal-description-label = Wat is er gebeurd?
-bug-report-modal-description-placeholder = bv. ik probeerde een reactie op te slaan en kreeg een rode banner; stond net daarvoor op het menu voor toewijzing.
-bug-report-modal-description-hint = Een of twee zinnen zijn genoeg.
-# MACHINE TRANSLATION, pending native review
-bug-report-modal-attachments-hint-self-hosted = We voegen de huidige pagina, de buildversie, en de laatste navigaties en API-aanroepen toe. Het rapport blijft op deze server, waar de beheerders het kunnen lezen.
-bug-report-modal-attachments-hint-hosted = We voegen de huidige pagina, de buildversie, en de laatste navigaties en API-aanroepen toe. Het rapport gaat naar het Nosdesk-team.
-bug-report-modal-support-hint = Voor vragen over je account of facturering, neem contact op met support:
-bug-report-modal-cancel = Annuleren
-bug-report-modal-submit = Rapport verzenden
-bug-report-success-toast-title = Rapport verzonden
-# MACHINE TRANSLATION, pending native review
-bug-report-success-toast-body-self-hosted = Bedankt. De beheerders van deze server kunnen het lezen.
-bug-report-success-toast-body-hosted = Bedankt. Het is onderweg naar het Nosdesk-team.
-bug-report-error-toast-title = Kan rapport niet verzenden
-bug-report-error-toast-body = Probeer het zo opnieuw.
 
 # Contact met support (alleen Cloud).
 # MACHINE TRANSLATION, pending native review
@@ -2015,23 +1995,6 @@ admin-channels-held-result-nothing = Verwerkt; er is niets aangemaakt.
 admin-channels-held-error = Het bericht kon niet worden verwerkt
 # MT: pending native review (nl-NL)
 admin-nav-unrouted-inbound-title = Niet-gerouteerde inkomende e-mail
-# Machine-translated, pending native review (bug-reports admin view).
-admin-nav-bug-reports-title = Bugrapporten
-admin-nav-bug-reports-description = Door gebruikers ingediende "Probleem melden"-rapporten
-route-title-admin-bug-reports = Bugrapporten
-admin-bug-reports-title = Bugrapporten
-admin-bug-reports-description = Meldingen ingediend via het "Probleem melden"-venster, nieuwste eerst, over alle werkruimten.
-admin-bug-reports-forbidden = Deze weergave is alleen beschikbaar voor platformbeheerders.
-admin-bug-reports-error-load = Bugrapporten laden mislukt
-admin-bug-reports-empty-title = Geen bugrapporten
-admin-bug-reports-empty-description = Er is nog niets gemeld. Inzendingen via het "Probleem melden"-venster verschijnen hier.
-admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Ontvangen
-admin-bug-reports-col-workspace = Werkruimte
-admin-bug-reports-col-reporter = Melder
-admin-bug-reports-col-description = Beschrijving
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Build
 # MT: pending native review (nl-NL)
 admin-nav-unrouted-inbound-description = Doorgestuurde e-mail die geen adres vond
 # MT: pending native review (nl-NL)
@@ -13546,3 +13509,99 @@ erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezor
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
 erasures-not-reached-backups = Back-ups, totdat ze verlopen
+
+# MACHINE TRANSLATION, pending native review
+# Help: de Help-pagina, het formulier, Uw verzoeken, de antwoordmail en de lijst van de beheerder.
+nav-help = Help
+help-page-title = Help
+help-page-description = Vind een antwoord, meld een probleem, vraag om een functie of vraag om hulp. Wat u verstuurt, ziet u hieronder met het antwoord.
+help-row-docs-title = Zoeken in de documentatie
+help-row-docs-description = De pagina's van deze werkruimte
+help-row-guide-title = De Nosdesk-handleiding
+help-row-problem-title = Probleem melden
+help-row-problem-description = Er is iets kapot of het ziet er verkeerd uit
+help-row-feature-title = Om een functie vragen
+help-row-feature-description = Iets wat Nosdesk nog niet doet
+help-row-help-title = Hulp vragen
+help-row-help-description-hosted = Schrijf naar Nosdesk-support. Het antwoord komt per e-mail en op deze pagina.
+help-row-help-description-self-hosted = Vraag het de mensen die deze server beheren. Het antwoord komt per e-mail en op deze pagina.
+help-row-github-title = Nosdesk op GitHub
+help-row-github-description = Openbare issues, waar de verzoeken voor het project staan
+help-terms = Nosdesk antwoordt wanneer het kan. Er is geen beloofde reactietijd. Gegarandeerde support wordt apart verkocht.
+help-terms-link = Supportabonnementen
+help-account-questions = Voor uw account, abonnement of facturering, mail naar
+help-requests-title = Uw verzoeken
+help-requests-empty = Nog niets verstuurd. Wat u vanaf deze pagina verstuurt, verschijnt hier met het antwoord.
+help-requests-error = Uw verzoeken konden niet worden geladen.
+help-requests-sent = Verstuurd op { $date }
+help-requests-answer-label = Beantwoord op { $date }
+help-requests-searched = Gezocht naar "{ $query }"
+help-requests-link = Meer hierover
+help-requests-shipped-in = Uitgebracht in { $release }
+help-requests-planned-for = Gepland voor { $release }
+help-state-received = Ontvangen
+help-state-seen = Gelezen
+help-state-answered = Beantwoord
+help-state-planned = Gepland
+help-state-shipped = Uitgebracht
+help-state-declined = Afgewezen
+help-kind-problem = Probleem
+help-kind-feature = Functieverzoek
+help-kind-help = Hulp
+feedback-form-title-problem = Probleem melden
+feedback-form-title-feature = Om een functie vragen
+feedback-form-title-help = Hulp vragen
+feedback-form-label-problem = Wat is er gebeurd?
+feedback-form-label-feature = Wat zou u willen dat Nosdesk doet?
+feedback-form-label-help = Waarmee heeft u hulp nodig?
+feedback-form-placeholder-problem = bv. ik probeerde een reactie op te slaan en kreeg een rode banner; stond net daarvoor op het menu voor toewijzing.
+feedback-form-placeholder-feature = bv. een korte enquête sturen als een ticket wordt gesloten
+feedback-form-placeholder-help = bv. antwoorden van één klant komen niet bij hun ticket aan
+feedback-form-hint = Een of twee zinnen zijn genoeg.
+feedback-form-context-problem-hosted = We voegen de pagina waar u vandaan kwam, de buildversie, en de laatste navigaties en API-aanroepen toe. Het gaat naar het Nosdesk-team.
+feedback-form-context-problem-self-hosted = We voegen de pagina waar u vandaan kwam, de buildversie, en de laatste navigaties en API-aanroepen toe. Het blijft op deze server, waar de beheerders het kunnen lezen.
+feedback-form-to-hosted = Het gaat naar het Nosdesk-team.
+feedback-form-to-self-hosted = Het blijft op deze server, waar de beheerders het kunnen lezen.
+feedback-form-cancel = Annuleren
+feedback-form-send = Versturen
+feedback-form-error = Versturen is niet gelukt. Probeer het zo opnieuw.
+feedback-form-too-long = Dit is te lang om te versturen. Maak het wat korter.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk heeft
+   *[other] De beheerders van deze server hebben
+} uw { $kind ->
+    [problem] probleemmelding
+    [feature] functieverzoek
+   *[other] hulpvraag
+} beantwoord
+feedback-answer-shipped-in = Uitgebracht in { $release }.
+feedback-answer-shipped = Uitgebracht.
+feedback-answer-you-asked = U schreef:
+feedback-answer-view = Uw verzoeken en de antwoorden: { $url }
+admin-nav-bug-reports-title = Feedback
+admin-nav-bug-reports-description = Probleemmeldingen, functieverzoeken en hulpvragen vanaf de Help-pagina
+route-title-admin-bug-reports = Feedback
+admin-bug-reports-title = Feedback
+admin-bug-reports-description = Wat mensen vanaf de Help-pagina versturen, nieuwste eerst, over alle werkruimten. Beantwoord een verzoek om de status te zetten; de persoon ziet het in Uw verzoeken en krijgt het antwoord per e-mail.
+admin-bug-reports-forbidden = Deze weergave is alleen beschikbaar voor platformbeheerders.
+admin-bug-reports-error-load = Feedback laden mislukt
+admin-bug-reports-empty-title = Hier staat nog niets
+admin-bug-reports-empty-description = Probleemmeldingen, functieverzoeken en hulpvragen vanaf de Help-pagina verschijnen hier.
+admin-bug-reports-anonymous = anon
+admin-bug-reports-filter-label = Tonen
+admin-bug-reports-filter-all = Alles
+admin-bug-reports-filter-unread = Nog niet gelezen
+admin-bug-reports-workspace = Werkruimte { $id }
+admin-bug-reports-answered = Antwoord: { $answer }
+admin-bug-reports-answer = Beantwoorden
+admin-bug-reports-answer-title = Dit verzoek beantwoorden
+admin-bug-reports-answer-state = Status
+admin-bug-reports-answer-text = Antwoord
+admin-bug-reports-answer-hint = Wie het verstuurde, ziet de status en het antwoord in Uw verzoeken en krijgt het antwoord per e-mail.
+admin-bug-reports-answer-needs-state = Zet de status op beantwoord, gepland, uitgebracht of afgewezen om een antwoord te schrijven.
+admin-bug-reports-answer-link = Link
+admin-bug-reports-answer-release = Versie
+admin-bug-reports-answer-save = Opslaan
+admin-bug-reports-answer-error = Het antwoord kon niet worden opgeslagen.
+admin-bug-reports-send-to-nosdesk = Naar Nosdesk sturen
+admin-bug-reports-send-to-nosdesk-hint = Naar Nosdesk sturen opent een nieuwe openbare issue op GitHub met de woorden van het verzoek en uw Nosdesk-versie, verder niets. Lees het na en plaats het daarna met uw eigen account. Deze server verstuurt niets.

@@ -22,9 +22,16 @@
 //!     the operator `act` claim and the customer grant `sup` claim
 //!     (docs/plans/support-access.md §3, §7). Anything else is 401.
 //!   * `/workspaces/{slug}/ops/*`: `platform:ops`, carrying `act`, the
-//!     `ops` claim naming the one workspace it may read, and no `sup`
-//!     (aggregates that need no grant). Missing `act` or `ops` is 401; a
-//!     `sup` here is 403.
+//!     `ops` claim naming the one workspace it may use, and no `sup`.
+//!     Calls that need no grant: aggregate reads, which run read-only, and
+//!     one recorded write, the answer to a request someone in that workspace
+//!     sent Nosdesk from the Help page (`OpsContext::answer_feedback`).
+//!     Missing `act` or `ops` is 401; a `sup` here is 403.
+//!   * `/ops/*`: `platform:ops`, carrying `act` and neither `ops` nor `sup`:
+//!     an operator's read across every workspace of what was sent to
+//!     Nosdesk itself (the Help page requests). Attributed like any operator
+//!     call, and the handler logs the operator. An `ops` or `sup` here is
+//!     403; a missing `act` is 401.
 //!   * every other route: `platform:provision`, as before. A validly signed
 //!     operator token (one with `sup`, or an operator scope) is 403 here,
 //!     so a grant can't open the provisioning surface.
@@ -65,7 +72,9 @@ use crate::middleware::DeploymentMode;
 pub const PROVISION_SCOPE: &str = "platform:provision";
 /// The scope of a per-record support call under a customer grant.
 pub const SUPPORT_SCOPE: &str = "platform:support";
-/// The scope of an operator's aggregate (Tier A) call, which needs no grant.
+/// The scope of an operator's call that needs no grant: a workspace's
+/// aggregates and Help page answers, or the Help page requests across
+/// workspaces.
 pub const OPS_SCOPE: &str = "platform:ops";
 
 /// The longest an operator token may live, `exp - iat`, in seconds.
@@ -133,6 +142,8 @@ pub(crate) enum Surface {
     Provision,
     Support,
     Ops,
+    /// `/api/internal/v1/ops/*`: an operator call naming no workspace.
+    PlatformOps,
 }
 
 impl Surface {
@@ -142,6 +153,9 @@ impl Surface {
     /// on `Provision`, whose marker the support and ops extractors refuse,
     /// so a misclassification fails closed.
     pub(crate) fn of(path: &str) -> Self {
+        if path.starts_with("/api/internal/v1/ops/") {
+            return Self::PlatformOps;
+        }
         let Some(rest) = path.strip_prefix("/api/internal/v1/workspaces/") else {
             return Self::Provision;
         };
@@ -162,6 +176,7 @@ pub(crate) enum Verified {
     Provision,
     Support { act: ActClaim, sup: SupClaim },
     Ops { act: ActClaim, ops: OpsClaim },
+    PlatformOps { act: ActClaim },
 }
 
 /// The verified support claims, for the support gate. Only the platform
@@ -177,6 +192,30 @@ pub(crate) struct VerifiedSupport {
 pub(crate) struct VerifiedOps {
     pub act: ActClaim,
     pub ops: OpsClaim,
+}
+
+/// What a handler on the `/ops/*` surface gets: the operator's verified
+/// attribution. Extracting it anywhere else fails 401.
+#[derive(Debug, Clone)]
+pub struct OperatorAuth {
+    pub act: ActClaim,
+}
+
+impl FromRequest for OperatorAuth {
+    type Error = PlatformAuthError;
+    type Future = Ready<Result<Self, Self::Error>>;
+
+    fn from_request(req: &HttpRequest, _payload: &mut Payload) -> Self::Future {
+        ready(
+            req.extensions()
+                .get::<OperatorAuth>()
+                .cloned()
+                .ok_or_else(|| {
+                    warn!(path = %req.path(), "OperatorAuth extracted without a verified operator token");
+                    PlatformAuthError::Unauthorized
+                }),
+        )
+    }
 }
 
 /// Zero-sized extractor: add `_: PlatformAuth` to a handler signature to
@@ -288,6 +327,9 @@ pub async fn platform_auth_middleware(
         }
         Verified::Ops { act, ops } => {
             req.extensions_mut().insert(VerifiedOps { act, ops });
+        }
+        Verified::PlatformOps { act } => {
+            req.extensions_mut().insert(OperatorAuth { act });
         }
     }
     next.call(req).await
@@ -422,6 +464,19 @@ fn verify_token(
             let act = parse_claim::<ActClaim>(claims.act, "act")?;
             let ops = parse_claim::<OpsClaim>(claims.ops, "ops")?;
             Ok(Verified::Ops { act, ops })
+        }
+        Surface::PlatformOps => {
+            check_operator_lifetime(&claims)?;
+            if claims.sup.is_some() || claims.ops.is_some() {
+                warn!("workspace-bound operator token presented on a platform ops route");
+                return Err(PlatformAuthError::Forbidden);
+            }
+            if claims.scope != OPS_SCOPE {
+                warn!(scope = %claims.scope, "platform ops route called without an ops token");
+                return Err(PlatformAuthError::Unauthorized);
+            }
+            let act = parse_claim::<ActClaim>(claims.act, "act")?;
+            Ok(Verified::PlatformOps { act })
         }
     }
 }
@@ -585,7 +640,13 @@ mod tests {
             Surface::of("/api/internal/v1/workspaces/acme/ops/setup"),
             Surface::Ops
         );
+        assert_eq!(
+            Surface::of("/api/internal/v1/ops/feedback"),
+            Surface::PlatformOps
+        );
         for p in [
+            "/api/internal/v1/ops",
+            "/api/internal/v1/%6Fps/feedback",
             "/api/internal/v1/workspaces/create",
             "/api/internal/v1/workspaces/acme/activation",
             "/api/internal/v1/workspaces/acme/support-access-log",
@@ -595,6 +656,27 @@ mod tests {
         ] {
             assert_eq!(Surface::of(p), Surface::Provision, "{p}");
         }
+    }
+
+    #[test]
+    fn a_platform_ops_route_takes_an_unbound_operator_token_only() {
+        // A workspace-bound ops token or a grant is refused; so is a
+        // provisioning token, which names no operator.
+        let bound = mint_operator(OPS_SCOPE, true, false, 60, 60);
+        assert!(matches!(
+            check(&bound, Surface::PlatformOps),
+            Err(PlatformAuthError::Forbidden)
+        ));
+        let grant = mint_operator(SUPPORT_SCOPE, true, true, 60, 60);
+        assert!(matches!(
+            check(&grant, Surface::PlatformOps),
+            Err(PlatformAuthError::Forbidden)
+        ));
+        let provision = mint(TEST_ISS, PROVISION_SCOPE, 300);
+        assert!(matches!(
+            check(&provision, Surface::PlatformOps),
+            Err(PlatformAuthError::Unauthorized)
+        ));
     }
 
     #[test]

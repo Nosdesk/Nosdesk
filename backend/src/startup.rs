@@ -1130,6 +1130,9 @@ pub fn configure_app(
                     // platform middleware sorts each by surface; the
                     // support gate wraps every support route.
                     .configure(crate::handlers::internal_support::config)
+                    // What people send Nosdesk from the Help page: the
+                    // operator console's list and its answer.
+                    .configure(crate::handlers::internal_feedback::config)
             )
 
             // === PLUGIN SANDBOX (unauthenticated; token-gated) ===

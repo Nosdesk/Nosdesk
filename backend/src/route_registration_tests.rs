@@ -254,7 +254,13 @@ async fn notifications_config_routes_registered() {
 async fn bug_reports_config_routes_registered() {
     assert_config_registers(
         crate::handlers::bug_reports::config,
-        &[("POST", "/bug-reports")],
+        &[
+            ("POST", "/bug-reports"),
+            ("POST", "/feedback"),
+            ("GET", "/feedback/mine"),
+            ("GET", "/admin/bug-reports"),
+            ("PUT", "/admin/bug-reports/1"),
+        ],
     )
     .await;
 }

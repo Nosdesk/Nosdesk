@@ -406,6 +406,22 @@ async fn canary(path: Paths) {
              ON CONFLICT (user_uuid) DO UPDATE SET signature = EXCLUDED.signature",
             vec![p.clone(), c.of("user_preferences_signature")],
         ),
+        // What they sent from the Help page and the answer to it, which
+        // quotes them: a trace of the person, gone with them.
+        (
+            "INSERT INTO bug_reports (workspace_id, user_uuid, session_id, kind, description, query, \
+                                      build_sha, occurred_at, state, answer, answered_at, link) \
+             VALUES ($1::int, $2::uuid, gen_random_uuid(), 'help', $3, $4, 'abc1234', now(), \
+                     'answered', $5, now(), $6)",
+            vec![
+                w.clone(),
+                p.clone(),
+                c.of("bug_reports_description"),
+                c.of("bug_reports_query"),
+                c.of("bug_reports_answer"),
+                format!("https://example.test/{}", c.of("bug_reports_link")),
+            ],
+        ),
         (
             "INSERT INTO passkey_credentials (user_uuid, credential_id, name, credential) \
              SELECT $1::uuid, $2, $3, jsonb_build_object('key', $4::text) WHERE $5 = 'account'",
@@ -680,6 +696,10 @@ async fn canary(path: Paths) {
     assert!(
         search_hits(&search, ws, &c).contains("search.user"),
         "the person is in the search index before the erasure"
+    );
+    assert!(
+        before.contains_key("bug_reports.answer") && before.contains_key("bug_reports.description"),
+        "the person's Help page request and its answer are seeded"
     );
 
     if path == Account {
