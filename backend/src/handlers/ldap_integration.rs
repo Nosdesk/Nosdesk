@@ -166,6 +166,27 @@ pub async fn set_ldap_settings(
         }
     }
 
+    // One role source per workspace: LDAP and Microsoft Graph must not both set roles.
+    if settings
+        .group_config
+        .get("role_mappings")
+        .and_then(|m| m.as_array())
+        .is_some_and(|a| !a.is_empty())
+    {
+        match tc.run(crate::repository::workspace_graph_role_mappings::get_role_mappings) {
+            Ok(graph) if graph.as_array().is_some_and(|a| !a.is_empty()) => {
+                return errors::unprocessable_entity(
+                    "Microsoft Graph already maps roles for this workspace. Clear its role mappings first.",
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                error!(error = %e, "load graph role mappings for ldap role check failed");
+                return errors::internal("Failed to load Microsoft Graph role mappings");
+            }
+        }
+    }
+
     let result = tc.run(|conn| {
         repo::upsert(conn, settings)?;
         // Apply the bind-password controls after the row exists. `clear` wins if
@@ -499,16 +520,11 @@ fn validate_group_role_config(gc: &serde_json::Value) -> Result<(), String> {
             ));
         }
     }
-    if let Some(mappings) = gc.get("role_mappings").and_then(|v| v.as_array()) {
-        for m in mappings {
-            let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
-            if !matches!(role, "member" | "agent" | "admin") {
-                return Err(format!(
-                    "role_mappings role must be one of member/agent/admin (the directory cannot \
-                     mint owners), got '{role}'"
-                ));
-            }
-        }
+    if let Some(mappings) = gc.get("role_mappings") {
+        crate::services::directory_roles::validate_role_mappings(
+            crate::services::directory_roles::DirectorySource::Ldap,
+            mappings,
+        )?;
     }
     Ok(())
 }

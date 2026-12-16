@@ -85,6 +85,24 @@ describe('the LDAP nav item', () => {
   })
 });
 
+describe('the Microsoft Graph nav item', () => {
+  const msgraph = (isHosted: boolean) =>
+    filterAdminNavGroupsForRole(adminNavGroups, {
+      isAdmin: true,
+      isAuditReviewer: false,
+      isPlatformAdmin: false,
+      isHosted,
+    }).flatMap(g => g.items).find(i => i.route === '/admin/microsoft-graph')
+
+  it('is left out on Cloud, which refuses Graph sync', () => {
+    expect(msgraph(true)).toBeUndefined()
+  })
+
+  it('keeps its own description on self-hosted', () => {
+    expect(msgraph(false)?.descriptionKey).toBe('admin-nav-msgraph-description')
+  })
+});
+
 describe('a hosted workspace admin', () => {
   // An owner or admin of one Cloud workspace, with no platform role.
   const routes = filterAdminNavGroupsForRole(adminNavGroups, {

@@ -2660,6 +2660,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    workspace_graph_role_mappings (workspace_id) {
+        workspace_id -> Int4,
+        role_mappings -> Jsonb,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     workspace_ldap_sync_state (workspace_id) {
         workspace_id -> Int4,
         #[max_length = 16]
@@ -2954,6 +2963,7 @@ diesel::joinable!(workspace_identity_providers -> workspaces (workspace_id));
 diesel::joinable!(workspace_import_jobs -> workspaces (workspace_id));
 diesel::joinable!(workspace_ldap_settings -> workspaces (workspace_id));
 diesel::joinable!(workspace_ldap_sync_state -> workspaces (workspace_id));
+diesel::joinable!(workspace_graph_role_mappings -> workspaces (workspace_id));
 diesel::joinable!(workspace_members -> users (user_uuid));
 diesel::joinable!(workspace_members -> workspaces (workspace_id));
 diesel::joinable!(workspace_notices -> users (created_by));
@@ -3107,6 +3117,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     workspace_import_jobs,
     workspace_ldap_settings,
     workspace_ldap_sync_state,
+    workspace_graph_role_mappings,
     workspace_members,
     workspace_notices,
     workspace_notification_defaults,

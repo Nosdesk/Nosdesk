@@ -109,6 +109,7 @@ pub mod site_settings;
 pub mod workspace_activation;
 pub mod workspace_email_settings;
 pub mod workspace_export_jobs;
+pub mod workspace_graph_role_mappings;
 pub mod workspace_import_jobs;
 pub mod workspace_ldap_settings;
 

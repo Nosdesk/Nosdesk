@@ -79,7 +79,7 @@ const microsoft: ImportOption = {
   titleKey: 'admin-data-import-microsoft-title',
   descriptionKey: 'admin-data-import-microsoft-description',
   icon: 'microsoft',
-  route: '/admin/data-import/microsoft-graph',
+  route: '/admin/microsoft-graph',
   status: 'available',
   test: 'hub-microsoft',
 };

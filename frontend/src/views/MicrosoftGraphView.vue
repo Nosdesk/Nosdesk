@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import Button from '@/components/common/Button.vue'
+import SectionCard from '@/components/common/SectionCard.vue';
 import { formatDateTime } from '@nosdesk/core/utils/dateUtils';
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useFluent } from 'fluent-vue';
 import apiClient from "@nosdesk/core/apiClient";
-import BackButton from "@/components/common/BackButton.vue";
 import Modal from "@/components/Modal.vue";
 import AlertMessage from "@/components/common/AlertMessage.vue";
 import Checkbox from "@/components/common/Checkbox.vue";
 import Icon from "@/components/common/Icon.vue";
+import GraphRoleCards, {
+  type GraphRole,
+  type GraphRolePreview,
+  type GraphRoleRule,
+} from "@/components/admin/GraphRoleCards.vue";
+import { useAuthStore } from "@/stores/auth";
 import Spinner from "@/components/common/Spinner.vue";
 import type {
   ConfigValidation,
@@ -20,6 +26,7 @@ import { extractErrorMessage } from "@/utils/errors";
 
 const fluent = useFluent();
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args);
+const authStore = useAuthStore();
 
 // Connection state
 const connectionStatus = ref<
@@ -44,6 +51,15 @@ const isLoadingActiveSyncs = ref(false);
 // Last sync details
 const lastSyncDetails = ref<LastSyncDetails | null>(null);
 const isLoadingLastSync = ref(false);
+
+// Group -> role mappings (stored by the backend, applied after each groups sync)
+const roleRules = ref<GraphRoleRule[]>([]);
+const roleGroupNames = ref<string[]>([]);
+const rolePreview = ref<GraphRolePreview | null>(null);
+const roleSaveState = ref<'idle' | 'saving' | 'saved'>('idle');
+const roleError = ref<string | null>(null);
+// Only an owner may map a group to Admin; the server enforces it too.
+const canGrantAdmin = computed(() => authStore.isOwner);
 
 // Configuration validation state
 const configValidation = ref<ConfigValidation | null>(null);
@@ -237,6 +253,11 @@ const startSyncWithMode = async (useDelta: boolean) => {
 // Cleanup on component unmount
 onUnmounted(() => {
   stopProgressPolling();
+  // Leaving the page mid-debounce must not drop the last edit.
+  if (roleSaveTimer) {
+    clearTimeout(roleSaveTimer);
+    void flushRoleSave();
+  }
 });
 
 // Format sync type for display
@@ -386,10 +407,95 @@ const fetchLastSyncDetails = async () => {
   }
 };
 
+// Group roles save themselves: every add or remove schedules one save, and edits
+// made while a save is in flight are folded into a single follow-up save.
+const ROLE_SAVE_DELAY_MS = 400;
+let roleSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let roleSaveInFlight = false;
+let roleSaveQueued = false;
+
+function addRoleRule(role: GraphRole, groupName: string) {
+  // A group holds one role. The picker already refuses a mapped group; this keeps
+  // a stale or scripted call from adding a second rule.
+  if (roleRules.value.some((r) => r.group_name === groupName)) return;
+  roleRules.value = [...roleRules.value, { group_name: groupName, role }];
+  scheduleRoleSave();
+}
+
+function removeRoleRule(role: GraphRole, groupName: string) {
+  roleRules.value = roleRules.value.filter((r) => !(r.group_name === groupName && r.role === role));
+  scheduleRoleSave();
+}
+
+function scheduleRoleSave() {
+  roleError.value = null;
+  if (roleSaveTimer) clearTimeout(roleSaveTimer);
+  roleSaveTimer = setTimeout(flushRoleSave, ROLE_SAVE_DELAY_MS);
+}
+
+async function fetchRolePreview() {
+  try {
+    const response = await apiClient.get("/integrations/graph/role-mappings/preview");
+    rolePreview.value = response.data;
+  } catch {
+    // The preview is a convenience; a failure must not block editing.
+    rolePreview.value = null;
+  }
+}
+
+async function fetchRoleMappings() {
+  try {
+    const [mappings, groups] = await Promise.all([
+      apiClient.get("/integrations/graph/role-mappings"),
+      apiClient.get("/integrations/graph/groups"),
+    ]);
+    // A Member rule changes nothing (Member is what everyone else gets) and has no
+    // card. An earlier editor could save one; leaving it out means the next save
+    // clears it instead of leaving a group stuck as "already mapped".
+    roleRules.value = (mappings.data.role_mappings ?? []).filter(
+      (rule: GraphRoleRule) => rule.role !== 'member',
+    );
+    roleGroupNames.value = groups.data.groups ?? [];
+  } catch (error) {
+    roleError.value = extractErrorMessage(error, t("admin-msgraph-roles-load-failed"));
+  }
+  await fetchRolePreview();
+}
+
+async function flushRoleSave() {
+  roleSaveTimer = null;
+  if (roleSaveInFlight) {
+    roleSaveQueued = true;
+    return;
+  }
+  roleSaveInFlight = true;
+  roleSaveState.value = 'saving';
+  try {
+    await apiClient.put("/integrations/graph/role-mappings", { role_mappings: roleRules.value });
+    roleSaveState.value = 'saved';
+  } catch (error) {
+    roleSaveState.value = 'idle';
+    roleError.value = extractErrorMessage(error, t("admin-msgraph-roles-save-failed"));
+    // The server refused the change, so show what is really saved.
+    roleSaveQueued = false;
+    roleSaveInFlight = false;
+    await fetchRoleMappings();
+    return;
+  }
+  roleSaveInFlight = false;
+  if (roleSaveQueued) {
+    roleSaveQueued = false;
+    await flushRoleSave();
+    return;
+  }
+  await fetchRolePreview();
+}
+
 onMounted(async () => {
   await fetchConnectionStatus();
   await fetchActiveSyncs();
   await fetchLastSyncDetails();
+  await fetchRoleMappings();
 });
 </script>
 
@@ -399,11 +505,7 @@ onMounted(async () => {
       <!-- Header -->
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2">
         <div>
-          <BackButton
-            fallbackRoute="/admin/data-import"
-            :label="$t('admin-msgraph-back')"
-          />
-          <h1 class="text-xl sm:text-2xl font-bold text-primary mt-2">{{ $t('admin-msgraph-title') }}</h1>
+          <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ $t('admin-msgraph-title') }}</h1>
           <p class="text-secondary text-sm sm:text-base mt-1">{{ $t('admin-msgraph-subtitle') }}</p>
         </div>
 
@@ -653,6 +755,38 @@ onMounted(async () => {
             </div>
           </div>
         </div>
+
+        <!-- Group roles -->
+        <SectionCard content-padding="p-4 sm:p-5">
+          <template #title>{{ $t('admin-msgraph-roles-heading') }}</template>
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <p class="text-xs text-tertiary">{{ $t('admin-msgraph-roles-help') }}</p>
+              <span
+                class="flex items-center gap-1.5 text-xs text-tertiary"
+                role="status"
+                aria-live="polite"
+                data-testid="role-save-status"
+              >
+                <Spinner v-if="roleSaveState === 'saving'" size="xs" />
+                <Icon v-else-if="roleSaveState === 'saved'" name="check" size="xs" />
+                <template v-if="roleSaveState === 'saving'">{{ $t('admin-msgraph-roles-saving') }}</template>
+                <template v-else-if="roleSaveState === 'saved'">{{ $t('admin-msgraph-roles-saved') }}</template>
+              </span>
+            </div>
+
+            <GraphRoleCards
+              :rules="roleRules"
+              :group-names="roleGroupNames"
+              :preview="rolePreview"
+              :can-grant-admin="canGrantAdmin"
+              @add="addRoleRule"
+              @remove="removeRoleRule"
+            />
+
+            <AlertMessage v-if="roleError" type="error" :message="roleError" />
+          </div>
+        </SectionCard>
 
         <!-- Last Sync Details -->
         <div

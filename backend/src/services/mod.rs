@@ -8,6 +8,7 @@ pub mod collab_ownership;
 pub mod comment_markdown;
 pub mod connection_registry;
 pub mod custom_fields;
+pub mod directory_roles;
 pub mod dkim_verification;
 pub mod dns_diagnostics;
 pub mod docs_export;

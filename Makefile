@@ -14,7 +14,7 @@ LDAP_COMPOSE := $(COMPOSE) -f compose.ldap-test.yaml
 .DEFAULT_GOAL := help
 
 .PHONY: help dev dev-bg dev-lan dev-bg-lan watch down clean clean-db restart restart-frontend migrate schema \
-        test test-frontend logs logs-frontend shell psql mailpit token seed-demo \
+        test test-frontend logs logs-frontend shell psql mailpit token seed-demo graph-roles-demo \
         ldap-test ldap-test-down install-hooks sweep-target doctor
 
 help: ## Show this help message
@@ -141,6 +141,11 @@ schema: ## Regenerate backend/src/schema.rs from the live DB
 # without the year of history.
 seed-demo: ## Seed demo helpdesk data into the running dev stack
 	$(COMPOSE) exec nosdesk cargo run --bin seed_demo
+
+# Apply the seeded Microsoft Graph group -> role mappings, as a Graph sync
+# would after its groups sync. Run `make seed-demo` first.
+graph-roles-demo: ## Apply the demo Graph role mappings (simulates a Graph sync)
+	$(COMPOSE) exec nosdesk cargo run --bin graph_roles_demo
 
 # (Re)provision the nosdesk_app LOGIN role on an EXISTING dev DB, for the
 # dev/prod parity flip without a full `make clean`. init-db-dev.sh does this

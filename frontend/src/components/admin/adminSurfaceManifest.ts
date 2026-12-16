@@ -40,6 +40,7 @@ export const ADMIN_SURFACE_TIER: Record<string, AdminSurfaceTier> = {
   // A workspace import: the workspace owner's, gated inside the view.
   '/admin/data-import/workspace': 'tenant',
   '/admin/ldap': 'tenant',
+  '/admin/microsoft-graph': 'tenant',
   '/admin/audit': 'tenant',
   '/admin/erasures': 'tenant',
   '/admin/settings/branding': 'tenant',
