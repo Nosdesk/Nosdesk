@@ -18,6 +18,7 @@ import {
   UserProfileCard,
   AppearanceSettings,
   LocalizationSettings,
+  DisplayCurrencySettings,
   NotificationSettings,
   SecuritySettings,
   MFASettings,
@@ -772,13 +773,19 @@ const cancelDelete = () => {
           </div>
 
           <!-- Language Tab -->
-          <div v-if="activeTab === 'language'">
+          <div v-if="activeTab === 'language'" class="flex flex-col gap-4">
             <LocalizationSettings
               :target-user-uuid="targetUserUuid"
               :target-locale="targetUser?.locale"
               :target-timezone="targetUser?.timezone"
               @success="handleSuccess"
               @updated="handleTargetUpdated"
+              @error="handleError"
+            />
+            <!-- One's own: it shapes how this person reads totals. -->
+            <DisplayCurrencySettings
+              v-if="!isAdminMode"
+              @success="handleSuccess"
               @error="handleError"
             />
           </div>

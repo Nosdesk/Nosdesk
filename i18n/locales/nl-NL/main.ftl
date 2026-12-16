@@ -650,6 +650,17 @@ settings-saving = Opslaan...
 settings-localization-saved = Taal- en tijdzonevoorkeuren opgeslagen
 settings-localization-save-failed = Opslaan van voorkeuren mislukt
 
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Valuta
+settings-display-currency-label = Totalen tonen in
+settings-display-currency-follow = Valuta van de werkruimte
+settings-display-currency-workspace-none = Niet ingesteld voor deze werkruimte
+settings-display-currency-effect = Bedragen worden altijd in hun eigen valuta getoond, en nieuwe bedragen beginnen in die van de werkruimte. Als wisselkoersen aan staan, tonen totalen in andere valuta ook een benaderd totaal in deze valuta.
+settings-display-currency-search-placeholder = Valuta zoeken
+settings-display-currency-no-matches = Geen valuta gevonden voor deze zoekopdracht
+settings-display-currency-saved = Valutavoorkeur opgeslagen
+settings-display-currency-save-failed = Opslaan van de valutavoorkeur mislukt
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Antwoorden op deze e-mail komen niet bij ons aan. Open je verzoek om te antwoorden:
 reply-email-view-request = Je verzoek bekijken
@@ -1537,13 +1548,7 @@ admin-search-empty = Geen instellingen komen overeen met "{ $query }"
 admin-clear-search = Zoekopdracht wissen
 admin-index-subtitle = Beheer uw systeeminstellingen, integraties en werkruimteconfiguratie
 
-admin-nav-group-tickets = Tickets en workflow
 # Groep "Hulpportaal" (machine, pending native review)
-admin-nav-group-help-portal = Hulpportaal
-admin-nav-group-integrations = Integraties
-admin-nav-group-compliance = Naleving
-admin-nav-group-appearance = Uiterlijk en meldingen
-admin-nav-group-system = Systeem
 
 admin-nav-groups-title = Groepen
 admin-nav-groups-description = Beheer gebruikersgroepen en lidmaatschappen
@@ -1943,7 +1948,6 @@ admin-search-mgmt-rebuild-error-unexpected = Er is een onverwachte fout opgetred
 # Beheer: E-mailconfiguratie.
 # (machine, na te kijken door moedertaalspreker).
 # (machine, na te kijken door moedertaalspreker).
-admin-nav-group-communication = Communicatie
 admin-nav-email-delivery-title = E-mailbezorging
 admin-nav-email-delivery-description = Afzenderidentiteit, domein en bezorgactiviteit
 route-title-admin-email-delivery = E-mailbezorging
@@ -13546,3 +13550,81 @@ erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezor
 erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
 erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
 erasures-not-reached-backups = Back-ups, totdat ze verlopen
+
+# MACHINE TRANSLATION, pending native review
+## Instellingen: de groepen van het register, en regionale instellingen.
+settings-group-workspace = Werkruimte
+settings-group-people = Personen
+settings-group-tickets = Tickets
+settings-group-email = E-mail en meldingen
+settings-group-portal = Portaal
+settings-group-assets = Activa
+settings-group-data = Gegevens en integraties
+settings-group-server = Server
+settings-group-account = Nosdesk-account
+admin-nav-regional-title = Regionale instellingen
+admin-nav-regional-description = Tijdzone, land, taal en valuta
+admin-nav-team-title = Team
+admin-nav-team-description = Medewerkers in deze werkruimte en hun rollen
+route-title-admin-regional = Regionale instellingen
+admin-regional-title = Regionale instellingen
+admin-regional-description = De tijdzone, het land, de taal en de valuta van deze werkruimte.
+admin-regional-heading = Regio
+admin-regional-never-set = Nooit ingesteld. Dit zijn de waarden waarmee Nosdesk begon.
+admin-regional-time-zone = Tijdzone
+admin-regional-country = Land
+admin-regional-language = Taal
+admin-regional-currency = Valuta
+admin-regional-not-set = Niet ingesteld
+admin-regional-change = Wijzigen
+admin-regional-done = Klaar
+admin-regional-currency-follow = De valuta van het land
+admin-regional-country-follow = Op basis van de taal
+admin-regional-effect-time-zone = Een vervaldatum zonder tijd eindigt om middernacht in deze tijdzone. { $count ->
+    [0] Geen open tickets hebben er een.
+    [one] 1 open ticket heeft er een.
+   *[other] { $count } open tickets hebben er een.
+}
+admin-regional-effect-sla = SLA-uren volgen hun eigen kalender: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA-instellingen
+admin-regional-effect-language = Gebruikt voor e-mail aan mensen die geen taal hebben gekozen, en voor nieuwe medewerkers tot ze er een kiezen.
+admin-regional-effect-currency = Gebruikt voor kosten die zonder valuta zijn ingevoerd.
+admin-regional-save = Opslaan
+admin-regional-saved = Regionale instellingen opgeslagen
+admin-regional-save-error = Regionale instellingen zijn niet opgeslagen
+admin-regional-load-error = Regionale instellingen konden niet worden geladen
+money-currency-pick = Valuta
+money-currency-pick-hint = Deze werkruimte heeft nog geen valuta. Een beheerder kan er een instellen bij Regionale instellingen.
+money-currency-needed = Kies de valuta van dit bedrag
+
+# MACHINE TRANSLATION, pending native review
+exchange-rates-about = ongeveer { $amount }
+exchange-rates-about-dated = ongeveer { $amount } tegen de koersen van { $date }
+exchange-rates-about-stale = ongeveer { $amount } tegen de koersen van { $date }, sindsdien niet bijgewerkt
+exchange-rates-about-not-counting = { $about }, zonder { $missing } (geen koers)
+admin-exchange-rates-heading = Wisselkoersen
+admin-exchange-rates-source = Totalen omrekenen met
+admin-exchange-rates-source-off = Geen koersen
+admin-exchange-rates-source-ecb = Dagelijkse koersen van de Europese Centrale Bank
+admin-exchange-rates-source-ecb-owner-only = Alleen de eigenaar van de server kan deze kiezen, omdat de hele server ze ophaalt
+admin-exchange-rates-source-manual = Alleen koersen die hier zijn ingevoerd
+admin-exchange-rates-effect-off = Totalen tonen elke valuta apart. Er wordt niets opgehaald.
+admin-exchange-rates-effect-manual = Totalen in andere valuta tonen ook een benaderd totaal, alleen met de koersen die hier zijn ingevoerd. Er wordt niets opgehaald.
+admin-exchange-rates-effect-ecb = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. Laatste koersen: { $date }.
+admin-exchange-rates-effect-ecb-pending = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. De eerste keer ophalen gebeurt binnen het uur.
+admin-exchange-rates-manual-heading = Hier ingevoerde koersen
+admin-exchange-rates-manual-wins = Een koers die hier is ingevoerd, wordt gebruikt in plaats van de referentiekoers voor dezelfde twee valuta.
+admin-exchange-rates-manual-only = Totalen worden alleen omgerekend tussen valuta die hier een koers hebben.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Verwijderen
+admin-exchange-rates-currency = Valuta
+admin-exchange-rates-rate = Koers in { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Koers toevoegen
+admin-exchange-rates-needs-currency = Stel hierboven de valuta van de werkruimte in om koersen in te voeren.
+admin-exchange-rates-saved = Wisselkoersen opgeslagen
+admin-exchange-rates-rate-saved = Koers opgeslagen
+admin-exchange-rates-rate-removed = Koers verwijderd
+admin-exchange-rates-save-error = De wisselkoersen zijn niet opgeslagen
+admin-exchange-rates-source-default = Standaard van deze server ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. Laatste koersen: { $date }, sindsdien niet bijgewerkt.

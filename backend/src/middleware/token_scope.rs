@@ -498,6 +498,7 @@ mod tests {
             "/api/admin/email/config",
             "/api/admin/backup/export",
             "/api/admin/channels",
+            "/api/admin/regional",
             "/api/webhooks",
             "/api/sla/workspace-summary",
             "/api/plugins",
@@ -513,6 +514,14 @@ mod tests {
         }
         assert_eq!(
             req(Method::POST, "/api/admin/channels"),
+            Capability(Domain::Admin, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PATCH, "/api/admin/regional"),
+            Capability(Domain::Admin, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PUT, "/api/admin/exchange-rates/manual/USD/AUD"),
             Capability(Domain::Admin, Action::Write)
         );
     }

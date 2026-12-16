@@ -9,6 +9,8 @@
  * a manifest update.
  */
 
+import type { ExchangeRates } from '../services/exchangeRatesService'
+
 export type SyncAggregate =
   | 'ticket'
   | 'project'
@@ -146,6 +148,10 @@ export interface BootstrapMeta {
    * takes a fresh one instead of catching up by delta; 0 means never.
    * Absent from an older backend. */
   snapshot_max_age_secs?: number
+  /** The rates the workspace converts totals with, as
+   * `GET /api/exchange-rates` serves them. Staff only: null for anyone
+   * else, absent from an older backend. */
+  exchange_rates?: ExchangeRates | null
 }
 
 /**

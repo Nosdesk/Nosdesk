@@ -654,6 +654,17 @@ settings-saving = Enregistrement...
 settings-localization-saved = Préférences de langue et de fuseau enregistrées
 settings-localization-save-failed = Échec de l'enregistrement des préférences
 
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Devise
+settings-display-currency-label = Afficher les totaux en
+settings-display-currency-follow = Devise de l'espace de travail
+settings-display-currency-workspace-none = Non définie pour cet espace de travail
+settings-display-currency-effect = Les montants s'affichent toujours dans leur propre devise, et les nouveaux montants commencent dans celle de l'espace de travail. Lorsque les taux de change sont activés, les totaux en d'autres devises affichent aussi un total approximatif dans cette devise.
+settings-display-currency-search-placeholder = Rechercher une devise
+settings-display-currency-no-matches = Aucune devise ne correspond à cette recherche
+settings-display-currency-saved = Préférence de devise enregistrée
+settings-display-currency-save-failed = Échec de l'enregistrement de la préférence de devise
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Les réponses à cet e-mail ne nous parviennent pas. Pour répondre, ouvrez votre demande :
 reply-email-view-request = Voir votre demande
@@ -1541,13 +1552,7 @@ admin-search-empty = Aucun paramètre ne correspond à « { $query } »
 admin-clear-search = Effacer la recherche
 admin-index-subtitle = Gérez vos paramètres système, intégrations et la configuration de l'espace de travail
 
-admin-nav-group-tickets = Tickets et workflow
 # Groupe « Portail d'assistance » (machine, à relire par un locuteur natif).
-admin-nav-group-help-portal = Portail d'assistance
-admin-nav-group-integrations = Intégrations
-admin-nav-group-compliance = Conformité
-admin-nav-group-appearance = Apparence et notifications
-admin-nav-group-system = Système
 
 admin-nav-groups-title = Groupes
 admin-nav-groups-description = Gérez les groupes d'utilisateurs et leurs membres
@@ -1947,7 +1952,6 @@ admin-search-mgmt-rebuild-error-unexpected = Une erreur inattendue est survenue 
 # Admin : Configuration des e-mails.
 # (machine, à relire par un locuteur natif).
 # (machine, à relire par un locuteur natif).
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Distribution des e-mails
 admin-nav-email-delivery-description = Identité d'expéditeur, domaine et activité de distribution
 route-title-admin-email-delivery = Distribution des e-mails
@@ -13555,3 +13559,81 @@ erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres p
 erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
 erasures-not-reached-downloaded-exports = Exports déjà téléchargés
 erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration
+
+# MACHINE TRANSLATION, pending native review
+## Paramètres : les groupes du registre, et les paramètres régionaux.
+settings-group-workspace = Espace de travail
+settings-group-people = Personnes
+settings-group-tickets = Tickets
+settings-group-email = E-mail et notifications
+settings-group-portal = Portail
+settings-group-assets = Ressources matérielles
+settings-group-data = Données et intégrations
+settings-group-server = Serveur
+settings-group-account = Compte Nosdesk
+admin-nav-regional-title = Paramètres régionaux
+admin-nav-regional-description = Fuseau horaire, pays, langue et devise
+admin-nav-team-title = Équipe
+admin-nav-team-description = Le personnel de cet espace de travail et ses rôles
+route-title-admin-regional = Paramètres régionaux
+admin-regional-title = Paramètres régionaux
+admin-regional-description = Le fuseau horaire, le pays, la langue et la devise de cet espace de travail.
+admin-regional-heading = Région
+admin-regional-never-set = Jamais défini. Ce sont les valeurs de départ de Nosdesk.
+admin-regional-time-zone = Fuseau horaire
+admin-regional-country = Pays
+admin-regional-language = Langue
+admin-regional-currency = Devise
+admin-regional-not-set = Non défini
+admin-regional-change = Modifier
+admin-regional-done = Terminé
+admin-regional-currency-follow = La devise du pays
+admin-regional-country-follow = D’après la langue
+admin-regional-effect-time-zone = Une échéance sans heure se termine à minuit dans ce fuseau horaire. { $count ->
+    [0] Aucun ticket ouvert n'en a une.
+    [one] 1 ticket ouvert en a une.
+   *[other] { $count } tickets ouverts en ont une.
+}
+admin-regional-effect-sla = Les heures SLA suivent leur propre calendrier : { $name }, { $zone }.
+admin-regional-effect-sla-link = Paramètres SLA
+admin-regional-effect-language = Utilisée pour les e-mails aux personnes qui n'ont pas choisi de langue, et pour le nouveau personnel jusqu'à ce qu'il en choisisse une.
+admin-regional-effect-currency = Utilisée pour un coût saisi sans devise.
+admin-regional-save = Enregistrer
+admin-regional-saved = Paramètres régionaux enregistrés
+admin-regional-save-error = Les paramètres régionaux n'ont pas été enregistrés
+admin-regional-load-error = Impossible de charger les paramètres régionaux
+money-currency-pick = Devise
+money-currency-pick-hint = Cet espace de travail n’a pas encore de devise. Un administrateur peut en définir une dans les paramètres régionaux.
+money-currency-needed = Choisissez la devise de ce montant
+
+# MACHINE TRANSLATION, pending native review
+exchange-rates-about = environ { $amount }
+exchange-rates-about-dated = environ { $amount } aux taux du { $date }
+exchange-rates-about-stale = environ { $amount } aux taux du { $date }, non mis à jour depuis
+exchange-rates-about-not-counting = { $about }, sans compter { $missing } (aucun taux)
+admin-exchange-rates-heading = Taux de change
+admin-exchange-rates-source = Convertir les totaux avec
+admin-exchange-rates-source-off = Aucun taux
+admin-exchange-rates-source-ecb = Taux quotidiens de la Banque centrale européenne
+admin-exchange-rates-source-ecb-owner-only = Seul le propriétaire du serveur peut les choisir, car tout le serveur les récupère
+admin-exchange-rates-source-manual = Uniquement les taux saisis ici
+admin-exchange-rates-effect-off = Les totaux indiquent chaque devise séparément. Rien n'est récupéré.
+admin-exchange-rates-effect-manual = Les totaux en d'autres devises affichent aussi un total approximatif, avec uniquement les taux saisis ici. Rien n'est récupéré.
+admin-exchange-rates-effect-ecb = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }.
+admin-exchange-rates-effect-ecb-pending = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. La première récupération a lieu dans l'heure.
+admin-exchange-rates-manual-heading = Taux saisis ici
+admin-exchange-rates-manual-wins = Un taux saisi ici remplace le taux de référence pour les deux mêmes devises.
+admin-exchange-rates-manual-only = Les totaux ne se convertissent qu'entre des devises qui ont un taux ici.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Supprimer
+admin-exchange-rates-currency = Devise
+admin-exchange-rates-rate = Taux en { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Ajouter un taux
+admin-exchange-rates-needs-currency = Définissez la devise de l'espace de travail ci-dessus pour saisir des taux.
+admin-exchange-rates-saved = Taux de change enregistrés
+admin-exchange-rates-rate-saved = Taux enregistré
+admin-exchange-rates-rate-removed = Taux supprimé
+admin-exchange-rates-save-error = Les taux de change n'ont pas été enregistrés
+admin-exchange-rates-source-default = Valeur par défaut de ce serveur ({ $source })
+admin-exchange-rates-effect-ecb-stale = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }, non mis à jour depuis.

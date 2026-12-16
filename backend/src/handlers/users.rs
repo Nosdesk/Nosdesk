@@ -2577,6 +2577,18 @@ pub async fn update_user_by_uuid(
         }
     }
 
+    // The display currency, read before anything is written: the preference
+    // write below is best effort and would swallow a refusal. Empty follows
+    // the workspace.
+    let currency_code = match user_data.currency_code.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(code) => match crate::utils::money::pickable_currency(code) {
+            Ok(code) => Some(Some(code)),
+            Err(message) => return errors::bad_request(message),
+        },
+    };
+
     // Identity orchestration O3: on hosted, the global display NAME is owned by
     // the control plane (projected here, read-only in the product) — reject a
     // name edit so the projected cache can't re-diverge; the user changes it in
@@ -2858,12 +2870,14 @@ pub async fn update_user_by_uuid(
         dashboard_layout: user_data.dashboard_layout.clone().map(Some),
         locale: user_data.locale.as_ref().map(empty_to_none),
         timezone: user_data.timezone.as_ref().map(empty_to_none),
+        currency_code: currency_code.clone(),
     };
     let prefs_changed = user_data.theme.is_some()
         || user_data.signature.is_some()
         || user_data.dashboard_layout.is_some()
         || user_data.locale.is_some()
-        || user_data.timezone.is_some();
+        || user_data.timezone.is_some()
+        || currency_code.is_some();
 
     // Apply preference changes (if any) BEFORE the core-user update so
     // the `user.updated` sync action that `update_user` emits reads the

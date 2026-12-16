@@ -638,6 +638,12 @@ const router = createRouter({
         },
         { path: 'settings', redirect: '/admin' },
         {
+          path: 'regional',
+          name: 'admin-regional',
+          component: () => import('../views/admin/RegionalSettingsView.vue'),
+          meta: { titleKey: 'route-title-admin-regional' }
+        },
+        {
           path: 'groups',
           name: 'admin-groups',
           component: () => import('../views/GroupsManagementView.vue'),
@@ -732,7 +738,7 @@ const router = createRouter({
           name: 'admin-workspace-members',
           component: () => import('../views/admin/AdminWorkspaceMembersView.vue'),
           props: true,
-          meta: { titleKey: 'route-title-admin-workspace-members' }
+          meta: { titleKey: 'route-title-admin-workspace-members', platformAdminRequired: true }
         },
         {
           path: 'saved-replies',

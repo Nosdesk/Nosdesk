@@ -18,6 +18,7 @@ mod common;
 mod guest_confirmation_hosted;
 mod hosted_admin_workspaces_gate;
 mod hosted_docs_export;
+mod hosted_exchange_rates;
 mod hosted_file_access;
 mod hosted_guest_confirm;
 mod hosted_helpdesk_import;

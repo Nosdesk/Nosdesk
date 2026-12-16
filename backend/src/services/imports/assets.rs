@@ -3406,7 +3406,7 @@ pub(super) fn money_cell(
         .or_else(|| pinned.map(str::to_string))
         .or_else(|| default_currency.map(str::to_string))
         .ok_or_else(|| {
-            format!("'{raw}' needs a currency code, such as AUD {raw}, while the workspace has no currency")
+            format!("'{raw}' needs a currency code, such as AUD {raw}, while the workspace has no currency (Admin, Regional settings)")
         })?;
     let minor = money::parse_amount(raw, &code, mark).map_err(|e| format!("'{raw}': {e}"))?;
     let amount = money::format_minor(minor, &code).map_err(|e| format!("'{raw}': {e}"))?;

@@ -391,3 +391,54 @@ async fn each_app_reaches_only_its_own_account_routes() {
         "an agent session isn't the portal's"
     );
 }
+
+#[actix_web::test]
+async fn a_person_chooses_the_currency_totals_show_in() {
+    crate::common::ensure_test_keyring();
+    let db = crate::common::TestDb::new();
+    let pool = db.pool_with_size(4);
+    let mut conn = pool.get().expect("conn");
+    let ws = crate::common::mint_workspace(&mut conn, "acctcurrency", "Account Currency");
+    let agent = member(&mut conn, ws, "Agent Person", "agent");
+    let ctx = context_of(&mut conn, ws);
+    let dir = tempfile::tempdir().expect("dir");
+    let app = account_app!(pool, ctx, dir.path());
+    let cookies = agent_cookies(&mut conn, &agent);
+    let patch = |body: serde_json::Value| {
+        test::TestRequest::patch()
+            .uri("/api/account")
+            .insert_header(("Cookie", cookies.clone()))
+            .set_json(body)
+            .to_request()
+    };
+    let me = || get("/api/account", &cookies).to_request();
+
+    // Unset follows the workspace.
+    let resp = test::call_service(&app, me()).await;
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert!(body.get("currency_code").is_none(), "{body}");
+
+    let resp =
+        test::call_service(&app, patch(serde_json::json!({ "currency_code": " usd " }))).await;
+    assert_eq!(resp.status(), 200);
+    let resp = test::call_service(&app, me()).await;
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["currency_code"], "USD", "{body}");
+
+    // A code that is no current currency is refused and changes nothing.
+    for code in ["ZZZ", "HRK", "dollars"] {
+        let resp =
+            test::call_service(&app, patch(serde_json::json!({ "currency_code": code }))).await;
+        assert_eq!(resp.status(), 400, "{code}");
+    }
+    let resp = test::call_service(&app, me()).await;
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["currency_code"], "USD", "{body}");
+
+    // Empty goes back to following the workspace.
+    let resp = test::call_service(&app, patch(serde_json::json!({ "currency_code": "" }))).await;
+    assert_eq!(resp.status(), 200);
+    let resp = test::call_service(&app, me()).await;
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert!(body.get("currency_code").is_none(), "{body}");
+}

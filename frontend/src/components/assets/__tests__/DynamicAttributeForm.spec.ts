@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getDateConfig, setDateConfig } from '@nosdesk/core/utils/dateUtils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import DynamicAttributeForm from '../DynamicAttributeForm.vue'
+import SearchableDropdown from '@/components/common/SearchableDropdown.vue'
 
 // A money attribute is an amount in a currency: the form shows the amount
 // with the currency's code, never `[object Object]`, and reports
@@ -162,5 +163,43 @@ describe('DynamicAttributeForm money fields', () => {
     await wrapper.setProps({ modelValue: { price: { amount: '12' } } })
     await inputs[0].trigger('blur')
     expect(updates()).toHaveLength(1)
+  })
+})
+
+// A workspace nobody set a region for has no currency: an amount that names
+// none would be refused, so the field asks which currency it is in.
+describe('DynamicAttributeForm money fields with no workspace currency', () => {
+  it('asks for the currency and sends the amount in it', async () => {
+    const { wrapper, inputs, updates, invalid } = render(
+      {},
+      { schema: { type: 'object', properties: { price: SCHEMA.properties.price } }, currency: null },
+    )
+    const pick = wrapper.findComponent(SearchableDropdown)
+    expect(pick.exists()).toBe(true)
+
+    await inputs[0].setValue('90')
+    await inputs[0].trigger('blur')
+    expect(updates()).toEqual([])
+    expect(invalid().at(-1)).toBe(true)
+    expect(wrapper.text()).toContain('money-currency-needed')
+
+    pick.vm.$emit('update:modelValue', 'NZD')
+    await wrapper.vm.$nextTick()
+    expect(updates()).toEqual([{ price: { amount: '90', currency: 'NZD' } }])
+    expect(invalid().at(-1)).toBe(false)
+  })
+
+  it('asks nothing when the workspace, the property or the value names one', () => {
+    for (const [value, extra] of [
+      [{}, { currency: 'AUD' }],
+      [{ price: { amount: '1.00', currency: 'EUR' } }, { currency: null }],
+      [{}, {}],
+    ] as const) {
+      const { wrapper } = render(value, { schema: { type: 'object', properties: { price: SCHEMA.properties.price } }, ...extra })
+      expect(wrapper.findComponent(SearchableDropdown).exists()).toBe(false)
+      wrapper.unmount()
+    }
+    const pinned = render({}, { schema: { type: 'object', properties: { usd: SCHEMA.properties.usd } }, currency: null })
+    expect(pinned.wrapper.findComponent(SearchableDropdown).exists()).toBe(false)
   })
 })

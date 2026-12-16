@@ -188,6 +188,29 @@ async fn asset_settings_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn regional_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::regional::config,
+        &[("GET", "/admin/regional"), ("PATCH", "/admin/regional")],
+    )
+    .await;
+}
+
+#[actix_web::test]
+async fn exchange_rates_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::exchange_rates::config,
+        &[
+            ("GET", "/exchange-rates"),
+            ("PUT", "/admin/exchange-rates"),
+            ("PUT", "/admin/exchange-rates/manual/USD/AUD"),
+            ("DELETE", "/admin/exchange-rates/manual/USD/AUD"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn requester_sso_config_routes_registered() {
     assert_config_registers(
         crate::handlers::requester_sso::config,

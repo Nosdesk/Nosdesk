@@ -100,6 +100,10 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
         "needs ticket clusters and search history to find a gap",
     ),
     (
+        "exchange_rates.refresh",
+        "fetches over the network where wanted, and nothing here wants it; tests/it/exchange_rates.rs covers the fetch with a fixture",
+    ),
+    (
         "approvals.timeouts",
         "needs a workspace approval period and a pending approval; tests/it covers the approval flow",
     ),
