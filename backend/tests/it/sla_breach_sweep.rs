@@ -112,6 +112,7 @@ async fn the_breach_sweep_counts_who_it_told_and_breaches_with_no_one_to_tell() 
 
     let capture = Capture::default();
     let events = capture.0.clone();
+    crate::common::tracing_capture_ready();
     let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture));
     let notifications = Arc::new(NotificationService::new(
         pool.clone(),
@@ -207,6 +208,7 @@ async fn a_breach_with_no_one_to_tell_notifies_the_workspaces_admins_once() {
 
     let capture = Capture::default();
     let events = capture.0.clone();
+    crate::common::tracing_capture_ready();
     let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(capture));
     backend::services::scheduled_jobs::detect_sla_breaches(pool.clone(), notifications.clone())
         .await
