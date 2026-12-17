@@ -9,14 +9,21 @@
     "service": { "class": "content" },
     "domain": { "class": "content" },
     "provider": { "class": "content" },
-    "error": { "class": "content" }
+    "error": { "class": "content" },
+    "tool": { "class": "content" },
+    "token_uuid": { "class": "content" },
+    "outcome": { "class": "content" },
+    "duration_ms": { "class": "content" },
+    "ticket_number": { "class": "content" },
+    "page_id": { "class": "content" }
   },
-  "notes": "Synthetic aggregate with no backing table. Carries system/meta events about the data itself rather than a row mutation. data.audit.read / data.audit.exported are emitted (op I) when the unified audit surface is read or exported (Item C/W5, D5); aggregate_id is the literal 'audit'. The data payload holds the filter spec and row count, never audit row contents. The GDPR erasure event data.subject.redacted (D2) will join this aggregate in V1.1. data.email.domain_connect_requested / data.email.domain_connect_returned record an admin starting and returning from a Domain Connect apply for the sending domain; aggregate_id is the literal 'email' and the data holds the template, domain, and the provider id or its error code.",
+  "notes": "Synthetic aggregate with no backing table. Carries system/meta events about the data itself rather than a row mutation. data.audit.read / data.audit.exported are emitted (op I) when the unified audit surface is read or exported (Item C/W5, D5); aggregate_id is the literal 'audit'. The data payload holds the filter spec and row count, never audit row contents. The GDPR erasure event data.subject.redacted (D2) will join this aggregate in V1.1. data.email.domain_connect_requested / data.email.domain_connect_returned record an admin starting and returning from a Domain Connect apply for the sending domain; aggregate_id is the literal 'email' and the data holds the template, domain, and the provider id or its error code. data.mcp.tool_called records one MCP tool call (aggregate_id 'mcp'): the tool, the API token's uuid, the outcome (ok or the error kind), the duration, and the ticket number or page id the call named. Never the arguments' text. Its groups are empty, so it stays in the ledger and the audit log and reaches no client sync feed or webhook.",
   "events": [
     { "type": "data.audit.read", "op": "I" },
     { "type": "data.audit.exported", "op": "I" },
     { "type": "data.email.domain_connect_requested", "op": "I" },
-    { "type": "data.email.domain_connect_returned", "op": "I" }
+    { "type": "data.email.domain_connect_returned", "op": "I" },
+    { "type": "data.mcp.tool_called", "op": "I" }
   ],
   "groups": [
     "workspace:1"
