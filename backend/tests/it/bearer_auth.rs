@@ -108,8 +108,7 @@ async fn revoked_session_rejects_bearer() {
     // The middleware rejects with an Error (rendered to a 401 at the edge).
     let err = test::try_call_service(&app, req)
         .await
-        .err()
-        .expect("revoked session must reject the bearer token");
+        .expect_err("revoked session must reject the bearer token");
     let resp = err.error_response();
     assert_eq!(resp.status(), 401);
     assert_eq!(
@@ -138,8 +137,7 @@ async fn sse_scope_jwt_rejected_on_bearer() {
         .to_request();
     let err = test::try_call_service(&app, req)
         .await
-        .err()
-        .expect("SSE-scope JWT must be rejected on the agent bearer path");
+        .expect_err("SSE-scope JWT must be rejected on the agent bearer path");
     assert_eq!(err.error_response().status(), 401);
 }
 
@@ -153,8 +151,7 @@ async fn missing_credential_returns_bare_challenge() {
     let req = test::TestRequest::get().uri("/api/ping").to_request();
     let err = test::try_call_service(&app, req)
         .await
-        .err()
-        .expect("missing credential must be rejected");
+        .expect_err("missing credential must be rejected");
     let resp = err.error_response();
     assert_eq!(resp.status(), 401);
     assert_eq!(
@@ -179,8 +176,7 @@ async fn invalid_jwt_bearer_returns_invalid_token() {
         .to_request();
     let err = test::try_call_service(&app, req)
         .await
-        .err()
-        .expect("invalid JWT must be rejected");
+        .expect_err("invalid JWT must be rejected");
     let resp = err.error_response();
     assert_eq!(resp.status(), 401);
     assert_eq!(

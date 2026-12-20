@@ -415,7 +415,7 @@ async fn full_scan_pass(
     filter: &str,
     workspace_id: i32,
 ) -> Result<SyncStats, SyncError> {
-    let page = settings.page_size.max(1) as i32;
+    let page = settings.page_size.max(1);
     let adapters: Vec<Box<dyn Adapter<_, _>>> = vec![
         Box::new(EntriesOnly::new()),
         Box::new(PagedResults::new(page)),
