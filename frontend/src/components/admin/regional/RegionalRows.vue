@@ -104,7 +104,10 @@ const rows: { row: Row; labelKey: string }[] = [
 </script>
 
 <template>
-  <div class="flex flex-col divide-y divide-default">
+  <!-- A container query, not a viewport one: the setup form's card is
+       narrower than the page. Below 24rem the value sits under its label and
+       wraps, so it reads in full; Change stays beside the pair. -->
+  <div class="@container flex flex-col divide-y divide-default">
     <div
       v-for="{ row, labelKey } in rows"
       :key="row"
@@ -112,17 +115,20 @@ const rows: { row: Row; labelKey: string }[] = [
       :data-test="`regional-row-${row}`"
     >
       <div class="flex items-center gap-3">
-        <span class="w-28 shrink-0 text-sm text-secondary">{{ $t(labelKey) }}</span>
-        <span
-          class="min-w-0 flex-1 truncate text-sm"
-          :class="shown[row] ? 'font-medium text-primary' : 'text-tertiary'"
-          data-test="regional-value"
-        >
-          {{ shown[row] ?? $t('admin-regional-not-set') }}
-        </span>
+        <div class="flex min-w-0 flex-1 flex-col gap-0.5 @sm:flex-row @sm:items-center @sm:gap-3">
+          <span class="text-sm text-secondary @sm:w-28 @sm:shrink-0">{{ $t(labelKey) }}</span>
+          <span
+            class="min-w-0 break-words text-sm @sm:flex-1 @sm:truncate"
+            :class="shown[row] ? 'font-medium text-primary' : 'text-tertiary'"
+            data-test="regional-value"
+          >
+            {{ shown[row] ?? $t('admin-regional-not-set') }}
+          </span>
+        </div>
         <Button
           size="sm"
           variant="ghost"
+          class="shrink-0"
           :disabled="disabled"
           :aria-expanded="editing === row"
           data-test="regional-change"
