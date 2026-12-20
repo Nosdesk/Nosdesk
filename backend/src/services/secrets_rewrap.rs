@@ -438,6 +438,16 @@ mod tests {
     /// tests committed still open.
     const TEST_V1: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+    /// `seed_all` writes singleton rows (`instance_settings`,
+    /// `plugin_local_signing_key`) inside each test's transaction, so two of
+    /// these tests running at once wait on each other's row lock until the
+    /// lock timeout. Each test holds this for its whole run, taken before its
+    /// connection so it is released after the transaction rolls back.
+    fn singleton_rows() -> std::sync::MutexGuard<'static, ()> {
+        static ROWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ROWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn key(hex_str: &str) -> [u8; 32] {
         let mut k = [0u8; 32];
         hex::decode_to_slice(hex_str, &mut k).expect("hex key");
@@ -736,6 +746,7 @@ mod tests {
 
     #[test]
     fn rewrap_moves_every_registered_column_to_the_current_key() {
+        let _rows = singleton_rows();
         let mut conn = setup_test_connection();
         let seeded = seed_all(&mut conn, &v1_ring());
         backdate(&mut conn, &seeded);
@@ -815,6 +826,7 @@ mod tests {
 
     #[test]
     fn dry_run_counts_and_writes_nothing() {
+        let _rows = singleton_rows();
         let mut conn = setup_test_connection();
         let seeded = seed_all(&mut conn, &v1_ring());
         let kr = rotated_ring();
@@ -839,6 +851,7 @@ mod tests {
 
     #[test]
     fn a_value_changed_mid_run_is_left_alone() {
+        let _rows = singleton_rows();
         let mut conn = setup_test_connection();
         let seeded = seed_all(&mut conn, &v1_ring());
         let kr = rotated_ring();
@@ -891,6 +904,7 @@ mod tests {
 
     #[test]
     fn key_usage_counts_versions_and_names_unloaded_ones() {
+        let _rows = singleton_rows();
         let mut conn = setup_test_connection();
         let seeded = seed_all(&mut conn, &ring(&[(3, v3())], 3));
         let kr = rotated_ring();

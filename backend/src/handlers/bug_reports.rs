@@ -137,7 +137,6 @@ fn deliver_ops_alert(tc: &mut TenantConn, req: &HttpRequest, report: &crate::mod
 /// workspace-pinned actor off `RequestContext`; if there is no
 /// `RequestContext` the extractor returns 401 before the body is
 /// even parsed.
-
 pub async fn create_bug_report(
     req: HttpRequest,
     body: web::Json<CreateBugReportRequest>,

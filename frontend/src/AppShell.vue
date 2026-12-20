@@ -21,6 +21,7 @@ import { useMobileSearch } from '@/composables/useMobileSearch'
 import { useNotificationSSE } from '@/composables/useNotificationSSE'
 import { useTicketDeletionCleanup } from '@/composables/useTicketDeletionCleanup'
 import { useDocDeletionCleanup } from '@/composables/useDocDeletionCleanup'
+import { useMoneyWorkspaceCurrency } from '@/composables/useMoneyWorkspaceCurrency'
 import { usePageActionsStore } from '@nosdesk/core/stores/pageActions'
 import { setMentionNavigationHandler } from '@/plugins/prosemirror-mention-view'
 
@@ -42,6 +43,9 @@ const t = (k: string, args?: Record<string, string | number>) => fluent.$t(k, ar
 const route = useRoute()
 const router = useRouter()
 const { isSwitchingWorkspace } = useWorkspaceSwitch()
+
+// Money shows the workspace's own currency by its plain symbol.
+useMoneyWorkspaceCurrency()
 
 // Accessibility: announce route changes to screen readers
 const routeAnnouncement = ref('')

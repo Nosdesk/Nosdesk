@@ -281,18 +281,21 @@ static RESERVED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 /// Disk this process has promised to unpacks and downloads still running,
 /// released when dropped.
 #[derive(Debug)]
-pub struct Reservation(u64);
+pub struct Reservation {
+    bytes: u64,
+    pool: &'static std::sync::Mutex<u64>,
+}
 
 impl Reservation {
     pub fn bytes(&self) -> u64 {
-        self.0
+        self.bytes
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if let Ok(mut reserved) = RESERVED.lock() {
-            *reserved = reserved.saturating_sub(self.0);
+        if let Ok(mut reserved) = self.pool.lock() {
+            *reserved = reserved.saturating_sub(self.bytes);
         }
     }
 }
@@ -301,8 +304,16 @@ impl Drop for Reservation {
 /// and download in this process (any workspace) holds, or refuse. The one
 /// way an import claims disk.
 pub fn reserve(path: &Path, need: u64) -> Result<Reservation, Refused> {
-    let mut reserved = RESERVED.lock().map_err(|_| no_room())?;
-    let free = free_bytes(path).map_err(|e| {
+    reserve_in(&RESERVED, need, || free_bytes(path))
+}
+
+fn reserve_in(
+    pool: &'static std::sync::Mutex<u64>,
+    need: u64,
+    free: impl FnOnce() -> std::io::Result<u64>,
+) -> Result<Reservation, Refused> {
+    let mut reserved = pool.lock().map_err(|_| no_room())?;
+    let free = free().map_err(|e| {
         tracing::warn!(error = %e, "couldn't read free disk space for a helpdesk import");
         no_room()
     })?;
@@ -311,7 +322,7 @@ pub fn reserve(path: &Path, need: u64) -> Result<Reservation, Refused> {
         return Err(no_room());
     }
     *reserved += need;
-    Ok(Reservation(need))
+    Ok(Reservation { bytes: need, pool })
 }
 
 /// Refused unless `path`'s volume has room for `need` bytes and the
@@ -447,17 +458,24 @@ mod tests {
 
     #[test]
     fn reservations_add_up_across_unpacks_and_free_when_done() {
-        let dir = tempfile::tempdir().expect("dir");
-        let free = free_bytes(dir.path()).expect("free");
-        let half = free.saturating_sub(DISK_HEADROOM) / 2 + 1;
-        let first = reserve(dir.path(), half).expect("first fits");
+        // A fixed volume and its own pool, so neither the runner's live free
+        // space nor other tests' reservations move the numbers.
+        static POOL: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+        let free = DISK_HEADROOM + 10 * GIB;
+        let fixed = || Ok(free);
+        let half = 5 * GIB + 1;
+        let first = reserve_in(&POOL, half, fixed).expect("first fits");
         assert!(
-            reserve(dir.path(), half).is_err(),
+            reserve_in(&POOL, half, fixed).is_err(),
             "the second doesn't fit beside it"
         );
         drop(first);
-        let again = reserve(dir.path(), half).expect("room again once released");
+        let again = reserve_in(&POOL, half, fixed).expect("room again once released");
         assert_eq!(again.bytes(), half);
+        assert!(
+            reserve_in(&POOL, 1, || Err(std::io::Error::other("unreadable"))).is_err(),
+            "a volume that can't be read is refused"
+        );
     }
 
     #[test]
