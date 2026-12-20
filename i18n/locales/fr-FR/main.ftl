@@ -2216,8 +2216,10 @@ admin-api-tokens-revoking = Révocation...
 # Portées des jetons API (machine, à relire par un locuteur natif).
 admin-api-tokens-modal-scopes-label = Autorisations
 admin-api-tokens-scope-access-full = Accès complet
-admin-api-tokens-scope-access-full-desc = Tout ce que l'utilisateur sélectionné peut faire.
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-access-full-desc = Tout ce que l'utilisateur sélectionné peut faire via l'API.
 admin-api-tokens-scope-access-read = Lecture seule
+# MACHINE TRANSLATION, pending native review
 admin-api-tokens-scope-access-read-desc = Lire tous les domaines sauf le journal d'audit.
 admin-api-tokens-scope-access-custom = Personnalisé
 admin-api-tokens-scope-access-custom-desc = N'accorder que des domaines précis.
@@ -2234,6 +2236,11 @@ admin-api-tokens-scope-domain-notifications = Notifications
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-mcp-access = Accès MCP
+admin-api-tokens-mcp-endpoint = Point de terminaison MCP
+admin-api-tokens-mcp-endpoint-hint = Donnez à un agent IA cette adresse et un jeton avec l'accès MCP. La lecture lui permet de rechercher et de lire ; l'écriture lui permet aussi d'ajouter des notes internes et de modifier ou d'ouvrir des tickets.
+admin-api-tokens-scope-mcp-desc = Permet à un agent IA d'utiliser ce jeton. Non inclus dans l'accès complet.
 admin-api-tokens-scope-custom-empty = Sélectionnez au moins une autorisation.
 admin-api-tokens-scope-chip-full = Accès complet
 admin-api-tokens-scope-chip-readonly = Lecture seule

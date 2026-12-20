@@ -38,6 +38,9 @@ pub struct Config {
     /// workspace the per-workspace limit is the one that bites.
     pub global_rate_limit_per_minute: u64,
     pub auth_rate_limit_per_minute: u64,
+    /// MCP tool calls per API token per minute (`MCP_RATE_LIMIT_PER_MINUTE`,
+    /// default 120, clamped 10..2000).
+    pub mcp_rate_limit_per_minute: u64,
     /// Absolute ceiling on a session's life, in days
     /// (`NOSDESK_SESSION_MAX_LIFETIME_DAYS`, default 30, clamped 1..90).
     /// Resolved here so a bad value is reported at boot; the sessions code
@@ -139,6 +142,11 @@ impl Config {
             .parse::<u64>()
             .unwrap_or(600)
             .clamp(120, 5000); // Higher limits for authenticated users: 120-5000 requests per minute
+
+        let mcp_rate_limit_per_minute = get("MCP_RATE_LIMIT_PER_MINUTE")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(120)
+            .clamp(10, 2000);
 
         // Absolute session ceiling. Parsed through session_policy so this and
         // the runtime lookup share one clamp; warn when the operator's value
@@ -278,6 +286,7 @@ impl Config {
             rate_limit_per_minute,
             global_rate_limit_per_minute,
             auth_rate_limit_per_minute,
+            mcp_rate_limit_per_minute,
             session_max_lifetime_days,
             redis_url,
             max_file_size_mb,

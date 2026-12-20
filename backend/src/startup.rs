@@ -55,6 +55,8 @@ pub struct AppState {
     pub auth_limiter_data: web::Data<RequestLimiter>,
     pub frontend_logs_limiter_data: web::Data<RequestLimiter>,
     pub client_errors_limiter_data: web::Data<RequestLimiter>,
+    /// The MCP endpoint's per-token quota (`handlers::mcp`).
+    pub mcp_limiter_data: web::Data<RequestLimiter>,
     pub storage_data: web::Data<Arc<dyn crate::utils::storage::Storage>>,
     pub inbound_s3_data: web::Data<Option<crate::services::inbound_email::s3_fetch::InboundS3>>,
     pub channel_control_data: web::Data<crate::services::channels::supervisor::ChannelControl>,
@@ -492,6 +494,7 @@ pub fn build_state(
     let auth_limiter_data = web::Data::new(limiters.auth);
     let frontend_logs_limiter_data = web::Data::new(limiters.frontend_logs);
     let client_errors_limiter_data = web::Data::new(limiters.client_errors);
+    let mcp_limiter_data = web::Data::new(limiters.mcp);
 
     if host == "0.0.0.0" {
         warn!("Server bound to all interfaces (0.0.0.0)");
@@ -592,6 +595,7 @@ pub fn build_state(
             auth_limiter_data,
             frontend_logs_limiter_data,
             client_errors_limiter_data,
+            mcp_limiter_data,
             storage_data,
             inbound_s3_data,
             channel_control_data,
@@ -1161,6 +1165,10 @@ pub fn configure_app(
                     // and un-narrowed tokens carry `full` and short-circuit.
                     .wrap(actix_web::middleware::from_fn(crate::middleware::dual_auth_middleware))
 
+                    // The MCP endpoint agents reach with an API token, with its
+                    // own per-token quota inside the scope's per-address one.
+                    .configure(crate::handlers::mcp::config_limited(state.mcp_limiter_data.clone()))
+
                     // Authentication Provider management (admin only) - simplified for environment-based config
                     .configure(crate::handlers::auth_providers::config)
 
@@ -1523,6 +1531,9 @@ pub struct RequestLimiters {
     pub auth: RequestLimiter,
     pub frontend_logs: RequestLimiter,
     pub client_errors: RequestLimiter,
+    /// One bucket per API token on the MCP endpoint, so one agent in a loop
+    /// spends its own quota and not its office's address.
+    pub mcp: RequestLimiter,
 }
 
 /// Build [`RequestLimiters`] without contacting Redis. Fails only on a
@@ -1638,12 +1649,25 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
         std::io::Error::other("Client-errors rate limiter initialization failed")
     })?;
 
+    let mcp = RequestLimiter::build(
+        "mcp",
+        &config.redis_url,
+        config.mcp_rate_limit_per_minute as usize,
+        Duration::from_secs(60),
+        crate::handlers::mcp::rate_limit_key,
+    )
+    .map_err(|e| {
+        error!(error = %e, "Failed to build the MCP rate limiter (check REDIS_URL)");
+        std::io::Error::other("MCP rate limiter initialization failed")
+    })?;
+
     Ok(RequestLimiters {
         public,
         public_form,
         auth,
         frontend_logs,
         client_errors,
+        mcp,
     })
 }
 

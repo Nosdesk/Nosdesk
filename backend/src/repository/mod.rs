@@ -49,6 +49,7 @@ pub mod instance_settings;
 pub mod knowledge_gaps;
 pub mod linked_tickets;
 pub mod manufacturers;
+pub mod mcp;
 pub mod outbound_emails;
 pub mod passkey_credentials;
 pub mod person_copies;
