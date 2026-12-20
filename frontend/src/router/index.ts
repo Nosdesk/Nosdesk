@@ -206,6 +206,27 @@ const router = createRouter({
       }
     },
     {
+      // Help, problem reports, feature requests and Your requests. Its own
+      // path: `/help` is the guest help centre. The answer mail links one
+      // request, `requests/:id`, which signs a signed-out reader in first.
+      path: '/help-and-feedback',
+      name: 'help',
+      component: () => import('@/views/HelpAndFeedbackView.vue'),
+      meta: {
+        requiresAuth: true,
+        titleKey: 'route-title-help',
+      }
+    },
+    {
+      path: '/help-and-feedback/requests/:id',
+      name: 'help-request',
+      component: () => import('@/views/HelpAndFeedbackView.vue'),
+      meta: {
+        requiresAuth: true,
+        titleKey: 'route-title-help',
+      }
+    },
+    {
       path: '/inbox',
       name: 'inbox',
       component: () => import('@/views/NotificationInboxView.vue'),

@@ -61,6 +61,7 @@ pub mod imports_docs;
 pub mod imports_helpdesk;
 pub mod inbound_dead_letters;
 pub mod inbound_email;
+pub mod internal_feedback;
 pub mod internal_routes;
 pub mod internal_support;
 pub mod internal_workspaces;
