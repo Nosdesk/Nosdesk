@@ -1309,11 +1309,7 @@ impl DocumentState {
         }
 
         // Force save after 10 sync messages to prevent data loss
-        if self.sync_message_count >= 10 {
-            return true;
-        }
-
-        false
+        self.sync_message_count >= 10
     }
 
     fn should_do_final_save(&self) -> bool {

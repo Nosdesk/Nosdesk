@@ -34,7 +34,7 @@ use crate::db::DbConnection;
 /// the original leading / trailing whitespace so admin-authored
 /// indentation isn't silently stripped.
 fn non_empty(raw: Option<String>) -> Option<String> {
-    raw.and_then(|s| if s.trim().is_empty() { None } else { Some(s) })
+    raw.filter(|s| !s.trim().is_empty())
 }
 
 /// Fetch the resolved signature for an agent, walking
