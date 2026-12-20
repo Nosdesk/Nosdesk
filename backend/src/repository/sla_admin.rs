@@ -69,6 +69,19 @@ fn clear_default_policy(conn: &mut DbConnection, keep: Option<i32>) -> QueryResu
     .execute(conn)
 }
 
+/// The calendar a policy without its own measures on: the pinned workspace's
+/// default calendar, else its first (`services::sla::calendar_for_policy`).
+pub fn default_calendar(conn: &mut DbConnection) -> QueryResult<Option<WorkingCalendar>> {
+    working_calendars::table
+        .filter(working_calendars::workspace_id.eq(crate::repository::pinned_workspace()))
+        .order((
+            working_calendars::is_default.desc(),
+            working_calendars::id.asc(),
+        ))
+        .first(conn)
+        .optional()
+}
+
 pub fn list_calendars(conn: &mut DbConnection) -> QueryResult<Vec<WorkingCalendar>> {
     working_calendars::table
         .order(working_calendars::name.asc())

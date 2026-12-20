@@ -520,22 +520,31 @@ pub fn reconcile(pool: &Pool) -> Result<usize, String> {
     .map_err(|e| e.to_string())?;
     let mut rebuilt = 0;
     for workspace_id in workspaces {
-        let rule_ids: Vec<i32> =
-            run_in_workspace(pool, "rules_engine:reconcile", workspace_id, |c| {
-                Ok(time_rules(c)?
-                    .into_iter()
-                    .filter(|r| r.waits)
-                    .map(|r| r.rule.id)
-                    .collect())
-            })
-            .map_err(|e| e.to_string())?;
-        for rule_id in rule_ids {
-            if let Err(e) = requeue_rule(pool, workspace_id, rule_id) {
-                warn!(rule_id, workspace_id, error = %e, "time-elapsed rules: a rule's clocks were not rebuilt");
-                continue;
-            }
-            rebuilt += 1;
+        rebuilt += requeue_workspace(pool, workspace_id)?;
+    }
+    Ok(rebuilt)
+}
+
+/// Rebuild the rows of every waiting rule in `workspace_id`: after something
+/// every clock reads changed, such as the workspace time zone a due date
+/// resolves in. Returns how many rules were rebuilt; a rule that fails is
+/// logged and left for the daily repair.
+pub fn requeue_workspace(pool: &Pool, workspace_id: i32) -> Result<usize, String> {
+    let rule_ids: Vec<i32> = run_in_workspace(pool, "rules_engine:reconcile", workspace_id, |c| {
+        Ok(time_rules(c)?
+            .into_iter()
+            .filter(|r| r.waits)
+            .map(|r| r.rule.id)
+            .collect())
+    })
+    .map_err(|e| e.to_string())?;
+    let mut rebuilt = 0;
+    for rule_id in rule_ids {
+        if let Err(e) = requeue_rule(pool, workspace_id, rule_id) {
+            warn!(rule_id, workspace_id, error = %e, "time-elapsed rules: a rule's clocks were not rebuilt");
+            continue;
         }
+        rebuilt += 1;
     }
     Ok(rebuilt)
 }

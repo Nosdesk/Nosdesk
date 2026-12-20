@@ -16,6 +16,11 @@ import authService, {
 } from '@nosdesk/core/services/authService';
 import { useThemeStore } from '@/stores/theme';
 import { initialsFrom } from '@/utils/monogram';
+import type { RegionalSettings } from '@nosdesk/core/services/regionalService';
+import { regionalPrefill } from '@nosdesk/core/utils/regionalPrefill';
+import { browserRegion } from '@/utils/browserRegion';
+import RegionalRows from '@/components/admin/regional/RegionalRows.vue';
+import { updateFromDraft, type RegionalDraft } from '@/components/admin/regional/regionalDraft';
 
 const fluent = useFluent();
 const t = (key: string) => fluent.$t(key);
@@ -124,6 +129,22 @@ watch(isComplete, async (done) => {
 
 const adminInitials = computed(() => initialsFrom(adminData.value.name));
 
+// The workspace's region, read from this browser and shown on the setup form
+// with Change on each row; setup saves it with the admin and confirms it as
+// theirs, so it holds whatever follows sign-in (a required second factor
+// included). A server that doesn't offer the options shows no rows.
+const regionalOptions = ref<RegionalSettings['options'] | null>(null);
+const regionalDraft = ref<RegionalDraft | null>(null);
+function prefillRegion(options: RegionalSettings['options']) {
+  const prefill = regionalPrefill(
+    browserRegion(),
+    options.languages,
+    options.countries.map((c) => c.code),
+  );
+  regionalOptions.value = options;
+  regionalDraft.value = { ...prefill, currency: null };
+}
+
 // Entering the workspace runs the sync bootstrap, a few seconds on a fresh
 // install, so the button says so rather than appearing to do nothing. The
 // view unmounts on arrival; the flag only resets if the navigation fails.
@@ -209,6 +230,7 @@ onMounted(async () => {
   try {
     const status = await authService.checkSetupStatus();
     adminMfaRequired.value = status.admin_mfa_required !== false;
+    if (status.regional_options) prefillRegion(status.regional_options);
     if (!status.requires_setup) {
       router.push('/login');
     } else {
@@ -262,7 +284,13 @@ const handleSetup = async () => {
   currentStep.value = 'setup';
 
   try {
-    const response = await authService.setupInitialAdmin(adminData.value, bootstrapToken.value.trim());
+    const response = await authService.setupInitialAdmin(
+      {
+        ...adminData.value,
+        ...(regionalDraft.value ? { regional: updateFromDraft(regionalDraft.value) } : {}),
+      },
+      bootstrapToken.value.trim(),
+    );
 
     if (response.success) {
       authService.clearSetupStatusCache();
@@ -512,6 +540,15 @@ onUnmounted(() => {
             :disabled="isLoading"
             :placeholder="$t('onboarding-confirm-password-placeholder')"
           />
+        </div>
+
+        <!-- The workspace's region, read from this browser. -->
+        <div
+          v-if="regionalOptions && regionalDraft"
+          class="flex flex-col gap-3 rounded-lg border border-default px-4 py-3"
+          data-test="onboarding-regional"
+        >
+          <RegionalRows v-model="regionalDraft" :options="regionalOptions" :disabled="isLoading" />
         </div>
 
         <Button type="submit" variant="primary" block :disabled="!canSubmit" :loading="isLoading">

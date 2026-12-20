@@ -22,6 +22,7 @@ import { setReferenceFetcher } from '@nosdesk/core/sync/composables'
 import { notifySyncActions } from '@nosdesk/core/sync/observers'
 import { applyWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { applyWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
+import { applyMetaExchangeRates } from '@/composables/exchangeRatesMeta'
 import { purgeAllCollabDocs } from '@/utils/collabLocalCache'
 import { authFetch } from '@/services/authFetch'
 import { workspaceReadyRef } from '@/services/activeWorkspace'
@@ -1312,6 +1313,7 @@ async function readBootstrap(
         // shared composable so any UI component can read them.
         applyWorkspaceCapabilities(meta)
         applyWorkspaceFeatures(meta.features)
+        applyMetaExchangeRates(meta.exchange_rates)
         noteSnapshotMaxAge(meta.snapshot_max_age_secs)
         await followAssetVisibility(
           meta.assets_visible,

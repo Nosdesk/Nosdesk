@@ -662,6 +662,17 @@ settings-saving = Saving...
 settings-localization-saved = Language and timezone preferences saved
 settings-localization-save-failed = Failed to save preferences
 
+# The currency a person reads totals in (display only).
+settings-display-currency-title = Currency
+settings-display-currency-label = Show totals in
+settings-display-currency-follow = Workspace currency
+settings-display-currency-workspace-none = Not set for this workspace
+settings-display-currency-effect = Amounts always show in their own currency, and new amounts start in the workspace's. While exchange rates are on, totals in other currencies also show an approximate total in this currency.
+settings-display-currency-search-placeholder = Search currencies
+settings-display-currency-no-matches = No currencies match that search
+settings-display-currency-saved = Currency preference saved
+settings-display-currency-save-failed = Failed to save the currency preference
+
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Replies to this email don't reach us. To reply, open your request:
 reply-email-view-request = View your request
@@ -1408,12 +1419,6 @@ admin-search-empty = No settings match "{ $query }"
 admin-clear-search = Clear search
 admin-index-subtitle = Manage your system settings, integrations, and workspace configuration
 
-admin-nav-group-tickets = Tickets & Workflow
-admin-nav-group-help-portal = Help portal
-admin-nav-group-integrations = Integrations
-admin-nav-group-compliance = Compliance
-admin-nav-group-appearance = Appearance & Notifications
-admin-nav-group-system = System
 
 admin-nav-groups-title = Groups
 admin-nav-groups-description = Manage user groups and memberships
@@ -1864,7 +1869,6 @@ admin-search-mgmt-rebuild-error-unexpected = An unexpected error occurred while 
 # of SMTP env vars plus a "send test" form.
 # Hosted only: shown instead of the platform SMTP relay (Nosdesk-managed infra).
 # Email delivery: the consolidated outbound-email admin page + its nav group.
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Email delivery
 admin-nav-email-delivery-description = Sending identity, domain, and delivery activity
 route-title-admin-email-delivery = Email delivery
@@ -11698,3 +11702,80 @@ erasures-not-reached-mail-already-delivered = Mail already delivered to other pe
 erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
 erasures-not-reached-downloaded-exports = Exports someone already downloaded
 erasures-not-reached-backups = Backups, until they age out
+
+## Settings: the registry's groups, and Regional settings.
+settings-group-workspace = Workspace
+settings-group-people = People
+settings-group-tickets = Tickets
+settings-group-email = Email and notifications
+settings-group-portal = Portal
+settings-group-assets = Assets
+settings-group-data = Data and integrations
+settings-group-server = Server
+settings-group-account = Nosdesk account
+admin-nav-regional-title = Regional settings
+admin-nav-regional-description = Time zone, country, language and currency
+admin-nav-team-title = Team
+admin-nav-team-description = Staff in this workspace and their roles
+route-title-admin-regional = Regional settings
+admin-regional-title = Regional settings
+admin-regional-description = The time zone, country, language and currency this workspace works in.
+admin-regional-heading = Region
+admin-regional-never-set = Never set. These are the values Nosdesk started with.
+admin-regional-time-zone = Time zone
+admin-regional-country = Country
+admin-regional-language = Language
+admin-regional-currency = Currency
+admin-regional-not-set = Not set
+admin-regional-change = Change
+admin-regional-done = Done
+admin-regional-currency-follow = The country's currency
+admin-regional-country-follow = From the language
+admin-regional-effect-time-zone = A due date with no time ends at midnight in this time zone. { $count ->
+    [0] No open tickets have one.
+    [one] 1 open ticket has one.
+   *[other] { $count } open tickets have one.
+}
+admin-regional-effect-sla = SLA hours use their own calendar: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA settings
+admin-regional-effect-language = Used for mail to people who have not chosen a language, and for new staff until they choose.
+admin-regional-effect-currency = Used for a cost entered with no currency.
+admin-regional-save = Save
+admin-regional-saved = Regional settings saved
+admin-regional-save-error = Regional settings were not saved
+admin-regional-load-error = Regional settings could not be loaded
+money-currency-pick = Currency
+money-currency-pick-hint = This workspace has no currency yet. An admin can set one in Regional settings.
+money-currency-needed = Choose the currency this amount is in
+
+# Exchange rates: an approximate total in the reader's currency, display only.
+exchange-rates-about = about { $amount }
+exchange-rates-about-dated = about { $amount } at rates of { $date }
+exchange-rates-about-stale = about { $amount } at rates of { $date }, not updated since
+exchange-rates-about-not-counting = { $about }, not counting { $missing } (no rate)
+admin-exchange-rates-heading = Exchange rates
+admin-exchange-rates-source = Convert totals with
+admin-exchange-rates-source-off = No rates
+admin-exchange-rates-source-ecb = European Central Bank daily rates
+admin-exchange-rates-source-ecb-owner-only = Only the server's owner can choose these, since the whole server fetches them
+admin-exchange-rates-source-manual = Only rates entered here
+admin-exchange-rates-effect-off = Totals list each currency on its own. Nothing is fetched.
+admin-exchange-rates-effect-manual = Totals in other currencies also show an approximate total, using only the rates entered here. Nothing is fetched.
+admin-exchange-rates-effect-ecb = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }.
+admin-exchange-rates-effect-ecb-pending = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. The first fetch runs within the hour.
+admin-exchange-rates-manual-heading = Rates entered here
+admin-exchange-rates-manual-wins = A rate entered here is used instead of the reference rate for the same two currencies.
+admin-exchange-rates-manual-only = Totals convert only between currencies that have a rate here.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Remove
+admin-exchange-rates-currency = Currency
+admin-exchange-rates-rate = Rate in { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Add rate
+admin-exchange-rates-needs-currency = Set the workspace currency above to enter rates.
+admin-exchange-rates-saved = Exchange rates saved
+admin-exchange-rates-rate-saved = Rate saved
+admin-exchange-rates-rate-removed = Rate removed
+admin-exchange-rates-save-error = Exchange rates were not saved
+admin-exchange-rates-source-default = This server's default ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }, not updated since.

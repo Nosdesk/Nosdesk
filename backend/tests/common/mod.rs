@@ -883,7 +883,7 @@ pub fn insert_contact(
 
 /// Seed one workspace end-to-end and return its handle. `label` is
 /// woven into the slug/name/plugin so A and B never collide.
-fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
+pub fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
     use backend::models::{NewPlugin, NewWorkspace, PluginState};
     use backend::repository::webhooks::create_webhook;
     use backend::repository::workspaces::{add_membership, create_workspace, SeatWriteAuthority};

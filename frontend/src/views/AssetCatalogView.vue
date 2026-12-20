@@ -138,9 +138,7 @@ const defaultsTried = ref(false);
 const modelRound = ref(0);
 // The currency shown in a money default with none yet: the workspace's.
 const recordTypes = useAssetRecordTypes(() => modelModal.value.show);
-const workspaceCurrency = computed(
-  () => recordTypes.currency.value ?? recordTypes.suggestedCurrency.value,
-);
+const workspaceCurrency = recordTypes.workspaceCurrency;
 
 const manufacturerOptions = computed<DropdownOption[]>(() =>
   manufacturers.value.map((m) => ({ value: String(m.id), label: m.name })),

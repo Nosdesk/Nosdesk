@@ -46,6 +46,7 @@ const IMPORT_HISTORY_PRUNE_LOCK: i64 = 0x004e_6f73_494d_5048;
 const WORKSPACE_IMPORT_PRUNE_LOCK: i64 = 0x004e_6f73_5749_4d50;
 const RULES_ELAPSED_FIRE_LOCK: i64 = 0x004e_6f73_5245_4c46;
 const RULES_ELAPSED_RECONCILE_LOCK: i64 = 0x004e_6f73_5245_4c52;
+const EXCHANGE_RATES_LOCK: i64 = 0x004e_6f73_4658_5254;
 // Partition drops take a session try-lock that skips the tick when a peer
 // machine is already pruning. Per-parent keys so audit_log and sync_actions
 // prune independently.
@@ -130,6 +131,28 @@ pub async fn fire_elapsed_rules(pool: Pool, search: Arc<SearchService>) -> Resul
     crate::services::rules::elapsed::fire_due(&pool, Some(&search))
         .map_err(|e| anyhow::anyhow!(e))
         .context("fire due time-elapsed rules")?;
+    Ok(())
+}
+
+/// Fetch the reference exchange rates when this deployment converts with
+/// them and the last fetch is about a day old (see
+/// [`crate::services::exchange_rates::refresh`]). A self-hosted server where
+/// no workspace turned them on makes no outbound call. Single-machine via
+/// lock.
+pub async fn refresh_exchange_rates(pool: Pool) -> Result<()> {
+    use crate::services::exchange_rates::{self as rates, Refreshed};
+    let _lock = match try_job_lock(&pool, EXCHANGE_RATES_LOCK, "exchange_rates.refresh")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    if let Refreshed::Stored { date, count } =
+        rates::refresh(&pool, chrono::Utc::now(), rates::fetch_ecb).await?
+    {
+        info!(
+            count,
+            "scheduler: reference exchange rates of {date} stored"
+        );
+    }
     Ok(())
 }
 

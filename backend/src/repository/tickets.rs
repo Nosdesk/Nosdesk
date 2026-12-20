@@ -344,6 +344,19 @@ pub fn lock_blank_ticket(conn: &mut DbConnection, requester: Uuid) -> QueryResul
         .map(|_| ())
 }
 
+/// How many open tickets in the pinned workspace have a due date with no
+/// time: each ends at midnight in the workspace time zone, so a change of
+/// zone moves when it falls due (`services::ticket_dates::due_instant`).
+pub fn count_open_with_bare_due_date(conn: &mut DbConnection) -> QueryResult<i64> {
+    tickets::table
+        .filter(tickets::workspace_id.eq(crate::repository::pinned_workspace()))
+        .filter(tickets::closed_at.is_null())
+        .filter(tickets::due_date.is_not_null())
+        .filter(tickets::due_time.is_null())
+        .count()
+        .get_result(conn)
+}
+
 /// The requester's blank ticket: one "New ticket" made for them that nothing
 /// has touched since (any edit, comment or description moves `updated_at`
 /// past `blank_at`), and that is still open.

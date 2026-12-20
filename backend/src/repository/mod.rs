@@ -36,6 +36,7 @@ pub mod documentation_starred_pages;
 pub mod documentation_subscriptions;
 pub mod email_suppressions;
 pub mod encrypted_columns;
+pub mod exchange_rates;
 pub mod feature_flags;
 pub mod file_access;
 pub mod groups;

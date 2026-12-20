@@ -388,14 +388,15 @@ fn render_template(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Template render coverage; the SMTP + DB integration path is
     //! exercised in the Greenmail E2E tests via the outbound relay.
     //! Here we just verify the substitution is correct.
     use super::*;
     use chrono::Utc;
 
-    fn sample_settings() -> SiteSettings {
+    /// A workspace's settings as a fresh row holds them.
+    pub(crate) fn sample_settings() -> SiteSettings {
         SiteSettings {
             id: 1,
             app_name: "Nosdesk".into(),
@@ -437,6 +438,10 @@ mod tests {
             requester_ack_template: None,
             organisation_domains: vec![],
             erasure_requested_tickets: "keep".into(),
+            country_code: None,
+            regional_confirmed_at: None,
+            regional_confirmed_by: None,
+            exchange_rates: None,
         }
     }
 

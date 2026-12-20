@@ -23,7 +23,8 @@ pub struct AssetSettings {
     /// The workspace currency, an ISO 4217 code money fields offer by
     /// default; `None` until an admin sets one.
     pub currency: Option<String>,
-    /// The currency the default locale suggests while `currency` is unset.
+    /// The currency the workspace's country suggests while `currency` is
+    /// unset ([`crate::services::regional`]).
     pub suggested_currency: Option<String>,
     /// The codes `currency` may be set to.
     pub currencies: Vec<String>,
@@ -34,7 +35,9 @@ impl From<&SiteSettings> for AssetSettings {
         Self {
             requester_visibility: s.requester_asset_visibility.clone(),
             currency: s.currency_code.clone(),
-            suggested_currency: money::suggested_currency(&s.default_locale).map(str::to_string),
+            suggested_currency: crate::services::regional::resolve(s)
+                .suggested_currency()
+                .map(str::to_string),
             currencies: money::current_currencies()
                 .map(|c| c.code.to_string())
                 .collect(),
@@ -63,17 +66,9 @@ fn validate(s: AssetSettingsUpdate) -> Result<(Option<String>, Option<Option<Str
         }
     }
     let currency = match s.currency {
-        Some(Some(code)) => {
-            let code = code.trim().to_ascii_uppercase();
-            match money::currency(&code) {
-                Some(c) if !c.withdrawn => Some(Some(code)),
-                _ => {
-                    return Err(ApiError::BadRequest(format!(
-                        "'{code}' is not a currency a workspace can use; use a current ISO 4217 code such as AUD"
-                    )))
-                }
-            }
-        }
+        Some(Some(code)) => Some(Some(
+            money::pickable_currency(&code).map_err(ApiError::BadRequest)?,
+        )),
         other => other,
     };
     Ok((s.requester_visibility, currency))

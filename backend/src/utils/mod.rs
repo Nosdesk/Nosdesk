@@ -6,6 +6,7 @@ pub mod client_ip;
 pub mod content;
 pub mod cookies;
 pub mod cors_allowlist;
+pub mod countries;
 pub mod csrf;
 pub mod double_option;
 pub mod egress;

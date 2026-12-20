@@ -23,12 +23,11 @@ pub(crate) fn ensure_row(conn: &mut DbConnection) -> QueryResult<()> {
 }
 
 /// The currency an amount written without one is in: the workspace
-/// currency, else the one its default locale suggests.
+/// currency, else the one its country uses
+/// ([`crate::services::regional::workspace_currency`]).
 pub fn workspace_currency(conn: &mut DbConnection) -> QueryResult<Option<String>> {
     let settings = get_site_settings(conn)?;
-    Ok(settings.currency_code.or_else(|| {
-        crate::utils::money::suggested_currency(&settings.default_locale).map(str::to_string)
-    }))
+    Ok(crate::services::regional::workspace_currency(&settings))
 }
 
 /// Get the current workspace's site settings, creating the default row on
@@ -41,6 +40,13 @@ pub fn get_site_settings(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
     }
     ensure_row(conn)?;
     site_settings::table.first(conn)
+}
+
+/// [`get_site_settings`], the row locked until the transaction ends, for a
+/// read that decides what a write in the same transaction does.
+pub fn get_site_settings_for_update(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
+    ensure_row(conn)?;
+    site_settings::table.for_update().first(conn)
 }
 
 /// The current workspace's site settings, if it has a row, without creating
