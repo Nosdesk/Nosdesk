@@ -87,7 +87,7 @@ async fn mcp_post(req: HttpRequest, body: web::Bytes) -> HttpResponse {
     // Writes a tool makes record that they came through MCP and with which
     // token. Set here, from the authenticated token, never from a header.
     if let Some(ctx) = req.extensions_mut().get_mut::<RequestContext>() {
-        ctx.actor.reference = Some(format!("mcp:{}", token.token_uuid));
+        ctx.actor.set_through_mcp(token.token_uuid);
     }
 
     // A client on 2025-06-18 or later names its revision on every request.

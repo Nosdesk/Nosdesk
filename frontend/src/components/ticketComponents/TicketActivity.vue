@@ -23,6 +23,7 @@
  * not a primary scan target, and explicit pagination keeps the
  * hot DOM small.
  */
+import ActorViaLabel from '@/components/common/ActorViaLabel.vue'
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import {
@@ -540,9 +541,11 @@ function sourceTicketLabel(src: { number: number; title: string | null }): strin
 }
 
 // Stable "same actor" key for run detection. Groupable events are
-// always agent/system actions, so uuid + kind fully identifies them.
+// always agent/system actions, so uuid + kind identifies them, along with
+// how they were made: what an AI agent changed with someone's access is
+// never folded in with what they changed themselves.
 function actorKey(ev: TicketActivityEvent): string {
-  return `${ev.actor_kind}:${ev.actor_uuid ?? ''}`
+  return `${ev.actor_kind}:${ev.actor_uuid ?? ''}:${ev.via ?? ''}`
 }
 
 // One shape for both row kinds (a single row carries a one-element
@@ -681,6 +684,7 @@ const hiddenRowCount = computed(() =>
                 class="font-medium text-primary"
                 :title="actorFor(item.events[0]).title ?? undefined"
               >{{ actorFor(item.events[0]).name }}</span>
+              <ActorViaLabel :via="item.events[0].via" class="ml-1" />
               {{ t('ticket-activity-made-changes', { count: item.events.length }) }}
               <span class="text-tertiary tabular-nums">
                 · {{ formatCompactRelativeTime(item.events[0].occurred_at) }}
@@ -763,6 +767,7 @@ const hiddenRowCount = computed(() =>
               class="font-medium text-primary"
               :title="actorFor(item.events[0]).title ?? undefined"
             >{{ actorFor(item.events[0]).name }}</span>
+            <ActorViaLabel :via="item.events[0].via" class="ml-1" />
             {{ phraseFor(item.events[0], ctx) }}
             <span v-if="assigneeNameFor(item.events[0])" class="font-medium text-primary">
               {{ t('ticket-activity-to-assignee', { name: assigneeNameFor(item.events[0]) ?? '' }) }}

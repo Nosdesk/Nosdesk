@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActorViaLabel from '@/components/common/ActorViaLabel.vue';
 import { formatDate, formatDateTime } from '@nosdesk/core/utils/dateUtils';
 import { personName } from '@nosdesk/core/utils/personName';
 import { htmlHasText, htmlText } from '@nosdesk/core/utils/inertHtml';
@@ -1082,6 +1083,7 @@ const handlePastedFiles = async (files: File[]) => {
                                     <span class="text-sm text-primary font-medium [overflow-wrap:anywhere]">
                                         {{ personName(comment.user, $t('ticket-comments-unknown-author')) }}
                                     </span>
+                                    <ActorViaLabel :via="comment.via" class="text-xs" />
                                     <span
                                         v-if="importedAuthor(comment)"
                                         class="text-xs text-tertiary [overflow-wrap:anywhere]"
@@ -1213,6 +1215,7 @@ const handlePastedFiles = async (files: File[]) => {
                                             <span class="text-sm text-primary font-medium truncate leading-tight">
                                                 {{ personName(comment.user, $t('ticket-comments-unknown-author')) }}
                                             </span>
+                                            <ActorViaLabel :via="comment.via" class="text-xs" />
                                             <span
                                                 v-if="importedAuthor(comment)"
                                                 class="text-xs text-tertiary truncate leading-tight"
@@ -1362,6 +1365,7 @@ const handlePastedFiles = async (files: File[]) => {
                     >
                         <div class="print-comment-header">
                             <span class="print-comment-author">{{ personName(comment.user, $t('ticket-comments-unknown-author')) }}</span>
+                            <ActorViaLabel :via="comment.via" class="ml-1" />
                             <span class="print-comment-date">{{ formattedDate(comment.createdAt ?? comment.created_at) }}</span>
                         </div>
                         <div class="print-comment-body">

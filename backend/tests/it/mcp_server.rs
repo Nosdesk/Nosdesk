@@ -694,6 +694,22 @@ async fn writes_land_as_the_holder_through_mcp_and_are_audited() {
     assert_eq!(saved.len(), 1);
     assert!(saved[0].is_internal, "a note through MCP is internal");
     assert_eq!(saved[0].user_uuid, a.admin_uuid);
+    // The note itself says so, and not with which token: the history that
+    // does is pruned.
+    assert_eq!(saved[0].via.as_deref(), Some("mcp"));
+
+    // The same person writing it themselves is told apart.
+    let own = ticket(&h.pool, a.workspace_id, "By hand", Some(a.member_uuid));
+    comment(&h.pool, a.workspace_id, &own, a.admin_uuid, "Mine", true);
+    let by_hand = run_in_workspace(&h.pool, REF, a.workspace_id, |c| {
+        backend::repository::comments::get_comments_by_ticket_id(
+            c,
+            own.id,
+            backend::repository::ticket_visibility::CommentAudience::All,
+        )
+    })
+    .expect("load comments");
+    assert_eq!(by_hand[0].via, None);
 
     let updated = h
         .ok(
@@ -766,6 +782,7 @@ async fn writes_land_as_the_holder_through_mcp_and_are_audited() {
         use backend::schema::sync_actions::dsl as s;
         let refs: Vec<(String, Option<String>)> = s::sync_actions
             .filter(s::event_type.eq_any(["comment.created", "ticket.updated"]))
+            .filter(s::actor_kind.eq("user"))
             .select((s::event_type, s::actor_ref))
             .load(c)?;
         let audits: Vec<Value> = s::sync_actions

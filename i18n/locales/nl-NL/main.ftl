@@ -6806,6 +6806,8 @@ ticket-activity-show-less = Toon minder
 ticket-activity-actor-someone = Iemand
 ticket-activity-actor-system = Systeem
 # MT: pending native review
+actor-via-mcp = via MCP
+actor-via-mcp-title = Gedaan door een AI-agent die met de toegang van deze persoon met Nosdesk is verbonden
 ticket-activity-actor-support = Nosdesk-support
 ticket-activity-actor-sender = Afzender
 ticket-activity-actor-email-aria = Afzender van e-mail

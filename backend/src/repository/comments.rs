@@ -266,6 +266,11 @@ pub fn create_comment_with_annotation(
     }
     let ticket_id = new_comment.ticket_id;
     let comment = conn.transaction::<Comment, diesel::result::Error, _>(|conn| {
+        // Whether the author wrote this or an agent did with their token is
+        // the session's to say, here for every caller, so no path can post
+        // as an agent without it showing.
+        new_comment.via = crate::sync::session::current_via(conn)?.map(|v| v.as_str().to_string());
+
         // Resolve the parent ticket up front. Loading it here surfaces
         // a missing-parent error from the FK with a clear "ticket
         // doesn't exist" semantic, instead of letting the comment
@@ -310,6 +315,8 @@ pub fn create_comment_with_annotation(
                     // refresh (no render_kind here meant a live HTML
                     // comment fell back to the legacy-html iframe path).
                     "render_kind": comment.render_kind,
+                    // "via MCP" beside the author, live as on reload.
+                    "via": comment.via,
                     // Render essentials so the detail view can show a
                     // comment from the pool alone (Phase 2 pool-native
                     // ticket view). The quote split travels too: without

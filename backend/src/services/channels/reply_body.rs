@@ -134,6 +134,7 @@ mod tests {
             workspace_id: 1,
             render_kind: None,
             client_id: None,
+            via: None,
         }
     }
 

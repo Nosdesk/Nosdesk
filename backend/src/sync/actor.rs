@@ -44,6 +44,37 @@ pub fn is_import_reference(actor_ref: Option<&str>) -> bool {
     actor_ref.is_some_and(|r| r.starts_with(IMPORT_REF_PREFIX))
 }
 
+/// The `actor_ref` prefix of a change an AI agent made over MCP with a person's
+/// token: [`MCP_REF_PREFIX`] and the token's uuid. The actor is still the
+/// person, whose access the agent uses; this is what says they didn't make the
+/// change themselves. Only `handlers::mcp` writes it, from the token it
+/// authenticated, and only [`ActorVia`] reads it.
+const MCP_REF_PREFIX: &str = "mcp:";
+
+/// How a person's change was made when they didn't make it in the app
+/// themselves. `actor_ref` is free text with one spelling per writer; this is
+/// the closed set a reader may show, so no screen parses a reference (or shows
+/// a token's uuid) to find out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActorVia {
+    /// An AI agent, over MCP.
+    Mcp,
+}
+
+impl ActorVia {
+    /// As stored in `comments.via`, whose check constraint lists the same.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+        }
+    }
+
+    pub fn of_reference(actor_ref: Option<&str>) -> Option<Self> {
+        actor_ref?.starts_with(MCP_REF_PREFIX).then_some(Self::Mcp)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorKind {
@@ -196,6 +227,12 @@ impl ActorContext {
         self
     }
 
+    /// Mark this actor's writes as an AI agent's, made over MCP with
+    /// `token_uuid`: same person, same access ([`ActorVia::Mcp`]).
+    pub fn set_through_mcp(&mut self, token_uuid: Uuid) {
+        self.reference = Some(format!("{MCP_REF_PREFIX}{token_uuid}"));
+    }
+
     /// Builder that pins the workspace for this actor context.
     /// Called by the request pipeline after `ActorContext::user(...)`
     /// once the `WorkspaceContext` middleware has resolved one. The
@@ -252,6 +289,23 @@ mod tests {
         assert_eq!(run.reference.as_deref(), Some("import:mailbox:7"));
         assert!(!is_import_reference(Some("channels:inbound")));
         assert!(!is_import_reference(None));
+    }
+
+    #[test]
+    fn a_change_over_mcp_says_so_and_stays_the_persons() {
+        let person = Uuid::now_v7();
+        let mut actor = ActorContext::user_at_workspace(person, 3);
+        assert_eq!(ActorVia::of_reference(actor.reference.as_deref()), None);
+        actor.set_through_mcp(Uuid::now_v7());
+        assert_eq!(actor.kind, ActorKind::User);
+        assert_eq!(actor.uuid, Some(person));
+        assert_eq!(
+            ActorVia::of_reference(actor.reference.as_deref()),
+            Some(ActorVia::Mcp)
+        );
+        for other in ["import:7", "support:x", "reopened_by_reply", "mcp"] {
+            assert_eq!(ActorVia::of_reference(Some(other)), None, "{other}");
+        }
     }
 
     /// The triggers match the prefix in SQL; this keeps the two spellings

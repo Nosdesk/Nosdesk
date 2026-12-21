@@ -6816,6 +6816,8 @@ ticket-activity-show-less = Afficher moins
 ticket-activity-actor-someone = Quelqu'un
 ticket-activity-actor-system = Système
 # MT: pending native review
+actor-via-mcp = via MCP
+actor-via-mcp-title = Effectué par un agent IA connecté à Nosdesk avec l'accès de cette personne
 ticket-activity-actor-support = Support Nosdesk
 ticket-activity-actor-sender = Expéditeur
 ticket-activity-actor-email-aria = Expéditeur de l'e-mail
