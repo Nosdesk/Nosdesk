@@ -12,6 +12,11 @@
 //!   (the address hashes differ) stands at its copy until someone chooses
 //!   Update, whether the move is unanswered or was answered Keep (A7).
 //!
+//! A fourth, **suggested**, is the open jobs with no place, where their card
+//! suggests one (`ticket_suggestion`), grouped the same way. Nothing is
+//! written and nothing else counts them: a client says "Suggested" beside
+//! each until someone taps Use for this job.
+//!
 //! **Who.** Staff and the system only. A requester is answered with nothing
 //! from every layer, their own client's sites included: no requester's
 //! browser draws a map (decision A9), and an unnamed address on a ticket is
@@ -22,26 +27,33 @@
 //!
 //! **Personal location.** A home's pin and a ticket's copied address are in
 //! no sync row (decision A16), so the map reads them here, over REST. No
-//! layer reads a person's own addresses: nobody finds a colleague's home by
-//! panning.
+//! layer shows a person's own address to a browser of the map: nobody finds
+//! a colleague's home by panning. Only the suggested layer reads one, and
+//! only for the technician the job is assigned to, signed in, who may read
+//! that person's contact details ([`OwnAddresses`]).
 //!
 //! **Text without a pin.** With no box, the jobs layer answers every open
 //! job's place, pinned or not, so a list reads its towns and streets from
 //! one request with the map off, or before the geocoder has placed an
 //! address. With a box, only what has a pin inside it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use diesel::prelude::*;
 use diesel::QueryResult;
 use serde::Serialize;
+use uuid::Uuid;
 
 use super::access::{self, PlaceReader};
 use super::sites::BoundingBox;
+use super::ticket_suggestion::{self, Choice};
 use crate::db::DbConnection;
-use crate::models::{AddressText, Site, TicketPlace};
+use crate::models::{AddressParts, AddressText, Site, TicketPlace, UserAddress, WorkspaceRole};
 use crate::repository::ticket_visibility::{visible_tickets_query, VisibilityContext};
-use crate::schema::{site_locations, sites, ticket_places, tickets};
+use crate::repository::{address_pins, pinned_workspace};
+use crate::schema::{
+    site_locations, sites, ticket_places, tickets, user_addresses, workspace_members,
+};
 
 /// The most sites, locations or open jobs' places one answer reads. Past
 /// it the answer says `truncated`, and the map asks again for a smaller box.
@@ -58,6 +70,8 @@ pub struct PinFilter {
     pub sites: bool,
     pub locations: bool,
     pub jobs: bool,
+    /// Open jobs with no place, where one is suggested.
+    pub suggested: Option<OwnAddresses>,
     /// One client's places and tickets (`Some(Some(id))`), or the
     /// workspace's own (`Some(None)`).
     pub client: Option<Option<i32>>,
@@ -70,9 +84,22 @@ impl Default for PinFilter {
             sites: true,
             locations: false,
             jobs: true,
+            suggested: None,
             client: None,
         }
     }
+}
+
+/// Whose own address the suggested layer may give, beyond sites. Always
+/// only for jobs assigned to the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnAddresses {
+    /// Nobody's: an API token, whose places scope reads no contact details.
+    None,
+    /// The requesters' (and the viewer's own), as an agent reads them.
+    Requesters,
+    /// Anyone's, as an administrator reads them.
+    Anyone,
 }
 
 /// A point, in degrees.
@@ -150,6 +177,8 @@ pub struct Pins {
     pub sites: Vec<SitePin>,
     pub locations: Vec<LocationPin>,
     pub jobs: Vec<JobPin>,
+    /// Where each open job with no place might be; none of them is saved.
+    pub suggested: Vec<JobPin>,
     /// A layer held more than [`LAYER_MAX`]: ask for a smaller box.
     pub truncated: bool,
 }
@@ -378,19 +407,8 @@ fn job_groups(
         // has moved since, or has gone from the reader, keeps what it copied.
         let pin = match site {
             Some(site) => JobPin {
-                key: key.clone(),
-                site_id: Some(site.id),
-                address_hash: None,
-                latitude: site.latitude,
-                longitude: site.longitude,
-                precision: site.precision().map(str::to_string),
-                place_confirmed: site.geocode_place_confirmed,
-                address: site.address_line(),
-                street: site.street.clone(),
-                city: site.city.clone(),
-                residential: site.residential,
                 jobs: vec![job],
-                distance_m: None,
+                ..at_site(site)
             },
             None => JobPin {
                 key: key.clone(),
@@ -418,6 +436,199 @@ fn job_groups(
     Ok((pins, more))
 }
 
+fn at_site(site: &Site) -> JobPin {
+    JobPin {
+        key: format!("site:{}", site.id),
+        site_id: Some(site.id),
+        address_hash: None,
+        latitude: site.latitude,
+        longitude: site.longitude,
+        precision: site.precision().map(str::to_string),
+        place_confirmed: site.geocode_place_confirmed,
+        address: site.address_line(),
+        street: site.street.clone(),
+        city: site.city.clone(),
+        residential: site.residential,
+        jobs: Vec::new(),
+        distance_m: None,
+    }
+}
+
+fn at_own_address(row: &UserAddress, map_on: bool) -> Option<JobPin> {
+    let parts = AddressParts {
+        street: row.street.clone(),
+        city: row.city.clone(),
+        region: row.region.clone(),
+        postal_code: row.postal_code.clone(),
+        country: row.country.clone(),
+    };
+    let address = parts.line()?;
+    let hash = address_pins::hash_of(row);
+    let pin = map_on.then(|| address_pins::view(row));
+    Some(JobPin {
+        key: match &hash {
+            Some(hash) => format!("address:{hash}"),
+            None => format!("person:{}", row.user_uuid),
+        },
+        site_id: None,
+        address_hash: hash,
+        latitude: pin.as_ref().and_then(|p| p.latitude),
+        longitude: pin.as_ref().and_then(|p| p.longitude),
+        precision: pin.as_ref().and_then(|p| p.precision).map(str::to_string),
+        place_confirmed: pin.as_ref().and_then(|p| p.place_confirmed),
+        address: Some(address),
+        street: parts.street,
+        city: parts.city,
+        residential: row.address_type == "home",
+        jobs: Vec::new(),
+        distance_m: None,
+    })
+}
+
+/// The address each of `people` would be suggested at, as the card picks it:
+/// their primary one, else their first, with any text. Only those the viewer
+/// may read the contact details of (`handlers::user_contact`'s guard).
+fn own_addresses(
+    conn: &mut DbConnection,
+    viewer: &VisibilityContext,
+    may_read: OwnAddresses,
+    people: Vec<Uuid>,
+) -> QueryResult<HashMap<Uuid, JobPin>> {
+    if may_read == OwnAddresses::None || people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut query = user_addresses::table
+        .filter(user_addresses::workspace_id.eq(pinned_workspace()))
+        .filter(user_addresses::user_uuid.eq_any(people))
+        .into_boxed();
+    if may_read == OwnAddresses::Requesters {
+        let requesters = workspace_members::table
+            .filter(workspace_members::workspace_id.eq(pinned_workspace()))
+            .filter(workspace_members::removed_at.is_null())
+            .filter(workspace_members::role.eq(WorkspaceRole::Member.as_str()))
+            .select(workspace_members::user_uuid);
+        query = query.filter(
+            user_addresses::user_uuid
+                .eq(viewer.user_uuid)
+                .or(user_addresses::user_uuid.eq_any(requesters)),
+        );
+    }
+    let rows: Vec<UserAddress> = query
+        .order((user_addresses::is_primary.desc(), user_addresses::id.asc()))
+        .load(conn)?;
+    let map_on = address_pins::map_on(conn)?;
+    let mut out = HashMap::new();
+    for row in &rows {
+        if out.contains_key(&row.user_uuid) {
+            continue;
+        }
+        if let Some(pin) = at_own_address(row, map_on) {
+            out.insert(row.user_uuid, pin);
+        }
+    }
+    Ok(out)
+}
+
+/// The open jobs `viewer` sees that have no place, grouped by the place
+/// their card suggests, and whether there were more than [`LAYER_MAX`]. A
+/// job with nothing to suggest is left out.
+fn suggested_groups(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    viewer: &VisibilityContext,
+    client: Option<Option<i32>>,
+    may_read: OwnAddresses,
+) -> QueryResult<(Vec<JobPin>, bool)> {
+    let Some(placed) = access::ticket_places_query(reader) else {
+        return Ok((Vec::new(), false));
+    };
+    let mut open = visible_tickets_query(viewer)
+        .filter(tickets::closed_at.is_null())
+        .filter(tickets::requester_uuid.is_not_null())
+        .filter(tickets::id.ne_all(placed.select(ticket_places::ticket_id)));
+    match client {
+        Some(Some(client)) => open = open.filter(tickets::client_id.eq(client)),
+        Some(None) => open = open.filter(tickets::client_id.is_null()),
+        None => {}
+    }
+    let mut jobs: Vec<(i32, Option<Uuid>, Option<Uuid>)> = open
+        .order(tickets::id.desc())
+        .limit(LAYER_MAX + 1)
+        .select((tickets::id, tickets::requester_uuid, tickets::assignee_uuid))
+        .load(conn)?;
+    let more = jobs.len() as i64 > LAYER_MAX;
+    jobs.truncate(LAYER_MAX as usize);
+    jobs.sort_by_key(|(id, _, _)| *id);
+
+    let people: BTreeSet<Uuid> = jobs.iter().filter_map(|(_, person, _)| *person).collect();
+    let people: Vec<Uuid> = people.into_iter().collect();
+    let choices = ticket_suggestion::choices(conn, reader, &people)?;
+
+    let site_ids: BTreeSet<i32> = choices
+        .values()
+        .filter_map(|c| match c {
+            Choice::Site { site_id, .. } => Some(*site_id),
+            _ => None,
+        })
+        .collect();
+    let at_sites: HashMap<i32, JobPin> = match access::sites_query(reader) {
+        Some(query) if !site_ids.is_empty() => query
+            .filter(sites::id.eq_any(site_ids))
+            .select(Site::as_select())
+            .load::<Site>(conn)?
+            .iter()
+            .map(|s| (s.id, at_site(s)))
+            .collect(),
+        _ => HashMap::new(),
+    };
+    let mine: BTreeSet<Uuid> = jobs
+        .iter()
+        .filter(|(_, _, assignee)| *assignee == Some(viewer.user_uuid))
+        .filter_map(|(_, person, _)| *person)
+        .filter(|person| choices.get(person) == Some(&Choice::OwnAddress))
+        .collect();
+    let at_homes = own_addresses(conn, viewer, may_read, mine.into_iter().collect())?;
+
+    let mut groups: Vec<JobPin> = Vec::new();
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    for (ticket_id, person, assignee) in jobs {
+        let Some(person) = person else { continue };
+        let (place, location_id) = match choices.get(&person) {
+            Some(Choice::Site {
+                site_id,
+                location_id,
+                ..
+            }) => (at_sites.get(site_id), *location_id),
+            Some(Choice::OwnAddress) if assignee == Some(viewer.user_uuid) => {
+                (at_homes.get(&person), None)
+            }
+            _ => continue,
+        };
+        let Some(place) = place else { continue };
+        let at = *by_key.entry(place.key.clone()).or_insert_with(|| {
+            groups.push(place.clone());
+            groups.len() - 1
+        });
+        groups[at].jobs.push(JobAt {
+            ticket_id,
+            location_id,
+        });
+    }
+    Ok((groups, more))
+}
+
+/// With a box, only the places with a pin inside it.
+fn in_box(places: Vec<JobPin>, bbox: Option<BoundingBox>) -> Vec<JobPin> {
+    let Some(b) = bbox else { return places };
+    places
+        .into_iter()
+        .filter(|j| match (j.latitude, j.longitude) {
+            (Some(lat), Some(lon)) => inside(&b, lat, lon),
+            _ => false,
+        })
+        .collect()
+}
+
 /// What a map of the workspace draws for `reader`, whose tickets are
 /// `viewer`'s. Nothing for anyone but staff and the system.
 pub fn pins(
@@ -442,16 +653,12 @@ pub fn pins(
     }
     if filter.jobs {
         let (jobs, more) = job_groups(conn, reader, viewer, filter.client)?;
-        out.jobs = match filter.bbox {
-            None => jobs,
-            Some(b) => jobs
-                .into_iter()
-                .filter(|j| match (j.latitude, j.longitude) {
-                    (Some(lat), Some(lon)) => inside(&b, lat, lon),
-                    _ => false,
-                })
-                .collect(),
-        };
+        out.jobs = in_box(jobs, filter.bbox);
+        out.truncated |= more;
+    }
+    if let Some(may_read) = filter.suggested {
+        let (jobs, more) = suggested_groups(conn, reader, viewer, filter.client, may_read)?;
+        out.suggested = in_box(jobs, filter.bbox);
         out.truncated |= more;
     }
     Ok(out)

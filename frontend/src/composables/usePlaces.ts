@@ -14,7 +14,7 @@ import { computed, watch, type ComputedRef } from 'vue'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
 import { useAggregate } from '@nosdesk/core/sync/composables'
 import { placesService } from '@nosdesk/core/services/placesService'
-import type { Site, SiteLocationRow, SiteRow, TicketPlaceRow } from '@nosdesk/core/types/places'
+import type { JobMapPin, Site, SiteLocationRow, SiteRow, TicketPlaceRow } from '@nosdesk/core/types/places'
 import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import { planDay } from '@nosdesk/core/utils/ticketDates'
 import type { SyncTicket } from '@/sync/stores/tickets'
@@ -30,6 +30,7 @@ import {
   type PlaceCounts,
   type SiteView,
 } from '@/components/places/placesModel'
+import { mapsHrefOf } from '@/components/places/placeBrief'
 
 /** An asset as the pool holds it, as far as Places reads it. */
 export interface PlaceAsset {
@@ -71,7 +72,7 @@ export interface UsePlaces {
   locations: ComputedRef<SiteLocationRow[]>
   assets: ComputedRef<PlaceAsset[]>
   counts: ComputedRef<PlaceCounts>
-  /** Open tickets with a place, in no order. */
+  /** Open tickets with a place, or one suggested for them, in no order. */
   jobs: ComputedRef<JobView[]>
   /** One pin for each place that has an open job and somewhere to draw it.
    *  Jobs at one site (or one address) share its pin: pins at the same
@@ -107,7 +108,12 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
 
   // What the maps draw, in one read: where each open job is, and the pins
   // the pool never carries (a home's, and a location's inside a home).
-  const { byTicket: jobPlaces, sites: sitePinRows, locations: locationPinRows } = useJobPins(enabled, true)
+  const {
+    byTicket: jobPlaces,
+    suggestedByTicket,
+    sites: sitePinRows,
+    locations: locationPinRows,
+  } = useJobPins(enabled, { withSites: true, suggestions: true })
   const sitePinById = computed(() => new Map(sitePinRows.value.map((p) => [p.id, p])))
   const locationPinById = computed(() => new Map(locationPinRows.value.map((p) => [p.id, p])))
 
@@ -141,26 +147,59 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
 
   const siteById = computed(() => new Map(sites.value.map((s) => [s.id, s])))
 
-  const jobs = computed<JobView[]>(() =>
-    openPlaces.value.map((place) => {
+  /** Open jobs with a suggested place and no place. The counts leave them out. */
+  const suggestions = computed(() =>
+    [...suggestedByTicket.value]
+      .filter(([id]) => openTickets.value.has(id))
+      .sort(([a], [b]) => a - b)
+      .map(([id, at]) => ({ ticket: openTickets.value.get(id)!, at })),
+  )
+  function pathOf(site: SiteView, locationId: number | null): string {
+    return [site.name, ...locationPath(locationId, locations.value).map((l) => l.name)].join(' › ')
+  }
+  function jobOf(ticket: SyncTicket): Pick<JobView, 'ticketId' | 'number' | 'title' | 'day' | 'time'> {
+    return {
+      ticketId: ticket.id,
+      number: ticket.number,
+      title: ticket.title,
+      day: planDay(ticket),
+      time: (ticket.start_time ?? ticket.due_time ?? null)?.slice(0, 5) ?? null,
+    }
+  }
+  function suggestedJob(ticket: SyncTicket, at: JobMapPin): JobView {
+    const site = at.site_id == null ? undefined : siteById.value.get(at.site_id)
+    const locationId = at.jobs.find((j) => j.ticket_id === ticket.id)?.location_id ?? null
+    const path = site ? pathOf(site, locationId) : null
+    return {
+      ...jobOf(ticket),
+      siteId: at.site_id,
+      locationId,
+      where: path ?? at.city ?? at.address,
+      suggested: {
+        name: path ?? at.address ?? at.city ?? ticket.title,
+        address: path ? at.address : null,
+        maps: mapsHrefOf(at, at.address),
+      },
+    }
+  }
+
+  const jobs = computed<JobView[]>(() => [
+    ...openPlaces.value.map((place): JobView => {
       const ticket = openTickets.value.get(place.ticket_id)!
       const site = place.site_id == null ? undefined : siteById.value.get(place.site_id)
       const at = jobPlaces.value.get(place.ticket_id)
       const where = site
-        ? [site.name, ...locationPath(place.location_id, locations.value).map((l) => l.name)].join(' › ')
+        ? pathOf(site, place.location_id)
         : (at?.city ?? at?.address ?? null)
       return {
-        ticketId: ticket.id,
-        number: ticket.number,
-        title: ticket.title,
-        day: planDay(ticket),
-        time: (ticket.start_time ?? ticket.due_time ?? null)?.slice(0, 5) ?? null,
+        ...jobOf(ticket),
         siteId: place.site_id,
         locationId: place.location_id,
         where,
       }
     }),
-  )
+    ...suggestions.value.map(({ ticket, at }) => suggestedJob(ticket, at)),
+  ])
 
   const jobMap = computed(() => {
     const pins = new Map<string, MapPin>()
@@ -192,6 +231,23 @@ export function usePlaces(enabled: () => boolean = () => true): UsePlaces {
       if (!pin) continue
       byPlace.set(at.key, pin.id)
       pins.set(pin.id, pin)
+      ids.set(ticket.id, pin.id)
+    }
+    // A suggested job shares the pin already at its place; else it has one
+    // that says it is a suggestion.
+    for (const { ticket, at } of suggestions.value) {
+      const shared = byPlace.get(at.key) ?? (pins.has(at.key) ? at.key : undefined)
+      if (shared) {
+        ids.set(ticket.id, shared)
+        continue
+      }
+      const site = at.site_id == null ? undefined : siteById.value.get(at.site_id)
+      const pin = site
+        ? pinOf(siteKey(site.id), site.name, site, site.address, site.city)
+        : pinOf(jobKey(ticket.id), at.address ?? ticket.title, at, at.address, at.city)
+      if (!pin) continue
+      byPlace.set(at.key, pin.id)
+      pins.set(pin.id, { ...pin, suggested: true })
       ids.set(ticket.id, pin.id)
     }
     return { pins: [...pins.values()], ids }

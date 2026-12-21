@@ -1831,6 +1831,89 @@ async fn suggestion(f: &Fixture, ticket_id: i32) -> Value {
     got
 }
 
+/// The suggested layer places the open jobs with no place where their card
+/// would, writes nothing, and gives a person's own address only to the
+/// technician the job is assigned to.
+#[actix_web::test]
+async fn the_map_suggests_a_site_to_all_staff_and_a_home_only_to_the_assignee() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let t = ticket(&f, Some(f.requester), false);
+    let closed = ticket(&f, Some(f.requester), true);
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::user_contact::create_address(
+            c,
+            f.requester,
+            &backend::models::UserAddressInput {
+                address_type: "home".into(),
+                is_primary: true,
+                street: Some("27 Earl St".into()),
+                city: Some("Windsor".into()),
+                region: None,
+                postal_code: None,
+                country: None,
+                label: None,
+            },
+            None,
+            None,
+            false,
+        )
+        .map(|_| ())
+    })
+    .expect("their address");
+    let assign = |to: Option<Uuid>| {
+        run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+            use backend::schema::tickets;
+            diesel::update(tickets::table.filter(tickets::id.eq_any([t, closed])))
+                .set(tickets::assignee_uuid.eq(to))
+                .execute(c)
+                .map(|_| ())
+        })
+        .expect("assign the job")
+    };
+    let suggested = async |who: Uuid| -> Value {
+        let uri = "/api/places/pins?layers=jobs,suggested";
+        let (status, got) = call(&f, who, Method::GET, uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+        assert_eq!(got["jobs"], json!([]), "a suggestion is no job's place");
+        got["suggested"].clone()
+    };
+    let admin = f.ws.admin_uuid;
+
+    // Nobody's job yet: no browser of the map is shown a home.
+    assert_eq!(suggested(f.agent).await, json!([]));
+    assert_eq!(suggested(admin).await, json!([]));
+
+    assign(Some(f.agent));
+    let got = suggested(f.agent).await;
+    assert_eq!(got[0]["street"], "27 Earl St", "{got}");
+    assert_eq!(got[0]["residential"], true);
+    assert_eq!(
+        got[0]["jobs"],
+        json!([{ "ticket_id": t, "location_id": null }]),
+        "the closed job suggests nothing"
+    );
+    assert_eq!(suggested(admin).await, json!([]), "not their job");
+    assert_eq!(suggested(f.requester).await, json!([]), "staff only");
+
+    // Where they work is the workspace's own place, for every technician.
+    works_at(&f, f.requester, Some(f.site.id), Some(f.studio.id));
+    for who in [f.agent, admin] {
+        let got = suggested(who).await;
+        assert_eq!(got[0]["key"], format!("site:{}", f.site.id), "{got}");
+        assert_eq!(got[0]["jobs"][0]["location_id"], f.studio.id);
+    }
+    assert!(place_events(&f).is_empty(), "a suggestion writes nothing");
+    assert!(stored(&f, t).is_none());
+
+    // Chosen, it is the job's place and no longer a suggestion.
+    set(&f, t, at_site(&f, None));
+    let uri = "/api/places/pins?layers=jobs,suggested";
+    let (_, got) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(got["suggested"], json!([]), "{got}");
+    assert_eq!(got["jobs"][0]["jobs"][0]["ticket_id"], t);
+}
+
 #[actix_web::test]
 async fn the_card_suggests_where_they_work_then_their_clients_only_site_then_their_address() {
     let db = common::TestDb::new();

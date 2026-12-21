@@ -11,7 +11,9 @@
  * a home that is a site.
  *
  * Staff only, and nothing while the Places area is off: then the map is
- * empty and the server is asked nothing. A job with no place has no entry.
+ * empty and the server is asked nothing. A job with no place has no entry,
+ * unless the list asks for suggestions (My day): then it has the place its
+ * card suggests, marked `suggested` for the row to say so.
  */
 import { computed, inject, provide, toValue, type ComputedRef, type InjectionKey, type MaybeRefOrGetter } from 'vue'
 import { useAggregate } from '@nosdesk/core/sync/composables'
@@ -32,6 +34,8 @@ export interface JobPlaceWords {
   /** Opens the maps app: coordinates for an exact pin, the address text
    *  for an approximate one. */
   maps: string | null
+  /** Only suggested: nothing is saved, and the row says "Suggested". */
+  suggested?: boolean
 }
 
 export type JobPlaces = ReadonlyMap<number, JobPlaceWords>
@@ -43,6 +47,7 @@ export function jobPlaceWords(
   ticketPlaces: readonly TicketPlaceRow[],
   sites: readonly SiteRow[],
   places: ReadonlyMap<number, JobMapPin>,
+  suggested: ReadonlyMap<number, JobMapPin> = new Map(),
 ): Map<number, JobPlaceWords> {
   const wanted = new Set(ticketIds)
   const siteById = new Map(sites.map((s) => [s.id, s]))
@@ -76,12 +81,26 @@ export function jobPlaceWords(
       maps: mapsHrefOf(at, at.address),
     })
   }
+  for (const id of wanted) {
+    const at = words.has(id) ? undefined : suggested.get(id)
+    if (!at) continue
+    const site = at.site_id == null ? undefined : siteById.get(at.site_id)
+    words.set(id, {
+      town: site?.name ?? at.city ?? at.street,
+      street: at.street ?? at.address,
+      maps: mapsHrefOf(at, at.address),
+      suggested: true,
+    })
+  }
   return words
 }
 
 const EMPTY: JobPlaces = new Map()
 
-export function useJobPlaceWords(ticketIds: MaybeRefOrGetter<readonly number[]>): ComputedRef<JobPlaces> {
+export function useJobPlaceWords(
+  ticketIds: MaybeRefOrGetter<readonly number[]>,
+  { suggestions = false }: { suggestions?: boolean } = {},
+): ComputedRef<JobPlaces> {
   const auth = useAuthStore()
   const { isOff } = useWorkspaceFeatures()
   const allowed = computed(() => auth.isTechnician && !isOff('places'))
@@ -90,15 +109,18 @@ export function useJobPlaceWords(ticketIds: MaybeRefOrGetter<readonly number[]>)
   const sites = useAggregate<SiteRow>('site')
 
   const ids = computed(() => (allowed.value ? toValue(ticketIds) : []))
-  /** Asked only when a job on the list has a place. */
-  const anyPlaced = computed(() => {
+  /** Asked only when a job on the list has a place, or might be suggested one. */
+  const asks = computed(() => {
+    if (suggestions) return ids.value.length > 0
     const wanted = new Set(ids.value)
     return ticketPlaces.value.some((p) => wanted.has(p.ticket_id))
   })
-  const { byTicket } = useJobPins(anyPlaced)
+  const { byTicket, suggestedByTicket } = useJobPins(asks, { suggestions })
 
   return computed(() =>
-    allowed.value && ids.value.length ? jobPlaceWords(ids.value, ticketPlaces.value, sites.value, byTicket.value) : EMPTY,
+    allowed.value && ids.value.length
+      ? jobPlaceWords(ids.value, ticketPlaces.value, sites.value, byTicket.value, suggestedByTicket.value)
+      : EMPTY,
   )
 }
 

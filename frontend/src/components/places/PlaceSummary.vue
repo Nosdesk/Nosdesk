@@ -5,7 +5,9 @@ here now, what is inside.
 
 It paints at once from what the tree already knows (the name, the address)
 and fills in from the place's brief, which Pinia Colada keeps between
-visits. A job reads the same way, through the ticket's own brief.
+visits. A job reads the same way, through the ticket's own brief. A job whose
+place is only suggested has no brief: it shows what the list knows, says
+"Suggested", and its ticket is where the place gets saved.
 -->
 <script setup lang="ts">
 import { computed } from 'vue'
@@ -31,6 +33,8 @@ const props = defineProps<{
   placeConfirmed?: boolean | null
   /** The locations inside, for a site or a location. */
   inside?: PlaceTreeRow[]
+  /** A job whose place is only suggested: its ticket, and the maps link. */
+  suggested?: { number: number; title: string; maps: string | null }
   phone?: boolean
   canEdit?: boolean
   /** The map is on, so a pin can be set or moved. */
@@ -56,25 +60,26 @@ const briefQuery = useWorkspaceQuery({
     if (p.kind === 'site') return placesService.siteBrief(p.id)
     return p.kind === 'loc' ? placesService.locationBrief(p.id) : placesService.ticketPlaceBrief(p.id)
   },
-  enabled: () => parsed.value !== null,
+  enabled: () => parsed.value !== null && !props.suggested,
 })
 const brief = computed(() => briefQuery.data.value ?? null)
 
 const isJob = computed(() => parsed.value?.kind === 'job')
-const ticket = computed(() => brief.value?.identity.ticket ?? null)
+const ticket = computed(() => props.suggested ?? brief.value?.identity.ticket ?? null)
 const title = computed(() => {
+  if (props.suggested) return props.name
   if (!isJob.value) return brief.value?.identity.location?.name ?? brief.value?.identity.site?.name ?? props.name
   return brief.value?.identity.label ?? brief.value?.where.address ?? props.address ?? t('places-job-address')
 })
 /** The address line. A job at an unnamed address has it as its title. */
 const addressLine = computed(() => {
   const address = brief.value?.where.address ?? props.address ?? null
-  if (isJob.value && !brief.value?.identity.label) return null
+  if (isJob.value && !props.suggested && !brief.value?.identity.label) return null
   return address
 })
 const noAddress = computed(() => !!brief.value && !isJob.value && brief.value.gaps.includes('no_address'))
 const approximate = computed(() => approximateWords(brief.value?.where, t, props.placeConfirmed))
-const maps = computed(() => mapsHref(brief.value))
+const maps = computed(() => (props.suggested ? props.suggested.maps : mapsHref(brief.value)))
 const pagePath = computed(() => brief.value?.hand_off.place_page ?? null)
 const notes = computed(() => brief.value?.getting_in.notes ?? [])
 const archived = computed(() => brief.value?.gaps.includes('archived') ?? false)
@@ -114,6 +119,7 @@ function openMaps(): void {
       <h2 class="font-semibold text-primary [overflow-wrap:anywhere]" :class="phone ? 'text-lg' : 'text-base'">{{ title }}</h2>
       <p v-if="addressLine" class="text-secondary" :class="phone ? 'text-base' : 'text-sm'">{{ addressLine }}</p>
       <p v-else-if="noAddress" class="text-secondary" :class="phone ? 'text-base' : 'text-sm'">{{ $t('places-no-fixed-address') }}</p>
+      <p v-if="suggested" class="text-secondary" :class="phone ? 'text-sm' : 'text-xs'" data-testid="place-suggested">{{ $t('places-job-suggested') }}</p>
       <p v-if="approximate" class="text-secondary" :class="phone ? 'text-sm' : 'text-xs'" data-testid="place-approximate">{{ approximate }}</p>
       <p v-if="archived" class="text-secondary" :class="phone ? 'text-sm' : 'text-xs'">{{ $t('places-archived') }}</p>
     </div>

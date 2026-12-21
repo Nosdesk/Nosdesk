@@ -189,7 +189,7 @@ describe('Places with the map on', () => {
       truncated: false,
     })
     const w = await mountAt()
-    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs', 'suggested'] })
     expect((mapProps.value!.pins as { id: string; lat: number }[]).find((p) => p.id === 'site:9')?.lat).toBe(-37.8561)
     expect(w.find('[data-row="site:9"]').text()).toContain('Windsor')
   })
@@ -293,6 +293,50 @@ describe('the Jobs segment', () => {
     expect(w.findAll('[role="radio"]')).toHaveLength(0)
     expect(w.find('[data-row="job:400"]').text()).toContain('Windsor')
     expect((mapProps.value!.pins as { id: string }[]).map((p) => p.id)).toEqual(['job:400'])
+  })
+})
+
+describe('a suggested place in Jobs', () => {
+  const suggestion = (key: string, siteId: number | null, ticketId: number) => ({
+    key, site_id: siteId, address_hash: siteId ? null : 'v1:abc', street: '12 High St', city: 'Windsor',
+    address: '12 High St, Windsor', latitude: -37.85, longitude: 144.99, precision: 'house', place_confirmed: true,
+    residential: !siteId, jobs: [{ ticket_id: ticketId, location_id: null }],
+  })
+  /** An open job with no place. */
+  function seedUnplaced(id: number, number: number, title: string): void {
+    seedJob(id, number, title, null)
+    pool.remove('ticket_place', id)
+  }
+
+  it('is listed and drawn as a suggestion, and its summary asks for no brief', async () => {
+    seedUnplaced(400, 412, 'Leaking tap')
+    places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], truncated: false, suggested: [suggestion('address:v1:abc', null, 400)] })
+    const w = await mountAt()
+    expect(w.find('[data-row="job:400"]').text()).toContain('job-place-suggested')
+    expect(mapProps.value!.pins).toMatchObject([{ id: 'job:400', suggested: true }])
+    await w.find('[data-row="job:400"]').trigger('click')
+    await flushPromises()
+    const summary = w.find('[data-testid="place-summary"]')
+    expect(summary.find('h2').text()).toBe('12 High St, Windsor')
+    expect(summary.find('[data-testid="place-suggested"]').exists()).toBe(true)
+    expect(summary.text()).toContain('places-open-ticket')
+    expect(places.ticketPlaceBrief).not.toHaveBeenCalled()
+  })
+
+  it('shares the pin of a job saved at the same site, which stays a saved place, and adds nothing to its count', async () => {
+    seedPlaces()
+    seedJob(400, 412, 'Lens fault on Camera 2', 1)
+    seedUnplaced(401, 418, 'Projector won’t wake')
+    const before = (await mountAt()).find('[data-row="site:1"]').text()
+    wrapper!.unmount()
+    places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], truncated: false, suggested: [suggestion('site:1', 1, 401)] })
+    const w = await mountAt('/places?show=jobs')
+    const pins = mapProps.value!.pins as { id: string; suggested?: boolean }[]
+    expect(pins.map((p) => [p.id, !!p.suggested])).toEqual([['site:1', false]])
+    expect(rowNames(w)).toHaveLength(2)
+    await router.push('/places')
+    await flushPromises()
+    expect(w.find('[data-row="site:1"]').text()).toBe(before)
   })
 })
 

@@ -24,10 +24,12 @@
 //!   assets to a site that exists already, as a string that names it.
 //! - `GET /api/places/sites/export`: the sites as CSV, staff only.
 //! - `GET /api/places/pins` (`bbox=west,south,east,north`,
-//!   `layers=sites,locations,jobs`, `client`): what a map of the workspace
+//!   `layers=sites,locations,jobs,suggested`, `client`): what a map of the workspace
 //!   draws, staff only (`repository::places::pins`). Sites and jobs when
 //!   `layers` isn't given. With no `bbox`, the jobs layer answers every open
 //!   job's place, pinned or not, so lists read their towns from it.
+//!   `suggested` answers the open jobs with no place, where their card
+//!   suggests one.
 //! - `GET /api/places/nearby` (`lat`, `lon`, `limit`): the pinned sites and
 //!   the unnamed places with open jobs nearest a point, nearest first, staff
 //!   only.
@@ -68,7 +70,7 @@ use crate::extractors::{is_api_token, AuthContext, TenantConn};
 use crate::models::{Site, SiteSource, SiteStatus, MANUAL_PIN_SOURCE};
 use crate::repository::places::contacts::{self, ContactInput};
 use crate::repository::places::locations::{self, LocationEdit, LocationInput, Placed};
-use crate::repository::places::pins::{self, PinFilter, Point};
+use crate::repository::places::pins::{self, OwnAddresses, PinFilter, Point};
 use crate::repository::places::sites::{
     self, BoundingBox, SiteCursor, SiteEdit, SiteFilter, SiteInput,
 };
@@ -1260,19 +1262,42 @@ pub struct PinsQuery {
     pub client: Option<String>,
 }
 
-/// `sites,locations,jobs` as the layers a map asked for; `None` for a name
-/// that isn't one.
-fn parse_layers(s: &str) -> Option<(bool, bool, bool)> {
-    let (mut sites, mut locations, mut jobs) = (false, false, false);
+/// The layers a map asked for by name.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Layers {
+    sites: bool,
+    locations: bool,
+    jobs: bool,
+    suggested: bool,
+}
+
+/// `sites,locations,jobs,suggested` as the layers a map asked for; `None`
+/// for a name that isn't one.
+fn parse_layers(s: &str) -> Option<Layers> {
+    let mut layers = Layers::default();
     for layer in s.split(',').map(str::trim).filter(|l| !l.is_empty()) {
         match layer {
-            "sites" => sites = true,
-            "locations" => locations = true,
-            "jobs" => jobs = true,
+            "sites" => layers.sites = true,
+            "locations" => layers.locations = true,
+            "jobs" => layers.jobs = true,
+            "suggested" => layers.suggested = true,
             _ => return None,
         }
     }
-    Some((sites, locations, jobs))
+    Some(layers)
+}
+
+/// Whose own address `auth` may be suggested, by the rule its contact
+/// details are read under (`user_contact::guard_contact_access`). An API
+/// token's places scope reads none.
+fn own_addresses(auth: &AuthContext) -> OwnAddresses {
+    if auth.workspace_binding.is_some() {
+        OwnAddresses::None
+    } else if auth.is_workspace_admin() {
+        OwnAddresses::Anyone
+    } else {
+        OwnAddresses::Requesters
+    }
 }
 
 /// `GET /api/places/pins`: what a map of the workspace draws. Anyone but
@@ -1293,12 +1318,13 @@ pub async fn map_pins(
     }
     if let Some(layers) = query.layers.as_deref() {
         match parse_layers(layers) {
-            Some((sites, locations, jobs)) => {
-                filter.sites = sites;
-                filter.locations = locations;
-                filter.jobs = jobs;
+            Some(layers) => {
+                filter.sites = layers.sites;
+                filter.locations = layers.locations;
+                filter.jobs = layers.jobs;
+                filter.suggested = layers.suggested.then(|| own_addresses(&auth));
             }
-            None => return errors::bad_request("layers are sites, locations and jobs"),
+            None => return errors::bad_request("layers are sites, locations, jobs and suggested"),
         }
     }
     match query.client.as_deref().map(str::trim) {
@@ -1354,9 +1380,24 @@ mod tests {
 
     #[test]
     fn layers_are_named_and_an_unknown_one_is_refused() {
-        assert_eq!(parse_layers("sites,jobs"), Some((true, false, true)));
-        assert_eq!(parse_layers(" locations "), Some((false, true, false)));
-        assert_eq!(parse_layers(""), Some((false, false, false)));
+        let none = Layers::default;
+        assert_eq!(
+            parse_layers("sites,jobs"),
+            Some(Layers {
+                sites: true,
+                jobs: true,
+                ..none()
+            })
+        );
+        assert_eq!(
+            parse_layers(" locations ,suggested"),
+            Some(Layers {
+                locations: true,
+                suggested: true,
+                ..none()
+            })
+        );
+        assert_eq!(parse_layers(""), Some(none()));
         assert_eq!(parse_layers("sites,people"), None);
     }
 

@@ -464,7 +464,8 @@ const reasonText = computed(() => {
 })
 
 function pinName(p: MapPin): string {
-  const name = approximateReason(quality(p)) ? t('location-map-pin-approximate', { label: p.label }) : p.label
+  const place = approximateReason(quality(p)) ? t('location-map-pin-approximate', { label: p.label }) : p.label
+  const name = p.suggested ? t('location-map-pin-suggested', { name: place }) : place
   return hasOrder(p) ? t('location-map-pin-numbered', { order: p.order!, name }) : name
 }
 
@@ -1070,6 +1071,7 @@ defineExpose({
             :class="[
               `nd-map-${kindOf(pin)}`,
               {
+                'nd-map-suggested': pin.suggested,
                 'nd-map-selected': pin.id === selected,
                 'nd-map-highlighted': pin.id === highlighted,
                 'nd-map-dragging': dragging?.id === pin.id,
@@ -1445,6 +1447,21 @@ button.nd-map-hit {
   stroke: var(--nd-map-pin);
   stroke-width: 2;
 }
+/* Dashed: a place suggested for a job, which nobody has saved. */
+.nd-map-suggested .nd-map-marker-body {
+  fill: var(--nd-map-halo);
+  stroke: var(--nd-map-pin);
+  stroke-width: 2.5;
+  stroke-dasharray: 4 2.5;
+}
+.nd-map-suggested .nd-map-marker-eye {
+  fill: none;
+  stroke: var(--nd-map-pin);
+  stroke-width: 2;
+}
+.nd-map-suggested .nd-map-circle {
+  border-style: dashed;
+}
 .nd-map-selected .nd-map-glyph,
 .nd-map-dragging .nd-map-glyph {
   transform: scale(1.25);
@@ -1466,7 +1483,8 @@ button.nd-map-hit {
   color: var(--nd-map-halo);
   font-variant-numeric: tabular-nums;
 }
-.nd-map-hollow .nd-map-order {
+.nd-map-hollow .nd-map-order,
+.nd-map-suggested .nd-map-order {
   color: var(--nd-map-pin);
 }
 

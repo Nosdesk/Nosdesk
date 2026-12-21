@@ -192,6 +192,22 @@ describe('My day beside its map', () => {
     expect(shown).toHaveBeenLastCalledWith(true)
   })
 
+  it('numbers a suggested place with the rest, and says it is a suggestion', async () => {
+    const answer = await places.pins()
+    places.pins.mockResolvedValue({ ...answer, suggested: [at('address:v1:d', [440], { city: 'Prahran' })] })
+    const w = await mountDay(true)
+    const pins = mapProps.value!.pins as { id: string; order: number; suggested?: boolean }[]
+    expect(pins.map((p) => [p.id, p.order, p.suggested])).toEqual([
+      ['job:412', 1, false],
+      ['job:418', 2, false],
+      ['job:440', 3, true],
+      ['job:433', 4, false],
+    ])
+    expect(w.find('[data-row="440"] [data-row-place]').text()).toContain('job-place-suggested')
+    expect(w.find('[data-row="412"] [data-row-place]').text()).toBe('Windsor')
+    expect(w.find('[data-day-unplaced]').exists()).toBe(false)
+  })
+
   it('the control goes back to the list alone, and the map unmounts', async () => {
     const w = await mountDay(true)
     await w.find('[data-testid="day-map-toggle"]').trigger('click')

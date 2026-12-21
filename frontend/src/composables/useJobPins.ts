@@ -11,6 +11,11 @@
  * reason. Places, My day and the calendar all read this one answer, kept
  * by Pinia Colada, and it is asked again when a place changes in the pool.
  *
+ * A job with no place may still have a suggested one, by the rule its
+ * ticket's card uses. Those come apart from the rest, only to a caller that
+ * asks, and say "Suggested" wherever they show: nothing is saved until
+ * someone taps Use for this job.
+ *
  * Staff only, and nothing while the Places area is off: then the server is
  * asked nothing and every map is empty.
  */
@@ -25,14 +30,19 @@ import type {
   SiteRow,
   TicketPlaceRow,
 } from '@nosdesk/core/types/places'
+import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
 import { useAuthStore } from '@/stores/auth'
+import type { SyncTicket } from '@/sync/stores/tickets'
 
 export interface UseJobPins {
   /** The place each open job is at, by ticket. A job with no place, or one
    *  the answer hasn't caught up with, has no entry. */
   byTicket: ComputedRef<ReadonlyMap<number, JobMapPin>>
+  /** Where each open job with no place might be, by ticket. Empty unless
+   *  asked for with `suggestions`. */
+  suggestedByTicket: ComputedRef<ReadonlyMap<number, JobMapPin>>
   /** Every place with an open job. */
   groups: ComputedRef<readonly JobMapPin[]>
   /** Every live site with a pin, a home's too. */
@@ -48,25 +58,40 @@ export function jobPinsByTicket(groups: readonly JobMapPin[]): Map<number, JobMa
   return map
 }
 
-const LAYERS = ['sites', 'locations', 'jobs'] as const
+export interface JobPinsOptions {
+  /** Draws the sites too (Places): asks while there is a site as well, and
+   *  again when a site or location changes. */
+  withSites?: boolean
+  /** Shows suggested places: asks with no job placed yet, and again when a
+   *  job that might gain one arrives or changes hands. */
+  suggestions?: boolean
+}
+
+const NONE: ReadonlyMap<number, JobMapPin> = new Map()
+
+const LAYERS = ['sites', 'locations', 'jobs', 'suggested'] as const
 
 /**
  * `wanted` false asks the server nothing. A list of jobs asks only while a
- * ticket has a place; `withSites` (Places, which draws the sites too) asks
- * while there is a site as well, and again when a site or location changes.
+ * ticket has a place, unless its options say otherwise.
  */
-export function useJobPins(wanted: MaybeRefOrGetter<boolean> = true, withSites = false): UseJobPins {
+export function useJobPins(
+  wanted: MaybeRefOrGetter<boolean> = true,
+  { withSites = false, suggestions = false }: JobPinsOptions = {},
+): UseJobPins {
   const auth = useAuthStore()
   const { isOff } = useWorkspaceFeatures()
   const ticketPlaces = useAggregate<TicketPlaceRow>('ticket_place')
   const poolSites = useAggregate<SiteRow>('site')
   const poolLocations = useAggregate<SiteLocationRow>('site_location')
+  const tickets = useAggregate<SyncTicket>('ticket')
   const enabled = computed(() => auth.isTechnician && !isOff('places') && toValue(wanted))
 
   const query = useWorkspaceQuery({
     key: placesKeys.mapPins,
     query: () => placesService.pins({ layers: [...LAYERS] }),
-    enabled: () => enabled.value && (ticketPlaces.value.length > 0 || (withSites && poolSites.value.length > 0)),
+    enabled: () =>
+      enabled.value && (suggestions || ticketPlaces.value.length > 0 || (withSites && poolSites.value.length > 0)),
   })
 
   // A place set, changed or taken off, here or by anyone: read again.
@@ -81,11 +106,37 @@ export function useJobPins(wanted: MaybeRefOrGetter<boolean> = true, withSites =
     if (before !== undefined && now !== before && enabled.value) void query.refetch()
   })
 
+  // A job that might gain a suggestion, or whose requester or assignee has
+  // changed: read again. One that closed or was placed needs no read.
+  const placed = computed(() => new Set(ticketPlaces.value.map((p) => p.ticket_id)))
+  const unplaced = computed(() => {
+    const seen = new Set<string>()
+    if (!suggestions || !enabled.value) return seen
+    for (const ticket of tickets.value) {
+      if (!ticket.requester_uuid || placed.value.has(ticket.id)) continue
+      const category = ticket.workflow_state?.category
+      if (category && coarseStatusBucket(category) === 'closed') continue
+      seen.add(`${ticket.id}:${ticket.requester_uuid}:${ticket.assignee_uuid ?? ''}`)
+    }
+    return seen
+  })
+  watch(unplaced, (now, before) => {
+    if (enabled.value && [...now].some((job) => !before.has(job))) void query.refetch()
+  })
+
   const answer = computed(() => (enabled.value ? (query.data.value ?? null) : null))
   const groups = computed<readonly JobMapPin[]>(() => answer.value?.jobs ?? [])
   return {
     groups,
     byTicket: computed(() => jobPinsByTicket(groups.value)),
+    suggestedByTicket: computed(() => {
+      const found = suggestions ? answer.value?.suggested : undefined
+      if (!found?.length) return NONE
+      // A job placed since the answer has its own place.
+      const map = jobPinsByTicket(found)
+      for (const id of placed.value) map.delete(id)
+      return map
+    }),
     sites: computed(() => answer.value?.sites ?? []),
     locations: computed(() => answer.value?.locations ?? []),
   }

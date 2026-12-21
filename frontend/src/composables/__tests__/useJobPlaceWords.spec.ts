@@ -87,10 +87,10 @@ function layer(...groups: ReturnType<typeof group>[]) {
 let wrapper: VueWrapper | null = null
 let result: ComputedRef<JobPlaces>
 
-async function use(ids: Ref<number[]>): Promise<void> {
+async function use(ids: Ref<number[]>, options: { suggestions?: boolean } = {}): Promise<void> {
   const Host = defineComponent({
     setup() {
-      result = useJobPlaceWords(ids)
+      result = useJobPlaceWords(ids, options)
       return () => h('div')
     },
   })
@@ -125,7 +125,7 @@ describe('useJobPlaceWords', () => {
     placed(412, null)
     layer(group([412]))
     await use(ref([412]))
-    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs'] })
+    expect(places.pins).toHaveBeenCalledWith({ layers: ['sites', 'locations', 'jobs', 'suggested'] })
     expect(result.value.get(412)).toMatchObject({ town: 'Windsor', street: '27 Earl St' })
   })
 
@@ -201,6 +201,50 @@ describe('useJobPlaceWords', () => {
     expect(result.value.get(726)).toMatchObject({ town: 'Head office', street: '14 Church St, Richmond VIC 3121' })
     expect(result.value.get(726)?.maps).toContain('-37.811600,145.000300')
     expect(decodeURIComponent(result.value.get(726)?.maps ?? '')).not.toContain('18 Church St')
+  })
+
+  describe('with suggestions', () => {
+    const suggest = (...groups: ReturnType<typeof group>[]) =>
+      places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], suggested: groups, truncated: false })
+
+    it('says where a job with no place might be, marked as suggested', async () => {
+      site(1, 'Depot')
+      suggest(group([1], { key: 'site:1', site_id: 1, address_hash: null }), group([2]))
+      await use(ref([1, 2]), { suggestions: true })
+      expect(result.value.get(1)).toMatchObject({ town: 'Depot', suggested: true })
+      expect(result.value.get(2)).toMatchObject({ town: 'Windsor', street: '27 Earl St', suggested: true })
+    })
+
+    it('gives way to the job’s own place the moment it has one', async () => {
+      site(1, 'Depot')
+      suggest(group([1]))
+      await use(ref([1]), { suggestions: true })
+      placed(1, 1)
+      await flushPromises()
+      expect(result.value.get(1)?.town).toBe('Depot')
+      expect(result.value.get(1)?.suggested).toBeUndefined()
+    })
+
+    it('reads again when a job changes hands, and not when one closes', async () => {
+      const ticket = (extra: Record<string, unknown> = {}) =>
+        pool.upsert('ticket', 1, { id: 1, number: 1, requester_uuid: 'u-1', assignee_uuid: null, workflow_state: { category: 'backlog' }, updated_at: NOW, ...extra })
+      ticket()
+      await use(ref([1]), { suggestions: true })
+      expect(places.pins).toHaveBeenCalledTimes(1)
+      ticket({ assignee_uuid: 'u-2', updated_at: '2026-12-02T00:00:00Z' })
+      await flushPromises()
+      expect(places.pins).toHaveBeenCalledTimes(2)
+      ticket({ assignee_uuid: 'u-2', workflow_state: { category: 'done' }, updated_at: '2026-12-03T00:00:00Z' })
+      await flushPromises()
+      expect(places.pins).toHaveBeenCalledTimes(2)
+    })
+
+    it('are left out for a list that didn’t ask', async () => {
+      placed(9, null)
+      suggest(group([1]))
+      await use(ref([1, 9]))
+      expect(result.value.has(1)).toBe(false)
+    })
   })
 
   it('asks the server nothing for a list with no placed job', async () => {

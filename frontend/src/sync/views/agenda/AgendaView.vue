@@ -143,10 +143,16 @@ const isCarried = (card: CardData) => {
 // --- Places --------------------------------------------------------------
 
 /** Where each job on the page is, read once for the whole list. */
-const places = useJobPlaceWords(() =>
-  [...props.plan.overdue, ...props.plan.booked, ...props.plan.anyTime, ...props.plan.undated].map((c) => c.id),
+const places = useJobPlaceWords(
+  () => [...props.plan.overdue, ...props.plan.booked, ...props.plan.anyTime, ...props.plan.undated].map((c) => c.id),
+  { suggestions: true },
 )
-const placeOf = (id: number) => places.value.get(id)?.town ?? null
+/** A place only suggested for the job says so: it isn't saved. */
+const placeOf = (id: number) => {
+  const words = places.value.get(id)
+  if (!words?.town) return null
+  return words.suggested ? fluent.$t('job-place-suggested', { place: words.town }) : words.town
+}
 
 /** The next job: the first of today, in the day's order, that isn't done.
  *  Only today has one. */
@@ -165,18 +171,20 @@ const nextOf = (id: number) => {
 
 const { mapOn, tileSource } = usePlacesMap()
 const { isMobile: phone } = useMobileDetection('md')
-const { byTicket: jobPlaces } = useJobPins(() => mapOn.value && count.value > 0)
+const { byTicket: jobPlaces, suggestedByTicket } = useJobPins(() => mapOn.value && count.value > 0, { suggestions: true })
 
 /** A pin for each job of the day that has one, numbered in the day's
  *  order: Booked by time, then Any time. A job with no pin takes no number,
- *  so the numerals on the map run 1, 2, 3 with none missing. */
+ *  so the numerals on the map run 1, 2, 3 with none missing. A suggested
+ *  place is numbered with the rest, and its pin is drawn as a suggestion. */
 const dayPins = computed<MapPin[]>(() => {
   if (!mapOn.value) return []
   const pins: MapPin[] = []
   for (const card of [...props.plan.booked, ...props.plan.anyTime]) {
-    const at = jobPlaces.value.get(card.id)
+    const saved = jobPlaces.value.get(card.id)
+    const at = saved ?? suggestedByTicket.value.get(card.id)
     const pin = at ? pinOf(jobKey(card.id), card.title, at, at.address, at.city) : null
-    if (pin) pins.push({ ...pin, order: pins.length + 1 })
+    if (pin) pins.push({ ...pin, order: pins.length + 1, suggested: !saved })
   }
   return pins
 })

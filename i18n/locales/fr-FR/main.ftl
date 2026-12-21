@@ -14233,6 +14233,9 @@ plan-day-show-map = Afficher la journée sur une carte
 plan-day-show-list = Afficher la journée en liste seule
 plan-day-map-label = Les tâches du jour, numérotées dans l’ordre de la journée
 plan-row-pin = Repère { $order } sur la carte
+job-place-suggested = Suggestion : { $place }
+location-map-pin-suggested = { $name }, suggestion
+places-job-suggested = Suggestion. Ouvrez le ticket pour l’utiliser.
 plan-day-map-unplaced =
     { $count ->
         [one] 1 tâche n’a pas de repère sur la carte.

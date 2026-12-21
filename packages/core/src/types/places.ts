@@ -254,13 +254,16 @@ export interface JobMapPin {
   distance_m?: number;
 }
 
-export type MapPinLayer = 'sites' | 'locations' | 'jobs';
+export type MapPinLayer = 'sites' | 'locations' | 'jobs' | 'suggested';
 
 /** `GET /api/places/pins`. */
 export interface MapPins {
   sites: SiteMapPin[];
   locations: LocationMapPin[];
   jobs: JobMapPin[];
+  /** Where each open job with no place might be, when asked for. None of it
+   *  is saved: say "Suggested" beside each. */
+  suggested?: JobMapPin[];
   /** A layer held more than the server reads at once: ask for a smaller box. */
   truncated: boolean;
 }

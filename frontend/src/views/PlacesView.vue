@@ -390,7 +390,16 @@ const summary = computed(() => {
   const key = selected.value
   if (!key || selectedClient.value) return null
   const job = selectedJob.value
-  if (job) return { subject: key, name: job.where ?? job.title, address: null, placeConfirmed: null, inside: [] }
+  if (job) {
+    return {
+      subject: key,
+      name: job.suggested?.name ?? job.where ?? job.title,
+      address: job.suggested?.address ?? null,
+      placeConfirmed: null,
+      inside: [],
+      suggested: job.suggested ? { number: job.number, title: job.title, maps: job.suggested.maps } : undefined,
+    }
+  }
   const site = selectedSite.value
   const location = selectedLocation.value
   return {

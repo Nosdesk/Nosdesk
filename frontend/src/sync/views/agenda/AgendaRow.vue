@@ -50,7 +50,8 @@ const props = defineProps<{
   /** Shown without its time (a job carried in from an earlier day, whose
    *  time belongs to that day). */
   timeless?: boolean
-  /** Where the job is: a town, or a site's name. */
+  /** Where the job is: a town, or a site's name; "Suggested: …" for a
+   *  place nobody has saved. */
   place?: string | null
   /** The next job of today: its street and the maps link, on a line of
    *  their own. */

@@ -14224,6 +14224,9 @@ plan-day-show-map = De dag op een kaart tonen
 plan-day-show-list = De dag alleen als lijst tonen
 plan-day-map-label = De taken van de dag, genummerd in de volgorde van de dag
 plan-row-pin = Speld { $order } op de kaart
+job-place-suggested = Suggestie: { $place }
+location-map-pin-suggested = { $name }, suggestie
+places-job-suggested = Suggestie. Open het ticket om deze te gebruiken.
 plan-day-map-unplaced =
     { $count ->
         [one] 1 taak heeft geen speld op de kaart.

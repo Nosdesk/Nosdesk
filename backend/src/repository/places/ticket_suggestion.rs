@@ -17,11 +17,17 @@
 //! A site is suggested only while it is active: live, and its status
 //! `active`. An archived site, or a planned or closed one, falls through to
 //! the next rule; so does a work location that is archived, to its site.
+//! [`choices`] is that rule, for one person or many: the card asks it for its
+//! requester, and My day and the jobs map for each open job with no place
+//! (`pins`), so they never disagree.
+//!
 //! The preview is the copy choosing the site would make
 //! ([`ticket_places::resolve`]), so the card shows exactly what "Use for this
 //! job" stores. Nothing is written: the suggestion is read live, every time.
 //!
 //! Staff only, as the card is: anyone else is suggested nothing.
+
+use std::collections::HashMap;
 
 use diesel::prelude::*;
 use serde_json::{json, Value};
@@ -33,7 +39,7 @@ use super::{clients, PlaceError};
 use crate::db::DbConnection;
 use crate::models::{Client, SiteStatus, TicketPlaceCopy};
 use crate::schema::sites as site_rows;
-use crate::schema::{tickets, user_profiles};
+use crate::schema::{site_locations, tickets, user_profiles};
 
 /// Why a site is suggested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,79 +83,119 @@ struct Profile {
     client_id: Option<i32>,
 }
 
-fn profile_of(conn: &mut DbConnection, person: Uuid) -> QueryResult<Profile> {
-    let row: Option<(Option<i32>, Option<i32>, Option<i32>)> = user_profiles::table
-        .filter(user_profiles::user_uuid.eq(person))
+/// The place the order above picks for a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    Site {
+        reason: SiteReason,
+        site_id: i32,
+        location_id: Option<i32>,
+    },
+    OwnAddress,
+    Nothing,
+}
+
+/// The order, for one profile. `active` holds each active site the profile
+/// could mean and its client; `locations` each live location and its site.
+fn choose(
+    profile: Profile,
+    active: &HashMap<i32, Option<i32>>,
+    locations: &HashMap<i32, i32>,
+) -> Choice {
+    if let Some(site_id) = profile.site_id.filter(|id| active.contains_key(id)) {
+        return Choice::Site {
+            reason: SiteReason::WorkSite,
+            site_id,
+            location_id: profile
+                .location_id
+                .filter(|id| locations.get(id) == Some(&site_id)),
+        };
+    }
+    let Some(client_id) = profile.client_id else {
+        return Choice::OwnAddress;
+    };
+    let mut theirs = active
+        .iter()
+        .filter(|(_, client)| **client == Some(client_id))
+        .map(|(id, _)| *id);
+    match (theirs.next(), theirs.next()) {
+        (Some(site_id), None) => Choice::Site {
+            reason: SiteReason::ClientSite,
+            site_id,
+            location_id: None,
+        },
+        _ => Choice::Nothing,
+    }
+}
+
+/// What is suggested for a job each of `people` asks for, read as `reader`.
+/// Staff only: anyone else's answer is empty.
+pub(super) fn choices(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    people: &[Uuid],
+) -> QueryResult<HashMap<Uuid, Choice>> {
+    let (Some(site_query), Some(location_query)) =
+        (access::sites_query(reader), access::locations_query(reader))
+    else {
+        return Ok(HashMap::new());
+    };
+    if !reader.sees_everything() || people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    type Row = (Uuid, Option<i32>, Option<i32>, Option<i32>);
+    let rows: Vec<Row> = user_profiles::table
+        .filter(user_profiles::user_uuid.eq_any(people))
+        .filter(user_profiles::workspace_id.eq(crate::repository::pinned_workspace()))
         .select((
+            user_profiles::user_uuid,
             user_profiles::site_id,
             user_profiles::location_id,
             user_profiles::client_id,
         ))
-        .first(conn)
-        .optional()?;
-    Ok(row
-        .map(|(site_id, location_id, client_id)| Profile {
-            site_id,
-            location_id,
-            client_id,
+        .load(conn)?;
+    let profiles: HashMap<Uuid, Profile> = rows
+        .into_iter()
+        .map(|(person, site_id, location_id, client_id)| {
+            (
+                person,
+                Profile {
+                    site_id,
+                    location_id,
+                    client_id,
+                },
+            )
         })
-        .unwrap_or_default())
-}
-
-/// The copy choosing `site_id` (and `location_id`) would make, while the site
-/// is active and the reader sees it. An archived location falls back to the
-/// site alone; anything else that can't be chosen is no suggestion.
-fn active_site_copy(
-    conn: &mut DbConnection,
-    reader: &PlaceReader,
-    site_id: i32,
-    location_id: Option<i32>,
-) -> Result<Option<TicketPlaceCopy>, PlaceError> {
-    let Some(site) = super::sites::get(conn, reader, site_id)? else {
-        return Ok(None);
-    };
-    if site.archived_at.is_some() || site.status != SiteStatus::Active.as_str() {
-        return Ok(None);
-    }
-    let attempts = match location_id {
-        Some(location) => vec![Some(location), None],
-        None => vec![None],
-    };
-    for location_id in attempts {
-        let input = PlaceInput {
-            source: PlaceSource::Site {
-                site_id: Some(site_id),
-                location_id,
-            },
-            residential: None,
-        };
-        match ticket_places::resolve(conn, reader, &input) {
-            Ok(copy) => return Ok(Some(copy)),
-            Err(PlaceError::Db(e)) => return Err(PlaceError::Db(e)),
-            Err(_) => continue,
-        }
-    }
-    Ok(None)
-}
-
-/// The client's active sites, up to two: one is a suggestion, two are a
-/// choice the picker offers.
-fn active_sites_of_client(
-    conn: &mut DbConnection,
-    reader: &PlaceReader,
-    client_id: i32,
-) -> QueryResult<Vec<i32>> {
-    let Some(query) = access::sites_query(reader) else {
-        return Ok(Vec::new());
-    };
-    query
-        .filter(site_rows::client_id.eq(client_id))
+        .collect();
+    let work_sites: Vec<i32> = profiles.values().filter_map(|p| p.site_id).collect();
+    let work_locations: Vec<i32> = profiles.values().filter_map(|p| p.location_id).collect();
+    let clients: Vec<i32> = profiles.values().filter_map(|p| p.client_id).collect();
+    let active: HashMap<i32, Option<i32>> = site_query
         .filter(site_rows::archived_at.is_null())
         .filter(site_rows::status.eq(SiteStatus::Active.as_str()))
-        .order(site_rows::id)
-        .limit(2)
-        .select(site_rows::id)
-        .load(conn)
+        .filter(site_rows::id.eq_any(work_sites).or(
+            site_rows::client_id.is_not_null().and(
+                site_rows::client_id.eq_any(clients.into_iter().map(Some).collect::<Vec<_>>()),
+            ),
+        ))
+        .select((site_rows::id, site_rows::client_id))
+        .load::<(i32, Option<i32>)>(conn)?
+        .into_iter()
+        .collect();
+    let locations: HashMap<i32, i32> = location_query
+        .filter(site_locations::archived_at.is_null())
+        .filter(site_locations::id.eq_any(work_locations))
+        .select((site_locations::id, site_locations::site_id))
+        .load::<(i32, i32)>(conn)?
+        .into_iter()
+        .collect();
+    Ok(people
+        .iter()
+        .map(|person| {
+            let profile = profiles.get(person).copied().unwrap_or_default();
+            (*person, choose(profile, &active, &locations))
+        })
+        .collect())
 }
 
 /// What the card suggests for ticket `ticket_id`, read as `reader`. Nothing
@@ -174,22 +220,29 @@ pub fn for_ticket(
     if ticket_places::get(conn, reader, ticket_id)?.is_some() {
         return Ok(Suggestion::Nothing);
     }
-    let profile = profile_of(conn, person)?;
-
-    if let Some(site_id) = profile.site_id {
-        if let Some(copy) = active_site_copy(conn, reader, site_id, profile.location_id)? {
-            return site(conn, reader, SiteReason::WorkSite, copy);
+    match choices(conn, reader, &[person])?.get(&person) {
+        Some(Choice::Site {
+            reason,
+            site_id,
+            location_id,
+        }) => {
+            let input = PlaceInput {
+                source: PlaceSource::Site {
+                    site_id: Some(*site_id),
+                    location_id: *location_id,
+                },
+                residential: None,
+            };
+            match ticket_places::resolve(conn, reader, &input) {
+                Ok(copy) => site(conn, reader, *reason, copy),
+                Err(PlaceError::Db(e)) => Err(PlaceError::Db(e)),
+                // Archived or gone since the rule read it.
+                Err(_) => Ok(Suggestion::Nothing),
+            }
         }
+        Some(Choice::OwnAddress) => Ok(Suggestion::OwnAddress { person }),
+        Some(Choice::Nothing) | None => Ok(Suggestion::Nothing),
     }
-    let Some(client_id) = profile.client_id else {
-        return Ok(Suggestion::OwnAddress { person });
-    };
-    if let [only] = active_sites_of_client(conn, reader, client_id)?[..] {
-        if let Some(copy) = active_site_copy(conn, reader, only, None)? {
-            return site(conn, reader, SiteReason::ClientSite, copy);
-        }
-    }
-    Ok(Suggestion::Nothing)
 }
 
 fn site(
@@ -246,5 +299,48 @@ pub fn rest_json(suggestion: &Suggestion) -> Value {
             "person_uuid": person,
         }),
         Suggestion::Nothing => json!({ "kind": "none" }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_they_work_then_their_clients_only_site_then_their_address() {
+        let profile = |site_id, location_id, client_id| Profile {
+            site_id,
+            location_id,
+            client_id,
+        };
+        // Sites 1 (no client), 2 (client 7), 3 and 4 (client 8).
+        let active = HashMap::from([(1, None), (2, Some(7)), (3, Some(8)), (4, Some(8))]);
+        let locations = HashMap::from([(10, 1), (20, 2)]);
+        let pick = |p| choose(p, &active, &locations);
+        let site = |reason, site_id, location_id| Choice::Site {
+            reason,
+            site_id,
+            location_id,
+        };
+        use SiteReason::{ClientSite, WorkSite};
+        assert_eq!(
+            pick(profile(Some(1), Some(10), Some(7))),
+            site(WorkSite, 1, Some(10))
+        );
+        // A location that is archived, or inside another site, is left off.
+        assert_eq!(
+            pick(profile(Some(1), Some(20), None)),
+            site(WorkSite, 1, None)
+        );
+        // A work site that isn't active falls through.
+        assert_eq!(
+            pick(profile(Some(9), None, Some(7))),
+            site(ClientSite, 2, None)
+        );
+        assert_eq!(pick(profile(Some(9), None, None)), Choice::OwnAddress);
+        assert_eq!(pick(Profile::default()), Choice::OwnAddress);
+        // Several sites, or none, are for the picker, never their home.
+        assert_eq!(pick(profile(None, None, Some(8))), Choice::Nothing);
+        assert_eq!(pick(profile(None, None, Some(99))), Choice::Nothing);
     }
 }

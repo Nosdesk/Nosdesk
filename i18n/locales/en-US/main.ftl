@@ -12398,6 +12398,9 @@ plan-day-show-map = Show the day on a map
 plan-day-show-list = Show the day as a list only
 plan-day-map-label = The day’s jobs, numbered in the day’s order
 plan-row-pin = Pin { $order } on the map
+job-place-suggested = Suggested: { $place }
+location-map-pin-suggested = { $name }, suggested
+places-job-suggested = Suggested. Open the ticket to use it.
 plan-day-map-unplaced =
     { $count ->
         [one] 1 job has no pin on the map.

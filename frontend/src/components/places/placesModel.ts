@@ -491,6 +491,9 @@ export interface JobView {
   /** Where, in words: the place's name path, or a town once the address
    *  has loaded. Null for an address not read yet. */
   where: string | null
+  /** The job has no place and this is the one its card suggests: the row
+   *  says so, and the summary reads from here, since there is no brief. */
+  suggested?: { name: string; address: string | null; maps: string | null }
 }
 
 export type JobDay = 'earlier' | 'today' | 'tomorrow' | 'later' | 'none'
@@ -528,11 +531,12 @@ export function groupJobs(
 }
 
 export function jobRow(job: JobView, t: Translate): PlaceTreeRow {
+  const where = job.where ?? t('places-job-address')
   return {
     id: jobKey(job.ticketId),
     level: 0,
     name: job.title,
-    sub: [`#${job.number}`, job.where ?? t('places-job-address')].join(' · '),
+    sub: [`#${job.number}`, job.suggested ? t('job-place-suggested', { place: where }) : where].join(' · '),
     aside: job.time ?? undefined,
   }
 }
