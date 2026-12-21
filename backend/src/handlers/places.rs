@@ -549,6 +549,9 @@ pub struct UpdateSiteBody {
     pub notes: Option<Option<String>>,
     #[serde(default)]
     pub residential: Option<bool>,
+    /// Whose home it is, or `null` for nobody named.
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub origin_person_uuid: Option<Option<Uuid>>,
     #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
     pub external_ref: Option<Option<String>>,
     /// Another client, or `null` for the workspace's own.
@@ -580,6 +583,7 @@ pub async fn update_site(
         time_zone: b.time_zone,
         notes: b.notes,
         residential: b.residential,
+        origin_person_uuid: b.origin_person_uuid,
         external_ref: b.external_ref,
         client_id: b.client_id,
     };

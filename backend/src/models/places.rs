@@ -249,6 +249,7 @@ pub struct SiteChanges {
     pub time_zone: Option<Option<String>>,
     pub notes: Option<Option<String>>,
     pub residential: Option<bool>,
+    pub origin_person_uuid: Option<Option<Uuid>>,
     pub external_ref: Option<Option<String>>,
     pub archived_at: Option<Option<DateTime<Utc>>>,
     pub client_id: Option<Option<i32>>,
@@ -269,6 +270,7 @@ impl SiteChanges {
             && self.time_zone.is_none()
             && self.notes.is_none()
             && self.residential.is_none()
+            && self.origin_person_uuid.is_none()
             && self.external_ref.is_none()
             && self.archived_at.is_none()
             && self.client_id.is_none()

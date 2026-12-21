@@ -5,7 +5,7 @@
 //! every path that copies identity today: their tickets and inbound mail,
 //! replies quoting and mentioning them, mail sent to them, staff notifications, searches for
 //! them, the audit trail and sync history, webhook deliveries, the search
-//! index and their files.
+//! index, their home and what was named after it, and their files.
 //! The sweep runs twice: for an account, soft deleted and then purged as the
 //! scheduled job purges one (`purge_user_with_mail`), and for a contact of the
 //! workspace, erased in place by the engine (`repository::person_erasure`)
@@ -260,6 +260,229 @@ fn search_hits(search: &SearchService, workspace_id: i32, canaries: &Canaries) -
         .into_iter()
         .map(|r| format!("search.{}", r.entity_type))
         .collect()
+}
+
+/// The person's home as the workspace holds it, all of it in canaries but the
+/// suburb and postcode an erasure keeps.
+struct Home {
+    site: i32,
+    /// Jobs at the home: at the site, and at its address typed out and marked
+    /// a business.
+    tickets: [i32; 2],
+}
+
+/// A home with a room, named and written about, that nobody linked to the
+/// person: only their home address finds it. An asset moved into the room and
+/// a stand-in there keep its name path; one job is at it, another at its
+/// address, marked a business. The person is a contact of an office too.
+fn seed_home(
+    conn: &mut TestPooledConn,
+    ws: i32,
+    person: Uuid,
+    ticket_id: i32,
+    c: &Canaries,
+) -> Home {
+    use backend::models::{AddressParts, MoveReason, NewAsset};
+    use backend::repository::asset_places::{self, MoveInput, Place};
+    use backend::repository::places::{
+        contacts, locations, sites,
+        ticket_places::{self, PlaceInput, PlaceSource},
+        PlaceError, PlaceReader,
+    };
+    let street = c.of("home_street");
+    with_actor_bypass_context(conn, &ActorContext::system(REF), |conn| {
+        pin_workspace(conn, ws)?;
+        diesel::sql_query(
+            "INSERT INTO user_addresses (user_uuid, address_type, street, city, postal_code) \
+             VALUES ($1, 'home', $2, 'Windsor', '3181')",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(person)
+        .bind::<Text, _>(&street)
+        .execute(conn)?;
+        let staff = PlaceReader::Staff;
+        let address = AddressParts {
+            street: Some(street.clone()),
+            city: Some("Windsor".into()),
+            postal_code: Some("3181".into()),
+            ..Default::default()
+        };
+        let state = backend::repository::workflow_states::default_state(conn)?;
+        let typed = create_ticket_with_annotation(
+            conn,
+            NewTicket {
+                title: "New router".to_string(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(person),
+                ..Default::default()
+            },
+            TicketCreationAnnotation::default(),
+            None,
+        )?
+        .id;
+        let asset = backend::repository::assets::create_device(
+            conn,
+            NewAsset {
+                name: "Router".to_string(),
+                serial_number: None,
+                manufacturer: None,
+                model: None,
+                location: None,
+                notes: None,
+                primary_user_uuid: None,
+                purchase_date: None,
+                asset_tag: None,
+                kind: "device".to_string(),
+                attributes: serde_json::json!({}),
+                quantity: None,
+                unit: None,
+                external_sync_source: None,
+                low_stock_threshold: None,
+                created_by: None,
+                purchase_cost_minor: None,
+                purchase_cost_currency: None,
+            },
+        )?
+        .id;
+        let site = (|| {
+            // Made as a business first, so its first sync rows hold the
+            // address.
+            let site = sites::create(
+                conn,
+                &staff,
+                sites::SiteInput {
+                    name: c.of("home_name"),
+                    code: Some(c.of("home_code")),
+                    external_ref: Some(c.of("home_ref")),
+                    notes: Some(c.of("home_notes")),
+                    street: Some(street.clone()),
+                    city: Some("Windsor".into()),
+                    postal_code: Some("3181".into()),
+                    ..Default::default()
+                },
+            )?;
+            sites::update(
+                conn,
+                &staff,
+                site.id,
+                sites::SiteEdit {
+                    residential: Some(true),
+                    ..Default::default()
+                },
+            )?;
+            let room = locations::create(
+                conn,
+                &staff,
+                site.id,
+                locations::LocationInput {
+                    name: c.of("home_room"),
+                    notes: Some(c.of("home_room_notes")),
+                    ..Default::default()
+                },
+            )?;
+            let at_home = Place {
+                site_id: Some(site.id),
+                location_id: Some(room.id),
+            };
+            for to in [
+                at_home,
+                Place {
+                    site_id: None,
+                    location_id: None,
+                },
+            ] {
+                asset_places::move_asset(conn, &staff, MoveInput::new(asset, to, MoveReason::Move))
+                    .expect("move the asset");
+            }
+            diesel::sql_query(
+                "INSERT INTO asset_standins (original_asset_id, standin_label, site_id, \
+                                             place_label, started_at) \
+                 VALUES ($1, 'Rental', $2, $3, now())",
+            )
+            .bind::<diesel::sql_types::Integer, _>(asset)
+            .bind::<diesel::sql_types::Integer, _>(site.id)
+            .bind::<Text, _>(c.of("home_standin"))
+            .execute(conn)?;
+            for (ticket, source, residential) in [
+                (
+                    ticket_id,
+                    PlaceSource::Site {
+                        site_id: Some(site.id),
+                        location_id: Some(room.id),
+                    },
+                    None,
+                ),
+                (
+                    typed,
+                    PlaceSource::Typed { address, pin: None },
+                    Some(false),
+                ),
+            ] {
+                let input = PlaceInput {
+                    source,
+                    residential,
+                };
+                ticket_places::set_place(conn, &staff, ticket, &input, None, None)?;
+            }
+            let office = sites::create(
+                conn,
+                &staff,
+                sites::SiteInput {
+                    name: "Office".into(),
+                    ..Default::default()
+                },
+            )?;
+            contacts::replace(
+                conn,
+                &staff,
+                office.id,
+                vec![contacts::ContactInput {
+                    user_uuid: person,
+                    role: Some("keys".into()),
+                    priority: None,
+                }],
+                None,
+            )?;
+            Ok::<_, PlaceError>(site.id)
+        })()
+        .map_err(PlaceError::into_db)?;
+        Ok::<_, diesel::result::Error>(Home {
+            site,
+            tickets: [ticket_id, typed],
+        })
+    })
+    .expect("the person's home")
+}
+
+impl Home {
+    /// The home and the jobs there are still in the workspace, at the suburb
+    /// alone.
+    fn assert_erased(&self, conn: &mut TestPooledConn, ws: i32) {
+        use backend::schema::{site_contacts, sites, ticket_places};
+        with_actor_bypass_context(conn, &ActorContext::system(REF), |conn| {
+            pin_workspace(conn, ws)?;
+            let (name, street, city): (String, Option<String>, Option<String>) = sites::table
+                .find(self.site)
+                .select((sites::name, sites::street, sites::city))
+                .first(conn)?;
+            assert_eq!(name, format!("Home #{}, Windsor", self.site));
+            assert_eq!((street, city.as_deref()), (None, Some("Windsor")));
+            for ticket in self.tickets {
+                let (street, postcode): (Option<String>, Option<String>) = ticket_places::table
+                    .find(ticket)
+                    .select((ticket_places::street, ticket_places::postal_code))
+                    .first(conn)?;
+                assert_eq!(
+                    (street, postcode.as_deref()),
+                    (None, Some("3181")),
+                    "{ticket}"
+                );
+            }
+            let contacts: i64 = site_contacts::table.count().get_result(conn)?;
+            assert_eq!(contacts, 0, "they are no one's contact");
+            Ok::<_, diesel::result::Error>(())
+        })
+        .expect("read the home");
+    }
 }
 
 #[actix_rt::test]
@@ -645,6 +868,8 @@ async fn canary(path: Paths) {
     })
     .expect("seed the copies");
 
+    let home = seed_home(&mut conn, ws, person, ticket_id, &c);
+
     // The webhook outbox drains into delivery rows.
     loop {
         let (_, more) = with_actor_bypass_context(
@@ -752,6 +977,13 @@ async fn canary(path: Paths) {
         backend::services::person_erasure::finish(&pool, &erased, storage.clone(), Some(&search))
             .await;
     }
+
+    // The search replicator follows the erasure's sync rows; the home's
+    // documents are rebuilt here as it would.
+    search
+        .reindex_site(home.site)
+        .expect("rebuild the home's search documents");
+    home.assert_erased(&mut conn, ws);
 
     // The sweep.
     let mut leaks: BTreeMap<String, BTreeSet<String>> = sweep(&mut conn, &c);

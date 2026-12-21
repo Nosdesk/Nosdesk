@@ -31,6 +31,8 @@
 //!     postal_code, country, time_zone, notes
 //!   - latitude, longitude   a pin set by hand, both or neither
 //!   - residential     yes or no: a home, whose address stays out of sync
+//!   - resident        optional; whose home it is, by email: one of the
+//!                     workspace's people. Erasing them erases the home
 //!   - parent, location, location_kind
 //!
 //! Every read and write goes through `repository::places` with the system
@@ -41,6 +43,8 @@
 //! Imports of sites can't be removed; archive a site from Places.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::{Client, Site, SiteLocation, SiteSource, SiteStatus};
@@ -76,6 +80,7 @@ pub const HEADERS: &[&str] = &[
     "longitude",
     "time_zone",
     "residential",
+    "resident",
     "notes",
     "parent",
     "location",
@@ -84,7 +89,7 @@ pub const HEADERS: &[&str] = &[
 
 /// The site's own fields, as the rows' cells and a site's planned values
 /// name them.
-const SITE_FIELDS: [&str; 16] = [
+const SITE_FIELDS: [&str; 17] = [
     "name",
     "code",
     "client",
@@ -100,11 +105,13 @@ const SITE_FIELDS: [&str; 16] = [
     "longitude",
     "time_zone",
     "residential",
+    "resident",
     "notes",
 ];
 
-/// The fields compared ignoring case: what sites and clients are found by.
-const FOLDED: [&str; 3] = ["name", "code", "client"];
+/// The fields compared ignoring case: what sites, clients and people are
+/// found by.
+const FOLDED: [&str; 4] = ["name", "code", "client", "resident"];
 
 /// An import is a workspace admin's job over every place.
 const READER: PlaceReader = PlaceReader::System;
@@ -118,7 +125,7 @@ impl Importer for SiteImporter {
 
     fn fields(&self, _conn: &mut DbConnection) -> Result<Vec<FieldSpec>, diesel::result::Error> {
         use FieldGroup::{Core, Links};
-        use ValueType::{Boolean, Enum, Number, Text};
+        use ValueType::{Boolean, Email, Enum, Number, Text};
         let t = ImportType::Sites;
         Ok(vec![
             FieldSpec::fixed(t, "name", "Name", Core, Text, true),
@@ -141,6 +148,7 @@ impl Importer for SiteImporter {
             FieldSpec::fixed(t, "longitude", "Longitude", Core, Number, false),
             FieldSpec::fixed(t, "time_zone", "Time zone", Core, Text, false),
             FieldSpec::fixed(t, "residential", "Residential", Core, Boolean, false),
+            FieldSpec::fixed(t, "resident", "Resident", Core, Email, false),
             FieldSpec::fixed(t, "notes", "Notes", Core, Text, false),
             FieldSpec::fixed(t, "parent", "Parent location", Links, Text, false),
             FieldSpec::fixed(t, "location", "Location", Links, Text, false),
@@ -194,6 +202,9 @@ impl Importer for SiteImporter {
             ("tz", "time_zone"),
             ("home", "residential"),
             ("ishome", "residential"),
+            ("residentemail", "resident"),
+            ("occupant", "resident"),
+            ("homeof", "resident"),
             ("comments", "notes"),
             ("comment", "notes"),
             ("description", "notes"),
@@ -344,12 +355,16 @@ fn write_row(
     let after = &work.after;
     let site_id = match work.site {
         SiteRef::New => {
-            let site = sites::create(conn, &READER, site_input(after, work.client, ctx))?;
+            let site = sites::create(
+                conn,
+                &READER,
+                site_input(after, work.client, planner.resident_of(after), ctx),
+            )?;
             site.id
         }
         SiteRef::Planned(index) => {
             let id = planner.sites[index].id.ok_or(PlaceError::NotFound)?;
-            let edit = site_edit(&work.changes, work.client);
+            let edit = site_edit(&work.changes, work.client, planner.resident_of(after));
             if !edit_is_empty(&edit) {
                 sites::update(conn, &READER, id, edit)?;
             }
@@ -403,8 +418,13 @@ fn write_row(
     Ok((site_id, made))
 }
 
-/// A new site from its planned values, for `client`.
-fn site_input(after: &Values, client: Option<i32>, ctx: &ImportContext) -> SiteInput {
+/// A new site from its planned values, for `client`, the home of `resident`.
+fn site_input(
+    after: &Values,
+    client: Option<i32>,
+    resident: Option<Uuid>,
+    ctx: &ImportContext,
+) -> SiteInput {
     let text = |field: &str| after.get(field).cloned().flatten();
     SiteInput {
         name: text("name").unwrap_or_default(),
@@ -419,7 +439,7 @@ fn site_input(after: &Values, client: Option<i32>, ctx: &ImportContext) -> SiteI
         time_zone: text("time_zone"),
         notes: text("notes"),
         residential: text("residential").as_deref() == Some(YES),
-        origin_person_uuid: None,
+        origin_person_uuid: resident,
         external_ref: text("external_ref"),
         source: Some(SiteSource::Import),
         import_job_id: Some(ctx.job_id),
@@ -429,9 +449,14 @@ fn site_input(after: &Values, client: Option<i32>, ctx: &ImportContext) -> SiteI
 }
 
 /// The edit that writes `changes` to a site, `client` being the site's
-/// client after them. A pin is set on its own. A blank cell never writes,
-/// so a client is changed and never cleared.
-fn site_edit(changes: &BTreeMap<String, FieldChange>, client: Option<i32>) -> SiteEdit {
+/// client after them and `resident` whose home it is. A pin is set on its
+/// own. A blank cell never writes, so a client and a resident are changed and
+/// never cleared.
+fn site_edit(
+    changes: &BTreeMap<String, FieldChange>,
+    client: Option<i32>,
+    resident: Option<Uuid>,
+) -> SiteEdit {
     let set = |field: &str| changes.get(field).map(|c| c.after.clone());
     SiteEdit {
         name: set("name").flatten(),
@@ -446,6 +471,9 @@ fn site_edit(changes: &BTreeMap<String, FieldChange>, client: Option<i32>) -> Si
         time_zone: set("time_zone"),
         notes: set("notes"),
         residential: set("residential").map(|v| v.as_deref() == Some(YES)),
+        origin_person_uuid: resident
+            .filter(|_| changes.contains_key("resident"))
+            .map(Some),
         external_ref: set("external_ref"),
         client_id: client.filter(|_| changes.contains_key("client")).map(Some),
     }
@@ -464,6 +492,7 @@ fn edit_is_empty(edit: &SiteEdit) -> bool {
         && edit.time_zone.is_none()
         && edit.notes.is_none()
         && edit.residential.is_none()
+        && edit.origin_person_uuid.is_none()
         && edit.external_ref.is_none()
         && edit.client_id.is_none()
 }
@@ -586,6 +615,8 @@ struct Planner {
     sites: Vec<PlannedSite>,
     locations: Vec<PlannedLocation>,
     clients: ClientDirectory,
+    /// The workspace's people by the address it writes to them at, lowercased.
+    people: HashMap<String, Uuid>,
     by_external_ref: HashMap<String, usize>,
     /// By lowercased code.
     by_code: HashMap<String, usize>,
@@ -601,13 +632,24 @@ struct Planner {
 }
 
 impl Planner {
+    /// The person a site's values name as its resident.
+    fn resident_of(&self, values: &Values) -> Option<Uuid> {
+        let email = values.get("resident").cloned().flatten()?;
+        self.people.get(&email.to_lowercase()).copied()
+    }
+
     fn load(conn: &mut DbConnection) -> Result<Self, diesel::result::Error> {
         let directory = placing::directory(conn, &READER)?;
         let clients = ClientDirectory::new(clients::list(conn, &READER, true)?);
+        let emails = people_emails(conn)?;
         let mut planner = Self {
             sites: Vec::new(),
             locations: Vec::new(),
             clients,
+            people: emails
+                .iter()
+                .map(|(person, email)| (email.to_lowercase(), *person))
+                .collect(),
             by_external_ref: HashMap::new(),
             by_code: HashMap::new(),
             by_name: HashMap::new(),
@@ -622,7 +664,7 @@ impl Planner {
                 id: Some(site.id),
                 archived: site.archived_at.is_some(),
                 existed: true,
-                values: values_of(site, &planner.clients),
+                values: values_of(site, &planner.clients, &emails),
                 set_by: HashMap::new(),
                 client: site.client_id,
             });
@@ -820,6 +862,31 @@ impl Planner {
                 Some(found) => {
                     client_after = Some(found.id);
                     cells.insert("client", Some(found.name.clone()));
+                }
+            }
+        }
+
+        // Whose home it is, by email. The cell that names the resident a site
+        // has already (an export's) is left as it is.
+        if let Some(Some(text)) = cells.get("resident").cloned() {
+            let own = before.get("resident").cloned().flatten();
+            if !same_value("resident", own.as_deref(), Some(&text)) {
+                let home = cells
+                    .get("residential")
+                    .or_else(|| before.get("residential"))
+                    .cloned()
+                    .flatten();
+                if !self.people.contains_key(&text.to_lowercase()) {
+                    errors.push((
+                        Some("resident".into()),
+                        format!("no one here has the email '{text}'; add them in People first"),
+                    ));
+                    cells.remove("resident");
+                } else if home.as_deref() != Some(YES) {
+                    errors.push((
+                        Some("resident".into()),
+                        "only a home has a resident; set residential to yes".into(),
+                    ));
                 }
             }
         }
@@ -1341,8 +1408,21 @@ impl ClientDirectory {
     }
 }
 
-/// A site's values as rows compare them; its client by name.
-fn values_of(site: &Site, clients: &ClientDirectory) -> Values {
+/// The mail address of each of the workspace's people who has one,
+/// contacts included: most homes are a contact's.
+fn people_emails(conn: &mut DbConnection) -> Result<HashMap<Uuid, String>, diesel::result::Error> {
+    let Some(workspace) = crate::sync::session::current_workspace_id(conn)? else {
+        return Ok(HashMap::new());
+    };
+    let people: Vec<Uuid> = crate::repository::directory::people(conn, workspace)?
+        .into_iter()
+        .collect();
+    crate::repository::addresses::mail_addresses(conn, workspace, &people)
+}
+
+/// A site's values as rows compare them; its client by name and its
+/// resident by email.
+fn values_of(site: &Site, clients: &ClientDirectory, emails: &HashMap<Uuid, String>) -> Values {
     let mut v = Values::new();
     v.insert("name", Some(site.name.clone()));
     v.insert("code", site.code.clone());
@@ -1366,6 +1446,15 @@ fn values_of(site: &Site, clients: &ClientDirectory) -> Values {
     v.insert(
         "residential",
         Some(if site.residential { YES } else { NO }.to_string()),
+    );
+    v.insert(
+        "resident",
+        site.origin_person_uuid.map(|person| {
+            emails
+                .get(&person)
+                .cloned()
+                .unwrap_or_else(|| person.to_string())
+        }),
     );
     v.insert("notes", site.notes.clone());
     v
@@ -1511,7 +1600,7 @@ fn check_fields(
                 ..Default::default()
             })
         }
-        SiteRef::Planned(_) => sites::check_edit(site_edit(changes, None)),
+        SiteRef::Planned(_) => sites::check_edit(site_edit(changes, None, None)),
     };
     if let Err(e) = refused {
         let (column, message) = place_message(e);
@@ -1580,8 +1669,9 @@ fn skipped(row: usize, values: &HashMap<String, String>, errors: Errors) -> RowR
 }
 
 /// Columns a file made before them may lack: a template from before
-/// clients has no Client column, and reads as naming none.
-const OPTIONAL_HEADERS: &[&str] = &["client"];
+/// clients has no Client column, and one from before residents no Resident
+/// column; each reads as naming none.
+const OPTIONAL_HEADERS: &[&str] = &["client", "resident"];
 
 fn check_headers(headers: &[String]) -> Option<String> {
     let provided: HashSet<&str> = headers.iter().map(String::as_str).collect();

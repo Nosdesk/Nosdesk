@@ -571,6 +571,62 @@ fn a_location_path_deeper_than_eight_levels_is_refused() {
 
 // Homes.
 
+/// A home's resident comes in by email, a contact's as much as a member's; an
+/// address nobody here has, or a resident of an office, is the row's error.
+#[test]
+fn a_resident_column_says_whose_home_it_is() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let person = common::insert_contact(
+        &mut f.pool.get().expect("conn"),
+        f.ws.workspace_id,
+        "Sam Resident",
+        Some("sam.resident@example.test"),
+    );
+    let text = file(&[
+        &[
+            ("name", "Sam's flat"),
+            ("residential", "yes"),
+            ("resident", "Sam.Resident@example.test"),
+        ],
+        &[
+            ("name", "Other flat"),
+            ("residential", "yes"),
+            ("resident", "nobody@example.test"),
+        ],
+        &[("name", "Depot"), ("resident", "sam.resident@example.test")],
+    ]);
+    let ctx = common::import_ctx();
+    let (_, rows) = check(&f, &text, &ctx);
+    assert_eq!(
+        errors_of(&rows),
+        vec![
+            (
+                3,
+                Some("resident".into()),
+                "no one here has the email 'nobody@example.test'; add them in People first".into()
+            ),
+            (
+                4,
+                Some("resident".into()),
+                "only a home has a resident; set residential to yes".into()
+            ),
+        ]
+    );
+    commit(&f, &text, &ctx);
+    let home = site_named(&f, "Sam's flat").expect("home");
+    assert_eq!(home.origin_person_uuid, Some(person));
+
+    // The same row again changes nothing.
+    let again = file(&[&[
+        ("name", "Sam's flat"),
+        ("residential", "yes"),
+        ("resident", "sam.resident@example.test"),
+    ]]);
+    let (_, rows) = check(&f, &again, &ctx);
+    assert_eq!(outcomes(&rows), vec![(2, RowOutcome::Unchanged)]);
+}
+
 #[test]
 fn a_home_imports_with_its_address_kept_out_of_sync_and_the_audit_log() {
     let db = common::TestDb::new();

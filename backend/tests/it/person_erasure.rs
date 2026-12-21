@@ -689,3 +689,102 @@ fn an_erasure_takes_searches_for_the_person_and_leaves_searches_that_only_share_
     want.sort();
     assert_eq!(left, want);
 }
+
+/// Their home goes to its suburb, in this workspace alone; a home whose
+/// resident is someone else, at the same address, is that person's.
+#[test]
+fn an_erasure_takes_their_home_and_leaves_someone_elses() {
+    use backend::repository::places::{sites, PlaceError, PlaceReader};
+    let mut f = fixture();
+    let person = contact(
+        &mut f,
+        &format!("casey-{}@example.test", Uuid::new_v4().simple()),
+    );
+    let housemate = common::insert_contact(&mut f.conn, f.ws, "Harper Housemate", None);
+    let home = |name: &str, resident: Option<Uuid>, street: &str| sites::SiteInput {
+        name: name.into(),
+        street: Some(street.into()),
+        city: Some("Windsor".into()),
+        postal_code: Some("3181".into()),
+        residential: true,
+        origin_person_uuid: resident,
+        ..Default::default()
+    };
+    let (chosen, found, theirs, unlinked) = f
+        .as_admin(|c| {
+            diesel::sql_query(
+                "INSERT INTO user_addresses (user_uuid, address_type, street, city, postal_code) \
+                 VALUES ($1, 'home', '12 High Street', 'Windsor', '3181')",
+            )
+            .bind::<SqlUuid, _>(person)
+            .execute(c)?;
+            let mut make = |input| {
+                sites::create(c, &PlaceReader::Staff, input)
+                    .map(|s| s.id)
+                    .map_err(PlaceError::into_db)
+            };
+            Ok((
+                // Their resident field names them, whatever the address.
+                make(home("Casey's studio", Some(person), "3 Loft Lane"))?,
+                make(home("Casey's place", None, "12 High St"))?,
+                make(home("Harper's place", Some(housemate), "12 High St"))?,
+                make(home("Another home", None, "40 Other St"))?,
+            ))
+        })
+        .expect("the homes");
+
+    let erased = f.erase(person).expect("the contact can be erased");
+    let line = |item: &str| {
+        erased
+            .certificate
+            .erased
+            .iter()
+            .find(|l| l.item == item)
+            .map(|l| l.count)
+    };
+    assert_eq!(line("homes"), Some(2), "{:?}", erased.certificate);
+    let name = |f: &mut Fixture, id: i32| {
+        f.as_admin(|c| Ok(sites::get(c, &PlaceReader::Staff, id)?.expect("the site")))
+            .map(|s| (s.name, s.street))
+            .expect("read the site")
+    };
+    for id in [chosen, found] {
+        assert_eq!(name(&mut f, id), (format!("Home #{id}, Windsor"), None));
+    }
+    assert_eq!(
+        name(&mut f, theirs),
+        ("Harper's place".into(), Some("12 High St".into()))
+    );
+    assert_eq!(
+        name(&mut f, unlinked),
+        ("Another home".into(), Some("40 Other St".into()))
+    );
+}
+
+/// The app role rewrites a place label only through the erasure of a home:
+/// the function refuses any other site.
+#[test]
+fn only_an_erased_homes_labels_are_rewritten() {
+    use backend::repository::places::{sites, PlaceError, PlaceReader};
+    let mut f = fixture();
+    let office = f
+        .as_admin(|c| {
+            sites::create(
+                c,
+                &PlaceReader::Staff,
+                sites::SiteInput {
+                    name: "Head office".into(),
+                    ..Default::default()
+                },
+            )
+            .map(|s| s.id)
+            .map_err(PlaceError::into_db)
+        })
+        .expect("a site");
+    let refused = f.as_admin(|c| {
+        diesel::sql_query("SELECT public.place_erase_labels($1)")
+            .bind::<Integer, _>(office)
+            .execute(c)
+    });
+    assert!(refused.is_err(), "a business keeps the names it left");
+}

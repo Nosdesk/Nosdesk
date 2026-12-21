@@ -195,6 +195,45 @@ pub fn replace(
     })
 }
 
+/// The contact rows that name `person`, each with its workspace: what an
+/// erasure removes.
+pub(super) fn of_person(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    person: Uuid,
+) -> QueryResult<Vec<(i32, i32)>> {
+    let Some(query) = access::contacts_query(reader) else {
+        return Ok(Vec::new());
+    };
+    query
+        .filter(site_contacts::user_uuid.eq(person))
+        .order(site_contacts::id)
+        .select((site_contacts::workspace_id, site_contacts::id))
+        .load(conn)
+}
+
+/// Remove the contacts `ids`, each sent as removed, so every pool that holds
+/// one drops it. The workspace must be pinned.
+pub(super) fn remove(
+    conn: &mut DbConnection,
+    reader: &PlaceReader,
+    ids: &[i32],
+) -> Result<(), PlaceError> {
+    access::require_writer(reader)?;
+    for id in ids {
+        diesel::delete(site_contacts::table.find(id)).execute(conn)?;
+        // emit::record fires inside emit_contact.
+        emit_contact(
+            conn,
+            SyncOp::Delete,
+            "site_contact.removed",
+            *id,
+            json!({ "id": id }),
+        )?;
+    }
+    Ok(())
+}
+
 /// Every contact `reader` sees, as sync rows: the bootstrap snapshot's.
 pub fn snapshot_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<Value>> {
     let Some(query) = access::contacts_query(reader) else {

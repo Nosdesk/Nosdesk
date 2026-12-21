@@ -18,9 +18,10 @@
 //! geocoder once a write commits. A ticket's place takes the geocoder's
 //! answer in the same write ([`ticket_places::Geocoded`]).
 //!
-//! **Erasure.** [`erasure::purge_person`] coarsens what purge must not keep
-//! of a person's home: their residential sites, and the residential ticket
-//! places tied to them.
+//! **Erasure.** [`erasure::purge_person`] coarsens what an erasure must not
+//! keep of a person's home: the sites that are their home, the ticket places
+//! tied to it, and the names it left on both. Purge and the erasure in place
+//! both run it.
 //!
 //! **Webhooks.** [`webhooks`] decides what a workspace's webhooks are told
 //! of a place: ids and names, and nothing of a home but its id.
@@ -88,6 +89,19 @@ pub enum PlaceError {
     /// follow.
     NotLinked,
     Db(Error),
+}
+
+impl PlaceError {
+    /// As a database error, for a caller that answers nothing else: an
+    /// erasure, whose transaction a refusal undoes.
+    pub fn into_db(self) -> Error {
+        match self {
+            Self::Db(e) => e,
+            other => {
+                Error::QueryBuilderError(format!("erasing the person's places: {other:?}").into())
+            }
+        }
+    }
 }
 
 impl From<Error> for PlaceError {

@@ -1,7 +1,7 @@
 //! The sites CSV export: one row per site, staff only.
 //!
 //! Its columns are the site fields the sites importer (P13) reads, with
-//! the site's client by name. Every cell goes through `csv_formula_safe`.
+//! the site's client by name and a home's resident by email. Every cell goes through `csv_formula_safe`.
 //! The export carries notes and residential addresses, so the route hands
 //! it to staff alone, and the repository gives anyone else no rows.
 
@@ -23,6 +23,7 @@ pub const HEADERS: &[&str] = &[
     "longitude",
     "time_zone",
     "residential",
+    "resident",
     "notes",
     "external_ref",
     "archived",
@@ -49,6 +50,7 @@ pub fn row(row: &ExportSite) -> Vec<String> {
         number(site.longitude),
         text(&site.time_zone),
         flag(site.residential),
+        text(&row.resident),
         text(&site.notes),
         text(&site.external_ref),
         flag(site.archived_at.is_some()),

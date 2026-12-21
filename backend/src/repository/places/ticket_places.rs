@@ -1195,8 +1195,8 @@ pub fn keep_site_move(
 /// never what it is.
 ///
 /// What the marker decides for a place that isn't a site: whether erasing
-/// the person it is tied to cuts it to its suburb ([`tied_to`] reads only
-/// homes). Requesters never see such a place, marked or not
+/// the person it is tied to cuts it to its suburb. An address that is the
+/// person's own home is cut whatever it is marked ([`tied_to`]). Requesters never see such a place, marked or not
 /// (`access::requester_ticket_places_query` needs a site).
 pub fn set_residential(
     conn: &mut DbConnection,
@@ -1635,10 +1635,11 @@ pub fn location_deleted(
 
 /// What erasure leaves of a residential copy: the suburb, region, postcode
 /// and country, no street, no pin, a hash of what is left, and no tie to
-/// the person. The name path goes too, unless the place is linked to a site
-/// (whose name the path is). `None` when nothing is left to keep: no site
+/// the person. A place at one of the person's homes takes `home`, what the
+/// home is called once erased; the name path of any other site stays, and an
+/// unnamed address has none. `None` when nothing is left to keep: no site
 /// and no text.
-pub(super) fn coarsened(place: &TicketPlace) -> Option<TicketPlaceCopy> {
+pub(super) fn coarsened(place: &TicketPlace, home: Option<String>) -> Option<TicketPlaceCopy> {
     let address = place.address_parts().coarsened();
     if place.site_id.is_none() && address.is_empty() {
         return None;
@@ -1649,7 +1650,7 @@ pub(super) fn coarsened(place: &TicketPlace) -> Option<TicketPlaceCopy> {
     );
     copy.site_id = place.site_id;
     copy.location_id = place.location_id;
-    copy.label = place.site_id.and(place.label.clone());
+    copy.label = place.site_id.and(home.or_else(|| place.label.clone()));
     copy.origin_type = place.origin_type.clone();
     copy.origin_person_uuid = None;
     copy.residential = place.residential;
@@ -1660,17 +1661,26 @@ pub(super) fn coarsened(place: &TicketPlace) -> Option<TicketPlaceCopy> {
     Some(copy)
 }
 
-/// The ticket places tied to `person`'s home: every place linked to one of
-/// `homes` (their residential sites), whatever its own flag says (the site
-/// may have been marked a home after the place was chosen), and the
-/// residential places copied from their address or typed, unnamed, on a
-/// ticket they requested. Every workspace's, on the bypass connection purge
-/// holds.
+/// The ticket places tied to `person`'s home:
+///
+/// - every place linked to one of `homes` (their residential sites),
+///   whatever its own flag says (the site may have been marked a home after
+///   the place was chosen);
+/// - every copy of an address of theirs that was their home when copied, or
+///   is marked one;
+/// - the residential places typed or dropped, unnamed, on a ticket they
+///   requested;
+/// - any unnamed address among those copies and tickets that is one of their
+///   home `addresses`, marked a business or not: the marker is a person's
+///   guess about an address, and their own record says it is where they live.
+///
+/// Every workspace's `reader` reaches.
 pub(super) fn tied_to(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     person: Uuid,
     homes: &[i32],
+    addresses: &super::erasure::Homes,
 ) -> QueryResult<Vec<TicketPlace>> {
     let Some(query) = access::ticket_places_query(reader) else {
         return Ok(Vec::new());
@@ -1678,22 +1688,32 @@ pub(super) fn tied_to(
     let requested = tickets::table
         .filter(tickets::requester_uuid.eq(person))
         .select(tickets::id);
-    query
+    let candidates: Vec<TicketPlace> = query
         .filter(
             ticket_places::site_id
                 .eq_any(homes.to_vec())
-                .or(ticket_places::residential.eq(true).and(
-                    ticket_places::origin_person_uuid
-                        .eq(person)
-                        .or(ticket_places::site_id
-                            .is_null()
-                            .and(ticket_places::origin_person_uuid.is_null())
-                            .and(ticket_places::ticket_id.eq_any(requested))),
-                )),
+                .or(ticket_places::origin_person_uuid.eq(person))
+                .or(ticket_places::site_id
+                    .is_null()
+                    .and(ticket_places::ticket_id.eq_any(requested))),
         )
         .order(ticket_places::ticket_id)
         .select(TicketPlace::as_select())
-        .load(conn)
+        .load(conn)?;
+    Ok(candidates
+        .into_iter()
+        .filter(|p| {
+            let at_their_home = p.site_id.is_some_and(|id| homes.contains(&id));
+            let theirs = p.origin_person_uuid == Some(person)
+                && (p.residential || p.origin_type.as_deref() == Some("home"));
+            let unnamed_home =
+                p.site_id.is_none() && p.origin_person_uuid.is_none() && p.residential;
+            at_their_home
+                || theirs
+                || unnamed_home
+                || (p.site_id.is_none() && addresses.hold(p.workspace_id, p))
+        })
+        .collect())
 }
 
 /// Coarsen `place` (see [`coarsened`]), or take it off when nothing is left,
@@ -1703,9 +1723,10 @@ pub(super) fn erase(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     place: &TicketPlace,
+    home: Option<String>,
 ) -> Result<(), PlaceError> {
     access::require_writer(reader)?;
-    match coarsened(place) {
+    match coarsened(place, home) {
         Some(copy) => {
             let erased: TicketPlace = diesel::update(ticket_places::table.find(place.ticket_id))
                 .set(&copy)
@@ -1761,7 +1782,7 @@ mod tests {
     #[test]
     fn erasure_keeps_the_suburb_and_postcode_and_nothing_else() {
         let p = place();
-        let c = coarsened(&p).expect("a suburb is left");
+        let c = coarsened(&p, None).expect("a suburb is left");
         assert_eq!(c.street, None);
         assert_eq!(c.city.as_deref(), Some("Windsor"));
         assert_eq!(c.postal_code.as_deref(), Some("3181"));
@@ -1788,8 +1809,15 @@ mod tests {
         p.site_id = Some(3);
         p.label = Some("Jane's home".into());
         assert_eq!(
-            coarsened(&p).and_then(|c| c.label).as_deref(),
+            coarsened(&p, None).and_then(|c| c.label).as_deref(),
             Some("Jane's home")
+        );
+        assert_eq!(
+            coarsened(&p, Some("Home #3, Windsor".into()))
+                .and_then(|c| c.label)
+                .as_deref(),
+            Some("Home #3, Windsor"),
+            "their own home's name goes with them"
         );
 
         let mut pin_only = place();
@@ -1803,9 +1831,12 @@ mod tests {
         ] {
             *part = None;
         }
-        assert!(coarsened(&pin_only).is_none(), "nothing left to keep");
+        assert!(coarsened(&pin_only, None).is_none(), "nothing left to keep");
         pin_only.street = Some("12 High St".into());
-        assert!(coarsened(&pin_only).is_none(), "a street alone goes too");
+        assert!(
+            coarsened(&pin_only, None).is_none(),
+            "a street alone goes too"
+        );
     }
 
     #[test]

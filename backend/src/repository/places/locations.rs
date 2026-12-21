@@ -701,37 +701,33 @@ pub fn set_pin(
     })
 }
 
-/// Clear the own pins of `site_id`'s locations: erasure of the home they're
-/// in. Each goes out again, without a pin, as a residential site's locations
-/// always do. Answers how many had one.
-pub(super) fn erase_pins(
+/// Erase the rooms of the home `site_id`: each is named by its number alone
+/// ("Room #88"), with no notes and no pin of its own, and goes out again.
+/// Answers them as they are now.
+pub(super) fn erase_rooms(
     conn: &mut DbConnection,
     reader: &PlaceReader,
     site_id: i32,
-) -> Result<usize, PlaceError> {
+) -> Result<Vec<SiteLocation>, PlaceError> {
     access::require_writer(reader)?;
-    let cleared: Vec<SiteLocation> = diesel::update(
-        site_locations::table
-            .filter(site_locations::site_id.eq(site_id))
-            .filter(site_locations::latitude.is_not_null()),
-    )
-    .set(&SiteLocationPin {
-        latitude: None,
-        longitude: None,
-    })
-    .returning(SiteLocation::as_returning())
-    .get_results(conn)?;
-    for location in &cleared {
+    let mut erased = Vec::new();
+    for room in site_rows(conn, site_id)? {
+        let room: SiteLocation = diesel::update(site_locations::table.find(room.id))
+            .set((
+                site_locations::name.eq(format!("Room #{}", room.id)),
+                site_locations::notes.eq(None::<String>),
+                &SiteLocationPin {
+                    latitude: None,
+                    longitude: None,
+                },
+            ))
+            .returning(SiteLocation::as_returning())
+            .get_result(conn)?;
         // emit::record fires inside emit_location.
-        emit_location(
-            conn,
-            SyncOp::Update,
-            "site_location.updated",
-            location,
-            true,
-        )?;
+        emit_location(conn, SyncOp::Update, "site_location.updated", &room, true)?;
+        erased.push(room);
     }
-    Ok(cleared.len())
+    Ok(erased)
 }
 
 /// Send again every location of `site_id`, after who sees the site changed

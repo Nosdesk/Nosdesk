@@ -876,7 +876,7 @@ async fn the_sites_export_is_csv_for_staff() {
     assert_eq!(
         lines[0],
         "name,code,client,kind,status,street,city,region,postal_code,country,latitude,\
-         longitude,time_zone,residential,notes,external_ref,archived"
+         longitude,time_zone,residential,resident,notes,external_ref,archived"
     );
     assert_eq!(lines.len(), 3);
     assert!(
@@ -885,7 +885,7 @@ async fn the_sites_export_is_csv_for_staff() {
         lines[1]
     );
     assert!(
-        lines[2].contains("12 High St") && lines[2].ends_with(",yes,,,yes"),
+        lines[2].contains("12 High St") && lines[2].ends_with(",yes,,,,yes"),
         "{}",
         lines[2]
     );

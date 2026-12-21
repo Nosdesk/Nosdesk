@@ -1604,7 +1604,8 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
     assert_eq!(linked.street, None);
     assert_eq!(linked.latitude, None);
     assert_eq!(linked.site_id, Some(home_site.id));
-    assert_eq!(linked.label.as_deref(), Some("Jane's place › Study"));
+    let renamed = format!("Home #{}, Windsor", home_site.id);
+    assert_eq!(linked.label.as_deref(), Some(renamed.as_str()));
     assert!(
         stored(&f, pin_on_theirs).is_none(),
         "nothing was left to keep"
@@ -1637,12 +1638,13 @@ async fn purge_coarsens_the_persons_homes_to_suburb_and_postcode() {
     assert_eq!(site.postal_code.as_deref(), Some("3181"));
     assert_eq!(site.latitude, None);
     assert_eq!(site.origin_person_uuid, None);
-    assert_eq!(site.name, "Jane's place");
+    assert_eq!(site.name, renamed, "a home's name can say whose it was");
     assert_eq!(site.geocoded_hash, site.address_hash, "never placed again");
     let room_after = places(&f.pool, f.ws.workspace_id, |c| {
         Ok(locations::get(c, &PlaceReader::System, room.id)?.expect("the room"))
     });
     assert_eq!((room_after.latitude, room_after.longitude), (None, None));
+    assert_eq!(room_after.name, format!("Room #{}", room.id));
     let unchanged = site_row(&f, f.site.id);
     assert_eq!(unchanged.street.as_deref(), Some("14 Church St"));
 

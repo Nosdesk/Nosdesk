@@ -55,7 +55,8 @@ pub struct SiteInput {
     pub time_zone: Option<String>,
     pub notes: Option<String>,
     pub residential: bool,
-    /// Whose address the site is made from ("Name this place" on a home).
+    /// Whose home it is: the person the site is made from ("Name this place"
+    /// on a home), or the resident someone chose. Erasing them erases it.
     pub origin_person_uuid: Option<Uuid>,
     pub external_ref: Option<String>,
     pub source: Option<SiteSource>,
@@ -81,6 +82,9 @@ pub struct SiteEdit {
     pub time_zone: Option<Option<String>>,
     pub notes: Option<Option<String>>,
     pub residential: Option<bool>,
+    /// Another resident of a home, or none (`Some(None)`): one of the
+    /// workspace's people.
+    pub origin_person_uuid: Option<Option<Uuid>>,
     pub external_ref: Option<Option<String>>,
     /// Another client, or none (`Some(None)`): the workspace's own.
     pub client_id: Option<Option<i32>>,
@@ -386,6 +390,7 @@ impl SiteEdit {
             time_zone: self.time_zone.map(time_zone).transpose()?,
             notes: self.notes.map(notes).transpose()?,
             residential: self.residential,
+            origin_person_uuid: self.origin_person_uuid,
             external_ref: text("external_ref", self.external_ref, EXTERNAL_REF_MAX)?,
             archived_at: None,
             client_id: self.client_id,
@@ -573,6 +578,11 @@ pub fn update(
                 super::clients::require_live(conn, reader, client)?;
             }
         }
+        if let Some(Some(person)) = changes.origin_person_uuid {
+            if before.origin_person_uuid != Some(person) {
+                require_person(conn, person)?;
+            }
+        }
         let site: Site = diesel::update(sites::table.find(id))
             .set(&changes)
             .returning(Site::as_returning())
@@ -580,7 +590,10 @@ pub fn update(
         let (site, moved) = address_saved(conn, site)?;
         // emit::record fires inside emit_site.
         emit_site(conn, SyncOp::Update, "site.updated", &site)?;
-        if site.client_id != before.client_id || site.residential != before.residential {
+        if site.client_id != before.client_id
+            || site.residential != before.residential
+            || site.origin_person_uuid != before.origin_person_uuid
+        {
             // Who sees the site changed: its locations go out again, so a
             // viewer who now sees it gets them and one who no longer does
             // drops them. A home's pins stay out of the pool either way.
@@ -941,10 +954,12 @@ pub struct ExportSite {
     /// The name of the client whose site it is; `None` for the workspace's
     /// own.
     pub client: Option<String>,
+    /// The mail address of the person whose home it is.
+    pub resident: Option<String>,
 }
 
 /// Every site for the staff export, archived ones too, by name, each with
-/// its client's name. Anyone but staff gets none: the export carries notes
+/// its client's name and its resident's address. Anyone but staff gets none: the export carries notes
 /// and residential addresses.
 pub fn export_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult<Vec<ExportSite>> {
     if !reader.sees_everything() {
@@ -962,9 +977,14 @@ pub fn export_rows(conn: &mut DbConnection, reader: &PlaceReader) -> QueryResult
         .into_iter()
         .map(|c| (c.id, c.name))
         .collect();
+    let residents: Vec<Uuid> = rows.iter().filter_map(|s| s.origin_person_uuid).collect();
+    let addresses = crate::repository::addresses::mail_addresses_here(conn, &residents)?;
     Ok(rows
         .into_iter()
         .map(|site| ExportSite {
+            resident: site
+                .origin_person_uuid
+                .and_then(|p| addresses.get(&p).cloned()),
             client: site.client_id.and_then(|id| names.get(&id).cloned()),
             site,
         })

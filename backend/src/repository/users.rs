@@ -871,20 +871,15 @@ pub fn purge_user_with_mail(
 
         // === Phase 0: Their home ===
         // Residential places tied to the person keep only the suburb and
-        // postcode (decision A15). First: the ticket's requester and the
-        // places' `origin_person_uuid` are the only handles, and the steps
-        // below clear the one and the user delete clears the other.
+        // postcode (decision A15). First: the ticket's requester, their home
+        // addresses and the places' `origin_person_uuid` are the only handles,
+        // and the steps below clear them.
         crate::repository::places::erasure::purge_person(
             conn,
             &crate::repository::places::PlaceReader::System,
             *user_uuid,
         )
-        .map_err(|e| match e {
-            crate::repository::places::PlaceError::Db(e) => e,
-            other => Error::QueryBuilderError(
-                format!("erasing the purged person's places: {other:?}").into(),
-            ),
-        })?;
+        .map_err(crate::repository::places::PlaceError::into_db)?;
         // Their copies (mail, notifications, searches, originals), found by
         // their addresses before those go.
         let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
