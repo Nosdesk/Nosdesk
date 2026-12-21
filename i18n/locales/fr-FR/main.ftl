@@ -1540,7 +1540,7 @@ admin-nav-categories-title = Catégories
 admin-nav-categories-description = Configurez les catégories de tickets et leur visibilité par groupe
 # MACHINE TRANSLATION, pending native review
 admin-nav-rules-title = Règles
-admin-nav-rules-description = Des étapes que les agents appliquent à un ticket en une fois, depuis son bouton Actions
+admin-nav-rules-description = Des étapes qui s'exécutent sur les tickets, d'elles-mêmes ou quand un agent les applique
 admin-nav-workflow-title = Workflow
 admin-nav-workflow-description = Ajoutez des états de ticket nommés dans les catégories de workflow standard
 admin-nav-sla-title = SLA
@@ -9335,7 +9335,7 @@ route-title-admin-rules-edit = Modifier la règle
 
 # Règles et boîte de dialogue Actions des tickets, textes revus (machine, à relire par un locuteur natif).
 admin-rules-title = Règles
-admin-rules-help-intro = Une règle est un ensemble d'étapes, comme une réponse et un changement de priorité, que les agents appliquent à un ticket en une fois depuis son bouton Actions.
+admin-rules-help-intro = Une règle est un ensemble d'étapes, comme une réponse et un changement de priorité. Elle peut s'exécuter d'elle-même quand quelque chose se passe sur un ticket, ou un agent peut l'appliquer à la main.
 admin-rules-new-cta = Nouvelle règle
 admin-rules-activity-cta = Activité récente
 admin-rules-search-placeholder = Rechercher une règle par nom
@@ -9359,7 +9359,7 @@ admin-rules-col-fire-count = Exécutions
 admin-rules-last-fired-never = Jamais
 admin-rules-empty-title = Aucune règle pour le moment
 admin-rules-empty-archived = Aucune règle archivée.
-admin-rules-empty-hint = Partez d'une règle toute faite ou créez la vôtre. Les agents appliquent les règles aux tickets depuis le bouton Actions.
+admin-rules-empty-hint = Partez d'une règle toute faite ou créez la vôtre, puis choisissez quand elle s'exécute.
 admin-rules-error-load = Impossible de charger la liste des règles.
 admin-rules-error-archive = Impossible d'archiver cette règle.
 admin-rules-error-restore = Impossible de restaurer cette règle.
@@ -9372,11 +9372,11 @@ admin-rules-archive-confirm-body = { $name } n'apparaîtra plus dans Actions sur
 admin-rules-archive-confirm-button = Archiver
 
 admin-rules-activity-title = Activité des règles
-admin-rules-activity-help = Chaque fois qu'un agent applique une règle, une ligne s'ajoute ici. Ouvrez une ligne pour voir ce que la règle a fait.
+admin-rules-activity-help = Chaque fois qu'une règle s'exécute, une ligne s'ajoute ici. Ouvrez une ligne pour voir ce que la règle a fait.
 admin-rules-activity-back = Retour aux règles
 admin-rules-activity-error-load = Impossible de charger le journal d'activité.
 admin-rules-activity-empty-title = Aucune activité pour le moment
-admin-rules-activity-empty-hint = Les exécutions apparaissent ici dès qu'un agent applique une règle.
+admin-rules-activity-empty-hint = Les exécutions apparaissent ici dès qu'une règle s'est exécutée.
 admin-rules-activity-filter-all = Tous les statuts
 admin-rules-activity-limit = Dernier { $n }
 admin-rules-activity-inspector-empty = Rien n'a été enregistré pour cette exécution.

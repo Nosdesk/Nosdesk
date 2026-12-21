@@ -1536,7 +1536,7 @@ admin-nav-categories-title = Categorieën
 admin-nav-categories-description = Ticketcategorieën en zichtbaarheid per groep configureren
 # MACHINE TRANSLATION, pending native review
 admin-nav-rules-title = Regels
-admin-nav-rules-description = Stappen die agents in één keer op een ticket toepassen, via de knop Acties
+admin-nav-rules-description = Stappen die op tickets worden uitgevoerd, vanzelf of wanneer een agent ze toepast
 admin-nav-workflow-title = Workflow
 admin-nav-workflow-description = Voeg ticketstatussen toe binnen de standaard workflowcategorieën
 admin-nav-sla-title = SLA
@@ -9326,7 +9326,7 @@ route-title-admin-rules-edit = Regel bewerken
 
 # Regels en het dialoogvenster Acties op tickets, herziene teksten (machine, na te kijken door een moedertaalspreker).
 admin-rules-title = Regels
-admin-rules-help-intro = Een regel is een reeks stappen, zoals een antwoord en een prioriteitswijziging, die agents in één keer op een ticket toepassen via de knop Acties.
+admin-rules-help-intro = Een regel is een reeks stappen, zoals een antwoord en een prioriteitswijziging. De regel kan vanzelf worden uitgevoerd wanneer er iets met een ticket gebeurt, of een agent kan hem met de hand toepassen.
 admin-rules-new-cta = Nieuwe regel
 admin-rules-activity-cta = Recente activiteit
 admin-rules-search-placeholder = Zoek regels op naam
@@ -9350,7 +9350,7 @@ admin-rules-col-fire-count = Uitvoeringen
 admin-rules-last-fired-never = Nooit
 admin-rules-empty-title = Nog geen regels
 admin-rules-empty-archived = Geen gearchiveerde regels.
-admin-rules-empty-hint = Begin met een kant-en-klare regel of maak je eigen regel. Agents passen regels toe op tickets via de knop Acties.
+admin-rules-empty-hint = Begin met een kant-en-klare regel of maak je eigen regel en kies daarna wanneer die wordt uitgevoerd.
 admin-rules-error-load = Kan de regelslijst niet laden.
 admin-rules-error-archive = Kan deze regel niet archiveren.
 admin-rules-error-restore = Kan deze regel niet herstellen.
@@ -9363,11 +9363,11 @@ admin-rules-archive-confirm-body = { $name } staat niet meer onder Acties op tic
 admin-rules-archive-confirm-button = Archiveren
 
 admin-rules-activity-title = Regelactiviteit
-admin-rules-activity-help = Elke keer dat een agent een regel toepast, komt er hier een rij bij. Open een rij om te zien wat de regel deed.
+admin-rules-activity-help = Elke keer dat een regel wordt uitgevoerd, komt er hier een rij bij. Open een rij om te zien wat de regel deed.
 admin-rules-activity-back = Terug naar regels
 admin-rules-activity-error-load = Kan het activiteitenlogboek niet laden.
 admin-rules-activity-empty-title = Nog geen activiteit
-admin-rules-activity-empty-hint = Uitvoeringen verschijnen hier zodra een agent een regel toepast.
+admin-rules-activity-empty-hint = Uitvoeringen verschijnen hier zodra er een regel is uitgevoerd.
 admin-rules-activity-filter-all = Alle statussen
 admin-rules-activity-limit = Laatste { $n }
 admin-rules-activity-inspector-empty = Er is niets vastgelegd voor deze uitvoering.

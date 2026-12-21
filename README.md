@@ -60,7 +60,7 @@
   </tr>
   <tr>
     <td><strong>Rules and saved replies</strong></td>
-    <td>Rules an agent applies from a ticket, with every step previewed before it runs. Assignment rules on every new ticket, saved replies, and a log of what each rule changed.</td>
+    <td>Rules that run on their own when something happens to a ticket, or that an agent applies by hand with every step previewed first. Assignment rules on every new ticket, saved replies, and a log of what each rule changed.</td>
   </tr>
   <tr>
     <td><strong>Notifications</strong></td>
