@@ -31,7 +31,18 @@ export interface PopoverAnchorPoint {
   y: number
 }
 
-export type PopoverAnchor = PopoverAnchorElement | PopoverAnchorPoint
+/** A rect read again each time the surface is placed: a caret or a text
+ * range, which has no element of its own. It keeps its height, so a surface
+ * that flips above it clears the line. */
+export interface PopoverAnchorRect {
+  type: 'rect'
+  /** Null when there is nothing to point at (the text is gone). */
+  rect: () => DOMRect | null
+  /** The element the rect is in, for scroll and resize tracking. */
+  contextElement: () => Element | null
+}
+
+export type PopoverAnchor = PopoverAnchorElement | PopoverAnchorPoint | PopoverAnchorRect
 
 /** What floating-ui measures: a virtual element, positioned by its rect. */
 export interface FloatingReference {
@@ -59,16 +70,28 @@ export function floatingFrom(anchor: PopoverAnchor, placement: PopoverPlacement)
     : placement.endsWith('-end')
       ? 'end'
       : 'center'
-  const reference: FloatingReference =
-    anchor.type === 'element'
-      ? {
-          getBoundingClientRect: () => anchor.element()?.getBoundingClientRect() ?? new DOMRect(),
-          get contextElement() {
-            return anchor.element() ?? undefined
-          },
-        }
-      : { getBoundingClientRect: () => new DOMRect(anchor.x, anchor.y, 0, 0) }
-  return { side, align, reference }
+  return { side, align, reference: referenceFor(anchor) }
+}
+
+function referenceFor(anchor: PopoverAnchor): FloatingReference {
+  switch (anchor.type) {
+    case 'element':
+      return {
+        getBoundingClientRect: () => anchor.element()?.getBoundingClientRect() ?? new DOMRect(),
+        get contextElement() {
+          return anchor.element() ?? undefined
+        },
+      }
+    case 'rect':
+      return {
+        getBoundingClientRect: () => anchor.rect() ?? new DOMRect(),
+        get contextElement() {
+          return anchor.contextElement() ?? undefined
+        },
+      }
+    case 'point':
+      return { getBoundingClientRect: () => new DOMRect(anchor.x, anchor.y, 0, 0) }
+  }
 }
 
 /** Anchor element for outside-dismiss filtering and focus restore. */

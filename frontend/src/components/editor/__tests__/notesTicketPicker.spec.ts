@@ -21,6 +21,7 @@ vi.mock('@/composables/useUserMentionSearch', async () => {
 import * as pool from '@nosdesk/core/sync/pool'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import { schema } from '@/components/editor/schema'
+import { provideCurrentTicketId } from '@/composables/currentTicket'
 import MentionPicker from '@/components/editor/MentionPicker.vue'
 import { collabMentionOptions, collabMentionTriggers } from '@/components/editor/collabMentions'
 import {
@@ -110,10 +111,11 @@ describe('notes mention options', () => {
  * An editor with the shared picker wired the way CollaborativeEditor wires
  * it: the notes options, the mention plugins ahead of the list keymap.
  */
-function mountNotes(doc: ProseMirrorNode = paragraphDoc()) {
+function mountNotes(doc: ProseMirrorNode = paragraphDoc(), currentTicket: number | null = null) {
   let view: EditorView | null = null
   const Host = defineComponent({
     setup() {
+      provideCurrentTicketId(currentTicket)
       const el = ref<HTMLElement | null>(null)
       const picker = ref<InstanceType<typeof MentionPicker> | null>(null)
       onMounted(() => {
@@ -146,6 +148,8 @@ function mountNotes(doc: ProseMirrorNode = paragraphDoc()) {
 
 const press = (view: EditorView, key: string) =>
   view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+/** The popover unmounts a tick or two after it closes. */
+const expectClosed = () => vi.waitFor(() => expect(dropdown()).toBeNull())
 const dropdown = () => document.body.querySelector('.mention-dropdown')
 
 function ticketLinks(doc: ProseMirrorNode) {
@@ -175,7 +179,7 @@ describe('the ticket picker in notes', () => {
 
     expect(ticketLinks(view().state.doc)).toEqual([{ ychange: null, ticketId: '42', href: '/tickets/12' }])
     expect(view().state.doc.textContent).toBe(' ')
-    expect(dropdown()).toBeNull()
+    await expectClosed()
     wrapper.unmount()
   })
 
@@ -217,7 +221,7 @@ describe('the ticket picker in notes', () => {
 
     expect(view().state.doc.textContent).toBe('#12')
     expect(ticketLinks(view().state.doc)).toEqual([])
-    expect(dropdown()).toBeNull()
+    await expectClosed()
     wrapper.unmount()
   })
 
@@ -229,7 +233,7 @@ describe('the ticket picker in notes', () => {
     await nextTick()
 
     expect(view().state.doc.textContent).toBe('#12')
-    expect(dropdown()).toBeNull()
+    await expectClosed()
     wrapper.unmount()
   })
 
@@ -242,6 +246,26 @@ describe('the ticket picker in notes', () => {
 
     expect(ticketLinks(view().state.doc)).toEqual([])
     expect(view().state.doc.childCount).toBe(2)
+    wrapper.unmount()
+  })
+
+  it.each(['#12', '#1', '#print'])("doesn't offer the ticket being written on for %s", async (query) => {
+    const { view, wrapper } = mountNotes(paragraphDoc(), TICKET.id)
+    type(view(), query)
+    await nextTick()
+    expect(dropdown()?.textContent).not.toContain('Printer jams on tray 2')
+    press(view(), 'Tab')
+    expect(ticketLinks(view().state.doc)).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('leaves focus in the editor while it is open', async () => {
+    const { view, wrapper } = mountNotes()
+    view().focus()
+    type(view(), '#12')
+    await vi.waitFor(() => expect(dropdown()).not.toBeNull())
+    await nextTick()
+    expect(dropdown()!.contains(document.activeElement)).toBe(false)
     wrapper.unmount()
   })
 })
