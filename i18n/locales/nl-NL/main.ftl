@@ -14052,11 +14052,8 @@ ticket-place-suggested-work = Suggestie: waar { $name } werkt
 ticket-place-suggested-work-plain = Suggestie: waar de aanvrager werkt
 ticket-place-suggested-client-site = Suggestie: de enige vestiging van { $client }
 ticket-place-suggested-client-site-plain = Suggestie: de enige vestiging van hun klant
-ticket-place-marker-home = Behandeld als iemands woning
-ticket-place-marker-business = Behandeld als een bedrijf
-ticket-place-mark-business = Dit is een bedrijf
-ticket-place-mark-home = Dit is iemands woning
-ticket-place-marker-hint = Alleen medewerkers zien dit adres. Als de gegevens van de aanvrager worden gewist, wordt een woning teruggebracht tot de plaats en blijft een bedrijf zoals het is.
+ticket-place-home = Dit is iemands woning
+ticket-place-home-hint = Alleen medewerkers zien dit adres. Als de gegevens van de aanvrager worden gewist, wordt een woning teruggebracht tot de plaats. Een bedrijf blijft staan, tenzij het ook het thuisadres is.
 ticket-place-marker-failed = De plaats kon niet worden gemarkeerd. Probeer het opnieuw.
 # End of location 1.2, card suggestions and home marker.
 

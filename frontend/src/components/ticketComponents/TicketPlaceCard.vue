@@ -16,16 +16,16 @@ no client. A client with several sites and no work site gives none, as a
 wrong map is worse than none. With neither: nothing is drawn, and "Add
 place" is in the ticket's details and menu.
 
-A place that isn't a site's (an address or a pin) carries the home marker:
-typed addresses and pins start as someone's home, and staff can say "this
-is a business". A site's place takes the site's answer, and a copy of a
-person's home address stays a home.
+A place that isn't a site's (an address or a pin) starts as someone's home,
+the safe answer, and the card doesn't ask: Change is where staff say it
+isn't one. A site's place takes the site's answer, and a copy of a person's
+home address stays a home.
 
 Staff only. A requester's ticket never mounts this, and the API answers
 them as it would for a ticket with no place.
 -->
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, ref } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import { listUserAddresses, listUserPhones, type UserAddress } from '@nosdesk/core/services/userContactService'
@@ -348,13 +348,12 @@ function useSuggestion(): void {
  *  treated as someone's home. A site's place takes the site's answer, and
  *  a copy of a person's home address stays a home, so neither offers it.
  *  The server refuses both too. */
-const marker = computed<{ home: boolean } | null>(() => {
+const home = computed<boolean | null>(() => {
   const p = place.value
   if (!p || p.site_id != null || props.readonly) return null
   if (p.origin === 'person_address' && p.origin_type === 'home') return null
-  return { home: p.residential }
+  return p.residential
 })
-const markerHintId = useId()
 
 function setMarker(home: boolean): void {
   void write(() => placesService.markTicketPlace(props.ticketId, home), 'ticket-place-marker-failed')
@@ -588,24 +587,6 @@ defineExpose({
         </button>
       </div>
 
-      <!-- The home marker: what it changes, said under it. -->
-      <div v-if="marker" class="flex flex-col gap-0.5 border-t border-default pt-3" data-testid="ticket-place-marker">
-        <p class="flex flex-wrap items-baseline gap-x-3 text-secondary" :class="phone ? 'text-sm' : 'text-xs'">
-          <span data-testid="ticket-place-marker-state">{{ marker.home ? $t('ticket-place-marker-home') : $t('ticket-place-marker-business') }}</span>
-          <button
-            type="button"
-            :class="[TEXT_ACTION, phone && 'min-h-11']"
-            :disabled="busy"
-            :aria-describedby="markerHintId"
-            data-testid="ticket-place-marker-toggle"
-            @click="setMarker(!marker.home)"
-          >
-            {{ marker.home ? $t('ticket-place-mark-business') : $t('ticket-place-mark-home') }}
-          </button>
-        </p>
-        <p :id="markerHintId" class="text-tertiary" :class="phone ? 'text-sm' : 'text-xs'">{{ $t('ticket-place-marker-hint') }}</p>
-      </div>
-
       <RouterLink
         v-if="here && placePage"
         :to="placePage"
@@ -629,6 +610,8 @@ defineExpose({
     :back-label="`#${ticketNumber}`"
     :nameable="movingPin ? null : nameable"
     :start-at="movingPin ? 'pin' : 'list'"
+    :home="home"
+    @mark="setMarker"
     @close="pickerOpen = false"
     @choose="onChoose"
   />

@@ -15,7 +15,7 @@ import PlacePicker from './PlacePicker.vue'
 import type { SiteRow } from '@nosdesk/core/types/places'
 import type { PickerAccepts, PlaceChoice, SiteChoice } from './pickerModel'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   /** What the popover hangs from on desktop. */
   anchor: HTMLElement | null
@@ -27,14 +27,18 @@ const props = defineProps<{
   backLabel?: string
   nameable?: Exclude<PlaceChoice, SiteChoice> | null
   startAt?: 'list' | 'pin'
+  home?: boolean | null
   siteFits?: ((site: SiteRow) => boolean) | null
   /** Where the popover sits against its anchor. */
   placement?: 'bottom-start' | 'bottom-end'
   /** Render as the phone page whatever the width (the verify harness). */
   forcePhone?: boolean
-}>()
+}>(), {
+  // Absent must stay "not asked", where Vue would read a boolean as false.
+  home: null,
+})
 
-const emit = defineEmits<{ close: []; choose: [choice: PlaceChoice] }>()
+const emit = defineEmits<{ close: []; choose: [choice: PlaceChoice]; mark: [home: boolean] }>()
 
 const { isMobile } = useResponsiveSheet({ open: toRef(props, 'open'), onDismiss: () => emit('close') })
 const phone = computed(() => props.forcePhone || isMobile.value)
@@ -49,6 +53,7 @@ const picker = computed(() => ({
   nameable: props.nameable,
   siteFits: props.siteFits ?? null,
   startAt: props.startAt,
+  home: props.home,
 }))
 
 function onOpenChange(open: boolean): void {
@@ -64,7 +69,7 @@ function onOpenChange(open: boolean): void {
           <VisuallyHidden as-child>
             <DialogTitle>{{ $t('place-picker-aria') }}</DialogTitle>
           </VisuallyHidden>
-          <PlacePicker v-bind="picker" phone @choose="emit('choose', $event)" @close="emit('close')" />
+          <PlacePicker v-bind="picker" phone @choose="emit('choose', $event)" @mark="emit('mark', $event)" @close="emit('close')" />
         </div>
       </DialogContent>
     </DialogPortal>
@@ -79,7 +84,7 @@ function onOpenChange(open: boolean): void {
     popover-class="flex max-h-[min(34rem,80vh)] w-[420px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border border-default bg-surface"
     @close="emit('close')"
   >
-    <PlacePicker v-if="open" v-bind="picker" @choose="emit('choose', $event)" @close="emit('close')" />
+    <PlacePicker v-if="open" v-bind="picker" @choose="emit('choose', $event)" @mark="emit('mark', $event)" @close="emit('close')" />
   </Popover>
 </template>
 

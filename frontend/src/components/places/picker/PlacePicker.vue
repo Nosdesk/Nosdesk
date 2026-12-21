@@ -13,6 +13,9 @@ Steps: the list (suggestions, or Find as someone types, or the addresses a
 search found), "Where at {site}?" for a site with locations inside, a pin
 dropped on the map, and a name for an address that has to become a site.
 Each step past the list has one filled button and a way back.
+
+When the place being changed is an address or a pin of its own, the foot of
+the list also says whether that is someone's home.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
@@ -27,6 +30,7 @@ import { getDateConfig } from '@nosdesk/core/utils/dateUtils'
 import Button from '@/components/common/Button.vue'
 import FormInput from '@/components/common/FormInput.vue'
 import Icon from '@/components/common/Icon.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import LocationMap from '@/components/location/LocationMap.vue'
 import ClientPicker from '@/components/clients/ClientPicker.vue'
 import { useClients } from '@/composables/useClients'
@@ -87,6 +91,9 @@ const props = withDefaults(
     /** Open on the map (Move pin): the pin is the whole errand, and back
      *  closes. */
     startAt?: 'list' | 'pin'
+    /** Whether the place being changed is treated as someone's home, when
+     *  that is for staff to say; null leaves the question out. */
+    home?: boolean | null
     /** Only sites this keeps are offered (and the locations inside them):
      *  where a person works can't be a home or another client's site. */
     siteFits?: ((site: SiteRow) => boolean) | null
@@ -101,11 +108,17 @@ const props = withDefaults(
     backLabel: '',
     nameable: null,
     startAt: 'list',
+    home: null,
     siteFits: null,
   },
 )
 
-const emit = defineEmits<{ choose: [choice: PlaceChoice]; close: [] }>()
+const emit = defineEmits<{
+  choose: [choice: PlaceChoice]
+  close: []
+  /** The place being changed is someone's home, or isn't. */
+  mark: [home: boolean]
+}>()
 
 const { $t } = useFluent()
 const t = $t as Translate
@@ -646,6 +659,18 @@ watch(step, async () => {
           </li>
         </ul>
         <p v-if="g.foot" class="text-secondary" :class="[phone ? 'text-sm' : 'text-xs', g.rows.length ? 'pt-1' : 'pt-2']">{{ g.foot }}</p>
+      </div>
+
+      <!-- About the place the job already has, so it stays below the ways
+           to choose another, and goes once one is being looked for. -->
+      <div v-if="home !== null && !query.trim()" class="mt-1 border-t border-default pt-3" data-testid="place-picker-home">
+        <ToggleSwitch
+          :model-value="home"
+          :label="$t('ticket-place-home')"
+          :description="$t('ticket-place-home-hint')"
+          size="sm"
+          @update:model-value="emit('mark', $event)"
+        />
       </div>
     </div>
   </div>

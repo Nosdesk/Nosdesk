@@ -67,7 +67,7 @@ vi.mock('@/components/location/LocationMap.vue', () => ({
   default: defineComponent({ name: 'LocationMap', props: { pins: Array, interactive: Boolean }, setup: () => () => h('div', { 'data-testid': 'map-stub' }) }),
 }))
 vi.mock('@/components/places/picker/PlacePickerHost.vue', () => ({
-  default: defineComponent({ name: 'PlacePickerHost', props: { open: Boolean, startAt: String, nameable: Object, client: Object }, emits: ['choose', 'close'], setup: () => () => null }),
+  default: defineComponent({ name: 'PlacePickerHost', props: { open: Boolean, startAt: String, nameable: Object, client: Object, home: { type: Boolean, default: null } }, emits: ['mark', 'choose', 'close'], setup: () => () => null }),
 }))
 
 function place(extra: Partial<TicketPlace> = {}): TicketPlace {
@@ -390,53 +390,45 @@ describe('what is suggested, in order', () => {
   })
 })
 
-describe('the home marker', () => {
-  const marker = () => wrapper.find('[data-testid="ticket-place-marker"]')
+describe('whether it is someone’s home', () => {
+  const asked = () => picker().props('home')
 
-  it('a typed address is treated as a home until staff say it is a business, and back', async () => {
+  it('is not on the card: a typed address is a home until staff say otherwise in Change', async () => {
     places.getTicketPlace.mockResolvedValue(place())
     places.markTicketPlace.mockResolvedValue(place({ residential: false }))
     await mountCard()
-    expect(wrapper.find('[data-testid="ticket-place-marker-state"]').text()).toBe('ticket-place-marker-home')
-    const toggle = wrapper.find('[data-testid="ticket-place-marker-toggle"]')
-    expect(toggle.text()).toBe('ticket-place-mark-business')
-    // What it changes is said beside it, and read with it.
-    const hint = marker().find(`#${toggle.attributes('aria-describedby')}`)
-    expect(hint.text()).toBe('ticket-place-marker-hint')
-    await toggle.trigger('click')
+    expect(card().text()).not.toContain('ticket-place-home')
+    expect(asked()).toBe(true)
+    picker().vm.$emit('mark', false)
     await flushPromises()
     expect(places.markTicketPlace).toHaveBeenCalledWith(412, false)
-    expect(wrapper.find('[data-testid="ticket-place-marker-state"]').text()).toBe('ticket-place-marker-business')
-    places.markTicketPlace.mockResolvedValue(place())
-    await wrapper.find('[data-testid="ticket-place-marker-toggle"]').trigger('click')
-    await flushPromises()
-    expect(places.markTicketPlace).toHaveBeenLastCalledWith(412, true)
+    expect(asked()).toBe(false)
   })
 
-  it('a dropped pin carries it too', async () => {
+  it('is asked of a dropped pin too', async () => {
     places.getTicketPlace.mockResolvedValue(place({ origin: 'pin', street: null, city: null, region: null, postal_code: null, country: null, address: null, precision: 'manual' }))
     await mountCard()
-    expect(marker().exists()).toBe(true)
+    expect(asked()).toBe(true)
   })
 
-  it("a site's place takes the site's answer, and a closed ticket changes nothing", async () => {
+  it("is not asked at a site, on a closed ticket, or with no place", async () => {
     places.getTicketPlace.mockResolvedValue(place(AT_SITE))
     await mountCard()
-    expect(marker().exists()).toBe(false)
+    expect(asked()).toBe(null)
     wrapper.unmount()
     places.getTicketPlace.mockResolvedValue(place())
     await mountCard({ readonly: true })
-    expect(marker().exists()).toBe(false)
+    expect(asked()).toBe(null)
   })
 
-  it("a copy of someone's home address stays a home; a copy of their work address can be marked one", async () => {
+  it("is settled for a copy of someone's home address, and asked of their work address", async () => {
     places.getTicketPlace.mockResolvedValue(place({ origin: 'person_address', origin_type: 'home', origin_person_uuid: 'u1' }))
     await mountCard()
-    expect(marker().exists()).toBe(false)
+    expect(asked()).toBe(null)
     wrapper.unmount()
     places.getTicketPlace.mockResolvedValue(place({ origin: 'person_address', origin_type: 'work', origin_person_uuid: 'u1', residential: false }))
     await mountCard()
-    expect(wrapper.find('[data-testid="ticket-place-marker-toggle"]').text()).toBe('ticket-place-mark-home')
+    expect(asked()).toBe(false)
   })
 })
 

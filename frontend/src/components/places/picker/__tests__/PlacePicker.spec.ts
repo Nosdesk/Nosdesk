@@ -6,6 +6,7 @@ import * as pool from '@nosdesk/core/sync/pool'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import { seedPlaces } from '@/views/__tests__/placesTestKit'
 import PlacePicker from '../PlacePicker.vue'
+import PlacePickerHost from '../PlacePickerHost.vue'
 import { readRecentPlaces } from '../recentPlaces'
 
 // One picker for tickets, assets, moves and stand-ins. It lists before it
@@ -283,5 +284,29 @@ describe('only an address', () => {
     await type('12 high st')
     await wrapper.find('[data-testid="place-picker-typed"]').trigger('click')
     expect(chosen()[0]).toMatchObject({ kind: 'typed', text: '12 high st' })
+  })
+})
+
+describe('whether the place is someone’s home', () => {
+  const ask = () => wrapper.find('[data-testid="place-picker-home"]')
+
+  it('is said at the foot of the list, and goes while another place is looked for', async () => {
+    await mountPicker({ home: true })
+    const toggle = ask().findComponent({ name: 'ToggleSwitch' })
+    expect(toggle.props('modelValue')).toBe(true)
+    toggle.vm.$emit('update:modelValue', false)
+    expect(wrapper.findComponent(PlacePicker).emitted('mark')).toEqual([[false]])
+    expect(chosen()).toEqual([])
+    await type('studio')
+    expect(ask().exists()).toBe(false)
+  })
+
+  it('is not asked unless the host asks it', async () => {
+    await mountPicker()
+    expect(ask().exists()).toBe(false)
+    wrapper.unmount()
+    wrapper = mountWithProviders(PlacePickerHost, { open: true, anchor: document.body, forcePhone: true }, {}, [PiniaColada])
+    await flushPromises()
+    expect(wrapper.findComponent(PlacePicker).props('home')).toBe(null)
   })
 })

@@ -14061,11 +14061,8 @@ ticket-place-suggested-work = Suggestion : le lieu de travail de { $name }
 ticket-place-suggested-work-plain = Suggestion : le lieu de travail du demandeur
 ticket-place-suggested-client-site = Suggestion : le seul site de { $client }
 ticket-place-suggested-client-site-plain = Suggestion : le seul site de son client
-ticket-place-marker-home = Traité comme le domicile de quelqu’un
-ticket-place-marker-business = Traité comme une entreprise
-ticket-place-mark-business = C’est une entreprise
-ticket-place-mark-home = C’est le domicile de quelqu’un
-ticket-place-marker-hint = Seule l’équipe voit cette adresse. Si les données du demandeur sont effacées, un domicile est réduit à sa ville et une entreprise est conservée telle quelle.
+ticket-place-home = C’est le domicile de quelqu’un
+ticket-place-home-hint = Seule l’équipe voit cette adresse. Si les données du demandeur sont effacées, un domicile est réduit à sa ville. Une entreprise est conservée, sauf si c’est aussi l’adresse de son domicile.
 ticket-place-marker-failed = Le lieu n’a pas pu être marqué. Réessayez.
 # End of location 1.2, card suggestions and home marker.
 

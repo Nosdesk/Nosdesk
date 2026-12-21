@@ -12225,11 +12225,8 @@ ticket-place-suggested-work = Suggested: where { $name } works
 ticket-place-suggested-work-plain = Suggested: where the requester works
 ticket-place-suggested-client-site = Suggested: { $client }’s only site
 ticket-place-suggested-client-site-plain = Suggested: their client’s only site
-ticket-place-marker-home = Treated as someone’s home
-ticket-place-marker-business = Treated as a business
-ticket-place-mark-business = This is a business
-ticket-place-mark-home = This is someone’s home
-ticket-place-marker-hint = Only staff see this address. If the requester’s data is erased, a home is reduced to its suburb and a business is kept as it is.
+ticket-place-home = This is someone’s home
+ticket-place-home-hint = Only staff see this address. If the requester’s data is erased, a home is reduced to its suburb. A business is kept, unless it is also their home address.
 ticket-place-marker-failed = The place couldn’t be marked. Try again.
 # End of location 1.2, card suggestions and home marker.
 
