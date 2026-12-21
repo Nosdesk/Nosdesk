@@ -3199,7 +3199,6 @@ diesel::joinable!(security_events -> users (user_uuid));
 diesel::joinable!(site_contacts -> workspaces (workspace_id));
 diesel::joinable!(site_locations -> users (created_by));
 diesel::joinable!(site_locations -> workspaces (workspace_id));
-diesel::joinable!(site_settings -> users (updated_by));
 diesel::joinable!(site_settings -> workspaces (workspace_id));
 diesel::joinable!(sites -> workspaces (workspace_id));
 diesel::joinable!(sla_policies -> users (created_by));
