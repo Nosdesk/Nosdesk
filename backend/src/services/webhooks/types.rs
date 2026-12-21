@@ -284,9 +284,11 @@ mod tests {
                 | AssetDeleted | AssetLinked | AssetUnlinked | AssetRecordCreated
                 | AssetRecordUpdated | AssetRecordDeleted | ProjectAssigned | ProjectUnassigned
                 | TicketLinked | TicketUnlinked | DocumentationCreated | DocumentationUpdated
-                | UserCreated | UserUpdated | UserDeleted | PersonErased | TicketSlaBreached | SiteCreated
-                | SiteUpdated | SiteArchived | SiteRestored | AssetMoved | AssetStandinStarted
-                | AssetStandinEnded | TicketPlaceChanged => WebhookEventType::ALL.contains(&e),
+                | UserCreated | UserUpdated | UserDeleted | PersonErased | TicketSlaBreached
+                | SiteCreated | SiteUpdated | SiteArchived | SiteRestored | AssetMoved
+                | AssetStandinStarted | AssetStandinEnded | TicketPlaceChanged => {
+                    WebhookEventType::ALL.contains(&e)
+                }
             }
         }
         assert!(WebhookEventType::ALL.into_iter().all(listed));
