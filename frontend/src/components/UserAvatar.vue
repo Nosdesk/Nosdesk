@@ -5,6 +5,8 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePerson } from '@nosdesk/core/sync/people'
 import { assetUrl } from '@nosdesk/core/transport'
+import { isErased } from '@nosdesk/core/utils/personName'
+import Icon from '@/components/common/Icon.vue'
 
 interface Props {
   /** UUID of the user to render. When set, the user's name and
@@ -53,6 +55,10 @@ const displayName = computed<string>(() => {
   if (name) return name
   return isUnresolvedUser(props.uuid) ? unseenPersonLabel() : ''
 })
+
+// "Erased person" is a label, not a name, so it has no initials: the circle
+// shows a plain person instead of what would read as someone called E.P.
+const erased = computed(() => isErased(liveUser.value))
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200
 // `avatar_url`. Small chips upscale the thumb cleanly; the
@@ -129,6 +135,11 @@ const sizeClasses = computed(() => {
     xl: { base: 'h-14 w-14', text: 'text-2xl' },
     full: { base: 'w-full h-full', text: 'text-4xl' }
   }
+  return sizes[props.size] || sizes.md
+})
+
+const erasedIconSize = computed(() => {
+  const sizes = { xxs: 'xs', xs: 'xs', sm: 'sm', md: 'sm', lg: 'md', xl: 'xl', full: '2xl' } as const
   return sizes[props.size] || sizes.md
 })
 
@@ -218,6 +229,13 @@ const onImgMount = (el: unknown) => {
           class="w-full h-full rounded-full bg-surface-alt animate-pulse"
           aria-hidden="true"
         />
+        <div
+          v-else-if="erased"
+          key="erased"
+          class="w-full h-full rounded-full bg-surface-alt text-secondary flex items-center justify-center"
+        >
+          <Icon name="user" :size="erasedIconSize" />
+        </div>
         <!-- Initials: the base layer under a photo, and all there is without
              one. With a photo, screen readers get its alt text instead, and
              the initials go once it has faded in. -->

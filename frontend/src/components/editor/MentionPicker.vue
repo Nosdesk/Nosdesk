@@ -268,12 +268,13 @@ defineExpose({ onStateChange, onKeyDown });
   border-radius: 0.5rem;
   overflow: hidden;
 }
-/* Where neither side of the line has room for all of it (a phone with its
-   keyboard up), the rows scroll and the rest stays. */
+/* In a window too short for all of it, the rows scroll and the rest stays.
+   The floor keeps two or three rows in view: with less room than that below
+   the line, the list goes above it. */
 .mention-dropdown-body {
   display: flex;
   flex-direction: column;
-  max-height: calc(var(--reka-popover-content-available-height) - 2px);
+  max-height: max(9rem, calc(var(--reka-popover-content-available-height) - 2px));
 }
 .mention-dropdown-body > * {
   flex-shrink: 0;

@@ -105,6 +105,9 @@ describe('UserAvatar', () => {
     await w.vm.$nextTick()
     expect(w.text()).toContain('Erased person')
     expect(w.text()).not.toContain('Someone')
+    // A plain person, not the initials of the label.
+    expect(initials(w).textContent?.trim()).toBe('')
+    expect(initials(w).querySelector('svg')).not.toBeNull()
   })
 
   it('a person found by a later fetch reads by name again', async () => {
