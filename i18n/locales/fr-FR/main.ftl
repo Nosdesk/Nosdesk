@@ -14067,6 +14067,7 @@ ticket-place-marker-failed = Le lieu n’a pas pu être marqué. Réessayez.
 # End of location 1.2, card suggestions and home marker.
 
 # Lieux 1.2 : le lieu de travail d'une personne, sur sa page, dans la liste des personnes et dans l'import des personnes (machine, à relire par un locuteur natif).
+user-work-title = Travail
 user-work-site-title = Travaille à
 user-work-site-placeholder = Choisir un site
 user-work-site-clear = Effacer le lieu de travail

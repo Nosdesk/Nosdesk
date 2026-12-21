@@ -1,7 +1,7 @@
 <!--
-Where a person works (location 1.2): a site, and optionally a location
-inside it, chosen through the place picker. A ticket's card suggests it
-first for their tickets.
+Where a person works, on the Work card of their page (location 1.2): a
+site, and optionally a location inside it, chosen through the place
+picker. A ticket's card suggests it first for their tickets.
 
 Staff set it for someone whose contact details they may edit, as they set
 the person's client: an agent a requester's, an admin anyone's of the
@@ -21,7 +21,6 @@ import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
 import { clientsService } from '@nosdesk/core/services/clientsService'
 import type { SiteRow } from '@nosdesk/core/types/places'
 import AlertMessage from '@/components/common/AlertMessage.vue'
-import SectionCard from '@/components/common/SectionCard.vue'
 import PlacePath from '@/components/places/PlacePath.vue'
 import PlaceField from '@/components/places/picker/PlaceField.vue'
 import { fitsWorkSite, type SiteChoice } from '@/components/places/picker/pickerModel'
@@ -95,33 +94,31 @@ async function change(next: SiteChoice | null): Promise<void> {
 </script>
 
 <template>
-  <SectionCard content-padding="p-4" data-testid="user-work-site">
-    <template #title>{{ $t('user-work-site-title') }}</template>
-    <template v-if="placePage" #headerActions>
-      <RouterLink :to="placePage" class="text-xs font-medium text-accent hover:underline">{{ $t('places-open-page') }}</RouterLink>
-    </template>
-    <div class="flex flex-col gap-2">
-      <PlaceField
-        v-if="editable"
-        v-model="model"
-        :label="$t('user-work-site-title')"
-        hide-label
-        :placeholder="$t('user-work-site-placeholder')"
-        clearable
-        :clear-label="$t('user-work-site-clear')"
-        :client="client"
-        :site-fits="fits"
-        :disabled="saving"
-        :back-label="name"
-      />
-      <p v-else-if="place" class="text-sm [overflow-wrap:anywhere]" data-testid="user-work-site-text">
-        <PlacePath :parts="parts" />
-      </p>
-      <p v-else class="text-sm text-tertiary" data-testid="user-work-site-text">{{ $t('user-work-site-none') }}</p>
-      <p class="text-xs text-secondary max-md:text-sm">
-        {{ place?.archived ? $t('user-work-site-archived') : $t('user-work-site-hint') }}
-      </p>
-      <AlertMessage v-if="error" type="error" :message="error" />
+  <div class="flex flex-col gap-2" data-testid="user-work-site">
+    <div class="flex items-baseline justify-between gap-2">
+      <h3 class="text-xs font-medium text-secondary max-md:text-sm">{{ $t('user-work-site-title') }}</h3>
+      <RouterLink v-if="placePage" :to="placePage" class="text-xs font-medium text-accent hover:underline">{{ $t('places-open-page') }}</RouterLink>
     </div>
-  </SectionCard>
+    <PlaceField
+      v-if="editable"
+      v-model="model"
+      :label="$t('user-work-site-title')"
+      hide-label
+      :placeholder="$t('user-work-site-placeholder')"
+      clearable
+      :clear-label="$t('user-work-site-clear')"
+      :client="client"
+      :site-fits="fits"
+      :disabled="saving"
+      :back-label="name"
+    />
+    <p v-else-if="place" class="text-sm [overflow-wrap:anywhere]" data-testid="user-work-site-text">
+      <PlacePath :parts="parts" />
+    </p>
+    <p v-else class="text-sm text-tertiary" data-testid="user-work-site-text">{{ $t('user-work-site-none') }}</p>
+    <p class="text-xs text-secondary max-md:text-sm">
+      {{ place?.archived ? $t('user-work-site-archived') : $t('user-work-site-hint') }}
+    </p>
+    <AlertMessage v-if="error" type="error" :message="error" />
+  </div>
 </template>

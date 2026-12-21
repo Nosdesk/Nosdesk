@@ -1,5 +1,5 @@
 <!--
-A person's client on their profile (location 1.2, P15): which of the
+A person's client, on the Work card of their page (location 1.2, P15): which of the
 workspace's clients they belong to, and a picker to change it.
 
 One client per person per workspace (decision A4). Staff set it by hand,
@@ -19,7 +19,6 @@ import { useEntity } from '@nosdesk/core/sync/composables'
 import { clientsKeys, clientsService } from '@nosdesk/core/services/clientsService'
 import type { ClientSource } from '@nosdesk/core/types/clients'
 import AlertMessage from '@/components/common/AlertMessage.vue'
-import SectionCard from '@/components/common/SectionCard.vue'
 import ClientPicker from '@/components/clients/ClientPicker.vue'
 import { useClients } from '@/composables/useClients'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
@@ -63,23 +62,21 @@ async function change(next: number | null): Promise<void> {
 </script>
 
 <template>
-  <SectionCard content-padding="p-4" data-testid="user-client">
-    <template #title>{{ $t('user-client-title') }}</template>
-    <template v-if="clientId != null" #headerActions>
-      <RouterLink :to="`/clients/${clientId}`" class="text-xs font-medium text-accent hover:underline">{{ $t('places-open-page') }}</RouterLink>
-    </template>
-    <div class="flex flex-col gap-2">
-      <ClientPicker
-        :model-value="clientId"
-        :aria-label="$t('user-client-title')"
-        :disabled="saving"
-        size="sm"
-        @update:model-value="change"
-      />
-      <p class="text-xs text-secondary max-md:text-sm">
-        {{ source === 'manual' && clientId != null ? $t('user-client-set-by-hand', { client: nameOf(clientId) ?? '' }) : $t('user-client-hint') }}
-      </p>
-      <AlertMessage v-if="error" type="error" :message="error" />
+  <div class="flex flex-col gap-2" data-testid="user-client">
+    <div class="flex items-baseline justify-between gap-2">
+      <h3 class="text-xs font-medium text-secondary max-md:text-sm">{{ $t('user-client-title') }}</h3>
+      <RouterLink v-if="clientId != null" :to="`/clients/${clientId}`" class="text-xs font-medium text-accent hover:underline">{{ $t('places-open-page') }}</RouterLink>
     </div>
-  </SectionCard>
+    <ClientPicker
+      :model-value="clientId"
+      :aria-label="$t('user-client-title')"
+      :disabled="saving"
+      size="sm"
+      @update:model-value="change"
+    />
+    <p class="text-xs text-secondary max-md:text-sm">
+      {{ source === 'manual' && clientId != null ? $t('user-client-set-by-hand', { client: nameOf(clientId) ?? '' }) : $t('user-client-hint') }}
+    </p>
+    <AlertMessage v-if="error" type="error" :message="error" />
+  </div>
 </template>

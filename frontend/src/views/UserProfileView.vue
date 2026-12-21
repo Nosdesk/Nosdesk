@@ -20,8 +20,7 @@ import NosdeskAccountCard from "@/components/identity/NosdeskAccountCard.vue";
 import UserContactCard from "@/components/settings/UserContactCard.vue";
 import UserPhonesCard from "@/components/settings/UserPhonesCard.vue";
 import UserAddressesCard from "@/components/settings/UserAddressesCard.vue";
-import UserClientCard from "@/components/settings/UserClientCard.vue";
-import UserWorkSiteCard from "@/components/settings/UserWorkSiteCard.vue";
+import UserWorkCard from "@/components/settings/UserWorkCard.vue";
 import { useClients } from "@/composables/useClients";
 import { useWorkSites } from "@/composables/useWorkSites";
 import UserDevicesCard from "@/components/settings/UserDevicesCard.vue";
@@ -710,18 +709,18 @@ watch(
                          cards' bottom margins, so the gap comes from the parent
                          instead. md+ switches back to the masonry. -->
                     <div class="flex flex-col gap-4 md:block md:columns-2 xl:columns-3">
-                        <!-- Client: which of the workspace's clients they belong
-                             to. Staff only, once the workspace has a client. -->
-                        <div v-if="userProfile?.uuid && clients.shown.value" class="break-inside-avoid md:mb-4">
-                            <UserClientCard :uuid="userProfile.uuid" />
-                        </div>
-
-                        <!-- Works at: a site, and a location inside it. Staff
-                             only, once the workspace has a site. -->
-                        <div v-if="userProfile?.uuid && workSiteShown" class="break-inside-avoid md:mb-4">
-                            <UserWorkSiteCard
+                        <!-- Work: the client they belong to and the site they
+                             work at. Staff only, each once the workspace has
+                             one to choose. -->
+                        <div
+                            v-if="userProfile?.uuid && (clients.shown.value || workSiteShown)"
+                            class="break-inside-avoid md:mb-4"
+                        >
+                            <UserWorkCard
                                 :uuid="userProfile.uuid"
-                                :editable="canEditWorkSite"
+                                :show-client="clients.shown.value"
+                                :show-work-site="workSiteShown"
+                                :work-site-editable="canEditWorkSite"
                                 :name="userProfile.name"
                             />
                         </div>

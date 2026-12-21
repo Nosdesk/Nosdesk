@@ -14058,6 +14058,7 @@ ticket-place-marker-failed = De plaats kon niet worden gemarkeerd. Probeer het o
 # End of location 1.2, card suggestions and home marker.
 
 # Plaatsen 1.2: waar iemand werkt, op de pagina van een persoon, in de lijst met personen en bij het importeren van personen (machine, nog na te kijken door moedertaalspreker).
+user-work-title = Werk
 user-work-site-title = Werkt bij
 user-work-site-placeholder = Kies een vestiging
 user-work-site-clear = Wissen waar deze persoon werkt

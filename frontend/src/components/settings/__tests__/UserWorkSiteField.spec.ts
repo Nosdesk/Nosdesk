@@ -27,14 +27,14 @@ vi.mock('@/components/places/picker/PlacePickerHost.vue', () => ({
   }),
 }))
 
-import UserWorkSiteCard from '../UserWorkSiteCard.vue'
+import UserWorkSiteField from '../UserWorkSiteField.vue'
 
 const UUID = '019a0000-0000-7000-8000-0000000000c1'
 
 let wrapper: VueWrapper
 async function mountCard(props: Record<string, unknown> = {}) {
   wrapper = mountWithProviders(
-    defineComponent({ setup: (_p, { attrs }) => () => h(UserWorkSiteCard, attrs) }),
+    defineComponent({ setup: (_p, { attrs }) => () => h(UserWorkSiteField, attrs) }),
     { uuid: UUID, editable: true, name: 'Ivy Stone', ...props },
     {},
     [{ install: (app) => void app.component('RouterLink', RouterLinkStub) }],

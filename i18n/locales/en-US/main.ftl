@@ -12232,6 +12232,7 @@ ticket-place-marker-failed = The place couldn’t be marked. Try again.
 
 # Location 1.2: where someone works, on a person's page, in the people list
 # and in the people import.
+user-work-title = Work
 user-work-site-title = Works at
 user-work-site-placeholder = Choose a site
 user-work-site-clear = Clear where they work
