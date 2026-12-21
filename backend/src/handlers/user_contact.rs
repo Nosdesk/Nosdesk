@@ -25,7 +25,7 @@ use crate::repository::address_pins;
 use crate::repository::user_contact as repo;
 use crate::services::custom_fields::schema as field_schema;
 use crate::services::location::pin::{PinView, StoredPin};
-use crate::services::location::{GeocodeNow, LocationService};
+use crate::services::location::{GeocodeNow, LocationService, WorkspaceCountry};
 use crate::services::places::geocode;
 use actix_web::http::StatusCode;
 
@@ -574,13 +574,15 @@ fn location_on(location: &Location) -> bool {
 }
 
 /// What a save needs to place an address: whether the workspace keeps pins,
-/// and its default locale, the geocoder's last hint for the country.
-fn map_context(conn: &mut crate::db::DbConnection) -> diesel::QueryResult<(bool, Option<String>)> {
+/// and its country, the geocoder's last hint.
+fn map_context(
+    conn: &mut crate::db::DbConnection,
+) -> diesel::QueryResult<(bool, Option<WorkspaceCountry>)> {
     if !address_pins::map_on(conn)? {
         return Ok((false, None));
     }
-    let locale = crate::repository::site_settings::workspace_default_locale(conn)?;
-    Ok((true, locale))
+    let country = crate::repository::site_settings::workspace_country(conn)?;
+    Ok((true, country))
 }
 
 /// Place `row` on the map now if it waits for the geocoder and the geocoder
@@ -592,7 +594,7 @@ async fn place_now(
     location: &Location,
     row: UserAddress,
     map_on: bool,
-    locale: Option<String>,
+    country: Option<WorkspaceCountry>,
 ) -> UserAddress {
     if !map_on || !address_pins::waiting(&row) {
         return row;
@@ -604,7 +606,7 @@ async fn place_now(
         return row;
     };
     let answer = match location
-        .geocode_now(address_pins::fields(&row), locale)
+        .geocode_now(address_pins::fields(&row), country)
         .await
     {
         Ok(GeocodeNow::Done(found)) => geocode::answer(&found),
@@ -671,14 +673,14 @@ pub async fn add_user_address(
     }
     let input = body.into_inner();
     let written = tc.run(|conn| {
-        let (map_on, locale) = map_context(conn)?;
+        let (map_on, country) = map_context(conn)?;
         let row =
             repo::create_address(conn, user_uuid, &input, None, Some(auth.user_uuid), map_on)?;
-        Ok((row, map_on, locale))
+        Ok((row, map_on, country))
     });
     match written {
-        Ok((row, map_on, locale)) => {
-            let row = place_now(&mut tc, &location, row, map_on, locale).await;
+        Ok((row, map_on, country)) => {
+            let row = place_now(&mut tc, &location, row, map_on, country).await;
             HttpResponse::Ok().json(address_body(&row, map_on))
         }
         Err(e) => {
@@ -704,13 +706,13 @@ pub async fn update_user_address(
         if let Err(e) = guard_editable(repo::get_address(conn, id)?, user_uuid) {
             return Ok(Err(e));
         }
-        let (map_on, locale) = map_context(conn)?;
+        let (map_on, country) = map_context(conn)?;
         let row = repo::update_address(conn, id, user_uuid, &input, map_on)?;
-        Ok(Ok((row, map_on, locale)))
+        Ok(Ok((row, map_on, country)))
     });
     let result = match result {
-        Ok(Ok((row, map_on, locale))) => Ok(Ok((
-            place_now(&mut tc, &location, row, map_on, locale).await,
+        Ok(Ok((row, map_on, country))) => Ok(Ok((
+            place_now(&mut tc, &location, row, map_on, country).await,
             map_on,
         ))),
         other => other.map(|r| r.map(|(row, map_on, _)| (row, map_on))),
@@ -821,22 +823,22 @@ pub async fn clear_user_address_pin(
             Ok(row) => row,
             Err(e) => return Ok(Err(e)),
         };
-        let (map_on, locale) = map_context(conn)?;
+        let (map_on, country) = map_context(conn)?;
         if !map_on {
             return Ok(Err("maps_off"));
         }
         if !address_pins::stored_pin(&row).is_some_and(|p| p.is_manual()) {
-            return Ok(Ok((row, locale)));
+            return Ok(Ok((row, country)));
         }
         let Some(hash) = address_pins::hash_of(&row) else {
             return Ok(Err("address_needed"));
         };
         Ok(address_pins::unpin(conn, &row, &hash)?
-            .map(|row| (row, locale))
+            .map(|row| (row, country))
             .ok_or("address_changed"))
     });
     let result = match result {
-        Ok(Ok((row, locale))) => Ok(Ok(place_now(&mut tc, &location, row, true, locale).await)),
+        Ok(Ok((row, country))) => Ok(Ok(place_now(&mut tc, &location, row, true, country).await)),
         Ok(Err(e)) => Ok(Err(e)),
         Err(e) => Err(e),
     };

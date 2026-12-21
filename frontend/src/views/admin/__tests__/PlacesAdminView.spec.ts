@@ -115,7 +115,7 @@ let wrapper: VueWrapper | null = null
 async function mount(): Promise<VueWrapper> {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
+    routes: [{ path: '/admin/regional', name: 'admin-regional', component: { template: '<div />' } }, { path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
   })
   await router.push('/admin/places')
   wrapper = mountWithProviders(PlacesAdminView, {}, {}, [PiniaColada, router])
@@ -198,6 +198,18 @@ describe('PlacesAdminView', () => {
     confirm!.click()
     await flushPromises()
     expect(featuresApi.set).toHaveBeenCalledWith('maps', 'off')
+  })
+
+  it.each([
+    ['regional', 'admin-places-country-from-regional'],
+    ['locale', 'admin-places-country-from-locale'],
+    ['only_country', 'admin-places-country-from-only'],
+  ] as const)('says where the default country came from (%s), and links to where it is set', async (from, words) => {
+    api.getAdmin.mockResolvedValue(places({ default_country: { code: 'AU', from, covered: true } }))
+    const w = await mount()
+    const row = w.find('[data-testid="admin-places-country"]')
+    expect(row.text()).toContain(words)
+    expect(row.find('[data-testid="admin-places-country-change"]').attributes('href')).toBe('/admin/regional')
   })
 
   it('with location off, says the map is not available and shows only the server rows', async () => {

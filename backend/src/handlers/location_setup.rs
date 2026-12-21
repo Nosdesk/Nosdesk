@@ -138,14 +138,14 @@ fn admin_view(
         });
     }
     let geocoder = location.geocoder();
-    let locale = site_settings::workspace_default_locale(conn)?;
+    let country = site_settings::workspace_country(conn)?;
     Ok(AdminPlaces {
         location_enabled: true,
         tiles: tiles_view(tiles),
         packs_folder: Some(geocoder.folder()),
         packs: geocoder.packs().to_vec(),
         skipped: geocoder.skipped().to_vec(),
-        default_country: geocoder.default_country(locale.as_deref()),
+        default_country: geocoder.default_country(country.as_ref()),
         backfill: Some(backfill_status(conn, auth, location, workspace_id)?),
     })
 }

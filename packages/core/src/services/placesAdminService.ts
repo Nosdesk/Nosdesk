@@ -71,9 +71,10 @@ export interface PlacesBackfill {
 
 export interface DefaultCountry {
   code: string;
-  /** `locale`: the workspace's default language, as an admin set it.
+  /** `regional`: the country in the workspace's regional settings.
+   *  `locale`: the region of its language, once those are confirmed.
    *  `only_country`: the one country this server has packs for. */
-  from: 'locale' | 'only_country';
+  from: 'regional' | 'locale' | 'only_country';
   /** This server has packs for it. */
   covered: boolean;
 }

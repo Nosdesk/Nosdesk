@@ -158,7 +158,11 @@ const defaultCountry = computed(() => {
   if (!d) return null
   return {
     name: countryName(d.code, locale.value),
-    from: d.from === 'locale' ? t('admin-places-country-from-locale') : t('admin-places-country-from-only'),
+    from: {
+      regional: t('admin-places-country-from-regional'),
+      locale: t('admin-places-country-from-locale'),
+      only_country: t('admin-places-country-from-only'),
+    }[d.from],
     covered: d.covered,
   }
 })
@@ -273,7 +277,10 @@ async function retry(): Promise<void> {
                 }}
               </span>
             </div>
-            <span class="text-sm text-primary">{{ defaultCountry ? defaultCountry.name : t('admin-places-country-none') }}</span>
+            <span class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+              <span class="text-primary">{{ defaultCountry ? defaultCountry.name : t('admin-places-country-none') }}</span>
+              <RouterLink :to="{ name: 'admin-regional' }" class="text-accent hover:underline" data-testid="admin-places-country-change">{{ t('admin-places-country-change') }}</RouterLink>
+            </span>
           </div>
           <p v-if="featureError" class="px-4 py-3 text-sm text-status-error">{{ featureError }}</p>
         </div>

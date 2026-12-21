@@ -56,7 +56,7 @@ use crate::repository::places::sites::{self, GeocodeAnswer};
 use crate::repository::places::{ticket_places, PlaceReader};
 use crate::repository::{site_settings, workspace_features};
 use crate::services::location::pin::{self, Next};
-use crate::services::location::{AddressFields, GeocodeNow, LocationService};
+use crate::services::location::{AddressFields, GeocodeNow, LocationService, WorkspaceCountry};
 use crate::services::places::geocode;
 use crate::sync::session::{background_run, run_in_workspace};
 
@@ -211,10 +211,10 @@ fn in_workspace<T>(
 async fn ask(
     location: &LocationService,
     address: AddressFields,
-    locale: Option<String>,
+    country: Option<WorkspaceCountry>,
 ) -> Option<GeocodeAnswer> {
     match location
-        .geocode_within(address, locale, SEARCH_BUDGET)
+        .geocode_within(address, country, SEARCH_BUDGET)
         .await
     {
         Ok(GeocodeNow::Done(found)) => geocode::answer(&found),
@@ -317,18 +317,18 @@ pub async fn place_waiting(
     Ok(tally)
 }
 
-/// The workspace's locale and `read`'s rows, or `None` once its map is off.
+/// The workspace's country and `read`'s rows, or `None` once its map is off.
 fn read_batch<T>(
     conn: &mut DbConnection,
     workspace_id: i32,
     read: impl FnOnce(&mut DbConnection) -> diesel::QueryResult<Vec<T>>,
-) -> diesel::QueryResult<Option<(Vec<T>, Option<String>)>> {
+) -> diesel::QueryResult<Option<(Vec<T>, Option<WorkspaceCountry>)>> {
     if !workspace_features::maps_on(conn, workspace_id)? {
         return Ok(None);
     }
     let rows = read(conn)?;
-    let locale = site_settings::workspace_default_locale(conn)?;
-    Ok(Some((rows, locale)))
+    let country = site_settings::workspace_country(conn)?;
+    Ok(Some((rows, country)))
 }
 
 /// People's addresses: every one (`waiting_only` false, a walk) or those
@@ -353,14 +353,14 @@ async fn addresses(
                 }
             })
         })?;
-        let Some((rows, locale)) = read else {
+        let Some((rows, country)) = read else {
             return Ok((tally, false));
         };
         let Some(last) = rows.last() else {
             return Ok((tally, true));
         };
         after = last.id;
-        tally += place_addresses(pool, location, workspace_id, rows, locale, waiting_only).await?;
+        tally += place_addresses(pool, location, workspace_id, rows, country, waiting_only).await?;
     }
 }
 
@@ -372,7 +372,7 @@ async fn place_addresses(
     location: &LocationService,
     workspace_id: i32,
     rows: Vec<UserAddress>,
-    locale: Option<String>,
+    country: Option<WorkspaceCountry>,
     skip_unanswered: bool,
 ) -> anyhow::Result<Tally> {
     let work = location.pin_work();
@@ -416,7 +416,7 @@ async fn place_addresses(
 
     let mut answers: Vec<(UserAddress, String, GeocodeAnswer)> = Vec::new();
     for (row, hash) in asks {
-        match ask(location, address_pins::fields(&row), locale.clone()).await {
+        match ask(location, address_pins::fields(&row), country.clone()).await {
             Some(answer) => answers.push((row, hash, answer)),
             None => {
                 work.no_answer(workspace_id, Kind::Address, row.id, &hash);
@@ -456,7 +456,7 @@ async fn waiting_sites(
                 sites::waiting_for_geocoder(c, &PlaceReader::System, after, batch)
             })
         })?;
-        let Some((rows, locale)) = read else {
+        let Some((rows, country)) = read else {
             return Ok((tally, false));
         };
         let Some(last) = rows.last() else {
@@ -471,7 +471,7 @@ async fn waiting_sites(
             if skip_unanswered && work.unanswered(workspace_id, Kind::Site, site.id, &hash) {
                 continue;
             }
-            match ask(location, sites::address_fields(&site), locale.clone()).await {
+            match ask(location, sites::address_fields(&site), country.clone()).await {
                 Some(answer) => answers.push((site, hash, answer)),
                 None => {
                     work.no_answer(workspace_id, Kind::Site, site.id, &hash);
@@ -524,7 +524,7 @@ async fn waiting_ticket_places(
                 ticket_places::waiting_for_geocoder(c, &PlaceReader::System, after, batch)
             })
         })?;
-        let Some((rows, locale)) = read else {
+        let Some((rows, country)) = read else {
             return Ok((tally, false));
         };
         let Some(last) = rows.last() else {
@@ -541,7 +541,7 @@ async fn waiting_ticket_places(
             {
                 continue;
             }
-            match ask(location, sites::address_fields(&place), locale.clone()).await {
+            match ask(location, sites::address_fields(&place), country.clone()).await {
                 Some(answer) => answers.push((place, hash, answer)),
                 None => {
                     work.no_answer(workspace_id, Kind::TicketPlace, place.ticket_id, &hash);

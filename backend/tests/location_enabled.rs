@@ -376,24 +376,24 @@ async fn location_through_the_real_server() {
     assert_eq!(depot["precision"], "house", "{depot}");
     assert_eq!(depot["latitude"], -31.95452);
 
-    // With no country named, the locale every workspace starts on says
-    // nothing, and with two countries loaded the search asks.
+    // With no country named and none in the workspace's regional settings,
+    // two loaded countries make the search ask.
     let untyped = json!({ "text": "100 St Georges Tce, Perth" });
     let (_, got) = client.search(&agent_s, untyped.clone()).await;
     assert_eq!(got["reason"], "country_needed", "{got}");
-    // A locale an admin set picks the country.
+    // The workspace's country picks it, whatever its language says.
     {
         use diesel::RunQueryDsl;
         diesel::sql_query(
-            "UPDATE site_settings SET default_locale = 'en-AU' WHERE workspace_id = $1",
+            "UPDATE site_settings SET country_code = 'AU', default_locale = 'en-US' WHERE workspace_id = $1",
         )
         .bind::<diesel::sql_types::Integer, _>(ws)
         .execute(&mut pool.get().expect("conn"))
-        .expect("set the workspace locale");
+        .expect("set the workspace country");
     }
     let (_, got) = client.search(&agent_s, untyped).await;
     assert_eq!(got["country"], "AU", "{got}");
-    assert_eq!(got["country_from"], "locale");
+    assert_eq!(got["country_from"], "regional");
     assert_eq!(got["candidates"][0]["region"], "WA");
 
     // Finding nothing says why.

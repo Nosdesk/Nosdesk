@@ -18,7 +18,7 @@
 //! (the `maps` engine) gets `off` and nothing is searched.
 //!
 //! A search runs in one country: the one named, else one the text ends with,
-//! else the workspace's default locale's region if an admin chose it, else
+//! else the country in the workspace's regional settings, else
 //! the only country this server has packs for. The answer says which, and
 //! lists the countries this instance can search, so a client can offer the
 //! others.
@@ -121,7 +121,7 @@ pub async fn search(
     }
 
     // The workspace's map: with it off, nothing is geocoded for the
-    // workspace. Its default locale is the weakest country hint, read only
+    // workspace. Its own country is the weakest hint, read only
     // when nothing stronger was given.
     let workspace_id = tc.workspace_id();
     let read = tc.run(|conn| {
@@ -129,14 +129,14 @@ pub async fn search(
             Some(ws) => workspace_features::maps_on(conn, ws)?,
             None => false,
         };
-        let workspace_locale = if maps_on && explicit.is_none() {
-            site_settings::workspace_default_locale(conn)?
+        let workspace_country = if maps_on && explicit.is_none() {
+            site_settings::workspace_country(conn)?
         } else {
             None
         };
-        Ok((maps_on, workspace_locale))
+        Ok((maps_on, workspace_country))
     });
-    let (maps_on, workspace_locale) = match read {
+    let (maps_on, workspace_country) = match read {
         Ok(read) => read,
         Err(e) => {
             error!(error = %e, "location search could not read the workspace's map setting");
@@ -148,7 +148,7 @@ pub async fn search(
         let hints = CountryHints {
             explicit: explicit.map(str::to_string),
             address: None,
-            locale: workspace_locale,
+            workspace: workspace_country,
         };
         match location.search(text.to_string(), hints).await {
             Ok(result) => result,

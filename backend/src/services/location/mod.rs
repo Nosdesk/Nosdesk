@@ -27,7 +27,7 @@ pub mod pin;
 mod load;
 
 pub use address::{address_hash, normalise, NormalAddress};
-pub use country::{country_code, CountryFrom, CountryHints};
+pub use country::{country_code, CountryFrom, CountryHints, WorkspaceCountry};
 pub use packs::{PackInfo, PacksFolder, SkipReason, SkippedPack};
 
 use std::path::Path;
@@ -258,10 +258,10 @@ pub struct Geocoder {
 pub struct DefaultCountry {
     /// ISO 3166 alpha-2.
     pub code: String,
-    /// [`CountryFrom::Locale`] (the workspace's default locale, as an admin
-    /// set it) or [`CountryFrom::OnlyCountry`].
+    /// [`CountryFrom::Regional`] or [`CountryFrom::Locale`] (the workspace's
+    /// regional settings), or [`CountryFrom::OnlyCountry`].
     pub from: CountryFrom,
-    /// Whether this server has packs for it. A locale's country may have
+    /// Whether this server has packs for it. A workspace's country may have
     /// none; its searches then decline rather than look elsewhere.
     pub covered: bool,
 }
@@ -442,12 +442,11 @@ impl Geocoder {
     }
 
     /// The country a search runs in when neither the request, the address
-    /// nor the text names one: the region of the workspace's default
-    /// `locale` if an admin chose it, else the only country with packs, as
-    /// [`search`](Self::search) decides. `None` when a search would ask.
-    pub fn default_country(&self, locale: Option<&str>) -> Option<DefaultCountry> {
+    /// nor the text names one: the workspace's own, else the only country
+    /// with packs, as [`search`](Self::search) decides. `None` when a search would ask.
+    pub fn default_country(&self, workspace: Option<&WorkspaceCountry>) -> Option<DefaultCountry> {
         let hints = CountryHints {
-            locale: locale.map(str::to_string),
+            workspace: workspace.cloned(),
             ..CountryHints::default()
         };
         let (code, from) = match country::choose("", &hints) {
@@ -504,12 +503,16 @@ impl Geocoder {
     }
 
     /// Search an address held as fields. Its own country field picks the
-    /// country, then `locale` (the workspace's default locale).
-    pub fn search_address(&self, address: &AddressFields, locale: Option<&str>) -> Geocode {
+    /// country, then the workspace's.
+    pub fn search_address(
+        &self,
+        address: &AddressFields,
+        workspace: Option<&WorkspaceCountry>,
+    ) -> Geocode {
         let hints = CountryHints {
             explicit: None,
             address: address.country.clone(),
-            locale: locale.map(str::to_string),
+            workspace: workspace.cloned(),
         };
         self.search(&address.line(), &hints)
     }
@@ -629,13 +632,13 @@ impl LocationService {
     /// [`GEOCODE_NOW_BUDGET`]. Past the budget the answer is
     /// [`GeocodeNow::Pending`]: a search already running finishes on its own
     /// and its answer is dropped, and the scheduled job geocodes the row.
-    /// `locale` is the workspace's default locale, the last country hint.
+    /// `workspace` is the workspace's country, the last hint.
     pub async fn geocode_now(
         &self,
         address: AddressFields,
-        locale: Option<String>,
+        workspace: Option<WorkspaceCountry>,
     ) -> Result<GeocodeNow, SearchFailed> {
-        self.geocode_within(address, locale, GEOCODE_NOW_BUDGET)
+        self.geocode_within(address, workspace, GEOCODE_NOW_BUDGET)
             .await
     }
 
@@ -643,13 +646,13 @@ impl LocationService {
     pub async fn geocode_within(
         &self,
         address: AddressFields,
-        locale: Option<String>,
+        workspace: Option<WorkspaceCountry>,
         budget: Duration,
     ) -> Result<GeocodeNow, SearchFailed> {
         if !self.geocoder.is_on() {
             return Ok(GeocodeNow::Done(Geocode::declined(None, None, Reason::Off)));
         }
-        let search = self.run(move |g| g.search_address(&address, locale.as_deref()));
+        let search = self.run(move |g| g.search_address(&address, workspace.as_ref()));
         match tokio::time::timeout(budget, search).await {
             Ok(done) => done.map(GeocodeNow::Done),
             Err(_) => Ok(GeocodeNow::Pending),
@@ -721,6 +724,11 @@ pub(crate) mod fixtures {
 mod tests {
     use super::fixtures;
     use super::*;
+
+    /// The workspace's country, as an admin set it.
+    fn set(code: &str) -> WorkspaceCountry {
+        (code.into(), crate::services::regional::CountrySource::Set)
+    }
 
     fn hints_for(country: &str) -> CountryHints {
         CountryHints {
@@ -912,27 +920,24 @@ mod tests {
             from: CountryFrom::OnlyCountry,
             covered: true,
         };
-        // The locale every workspace starts on says nothing.
-        assert_eq!(one.default_country(None), Some(only.clone()));
-        assert_eq!(one.default_country(Some("en-US")), Some(only));
-        // A locale an admin chose wins, covered or not.
+        assert_eq!(one.default_country(None), Some(only));
+        // The workspace's own country wins, covered or not.
         assert_eq!(
-            one.default_country(Some("en-NZ")),
+            one.default_country(Some(&set("NZ"))),
             Some(DefaultCountry {
                 code: "NZ".into(),
-                from: CountryFrom::Locale,
+                from: CountryFrom::Regional,
                 covered: false,
             })
         );
 
         let (_dir, two) = two_countries();
         assert_eq!(two.default_country(None), None);
-        assert_eq!(two.default_country(Some("fr")), None);
         assert_eq!(
-            two.default_country(Some("en-AU")),
+            two.default_country(Some(&set("AU"))),
             Some(DefaultCountry {
                 code: "AU".into(),
-                from: CountryFrom::Locale,
+                from: CountryFrom::Regional,
                 covered: true,
             })
         );
@@ -1000,20 +1005,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         fixtures::australia(dir.path());
         let g = Geocoder::open_dir(dir.path());
-        // The locale every workspace starts on says nothing, so the only
-        // country there is gets searched.
-        let hints = CountryHints {
-            locale: Some("en-US".into()),
-            ..CountryHints::default()
-        };
-        let got = g.search("100 St Georges Tce, Perth", &hints);
+        let got = g.search("100 St Georges Tce, Perth", &CountryHints::default());
         assert_eq!(got.country.as_deref(), Some("AU"));
         assert_eq!(got.country_from, Some(CountryFrom::OnlyCountry));
         assert_eq!(found(&got)[0].region, "WA");
 
-        // A locale an admin chose still isn't widened to another country.
+        // The workspace's country isn't widened to another country.
         let nz = CountryHints {
-            locale: Some("en-NZ".into()),
+            workspace: Some(set("NZ")),
             ..CountryHints::default()
         };
         assert_eq!(
@@ -1023,14 +1022,14 @@ mod tests {
     }
 
     #[test]
-    fn the_locale_region_picks_the_country_last() {
+    fn the_workspaces_country_is_picked_last() {
         let (_dir, g) = two_countries();
         let hints = CountryHints {
-            locale: Some("en-AU".into()),
+            workspace: Some(set("AU")),
             ..CountryHints::default()
         };
         let au = g.search("100 St Georges Tce, Perth", &hints);
-        assert_eq!(au.country_from, Some(CountryFrom::Locale));
+        assert_eq!(au.country_from, Some(CountryFrom::Regional));
         assert_eq!(found(&au)[0].region, "WA");
 
         let typed = g.search("5 Main St, Perth NY 12010, USA", &hints);
@@ -1045,11 +1044,11 @@ mod tests {
         assert_eq!(nz.country.as_deref(), Some("NZ"));
         assert_eq!(reason(&nz), Reason::CountryNotCovered);
 
-        // The workspace locale is not passed over for another country either.
+        // The workspace's country is not passed over for another country either.
         let fr = g.search(
             "100 St Georges Tce, Perth",
             &CountryHints {
-                locale: Some("fr-FR".into()),
+                workspace: Some(set("FR")),
                 ..CountryHints::default()
             },
         );
@@ -1092,7 +1091,7 @@ mod tests {
             country: Some("Australia".into()),
         };
         assert_eq!(address.line(), "3/100 St Georges Tce, Perth, WA 6000");
-        let au = g.search_address(&address, Some("en-US"));
+        let au = g.search_address(&address, Some(&set("US")));
         assert_eq!(au.country_from, Some(CountryFrom::Address));
         assert_eq!(found(&au)[0].precision, Precision::House);
 

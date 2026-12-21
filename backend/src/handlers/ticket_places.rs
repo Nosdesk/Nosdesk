@@ -56,7 +56,7 @@ use tracing::error;
 
 use crate::errors;
 use crate::extractors::{TenantConn, TicketAccess};
-use crate::handlers::places::{geocoding_locale, not_found, place_error, Location};
+use crate::handlers::places::{geocoding_country, not_found, place_error, Location};
 use crate::models::{AddressParts, TicketPlaceCopy, TicketPlacePin};
 use crate::repository::places::sites;
 use crate::repository::places::ticket_places::{
@@ -98,9 +98,9 @@ async fn geocoded_for(
         return None;
     }
     let hash = copy.address_hash.clone()?;
-    let (location, locale) = geocoding_locale(tc, location)?;
+    let (location, country) = geocoding_country(tc, location)?;
     let answer = match location
-        .geocode_now(sites::address_fields(copy), locale)
+        .geocode_now(sites::address_fields(copy), country)
         .await
     {
         Ok(GeocodeNow::Done(found)) => geocode::answer(&found),

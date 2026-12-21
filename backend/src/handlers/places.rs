@@ -75,7 +75,7 @@ use crate::repository::places::sites::{
 use crate::repository::places::{suggestions, PlaceError, PlaceReader};
 use crate::repository::ticket_visibility::VisibilityContext;
 use crate::repository::{site_settings, workspace_features};
-use crate::services::location::{GeocodeNow, LocationService};
+use crate::services::location::{GeocodeNow, LocationService, WorkspaceCountry};
 use crate::services::places::outline::{self, OutlineError};
 use crate::services::places::{export, geocode};
 use crate::services::search::{indexing_tasks, SearchService};
@@ -240,23 +240,23 @@ fn reindex_site(search: &Search, site_id: i32) {
 /// The geocoder, when the server has location on.
 pub(crate) type Location = Option<web::Data<Arc<LocationService>>>;
 
-/// The workspace's default locale while location is on for the server and
+/// The workspace's country while location is on for the server and
 /// the workspace's map is on: the last country hint for `geocode_now`.
 /// `None` when either is off, or the read fails.
-pub(crate) fn geocoding_locale<'a>(
+pub(crate) fn geocoding_country<'a>(
     tc: &mut TenantConn,
     location: &'a Location,
-) -> Option<(&'a LocationService, Option<String>)> {
+) -> Option<(&'a LocationService, Option<WorkspaceCountry>)> {
     let location = location.as_ref().filter(|l| l.is_enabled())?;
     let workspace_id = tc.workspace_id()?;
     let read = tc.run(|conn| {
         if !workspace_features::maps_on(conn, workspace_id)? {
             return Ok(None);
         }
-        Ok(Some(site_settings::workspace_default_locale(conn)?))
+        Ok(Some(site_settings::workspace_country(conn)?))
     });
     match read {
-        Ok(Some(locale)) => Some((location.get_ref().as_ref(), locale)),
+        Ok(Some(country)) => Some((location.get_ref().as_ref(), country)),
         Ok(None) => None,
         Err(e) => {
             error!(error = %e, "placing an address could not read the workspace's map");
@@ -283,11 +283,11 @@ async fn place_saved(
     {
         return site;
     }
-    let Some((location, locale)) = geocoding_locale(tc, location) else {
+    let Some((location, country)) = geocoding_country(tc, location) else {
         return site;
     };
     let answer = match location
-        .geocode_now(sites::address_fields(&site), locale)
+        .geocode_now(sites::address_fields(&site), country)
         .await
     {
         Ok(GeocodeNow::Done(found)) => geocode::answer(&found),
