@@ -4,17 +4,17 @@
   "audience": "place",
   "note": "No notes. A location in a residential site carries no latitude or longitude (both null), as the site carries none; turning a site residential, or back, sends its pinned locations again. A delete names only the id, one per location deleted (a location and the ones inside it).",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "site_id": { "rust": "i32", "ts": "number" },
-    "parent_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "name": { "rust": "String", "ts": "string" },
-    "kind": { "rust": "Option<String>", "ts": "string | null" },
-    "depth": { "rust": "i16", "ts": "number" },
-    "sort_order": { "rust": "i32", "ts": "number" },
-    "latitude": { "rust": "Option<f64>", "ts": "number | null" },
-    "longitude": { "rust": "Option<f64>", "ts": "number | null" },
-    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null" },
-    "updated_at": { "rust": "DateTime<Utc>", "ts": "string" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "site_id": { "rust": "i32", "ts": "number", "class": "content" },
+    "parent_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "kind": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "depth": { "rust": "i16", "ts": "number", "class": "content" },
+    "sort_order": { "rust": "i32", "ts": "number", "class": "content" },
+    "latitude": { "rust": "Option<f64>", "ts": "number | null", "class": "content" },
+    "longitude": { "rust": "Option<f64>", "ts": "number | null", "class": "content" },
+    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null", "class": "content" },
+    "updated_at": { "rust": "DateTime<Utc>", "ts": "string", "class": "content" }
   },
   "events": [
     { "type": "site_location.created", "op": "I" },

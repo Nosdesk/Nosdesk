@@ -3,16 +3,16 @@
   "schema_version": 1,
   "audience": "staff",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "asset_id": { "rust": "i32", "ts": "number" },
-    "from_site_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "from_location_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "to_site_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "to_location_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "occurred_at": { "rust": "DateTime<Utc>", "ts": "string" },
-    "sets_home": { "rust": "bool", "ts": "boolean" },
-    "reason": { "rust": "String", "ts": "string" },
-    "standin_id": { "rust": "Option<i32>", "ts": "number | null" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "asset_id": { "rust": "i32", "ts": "number", "class": "content" },
+    "from_site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "from_location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "to_site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "to_location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "occurred_at": { "rust": "DateTime<Utc>", "ts": "string", "class": "content" },
+    "sets_home": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "reason": { "rust": "String", "ts": "string", "class": "content" },
+    "standin_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
   },
   "events": [
     { "type": "asset_move.created", "op": "I" }

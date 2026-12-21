@@ -4,14 +4,14 @@
   "audience": "place",
   "note": "Ids and flags only: never the copied address, its pin or the name path, which staff read over REST (GET /api/tickets/{id}/place), because purge can't reach sync_actions. Staff only in 1.2.0. A delete names only the ticket_id. The ticket's history shows added, changed and removed as 'place changed'; the other events follow a change made elsewhere and stay out of it.",
   "fields": {
-    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
-    "site_id": { "rust": "Option<i32>", "ts": "number | null", "note": "the linked site; null for an unnamed address" },
-    "location_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "origin": { "rust": "String", "ts": "'site' | 'person_address' | 'typed' | 'pin'" },
-    "residential": { "rust": "bool", "ts": "boolean" },
-    "has_point": { "rust": "bool", "ts": "boolean" },
-    "precision": { "rust": "Option<String>", "ts": "'manual' | 'house' | 'street' | 'locality' | null" },
-    "updated_at": { "rust": "DateTime<Utc>", "ts": "string" }
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content", "note": "the linked site; null for an unnamed address" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "origin": { "rust": "String", "ts": "'site' | 'person_address' | 'typed' | 'pin'", "class": "content" },
+    "residential": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "has_point": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "precision": { "rust": "Option<String>", "ts": "'manual' | 'house' | 'street' | 'locality' | null", "class": "content" },
+    "updated_at": { "rust": "DateTime<Utc>", "ts": "string", "class": "content" }
   },
   "events": [
     { "type": "ticket_place.added", "op": "I" },

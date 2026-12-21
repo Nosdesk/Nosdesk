@@ -4,11 +4,11 @@
   "audience": "staff",
   "note": "A delete names only the id.",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "site_id": { "rust": "i32", "ts": "number" },
-    "user_uuid": { "rust": "Uuid", "ts": "string" },
-    "role": { "rust": "Option<String>", "ts": "string | null" },
-    "priority": { "rust": "i16", "ts": "number" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "site_id": { "rust": "i32", "ts": "number", "class": "content" },
+    "user_uuid": { "rust": "Uuid", "ts": "string", "class": "key" },
+    "role": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "priority": { "rust": "i16", "ts": "number", "class": "content" }
   },
   "events": [
     { "type": "site_contact.added", "op": "I" },

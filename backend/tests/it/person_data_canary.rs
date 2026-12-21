@@ -390,8 +390,9 @@ async fn canary(path: Paths) {
             vec![p.clone(), phone.clone(), c.of("user_phone_numbers_label")],
         ),
         (
-            "INSERT INTO user_addresses (user_uuid, address_type, street, city, region, postal_code, country, label) \
-             VALUES ($1::uuid, 'home', $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO user_addresses (user_uuid, address_type, street, city, region, postal_code, country, label, \
+                                         address_hash, geocoded_hash) \
+             VALUES ($1::uuid, 'home', $2, $3, $4, $5, $6, $7, $8, $9)",
             vec![
                 p.clone(),
                 c.of("user_addresses_street"),
@@ -400,6 +401,8 @@ async fn canary(path: Paths) {
                 c.of("addr_postcode"),
                 c.of("user_addresses_country"),
                 c.of("user_addresses_label"),
+                c.of("user_addresses_address_hash"),
+                c.of("user_addresses_geocoded_hash"),
             ],
         ),
         (
