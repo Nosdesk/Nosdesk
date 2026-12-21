@@ -1364,8 +1364,7 @@ const handlePastedFiles = async (files: File[]) => {
                         class="print-comment"
                     >
                         <div class="print-comment-header">
-                            <span class="print-comment-author">{{ personName(comment.user, $t('ticket-comments-unknown-author')) }}</span>
-                            <ActorViaLabel :via="comment.via" class="ml-1" />
+                            <span class="print-comment-author">{{ personName(comment.user, $t('ticket-comments-unknown-author')) }}</span> <ActorViaLabel :via="comment.via" />
                             <span class="print-comment-date">{{ formattedDate(comment.createdAt ?? comment.created_at) }}</span>
                         </div>
                         <div class="print-comment-body">

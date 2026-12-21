@@ -44,6 +44,6 @@ it("marks an agent's changes and never folds them in with the person's own", asy
 
   const bundles = wrapper.findAll('button[aria-controls*="bundle"]')
   expect(bundles).toHaveLength(2)
-  expect(bundles[0].text()).toContain('actor-via-mcp')
+  expect(bundles[0].text()).toContain('Kyle actor-via-mcp ')
   expect(bundles[1].text()).not.toContain('actor-via-mcp')
 })

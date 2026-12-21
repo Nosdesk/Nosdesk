@@ -176,7 +176,7 @@ defineExpose({ onStateChange, onKeyDown });
     popover-class="mention-dropdown"
     @close="close"
   >
-    <div ref="dropdownRef" @mousedown.prevent>
+    <div ref="dropdownRef" class="mention-dropdown-body" @mousedown.prevent>
       <div v-if="mentionState.query" class="px-3 py-2 text-xs text-tertiary border-b border-default bg-surface-alt">
         {{ $t('editor-mention-searching', { query: mentionState.query }) }}
       </div>
@@ -186,7 +186,7 @@ defineExpose({ onStateChange, onKeyDown });
         <div v-if="!mentionState.query" class="px-3 py-4 text-center text-sm text-tertiary">
           {{ $t('editor-ticket-picker-prompt') }}
         </div>
-        <div v-else-if="tickets.length > 0" class="max-h-48 overflow-y-auto">
+        <div v-else-if="tickets.length > 0" class="min-h-0 max-h-48 overflow-y-auto">
           <button
             v-for="(ticket, index) in tickets"
             :key="ticket.id"
@@ -218,7 +218,7 @@ defineExpose({ onStateChange, onKeyDown });
       </div>
 
       <!-- People (`@`) -->
-      <div v-else-if="users.length > 0" class="max-h-48 overflow-y-auto">
+      <div v-else-if="users.length > 0" class="min-h-0 max-h-48 overflow-y-auto">
         <button
           v-for="(user, index) in users"
           :key="user.uuid"
@@ -267,5 +267,18 @@ defineExpose({ onStateChange, onKeyDown });
   border: 1px solid var(--color-default);
   border-radius: 0.5rem;
   overflow: hidden;
+}
+/* Where neither side of the line has room for all of it (a phone with its
+   keyboard up), the rows scroll and the rest stays. */
+.mention-dropdown-body {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--reka-popover-content-available-height) - 2px);
+}
+.mention-dropdown-body > * {
+  flex-shrink: 0;
+}
+.mention-dropdown-body > .overflow-y-auto {
+  flex-shrink: 1;
 }
 </style>

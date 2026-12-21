@@ -683,8 +683,7 @@ const hiddenRowCount = computed(() =>
               <span
                 class="font-medium text-primary"
                 :title="actorFor(item.events[0]).title ?? undefined"
-              >{{ actorFor(item.events[0]).name }}</span>
-              <ActorViaLabel :via="item.events[0].via" class="ml-1" />
+              >{{ actorFor(item.events[0]).name }}</span> <ActorViaLabel :via="item.events[0].via" />
               {{ t('ticket-activity-made-changes', { count: item.events.length }) }}
               <span class="text-tertiary tabular-nums">
                 · {{ formatCompactRelativeTime(item.events[0].occurred_at) }}
@@ -766,8 +765,7 @@ const hiddenRowCount = computed(() =>
             <span
               class="font-medium text-primary"
               :title="actorFor(item.events[0]).title ?? undefined"
-            >{{ actorFor(item.events[0]).name }}</span>
-            <ActorViaLabel :via="item.events[0].via" class="ml-1" />
+            >{{ actorFor(item.events[0]).name }}</span> <ActorViaLabel :via="item.events[0].via" />
             {{ phraseFor(item.events[0], ctx) }}
             <span v-if="assigneeNameFor(item.events[0])" class="font-medium text-primary">
               {{ t('ticket-activity-to-assignee', { name: assigneeNameFor(item.events[0]) ?? '' }) }}
