@@ -2650,13 +2650,14 @@ async fn map_pins_and_nearby_give_a_requester_nothing() {
         for uri in [
             "/api/places/pins",
             all,
+            "/api/places/pins?layers=suggested",
             "/api/places/pins?bbox=144,-38.5,146,-37&layers=sites,jobs",
         ] {
             let (status, body) = call(&f, viewer, Method::GET, uri, None).await;
             assert_eq!(status, StatusCode::OK, "GET {uri}: {body}");
             assert_eq!(
                 serde_json::from_str::<Value>(&body).expect("json"),
-                json!({ "sites": [], "locations": [], "jobs": [], "truncated": false }),
+                json!({ "sites": [], "locations": [], "jobs": [], "suggested": [], "truncated": false }),
                 "GET {uri}"
             );
         }
