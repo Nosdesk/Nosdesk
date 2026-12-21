@@ -5,13 +5,16 @@ is someone's home, and how to get in.
 The client line appears once the workspace has a client: before then
 every site is the workspace's own and there is nothing to choose.
 
+A home asks who lives there, and may be saved without saying: erasing that
+person then finds it by name and not only by its address.
+
 Every address field may stay empty: a van or a pop-up studio is a site with
 no fixed address, and stays in the tree with no pin. The server places the
 address on save where it can, and the page offers Move pin for whatever it
 couldn't place exactly, so nothing here asks for coordinates.
 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { placesService, type SiteBody, type SiteEdit } from '@nosdesk/core/services/placesService'
@@ -23,6 +26,7 @@ import FormInput from '@/components/common/FormInput.vue'
 import FormTextarea from '@/components/common/FormTextarea.vue'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import ClientPicker from '@/components/clients/ClientPicker.vue'
+import UserPicker from '@/components/ticketComponents/UserPicker.vue'
 import { useClients } from '@/composables/useClients'
 import { extractErrorMessage } from '@/utils/errors'
 
@@ -45,7 +49,10 @@ type Field = (typeof FIELDS)[number]
 
 const form = ref<Record<Field, string>>(blank())
 const residential = ref(false)
+/** Who lives there, while it is a home. */
+const resident = ref('')
 const client = ref<number | null>(null)
+const residentLabel = useId()
 const saving = ref(false)
 const error = ref<string | null>(null)
 const nameError = ref<string | null>(null)
@@ -62,6 +69,7 @@ watch(
     for (const field of FIELDS) next[field] = props.site?.[field] ?? ''
     form.value = next
     residential.value = props.site?.residential ?? false
+    resident.value = props.site?.origin_person_uuid ?? ''
     client.value = props.site ? (props.site.client_id ?? null) : (props.clientId ?? null)
     error.value = null
     nameError.value = null
@@ -92,6 +100,10 @@ async function save(): Promise<void> {
         if (text(field) !== (props.site[field] ?? null)) edit[field] = text(field)
       }
       if (residential.value !== props.site.residential) edit.residential = residential.value
+      // Off a home, a site keeps whose address it was made from.
+      if (residential.value && (resident.value || null) !== props.site.origin_person_uuid) {
+        edit.origin_person_uuid = resident.value || null
+      }
       if (client.value !== (props.site.client_id ?? null)) edit.client_id = client.value
       saved = Object.keys(edit).length > 0 ? await placesService.updateSite(props.site.id, edit) : props.site
     } else {
@@ -104,6 +116,7 @@ async function save(): Promise<void> {
         country: text('country'),
         notes: text('notes'),
         residential: residential.value,
+        ...(residential.value && resident.value ? { origin_person_uuid: resident.value } : {}),
         ...(client.value != null ? { client_id: client.value } : {}),
       }
       saved = await placesService.createSite(body)
@@ -163,6 +176,12 @@ async function save(): Promise<void> {
         :label="$t('places-site-residential')"
         :description="$t('places-site-residential-hint')"
       />
+
+      <div v-if="residential" role="group" :aria-labelledby="residentLabel" class="flex flex-col gap-1.5" data-testid="site-form-resident">
+        <span :id="residentLabel" class="text-sm font-medium text-primary">{{ $t('places-site-resident') }}</span>
+        <UserPicker v-model="resident" type="requester" :placeholder="$t('places-site-resident-placeholder')" />
+        <p class="text-xs text-secondary">{{ $t('places-site-resident-hint') }}</p>
+      </div>
 
       <FormTextarea
         v-model="form.notes"

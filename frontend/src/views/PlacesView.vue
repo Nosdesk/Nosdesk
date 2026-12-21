@@ -56,6 +56,7 @@ import {
   countsText,
   groupCountsText,
   groupJobs,
+  homesToName,
   insideRows,
   jobKey,
   jobRow,
@@ -206,14 +207,30 @@ const shownSegment = computed<PlacesSegment>(() =>
   hasSites.value && hasJobs.value ? segment.value : hasJobs.value ? 'jobs' : 'sites',
 )
 
-const siteRows = computed(() =>
-  siteTreeRows(sites.value, locations.value, counts.value, t, {
-    expanded: expanded.value,
+/** Homes that don't say who lives there; asked of those who can say. */
+const homes = computed(() => (canEdit.value ? homesToName(sites.value) : []))
+const onlyHomes = ref(false)
+// The last one named puts the whole list back.
+watch(
+  () => homes.value.length,
+  (left) => {
+    if (!left) onlyHomes.value = false
+  },
+)
+
+const siteRows = computed(() => {
+  const listed = onlyHomes.value ? homes.value : sites.value
+  // Listing only the homes opens the groups they are in, and leaves out the rest.
+  const holding = new Set(listed.map((s) => s.client_id))
+  return siteTreeRows(listed, locations.value, counts.value, t, {
+    expanded: onlyHomes.value
+      ? new Set([...expanded.value, OWN_KEY, ...treeClients.value.map((c) => clientKey(c.id))])
+      : expanded.value,
     query: query.value,
     showArchived: showArchived.value,
-    clients: treeClients.value,
-  }),
-)
+    clients: onlyHomes.value ? treeClients.value.filter((c) => holding.has(c.id)) : treeClients.value,
+  })
+})
 
 const pinById = computed(() => new Map(jobPins.value.map((p) => [p.id, p])))
 /** The pin a row is drawn by: a job's is its place's, shared with the other jobs there. */
@@ -566,6 +583,7 @@ async function removePin(): Promise<void> {
           v-model:segment="segment"
           v-model:show-archived="showArchived"
           v-model:only-on-map="onlyOnMap"
+          v-model:only-homes="onlyHomes"
           :site-rows="siteRows"
           :job-groups="jobGroups"
           :has-sites="hasSites"
@@ -577,6 +595,7 @@ async function removePin(): Promise<void> {
           :summary="countLine"
           :clients-link="canEdit && !clients.shown.value"
           :typed="typedSummary"
+          :homes-to-name="homes.length"
           map-on
           touch
           @sort="sortOpen = true"
@@ -615,6 +634,7 @@ async function removePin(): Promise<void> {
           v-model:segment="segment"
           v-model:show-archived="showArchived"
           v-model:only-on-map="onlyOnMap"
+          v-model:only-homes="onlyHomes"
           class="pt-0"
           :site-rows="siteRows"
           :job-groups="jobGroups"
@@ -628,6 +648,7 @@ async function removePin(): Promise<void> {
           :touch="phone"
           :clients-link="canEdit && !clients.shown.value"
           :typed="typedSummary"
+          :homes-to-name="homes.length"
           @sort="sortOpen = true"
           @select="select"
           @toggle="toggle"

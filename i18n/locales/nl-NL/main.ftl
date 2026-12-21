@@ -13748,6 +13748,14 @@ places-site-postal-code = Postcode
 places-site-country = Land
 places-site-residential = Dit is iemands woning
 places-site-residential-hint = Het adres van een woning blijft bij medewerkers en wordt teruggebracht tot de plaats als de gegevens van die persoon worden gewist.
+places-site-resident = Wie hier woont
+places-site-resident-placeholder = Zoek personen
+places-site-resident-hint = Als de gegevens van deze persoon worden gewist, wordt deze woning dan gevonden, wat het adres ook zegt.
+places-homes-foot = { $count ->
+        [one] { $count } woning vermeldt niet wie er woont
+       *[other] { $count } woningen vermelden niet wie er woont
+    }
+places-homes-all = Alle vestigingen tonen
 places-inside-title = Binnen { $name }
 places-inside-tabs = Wat wil je doen
 places-inside-tab-arrange = Indelen

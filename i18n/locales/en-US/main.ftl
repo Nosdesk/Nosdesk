@@ -11926,6 +11926,14 @@ places-site-postal-code = Postcode
 places-site-country = Country
 places-site-residential = This is someone’s home
 places-site-residential-hint = A home’s address stays with staff, and is reduced to its suburb if that person’s data is erased.
+places-site-resident = Who lives here
+places-site-resident-placeholder = Search people
+places-site-resident-hint = Erasing this person’s data then finds this home, whatever its address says.
+places-homes-foot = { $count ->
+        [one] { $count } home doesn’t say who lives there
+       *[other] { $count } homes don’t say who lives there
+    }
+places-homes-all = Show all sites
 places-inside-title = Inside { $name }
 places-inside-tabs = What to do
 places-inside-tab-arrange = Arrange

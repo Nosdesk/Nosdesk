@@ -11,6 +11,7 @@
     "kind": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
     "status": { "rust": "String", "ts": "'planned' | 'active' | 'closed'", "class": "content" },
     "residential": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "resident_missing": { "rust": "bool", "ts": "boolean", "class": "content", "note": "a home with a street and no resident named; says nothing of who" },
     "time_zone": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
     "has_pin": { "rust": "bool", "ts": "boolean", "class": "content" },
     "precision": { "rust": "Option<String>", "ts": "'manual' | 'house' | 'street' | 'locality' | null", "class": "content" },

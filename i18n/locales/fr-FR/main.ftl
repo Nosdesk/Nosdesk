@@ -13757,6 +13757,14 @@ places-site-postal-code = Code postal
 places-site-country = Pays
 places-site-residential = C’est le domicile de quelqu’un
 places-site-residential-hint = L’adresse d’un domicile reste réservée à l’équipe et est réduite à la ville si les données de cette personne sont effacées.
+places-site-resident = Qui habite ici
+places-site-resident-placeholder = Rechercher une personne
+places-site-resident-hint = L’effacement des données de cette personne retrouve alors ce domicile, quelle que soit l’adresse indiquée.
+places-homes-foot = { $count ->
+        [one] { $count } domicile n’indique pas qui y habite
+       *[other] { $count } domiciles n’indiquent pas qui y habite
+    }
+places-homes-all = Afficher tous les sites
 places-inside-title = À l’intérieur de { $name }
 places-inside-tabs = Que faire
 places-inside-tab-arrange = Organiser

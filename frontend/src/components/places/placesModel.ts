@@ -45,6 +45,11 @@ export function parseKey(key: string | null | undefined): { kind: PlaceKind; id:
   return kind === 'site' || kind === 'loc' || kind === 'job' || kind === 'client' ? { kind, id } : null
 }
 
+/** The live homes that don't say who lives there. */
+export function homesToName<T extends SiteRow>(sites: readonly T[]): T[] {
+  return sites.filter((s) => s.resident_missing && !s.archived_at)
+}
+
 // ---- Counts -----------------------------------------------------------------
 
 export interface PlaceCount {

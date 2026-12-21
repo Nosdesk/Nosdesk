@@ -946,10 +946,31 @@ async fn writes_send_no_notes_and_no_residential_address() {
     )
     .await;
 
+    // A home says whether it names its resident, never who.
+    call(
+        &f,
+        f.agent,
+        Method::PATCH,
+        &format!("/api/places/sites/{}", id_of(&home)),
+        Some(json!({ "origin_person_uuid": null })),
+    )
+    .await;
+
     let actions = place_actions(&f, before);
     assert!(!actions.is_empty());
+    let missing: Vec<&Value> = actions
+        .iter()
+        .filter(|(event, data)| event.starts_with("site.") && data["id"] == home["id"])
+        .map(|(_, data)| &data["resident_missing"])
+        .collect();
+    assert_eq!(missing.first(), Some(&&json!(false)));
+    assert_eq!(missing.last(), Some(&&json!(true)));
     for (event, data) in &actions {
         assert!(data.get("notes").is_none(), "{event} carries no notes");
+        assert!(
+            !data.to_string().contains(&f.ws.member_uuid.to_string()),
+            "{event} names no resident"
+        );
         let text = data.to_string();
         for secret in [
             "Door code",

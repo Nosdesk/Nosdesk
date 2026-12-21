@@ -138,7 +138,7 @@ export interface SiteBody {
   time_zone?: string | null;
   notes?: string | null;
   residential?: boolean;
-  /** Whose address the site is made from. */
+  /** Whose address the site is made from; at a home, who lives there. */
   origin_person_uuid?: string | null;
   external_ref?: string | null;
   /** The client whose site it is; null for the workspace's own. */

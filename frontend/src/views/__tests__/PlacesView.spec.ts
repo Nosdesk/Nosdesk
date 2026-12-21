@@ -408,6 +408,38 @@ describe('Places with typed locations to sort', () => {
   })
 })
 
+describe('homes that don’t say who lives there', () => {
+  const home = (id: number, name: string, extra: Record<string, unknown> = {}) =>
+    pool.upsert('site', id, {
+      id, name, code: null, kind: null, status: 'active', residential: true, resident_missing: true, time_zone: null,
+      has_pin: false, precision: null, place_confirmed: null, address: null, latitude: null, longitude: null,
+      archived_at: null, updated_at: '2026-12-01T00:00:00Z', ...extra,
+    })
+
+  it('are counted at the foot, listed alone on a tap, and the list comes back once the last is named', async () => {
+    seedPlaces()
+    home(9, 'Raman house')
+    home(10, 'Okafor house', { resident_missing: false })
+    const w = await mountAt()
+    const toggle = () => w.find('[data-testid="places-homes-toggle"]')
+    expect(toggle().text()).toContain('places-homes-foot')
+    await toggle().trigger('click')
+    await flushPromises()
+    expect(rowNames(w)).toEqual(['Raman house'])
+    pool.patch('site', 9, { resident_missing: false })
+    await flushPromises()
+    expect(toggle().exists()).toBe(false)
+    expect(rowNames(w)).toContain('Head office')
+  })
+
+  it('say nothing when each is named', async () => {
+    seedPlaces()
+    home(10, 'Okafor house', { resident_missing: false })
+    const w = await mountAt()
+    expect(w.find('[data-testid="places-homes-toggle"]').exists()).toBe(false)
+  })
+})
+
 describe('Places with clients', () => {
   // Acme Freight has Head office; Van 3 stays the workspace's own.
   function seedClients(): void {

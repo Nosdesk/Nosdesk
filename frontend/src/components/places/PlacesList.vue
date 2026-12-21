@@ -13,7 +13,9 @@ control shows before there is one.
 While assets carry typed locations that no place holds yet, the list says
 so: in the empty state, as the way in that fits an upgraded workspace,
 and otherwise as one quiet line at the foot, in either segment. Once
-nothing is left to sort, neither shows.
+nothing is left to sort, neither shows. Homes that don't say who lives there
+are counted at the foot of Sites the same way; choosing the count lists only
+them.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -50,12 +52,16 @@ const props = defineProps<{
   /** Typed locations waiting for a place, for staff: how many strings, and
    *  how many assets carry them. Null or none to sort says nothing. */
   typed?: { names: number; assets: number } | null
+  /** Homes that don't say who lives there, counted, for staff. */
+  homesToName?: number
 }>()
 
 const query = defineModel<string>('query', { required: true })
 const segment = defineModel<PlacesSegment>('segment', { required: true })
 const showArchived = defineModel<boolean>('showArchived', { required: true })
 const onlyOnMap = defineModel<boolean>('onlyOnMap', { required: true })
+/** Only the homes that don't say who lives there. */
+const onlyHomes = defineModel<boolean>('onlyHomes', { default: false })
 
 const emit = defineEmits<{
   select: [id: string]
@@ -176,7 +182,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
         <!-- The foot: one quiet filter for the segment on screen, and what
              is left to sort. -->
         <div
-          v-if="(shown === 'jobs' && mapOn) || (shown === 'sites' && (archivedCount > 0 || clientsLink)) || toSort"
+          v-if="(shown === 'jobs' && mapOn) || (shown === 'sites' && (archivedCount > 0 || clientsLink || homesToName)) || toSort"
           class="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-t border-default px-4 py-2.5"
           :class="touch ? 'text-base' : 'text-sm'"
           data-testid="places-foot"
@@ -184,6 +190,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
           <ToggleSwitch v-if="shown === 'jobs' && mapOn" v-model="onlyOnMap" :label="$t('places-only-on-map')" size="sm" />
           <button v-if="shown === 'sites' && archivedCount > 0" type="button" :class="TEXT_ACTION" :aria-pressed="showArchived" data-testid="places-archived-toggle" @click="showArchived = !showArchived">
             {{ showArchived ? $t('places-hide-archived') : $t('places-show-archived', { count: archivedCount }) }}
+          </button>
+          <button v-if="shown === 'sites' && homesToName" type="button" :class="TEXT_ACTION" :aria-pressed="onlyHomes" data-testid="places-homes-toggle" @click="onlyHomes = !onlyHomes">
+            {{ onlyHomes ? $t('places-homes-all') : $t('places-homes-foot', { count: homesToName }) }}
           </button>
           <button v-if="toSort" type="button" :class="TEXT_ACTION" data-testid="places-sort-typed" @click="emit('sort')">
             {{ $t('places-typed-foot', { count: toSort.names }) }}

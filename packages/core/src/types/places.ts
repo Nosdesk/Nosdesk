@@ -24,6 +24,8 @@ export interface SiteRow {
   kind: string | null;
   status: SiteStatus;
   residential: boolean;
+  /** A home with a street that doesn't say who lives there. */
+  resident_missing?: boolean;
   /** IANA zone; null means the workspace's. */
   time_zone: string | null;
   has_pin: boolean;

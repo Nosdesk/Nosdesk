@@ -133,6 +133,13 @@ pub struct SitePage {
     pub next: Option<SiteCursor>,
 }
 
+/// A home with a street that names no resident. Erasing whoever lives there
+/// finds such a home only by its address, so Places asks who that is. An
+/// erased home keeps no street and is not asked about again.
+fn resident_missing(site: &Site) -> bool {
+    site.residential && site.origin_person_uuid.is_none() && site.street.is_some()
+}
+
 /// The sync payload of a site: no notes ever, and no address line or
 /// coordinates for a residential site. The live emit and the bootstrap both
 /// send this.
@@ -146,6 +153,7 @@ pub fn sync_payload(site: &Site) -> Value {
         "kind": site.kind,
         "status": site.status,
         "residential": site.residential,
+        "resident_missing": resident_missing(site),
         "time_zone": site.time_zone,
         "has_pin": site.latitude.is_some(),
         "precision": site.precision(),
