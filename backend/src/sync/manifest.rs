@@ -37,8 +37,16 @@ const MANIFESTS: &[(&str, &str)] = &[
         include_str!("../../sync-models/asset_media.json"),
     ),
     (
+        "asset_move",
+        include_str!("../../sync-models/asset_move.json"),
+    ),
+    (
         "asset_record",
         include_str!("../../sync-models/asset_record.json"),
+    ),
+    (
+        "asset_standin",
+        include_str!("../../sync-models/asset_standin.json"),
     ),
     (
         "asset_usage",
@@ -53,6 +61,7 @@ const MANIFESTS: &[(&str, &str)] = &[
         include_str!("../../sync-models/attachment.json"),
     ),
     ("channel", include_str!("../../sync-models/channel.json")),
+    ("client", include_str!("../../sync-models/client.json")),
     ("comment", include_str!("../../sync-models/comment.json")),
     ("cycle", include_str!("../../sync-models/cycle.json")),
     (
@@ -90,10 +99,23 @@ const MANIFESTS: &[(&str, &str)] = &[
         "project_ticket",
         include_str!("../../sync-models/project_ticket.json"),
     ),
+    ("site", include_str!("../../sync-models/site.json")),
+    (
+        "site_contact",
+        include_str!("../../sync-models/site_contact.json"),
+    ),
+    (
+        "site_location",
+        include_str!("../../sync-models/site_location.json"),
+    ),
     ("ticket", include_str!("../../sync-models/ticket.json")),
     (
         "ticket_asset",
         include_str!("../../sync-models/ticket_asset.json"),
+    ),
+    (
+        "ticket_place",
+        include_str!("../../sync-models/ticket_place.json"),
     ),
     (
         "ticket_reference",
@@ -209,4 +231,24 @@ pub fn undeclared_keys(aggregate: SyncAggregate, data: &Value) -> Vec<String> {
         .filter(|k| !fields.contains(k.as_str()))
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A manifest left out here panics on that aggregate's first write.
+    #[test]
+    fn every_manifest_is_compiled_in() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/sync-models");
+        let on_disk: BTreeSet<String> = std::fs::read_dir(dir)
+            .expect("read sync-models")
+            .filter_map(|e| {
+                let name = e.expect("entry").file_name().into_string().expect("utf-8");
+                name.strip_suffix(".json").map(str::to_string)
+            })
+            .collect();
+        let compiled: BTreeSet<String> = MANIFESTS.iter().map(|(n, _)| n.to_string()).collect();
+        assert_eq!(on_disk, compiled);
+    }
 }
