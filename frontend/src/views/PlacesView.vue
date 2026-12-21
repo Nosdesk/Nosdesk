@@ -202,7 +202,10 @@ function toggle(key: string): void {
 }
 
 const hasSites = computed(() => sites.value.some((s) => !s.archived_at) || archivedCount.value > 0)
-const hasJobs = computed(() => jobs.value.length > 0)
+/** Jobs join the page once one has a place: a workspace that places none
+ *  isn't shown its whole queue as suggestions. */
+const placedJobs = computed(() => jobs.value.filter((j) => !j.suggested))
+const hasJobs = computed(() => placedJobs.value.length > 0)
 const shownSegment = computed<PlacesSegment>(() =>
   hasSites.value && hasJobs.value ? segment.value : hasJobs.value ? 'jobs' : 'sites',
 )
@@ -266,9 +269,9 @@ const countLine = computed(() => {
   const parts: string[] = []
   const live = sites.value.filter((s) => !s.archived_at).length
   if (live) parts.push(t('places-count-sites', { count: live }))
-  const dueToday = jobs.value.filter((j) => j.day === today.value).length
+  const dueToday = placedJobs.value.filter((j) => j.day === today.value).length
   if (dueToday) parts.push(t('places-count-jobs-today', { count: dueToday }))
-  else if (jobs.value.length) parts.push(t('places-count-jobs', { count: jobs.value.length }))
+  else if (placedJobs.value.length) parts.push(t('places-count-jobs', { count: placedJobs.value.length }))
   return parts.join(' · ')
 })
 

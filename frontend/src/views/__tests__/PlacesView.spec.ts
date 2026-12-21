@@ -309,11 +309,13 @@ describe('a suggested place in Jobs', () => {
   }
 
   it('is listed and drawn as a suggestion, and its summary asks for no brief', async () => {
+    seedPlaces()
+    seedJob(399, 411, 'Lens fault on Camera 2', 1)
     seedUnplaced(400, 412, 'Leaking tap')
     places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], truncated: false, suggested: [suggestion('address:v1:abc', null, 400)] })
-    const w = await mountAt()
+    const w = await mountAt('/places?show=jobs')
     expect(w.find('[data-row="job:400"]').text()).toContain('job-place-suggested')
-    expect(mapProps.value!.pins).toMatchObject([{ id: 'job:400', suggested: true }])
+    expect(mapProps.value!.pins).toMatchObject([{ id: 'site:1' }, { id: 'job:400', suggested: true }])
     await w.find('[data-row="job:400"]').trigger('click')
     await flushPromises()
     const summary = w.find('[data-testid="place-summary"]')
@@ -321,6 +323,15 @@ describe('a suggested place in Jobs', () => {
     expect(summary.find('[data-testid="place-suggested"]').exists()).toBe(true)
     expect(summary.text()).toContain('places-open-ticket')
     expect(places.ticketPlaceBrief).not.toHaveBeenCalled()
+  })
+
+  it('brings no Jobs list to a workspace that has placed no job', async () => {
+    seedPlaces()
+    seedUnplaced(400, 412, 'Leaking tap')
+    places.pins.mockResolvedValue({ sites: [], locations: [], jobs: [], truncated: false, suggested: [suggestion('address:v1:abc', null, 400)] })
+    const w = await mountAt()
+    expect(w.findAll('[role="radio"]')).toHaveLength(0)
+    expect(w.text()).not.toContain('Leaking tap')
   })
 
   it('shares the pin of a job saved at the same site, which stays a saved place, and adds nothing to its count', async () => {

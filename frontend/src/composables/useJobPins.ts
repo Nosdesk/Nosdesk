@@ -19,7 +19,7 @@
  * Staff only, and nothing while the Places area is off: then the server is
  * asked nothing and every map is empty.
  */
-import { computed, toValue, watch, type ComputedRef, type MaybeRefOrGetter } from 'vue'
+import { computed, onScopeDispose, toValue, watch, type ComputedRef, type MaybeRefOrGetter } from 'vue'
 import { useAggregate } from '@nosdesk/core/sync/composables'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import type {
@@ -63,9 +63,14 @@ export interface JobPinsOptions {
    *  again when a site or location changes. */
   withSites?: boolean
   /** Shows suggested places: asks with no job placed yet, and again when a
-   *  job that might gain one arrives or changes hands. */
-  suggestions?: boolean
+   *  job that might gain one arrives or changes hands. The ids of the jobs
+   *  on the list, so no other job's change is a reason to ask; `true` for
+   *  every open job (Places). */
+  suggestions?: true | MaybeRefOrGetter<readonly number[]>
 }
+
+/** How long a job that arrived waits for others before the read. */
+const SETTLE_MS = 1000
 
 const NONE: ReadonlyMap<number, JobMapPin> = new Map()
 
@@ -77,7 +82,7 @@ const LAYERS = ['sites', 'locations', 'jobs', 'suggested'] as const
  */
 export function useJobPins(
   wanted: MaybeRefOrGetter<boolean> = true,
-  { withSites = false, suggestions = false }: JobPinsOptions = {},
+  { withSites = false, suggestions }: JobPinsOptions = {},
 ): UseJobPins {
   const auth = useAuthStore()
   const { isOff } = useWorkspaceFeatures()
@@ -91,7 +96,7 @@ export function useJobPins(
     key: placesKeys.mapPins,
     query: () => placesService.pins({ layers: [...LAYERS] }),
     enabled: () =>
-      enabled.value && (suggestions || ticketPlaces.value.length > 0 || (withSites && poolSites.value.length > 0)),
+      enabled.value && (!!suggestions || ticketPlaces.value.length > 0 || (withSites && poolSites.value.length > 0)),
   })
 
   // A place set, changed or taken off, here or by anyone: read again.
@@ -112,7 +117,9 @@ export function useJobPins(
   const unplaced = computed(() => {
     const seen = new Set<string>()
     if (!suggestions || !enabled.value) return seen
+    const listed = suggestions === true ? null : new Set(toValue(suggestions))
     for (const ticket of tickets.value) {
+      if (listed && !listed.has(ticket.id)) continue
       if (!ticket.requester_uuid || placed.value.has(ticket.id)) continue
       const category = ticket.workflow_state?.category
       if (category && coarseStatusBucket(category) === 'closed') continue
@@ -120,8 +127,17 @@ export function useJobPins(
     }
     return seen
   })
+  // A busy inbox brings several at once: they share one read.
+  let asking: ReturnType<typeof setTimeout> | null = null
   watch(unplaced, (now, before) => {
-    if (enabled.value && [...now].some((job) => !before.has(job))) void query.refetch()
+    if (asking || !enabled.value || ![...now].some((job) => !before.has(job))) return
+    asking = setTimeout(() => {
+      asking = null
+      if (enabled.value) void query.refetch()
+    }, SETTLE_MS)
+  })
+  onScopeDispose(() => {
+    if (asking) clearTimeout(asking)
   })
 
   const answer = computed(() => (enabled.value ? (query.data.value ?? null) : null))

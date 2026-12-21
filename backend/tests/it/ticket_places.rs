@@ -1896,6 +1896,25 @@ async fn the_map_suggests_a_site_to_all_staff_and_a_home_only_to_the_assignee() 
     assert_eq!(suggested(admin).await, json!([]), "not their job");
     assert_eq!(suggested(f.requester).await, json!([]), "staff only");
 
+    // A colleague's job names no home to an agent, who can't read a
+    // colleague's contact details; an administrator can.
+    let colleague = |role: &str| {
+        run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+            use backend::schema::workspace_members as m;
+            diesel::update(m::table.filter(m::user_uuid.eq(f.requester)))
+                .set(m::role.eq(role))
+                .execute(c)
+                .map(|_| ())
+        })
+        .expect("their role")
+    };
+    colleague("agent");
+    assert_eq!(suggested(f.agent).await, json!([]), "a colleague's home");
+    assign(Some(admin));
+    assert_eq!(suggested(admin).await[0]["street"], "27 Earl St");
+    colleague("member");
+    assign(Some(f.agent));
+
     // Where they work is the workspace's own place, for every technician.
     works_at(&f, f.requester, Some(f.site.id), Some(f.studio.id));
     for who in [f.agent, admin] {

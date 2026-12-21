@@ -106,6 +106,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   wrapper?.unmount()
   wrapper = null
   pool.reset()
@@ -228,15 +229,25 @@ describe('useJobPlaceWords', () => {
     it('reads again when a job changes hands, and not when one closes', async () => {
       const ticket = (extra: Record<string, unknown> = {}) =>
         pool.upsert('ticket', 1, { id: 1, number: 1, requester_uuid: 'u-1', assignee_uuid: null, workflow_state: { category: 'backlog' }, updated_at: NOW, ...extra })
+      const settle = async () => {
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(1000)
+      }
       ticket()
       await use(ref([1]), { suggestions: true })
       expect(places.pins).toHaveBeenCalledTimes(1)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      // Someone else's job is no reason to ask.
+      pool.upsert('ticket', 2, { id: 2, number: 2, requester_uuid: 'u-1', assignee_uuid: null, workflow_state: null, updated_at: NOW })
+      await settle()
+      expect(places.pins).toHaveBeenCalledTimes(1)
       ticket({ assignee_uuid: 'u-2', updated_at: '2026-12-02T00:00:00Z' })
-      await flushPromises()
+      await settle()
       expect(places.pins).toHaveBeenCalledTimes(2)
       ticket({ assignee_uuid: 'u-2', workflow_state: { category: 'done' }, updated_at: '2026-12-03T00:00:00Z' })
-      await flushPromises()
+      await settle()
       expect(places.pins).toHaveBeenCalledTimes(2)
+      vi.useRealTimers()
     })
 
     it('are left out for a list that didn’t ask', async () => {

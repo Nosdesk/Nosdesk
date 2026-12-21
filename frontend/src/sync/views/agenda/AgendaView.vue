@@ -171,7 +171,9 @@ const nextOf = (id: number) => {
 
 const { mapOn, tileSource } = usePlacesMap()
 const { isMobile: phone } = useMobileDetection('md')
-const { byTicket: jobPlaces, suggestedByTicket } = useJobPins(() => mapOn.value && count.value > 0, { suggestions: true })
+const { byTicket: jobPlaces, suggestedByTicket } = useJobPins(() => mapOn.value && count.value > 0, {
+  suggestions: () => [...props.plan.booked, ...props.plan.anyTime].map((c) => c.id),
+})
 
 /** A pin for each job of the day that has one, numbered in the day's
  *  order: Booked by time, then Any time. A job with no pin takes no number,

@@ -115,7 +115,7 @@ export function useJobPlaceWords(
     const wanted = new Set(ids.value)
     return ticketPlaces.value.some((p) => wanted.has(p.ticket_id))
   })
-  const { byTicket, suggestedByTicket } = useJobPins(asks, { suggestions })
+  const { byTicket, suggestedByTicket } = useJobPins(asks, { suggestions: suggestions ? ids : undefined })
 
   return computed(() =>
     allowed.value && ids.value.length

@@ -551,8 +551,15 @@ fn suggested_groups(
         Some(None) => open = open.filter(tickets::client_id.is_null()),
         None => {}
     }
+    // Nearly every ticket of a service desk has no place, so past the cap the
+    // viewer's own jobs, the ones My day lists, come first.
     let mut jobs: Vec<(i32, Option<Uuid>, Option<Uuid>)> = open
-        .order(tickets::id.desc())
+        .order((
+            tickets::assignee_uuid
+                .is_not_distinct_from(viewer.user_uuid)
+                .desc(),
+            tickets::id.desc(),
+        ))
         .limit(LAYER_MAX + 1)
         .select((tickets::id, tickets::requester_uuid, tickets::assignee_uuid))
         .load(conn)?;

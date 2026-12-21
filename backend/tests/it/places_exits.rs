@@ -2575,6 +2575,58 @@ fn second_job_at_home(f: &Fixture) -> i32 {
     out.expect("ran").expect("placed").ticket_id
 }
 
+/// Exit: the suggested layer. The technician a job is assigned to is shown
+/// the requester's own address, signed in; an API token of theirs with the
+/// Places scope is not, since that scope reads no contact details.
+#[actix_web::test]
+async fn a_token_is_suggested_nobodys_home() {
+    use backend::models::{NewTicket, Ticket, UserAddressInput};
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::user_contact::create_address(
+            c,
+            f.outsider,
+            &UserAddressInput {
+                address_type: "home".into(),
+                is_primary: true,
+                street: Some("91 Suggested Rd".into()),
+                city: Some("Windsor".into()),
+                region: None,
+                postal_code: None,
+                country: None,
+                label: None,
+            },
+            None,
+            None,
+            false,
+        )?;
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let _: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "No place yet".to_string(),
+                workflow_state_id: state.id,
+                requester_uuid: Some(f.outsider),
+                assignee_uuid: Some(f.agent),
+                ..Default::default()
+            })
+            .get_result(c)?;
+        Ok(())
+    })
+    .expect("a job with no place");
+
+    let uri = "/api/places/pins?layers=suggested";
+    let (status, body) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("91 Suggested Rd"), "{body}");
+
+    let pool = db.runtime_pool(4);
+    let token = mint(&pool, &f.ws, f.agent, &["places:read"]).await;
+    let (status, body) = with_token(&pool, &f.ws, &token, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("91 Suggested Rd"), "{body}");
+}
+
 /// Exit: map pins and nearby. Both are staff's alone: Acme's requester and
 /// the outsider are answered with every layer empty, Acme's own office
 /// included, since no requester's browser draws a map. Staff get every
