@@ -1,7 +1,8 @@
 import { computed, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
-import * as syncPool from '@nosdesk/core/sync/pool'
+import { readPerson } from '@nosdesk/core/sync/people'
+import { isErased, personName, type NamedPerson } from '@nosdesk/core/utils/personName'
 import { useAuthStore } from '@/stores/auth'
-import { effectiveRole, type User } from '@nosdesk/core/types/user'
+import { effectiveRole } from '@nosdesk/core/types/user'
 import { fetchEligibleUsers, isEligibleForType } from '@/services/eligibleUsers'
 import { useRecentUsersStore, type RecentScope } from '@/stores/recentUsers'
 import { useDebouncedRef } from '@/composables/useDebouncedRef'
@@ -14,6 +15,15 @@ export interface PickerUser {
   name: string
   email: string
   role?: string
+  avatar_thumb?: string | null
+  avatar_url?: string | null
+}
+
+/** The current selection as its owner holds it. Often a server shape, so it
+ *  says whether the person was erased rather than what to call them. */
+export interface PickerSeed extends NamedPerson {
+  uuid: string
+  email?: string
   avatar_thumb?: string | null
   avatar_url?: string | null
 }
@@ -36,7 +46,7 @@ interface Options {
   /** Optional pre-fetched user object for the current selection, used to
    *  resolve a name without an extra round trip when the picker mounts
    *  on a ticket whose requester/assignee object isn't already cached. */
-  selectedUserSeed?: Ref<{ uuid: string; name: string; email?: string; avatar_thumb?: string | null; avatar_url?: string | null } | null | undefined>
+  selectedUserSeed?: Ref<PickerSeed | null | undefined>
 }
 
 interface Result {
@@ -91,13 +101,6 @@ export function useUserPicker(opts: Options): Result {
   const authStore = useAuthStore()
   const recentStore = useRecentUsersStore()
 
-  /** Sync-pool peek for a uuid. Synchronous read (no fetch
-   *  triggered); used inside computeds where we want the cached
-   *  row if present and a graceful null otherwise. */
-  function peekPoolUser(uuid: string): Pick<User, 'uuid' | 'name' | 'email' | 'platform_role' | 'workspace_role' | 'avatar_thumb' | 'avatar_url'> | undefined {
-    return syncPool.get('user', uuid)
-  }
-
   const query = ref('')
   // Debounced query drives the server-side requester search; the input
   // ref is what the user sees. Same pattern as the global search modal.
@@ -129,7 +132,7 @@ export function useUserPicker(opts: Options): Result {
     if (seed && seed.uuid === uuid) {
       return {
         uuid: seed.uuid,
-        name: seed.name,
+        name: personName(seed),
         email: seed.email ?? '',
         avatar_thumb: seed.avatar_thumb,
         avatar_url: seed.avatar_url,
@@ -139,7 +142,7 @@ export function useUserPicker(opts: Options): Result {
     const fromEligible = eligible.value.find((u) => u.uuid === uuid)
     if (fromEligible) return fromEligible
 
-    const cached = peekPoolUser(uuid)
+    const cached = readPerson(uuid)
     if (cached) {
       return {
         uuid: cached.uuid,
@@ -200,12 +203,13 @@ export function useUserPicker(opts: Options): Result {
         // the cached user store so we have an avatar / email to render.
         const fromEligible = eligible.value.find((u) => u.uuid === r.uuid)
         if (fromEligible) return fromEligible
-        const cached = peekPoolUser(r.uuid)
+        const cached = readPerson(r.uuid)
         if (cached) {
           // Drop ineligible cached users — a recents entry from before
           // tighter role enforcement could otherwise surface a regular
           // user as an assignee option.
-          if (!isEligibleForType(opts.type, cached)) return null
+          // Nor is an erased person anyone's to pick again.
+          if (isErased(cached) || !isEligibleForType(opts.type, cached)) return null
           return {
             uuid: cached.uuid,
             name: cached.name,

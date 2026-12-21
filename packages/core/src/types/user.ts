@@ -217,6 +217,9 @@ export interface UserInfo {
   workspace_role?: WorkspaceRole | null;
   avatar_url?: string | null;
   avatar_thumb?: string | null;
+  /** Set when the person was erased: `name` is then empty, and
+   *  `personName(user)` says what to show. */
+  erased_at: string | null;
 }
 
 /**

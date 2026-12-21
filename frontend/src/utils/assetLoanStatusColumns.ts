@@ -3,6 +3,7 @@
  * columns. Both read fields the paginated list computes server side
  * (`current_loan`, `latest_lifecycle`), so the table makes no request per row.
  */
+import { personName, type NamedPerson } from '@nosdesk/core/utils/personName'
 import type { AssetCurrentLoan, AssetLatestLifecycle } from '@nosdesk/core/types/asset'
 import { formatCompactDate, formatDate, formatDateTime } from '@nosdesk/core/utils/dateUtils'
 import { assetStatusLabel, lifecycleTransitionLabel } from '@/utils/assetStatusMeta'
@@ -54,11 +55,11 @@ export type UsedByCell =
  *  gives the loan dates and, during a loan, who the asset is assigned to. */
 export function usedByCell(
   t: Translate,
-  primaryUser: { uuid: string; name: string } | null | undefined,
+  primaryUser: ({ uuid: string } & NamedPerson) | null | undefined,
   loan: AssetCurrentLoan | null | undefined,
 ): UsedByCell {
   if (!loan) {
-    return primaryUser ? { kind: 'user', uuid: primaryUser.uuid, name: primaryUser.name } : { kind: 'unassigned' }
+    return primaryUser ? { kind: 'user', uuid: primaryUser.uuid, name: personName(primaryUser) } : { kind: 'unassigned' }
   }
   const named = !!(loan.borrower_user_uuid && loan.borrower_name)
   const lines = [
@@ -67,7 +68,7 @@ export function usedByCell(
       : t('assets-list-borrower-unknown-title'),
     loanDates(t, loan),
   ]
-  if (primaryUser) lines.push(t('assets-list-user-assigned-title', { name: primaryUser.name }))
+  if (primaryUser) lines.push(t('assets-list-user-assigned-title', { name: personName(primaryUser) }))
   return {
     kind: 'loan',
     uuid: named ? loan.borrower_user_uuid : null,

@@ -122,6 +122,22 @@ fn an_erased_contact_is_a_tombstone_and_their_comments_stay_unlinked() {
 
     let erased = f.erase(person).expect("the contact can be erased");
 
+    // The ticket still names them as its requester, and says they were erased:
+    // a blank name alone reads as a ticket with nobody on it.
+    let shown = f
+        .as_admin(|c| {
+            backend::repository::tickets::get_complete_ticket(
+                c,
+                ticket,
+                backend::repository::ticket_visibility::TicketReader::Staff,
+            )
+        })
+        .expect("the ticket");
+    let requester = shown.requester_user.expect("its requester");
+    assert_eq!(requester.uuid, person);
+    assert_eq!(requester.name, "");
+    assert!(requester.erased_at.is_some());
+
     // The row stays, with no name and nothing else that identifies them.
     #[derive(QueryableByName)]
     struct Row {

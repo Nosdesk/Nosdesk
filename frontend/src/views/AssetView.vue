@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import IconButton from '@/components/common/IconButton.vue'
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter, RouterLink } from 'vue-router';
@@ -765,14 +766,14 @@ useSyncActions(
                   >
                     <UserAvatar
                       :uuid="device.primary_user.uuid"
-                      :fallback-name="device.primary_user.name"
+                      :fallback-name="personName(device.primary_user)"
                       :fallback-avatar="device.primary_user.avatar_thumb || device.primary_user.avatar_url"
                       size="sm"
                       :clickable="false"
                       :show-name="false"
                     />
                     <div class="min-w-0">
-                      <span class="block text-sm font-medium text-primary truncate group-hover:text-accent transition-colors">{{ device.primary_user.name }}</span>
+                      <span class="block text-sm font-medium text-primary truncate group-hover:text-accent transition-colors">{{ personName(device.primary_user) }}</span>
                       <span class="block text-xs text-tertiary truncate">{{ device.primary_user.email }}</span>
                     </div>
                   </RouterLink>

@@ -30,8 +30,7 @@ import {
   type WorkspaceRole,
 } from '@nosdesk/core/types/workspace';
 import { extractErrorMessage } from '@/utils/errors';
-import * as syncPool from '@nosdesk/core/sync/pool';
-import type { User } from '@nosdesk/core/types/user';
+import { readPerson } from '@nosdesk/core/sync/people';
 
 const fluent = useFluent();
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args);
@@ -115,8 +114,8 @@ function isSoleOwner(member: WorkspaceMember): boolean {
 }
 
 function memberDisplayName(uuid: string): string {
-  const cached = syncPool.get('user', uuid) as Pick<User, 'name' | 'email'> | undefined;
-  return cached?.name ?? cached?.email ?? uuid;
+  const cached = readPerson(uuid);
+  return cached?.name || cached?.email || uuid;
 }
 
 function roleLabel(role: WorkspaceRole): string {

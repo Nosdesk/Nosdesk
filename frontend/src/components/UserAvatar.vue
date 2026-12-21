@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { erasedPersonLabel, isErased, unseenPersonLabel } from '@nosdesk/core/utils/personName'
+import { unseenPersonLabel } from '@nosdesk/core/utils/personName'
 import { isUnresolvedUser } from '@/sync/unresolvedUsers'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useReference } from '@nosdesk/core/sync/composables'
+import { usePerson } from '@nosdesk/core/sync/people'
 import { assetUrl } from '@nosdesk/core/transport'
-import type { User } from '@nosdesk/core/types/user'
 
 interface Props {
   /** UUID of the user to render. When set, the user's name and
@@ -42,15 +41,14 @@ const props = withDefaults(defineProps<Props>(), {
 const router = useRouter()
 
 // Live row from the sync pool. Null while the row hasn't loaded
-// or when uuid is unset; useReference batches and dispatches the
+// or when uuid is unset; usePerson batches and dispatches the
 // lazy fetch when a referenced uuid isn't already in the pool.
-const liveUser = useReference<User>('user', () => props.uuid ?? null)
+const liveUser = usePerson(() => props.uuid)
 
-// "Erased person" for an erased row only. A key the server won't resolve
+// An erased person's name is already "Erased person". A key the server won't resolve
 // for this viewer (someone a requester may not know of, a former colleague
 // named only by key) reads "Someone", never a blank name and "?".
 const displayName = computed<string>(() => {
-  if (isErased(liveUser.value)) return erasedPersonLabel()
   const name = liveUser.value?.name || props.fallbackName || ''
   if (name) return name
   return isUnresolvedUser(props.uuid) ? unseenPersonLabel() : ''

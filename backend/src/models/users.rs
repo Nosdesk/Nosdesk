@@ -488,16 +488,28 @@ pub struct UpdateUserPreferences {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UserInfo {
     pub uuid: Uuid,
+    /// Empty for an erased person; see `erased_at`.
     pub name: String,
+    /// Set when the person was erased. A name never travels without it: it is
+    /// what lets a reader show "Erased person" instead of a blank.
+    pub erased_at: Option<NaiveDateTime>,
 }
 
 // Enhanced UserInfo with avatar data for efficient frontend display
-#[derive(Debug, Serialize, Deserialize, Clone)]
+//
+// Load it with `UserInfoWithAvatar::as_select()` or convert it from a `User`,
+// never field by field: a copy that leaves out `erased_at` shows an erased
+// person as a blank.
+#[derive(Debug, Serialize, Deserialize, Clone, Queryable, Selectable)]
+#[diesel(table_name = crate::schema::users)]
 pub struct UserInfoWithAvatar {
     pub uuid: Uuid,
+    /// Empty for an erased person; see `erased_at`.
     pub name: String,
     pub avatar_url: Option<String>,
     pub avatar_thumb: Option<String>,
+    /// Set when the person was erased (as on [`UserInfo`]).
+    pub erased_at: Option<NaiveDateTime>,
 }
 
 // Convert a bare User to UserResponse.
@@ -553,6 +565,7 @@ impl From<User> for UserInfo {
         UserInfo {
             uuid: user.uuid,
             name: user.name,
+            erased_at: user.erased_at,
         }
     }
 }
@@ -564,6 +577,7 @@ impl From<User> for UserInfoWithAvatar {
             name: user.name,
             avatar_url: user.avatar_url,
             avatar_thumb: user.avatar_thumb,
+            erased_at: user.erased_at,
         }
     }
 }
@@ -577,6 +591,7 @@ impl From<&User> for UserInfoWithAvatar {
             name: user.name.clone(),
             avatar_url: user.avatar_url.clone(),
             avatar_thumb: user.avatar_thumb.clone(),
+            erased_at: user.erased_at,
         }
     }
 }

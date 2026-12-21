@@ -44,5 +44,5 @@ export async function fetchEligibleUsers(
     sortDirection: 'asc',
     ...(type === 'assignee' ? { assignable: true } : {}),
   })
-  return response.data
+  return response.data.map((u) => ({ ...u, erased_at: u.erased_at ?? null }))
 }

@@ -10,6 +10,7 @@ Fields are flagged optional for shapes that don't carry them (e.g.
 row degrades gracefully — missing fields simply aren't rendered.
 -->
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { formatCompactRelativeTime, formatDateTime } from '@nosdesk/core/utils/dateUtils'
@@ -161,20 +162,20 @@ const ariaLabel = computed(() => {
         <span
           v-if="requester"
           class="text-2xs text-tertiary truncate flex-shrink min-w-0 whitespace-nowrap"
-          :title="`From ${requester.name}`"
+          :title="`From ${personName(requester)}`"
         >
-          {{ requester.name }}
+          {{ personName(requester) }}
         </span>
       </div>
 
       <UserAvatar
         v-if="requester"
         :uuid="requester.uuid"
-        :fallbackName="requester.name"
+        :fallbackName="personName(requester)"
         :fallbackAvatar="requester.avatar_thumb"
         size="xxs"
         :showName="false"
-        :title="`From ${requester.name}`"
+        :title="`From ${personName(requester)}`"
       />
       <span
         class="text-2xs text-tertiary tabular-nums flex-shrink-0 min-w-[1.75rem] text-right"
