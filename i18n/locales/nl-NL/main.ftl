@@ -422,9 +422,6 @@ user-menu-team = Team
 # MACHINE TRANSLATION, pending native review
 user-menu-plan-billing = Abonnement en facturering
 user-menu-help = Help
-# MACHINE TRANSLATION, pending native review
-user-menu-contact-support = Contact met support
-user-menu-report-problem = Probleem melden
 user-menu-sign-out = Afmelden
 user-menu-guest-name = Gast
 
@@ -450,23 +447,6 @@ trial-notice-manage-billing = Facturering beheren
 trial-notice-manage-billing-aria = Facturering beheren, opent uw Nosdesk-account in een nieuw tabblad
 trial-notice-opens-account = Opent uw Nosdesk-account in een nieuw tabblad
 trial-notice-dismiss = Herinnering over proefperiode sluiten
-
-bug-report-modal-title = Probleem melden
-bug-report-modal-description-label = Wat is er gebeurd?
-bug-report-modal-description-placeholder = bv. ik probeerde een reactie op te slaan en kreeg een rode banner; stond net daarvoor op het menu voor toewijzing.
-bug-report-modal-description-hint = Een of twee zinnen zijn genoeg.
-# MACHINE TRANSLATION, pending native review
-bug-report-modal-attachments-hint-self-hosted = We voegen de huidige pagina, de buildversie, en de laatste navigaties en API-aanroepen toe. Het rapport blijft op deze server, waar de beheerders het kunnen lezen.
-bug-report-modal-attachments-hint-hosted = We voegen de huidige pagina, de buildversie, en de laatste navigaties en API-aanroepen toe. Het rapport gaat naar het Nosdesk-team.
-bug-report-modal-support-hint = Voor vragen over je account of facturering, neem contact op met support:
-bug-report-modal-cancel = Annuleren
-bug-report-modal-submit = Rapport verzenden
-bug-report-success-toast-title = Rapport verzonden
-# MACHINE TRANSLATION, pending native review
-bug-report-success-toast-body-self-hosted = Bedankt. De beheerders van deze server kunnen het lezen.
-bug-report-success-toast-body-hosted = Bedankt. Het is onderweg naar het Nosdesk-team.
-bug-report-error-toast-title = Kan rapport niet verzenden
-bug-report-error-toast-body = Probeer het zo opnieuw.
 
 # Contact met support (alleen Cloud).
 # MACHINE TRANSLATION, pending native review
@@ -649,6 +629,17 @@ settings-save = Opslaan
 settings-saving = Opslaan...
 settings-localization-saved = Taal- en tijdzonevoorkeuren opgeslagen
 settings-localization-save-failed = Opslaan van voorkeuren mislukt
+
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Valuta
+settings-display-currency-label = Totalen tonen in
+settings-display-currency-follow = Valuta van de werkruimte
+settings-display-currency-workspace-none = Niet ingesteld voor deze werkruimte
+settings-display-currency-effect = Bedragen worden altijd in hun eigen valuta getoond, en nieuwe bedragen beginnen in die van de werkruimte. Als wisselkoersen aan staan, tonen totalen in andere valuta ook een benaderd totaal in deze valuta.
+settings-display-currency-search-placeholder = Valuta zoeken
+settings-display-currency-no-matches = Geen valuta gevonden voor deze zoekopdracht
+settings-display-currency-saved = Valutavoorkeur opgeslagen
+settings-display-currency-save-failed = Opslaan van de valutavoorkeur mislukt
 
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Antwoorden op deze e-mail komen niet bij ons aan. Open je verzoek om te antwoorden:
@@ -964,6 +955,7 @@ admin-suppressions-error-add = Kon suppressie niet toevoegen
 admin-suppressions-error-remove = Kon niet verwijderen
 admin-suppressions-reason-hard-bounce = harde bounce
 admin-suppressions-reason-manual = handmatig
+admin-suppressions-erased-address = Gewist adres
 
 # Beheer: uitgaande-e-mailwachtrij.
 admin-email-queue-title = Uitgaande-e-mailwachtrij
@@ -1540,13 +1532,7 @@ admin-search-empty = Geen instellingen komen overeen met "{ $query }"
 admin-clear-search = Zoekopdracht wissen
 admin-index-subtitle = Beheer uw systeeminstellingen, integraties en werkruimteconfiguratie
 
-admin-nav-group-tickets = Tickets en workflow
 # Groep "Hulpportaal" (machine, pending native review)
-admin-nav-group-help-portal = Hulpportaal
-admin-nav-group-integrations = Integraties
-admin-nav-group-compliance = Naleving
-admin-nav-group-appearance = Uiterlijk en meldingen
-admin-nav-group-system = Systeem
 
 admin-nav-groups-title = Groepen
 admin-nav-groups-description = Beheer gebruikersgroepen en lidmaatschappen
@@ -1946,7 +1932,6 @@ admin-search-mgmt-rebuild-error-unexpected = Er is een onverwachte fout opgetred
 # Beheer: E-mailconfiguratie.
 # (machine, na te kijken door moedertaalspreker).
 # (machine, na te kijken door moedertaalspreker).
-admin-nav-group-communication = Communicatie
 admin-nav-email-delivery-title = E-mailbezorging
 admin-nav-email-delivery-description = Afzenderidentiteit, domein en bezorgactiviteit
 route-title-admin-email-delivery = E-mailbezorging
@@ -2018,23 +2003,6 @@ admin-channels-held-result-nothing = Verwerkt; er is niets aangemaakt.
 admin-channels-held-error = Het bericht kon niet worden verwerkt
 # MT: pending native review (nl-NL)
 admin-nav-unrouted-inbound-title = Niet-gerouteerde inkomende e-mail
-# Machine-translated, pending native review (bug-reports admin view).
-admin-nav-bug-reports-title = Bugrapporten
-admin-nav-bug-reports-description = Door gebruikers ingediende "Probleem melden"-rapporten
-route-title-admin-bug-reports = Bugrapporten
-admin-bug-reports-title = Bugrapporten
-admin-bug-reports-description = Meldingen ingediend via het "Probleem melden"-venster, nieuwste eerst, over alle werkruimten.
-admin-bug-reports-forbidden = Deze weergave is alleen beschikbaar voor platformbeheerders.
-admin-bug-reports-error-load = Bugrapporten laden mislukt
-admin-bug-reports-empty-title = Geen bugrapporten
-admin-bug-reports-empty-description = Er is nog niets gemeld. Inzendingen via het "Probleem melden"-venster verschijnen hier.
-admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Ontvangen
-admin-bug-reports-col-workspace = Werkruimte
-admin-bug-reports-col-reporter = Melder
-admin-bug-reports-col-description = Beschrijving
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Build
 # MT: pending native review (nl-NL)
 admin-nav-unrouted-inbound-description = Doorgestuurde e-mail die geen adres vond
 # MT: pending native review (nl-NL)
@@ -2215,8 +2183,10 @@ admin-api-tokens-revoking = Intrekken...
 # API-token-scopes (machine, na te kijken door moedertaalspreker).
 admin-api-tokens-modal-scopes-label = Machtigingen
 admin-api-tokens-scope-access-full = Volledige toegang
-admin-api-tokens-scope-access-full-desc = Alles wat de geselecteerde gebruiker kan doen.
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-access-full-desc = Alles wat de geselecteerde gebruiker via de API kan doen.
 admin-api-tokens-scope-access-read = Alleen-lezen
+# MACHINE TRANSLATION, pending native review
 admin-api-tokens-scope-access-read-desc = Lees elk gebied behalve het auditlogboek.
 admin-api-tokens-scope-access-custom = Aangepast
 admin-api-tokens-scope-access-custom-desc = Verleen alleen specifieke gebieden.
@@ -2235,6 +2205,11 @@ admin-api-tokens-scope-domain-places = Locaties
 admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-mcp-access = MCP-toegang
+admin-api-tokens-mcp-endpoint = MCP-eindpunt
+admin-api-tokens-mcp-endpoint-hint = Geef een AI-agent dit adres en een token met MCP-toegang. Lezen laat het zoeken en lezen; schrijven laat het ook interne notities toevoegen en tickets wijzigen of openen.
+admin-api-tokens-scope-mcp-desc = Laat een AI-agent dit token gebruiken. Niet inbegrepen bij volledige toegang.
 admin-api-tokens-scope-custom-empty = Selecteer ten minste één machtiging.
 admin-api-tokens-scope-chip-full = Volledige toegang
 admin-api-tokens-scope-chip-readonly = Alleen-lezen
@@ -3017,6 +2992,7 @@ admin-webhooks-event-documentation-updated = Documentatie bijgewerkt
 admin-webhooks-event-user-created = Gebruiker aangemaakt
 admin-webhooks-event-user-updated = Gebruiker bijgewerkt
 admin-webhooks-event-user-deleted = Gebruiker verwijderd
+admin-webhooks-event-person-erased = Persoon gewist
 # TODO native-review nl-NL for the webhook event keys below.
 admin-webhooks-event-ticket-sla-breached = SLA van ticket overschreden
 admin-webhooks-event-asset-created = Apparaat aangemaakt
@@ -6748,6 +6724,7 @@ ticket-detail-print-asset-fallback = Naamloze asset
 # Ticket: reacties en bijlagen (CommentsAndAttachments).
 ticket-comments-section-title = Reacties en bijlagen
 ticket-comments-drop-files = Bestanden hier neerzetten
+ticket-comments-unknown-author = Onbekend
 ticket-comments-internal-banner = Alleen zichtbaar voor medewerkers. Niet verzonden via het kanaal van het ticket.
 ticket-comments-placeholder-public = Beantwoord de aanvrager... (@ om te vermelden, # voor een ticket)
 ticket-comments-placeholder-internal = Voeg een interne notitie toe... (@ om te vermelden, # voor een ticket)
@@ -6853,7 +6830,6 @@ ticket-comments-action-delete-comment = Reactie verwijderen
 ticket-comments-action-delete-voice = Spraakbericht verwijderen
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Spraakbericht
-ticket-comments-print-unknown-author = Onbekend
 ticket-comments-show-quoted-thread = Geciteerde thread tonen
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Geciteerde reactie tonen ({ $lines } regel)
@@ -6886,8 +6862,6 @@ ticket-activity-channel-slack = Slack
 ticket-activity-channel-teams = Microsoft Teams
 ticket-activity-channel-discord = Discord
 ticket-activity-actor-title-subject = { $name } — Onderwerp: { $subject }
-ticket-activity-actor-title-named = { $name } <{ $email }>
-ticket-activity-actor-title-named-subject = { $name } <{ $email }> — Onderwerp: { $subject }
 ticket-activity-to-assignee = aan { $name }
 # MACHINE TRANSLATION, pending native review
 ticket-activity-made-changes = heeft { $count } { $count ->
@@ -14420,3 +14394,280 @@ import-export-sites = Vestigingen exporteren
 import-export-sites-help = Of begin bij de vestigingen die je hebt: Vestigingen exporteren bewaart ze in deze kolommen, om te bewerken en weer te importeren.
 import-export-sites-failed = De vestigingen konden niet worden geëxporteerd. Probeer het opnieuw.
 # End of location 1.2, typed locations and the sites export.
+
+# MACHINE TRANSLATION, pending native review
+## Een persoon wissen: een contact van de werkruimte, gewist door de beheerders.
+person-erased = Gewiste persoon
+# Iemand die een aanvrager niet kent, genoemd in een antwoord dat die kan lezen.
+person-unseen = Iemand
+person-erasure-action-title = { $name } wissen
+person-erasure-action-description = Naam, adressen, foto, aanmeldingen en instellingen verdwijnen direct, zonder wachttijd en zonder ongedaan maken. Opmerkingen en bijlagen blijven, ontkoppeld van deze persoon.
+person-erasure-button = Wissen
+person-erasure-refused-held = Deze persoon staat in de wacht. Hef de blokkade op om de persoon te wissen.
+person-erasure-refused-account = Deze persoon heeft een Nosdesk-account buiten deze werkruimte en kan hier nog niet worden gewist.
+person-erasure-refused-named-elsewhere = Gegevens van een andere werkruimte noemen deze persoon, dus de persoon kan hier nog niet worden gewist.
+person-erasure-refused-absorbed = Dit contact is samengevoegd met een account.
+person-erasure-refused-already-erased = Deze persoon is al gewist.
+person-erasure-hold-off = Geen blokkade. Een blokkade voorkomt dat iemand deze persoon wist, bij een geschil of juridische kwestie.
+person-erasure-hold-on = Geblokkeerd: { $reason }
+person-erasure-hold-place = Blokkeren
+person-erasure-hold-release = Blokkade opheffen
+person-erasure-hold-reason = Reden van de blokkade
+person-erasure-hold-failed = De blokkade kon niet worden gewijzigd
+person-erasure-done = Persoon gewist
+person-erasure-failed = De persoon kon niet worden gewist
+person-erasure-modal-title = Deze persoon wissen?
+person-erasure-modal-warning = { $name } wordt gewist zodra u bevestigt. Dit kan niet ongedaan worden gemaakt.
+person-erasure-modal-removes = Dit verwijdert:
+person-erasure-modal-keeps = Dit behoudt, ontkoppeld en getoond als "Gewiste persoon":
+person-erasure-item-identity = Naam, foto, instellingen en { $addresses ->
+    [one] { $addresses } adres
+   *[other] { $addresses } adressen
+}
+person-erasure-item-sessions = Aanmeldingen ({ $sessions ->
+    [one] { $sessions } sessie
+   *[other] { $sessions } sessies
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } aangevraagd ticket
+   *[other] { $count } aangevraagde tickets
+} (deze werkruimte verwijdert ze)
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } opmerking
+   *[other] { $comments } opmerkingen
+} en { $attachments ->
+    [one] { $attachments } bijlage
+   *[other] { $attachments } bijlagen
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } aangevraagd ticket
+   *[other] { $count } aangevraagde tickets
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } aangevraagd ticket staat nog open. Het blijft open met "Gewiste persoon" als aanvrager, en kan niet meer per e-mail worden beantwoord.
+   *[other] { $count } aangevraagde tickets staan nog open. Ze blijven open met "Gewiste persoon" als aanvrager, en kunnen niet meer per e-mail worden beantwoord.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } aangevraagd ticket staat nog open. Het wordt met de andere verwijderd.
+   *[other] { $count } aangevraagde tickets staan nog open. Ze worden met de andere verwijderd.
+}
+person-erasure-cancel = Annuleren
+person-erasure-confirm = Nu wissen
+
+admin-nav-erasures-title = Wissingen
+admin-nav-erasures-description = Personen die uit deze werkruimte zijn gewist, elk met een certificaat, en wat een wissing met hun tickets doet
+route-title-admin-erasures = Wissingen
+erasures-title = Wissingen
+erasures-description = Elke wissing bewaart een certificaat van wat is verwijderd en wat ontkoppeld blijft. Certificaten bevatten aantallen, geen namen.
+erasures-settings-tickets-label = Tickets die de persoon aanvroeg
+erasures-settings-tickets-keep = Behouden, ontkoppeld
+erasures-settings-tickets-delete = Verwijderen
+erasures-settings-tickets-keep-hint = De tickets blijven, met "Gewiste persoon" als aanvrager.
+erasures-settings-tickets-delete-hint = De tickets worden verwijderd met hun opmerkingen en bestanden, open tickets inbegrepen.
+erasures-settings-save = Opslaan
+erasures-settings-saved = Wisinstellingen opgeslagen
+erasures-settings-save-failed = Wisinstellingen konden niet worden opgeslagen
+erasures-list-title = Gewiste personen
+erasures-list-empty = Er is niemand uit deze werkruimte gewist.
+erasures-actor-retention = Bewaartermijn
+erasures-certificate = Certificaat
+erasures-certificate-erased = Gewist
+erasures-certificate-kept = Behouden
+erasures-certificate-not-yet = Nog niet gewist
+erasures-certificate-not-yet-hint = Een latere update van wissen verwijdert deze.
+erasures-certificate-not-reached = Buiten bereik
+erasures-item-person-record = Persoonsgegevens
+erasures-item-addresses = Adressen ({ $count })
+erasures-item-identity-records = Identiteitsgegevens ({ $count })
+erasures-item-activity-records = Activiteitsgegevens ({ $count })
+erasures-item-sessions = Sessies ({ $count })
+erasures-item-photos = Foto's ({ $count })
+erasures-item-requested-tickets = Aangevraagde tickets ({ $count })
+erasures-item-comments = Opmerkingen ({ $count })
+erasures-item-attachments = Bijlagen ({ $count })
+erasures-item-change-history = Wijzigingsgeschiedenis
+erasures-item-mail-copies = Kopieën van e-mails
+erasures-item-mail-records = E-mailrecords ({ $count })
+erasures-item-original-messages = Originele berichten ({ $count })
+erasures-item-notifications = Meldingen ({ $count })
+erasures-item-searches = Zoekopdrachten ({ $count })
+erasures-item-mail-suppressions = E-mailblokkades ({ $count })
+erasures-reason-content-unlinked = wat de persoon schreef blijft, ontkoppeld
+erasures-reason-workspace-setting = behouden, volgens de instelling van de werkruimte
+erasures-reason-suppression-hashed = het adres blijft geblokkeerd, alleen bewaard als sleutelhash
+erasures-not-reached-mail-already-delivered = E-mail die al bij anderen is bezorgd
+erasures-not-reached-webhook-receivers = Kopieën die een webhook al elders heeft verzonden
+erasures-not-reached-downloaded-exports = Exports die al zijn gedownload
+erasures-not-reached-backups = Back-ups, totdat ze verlopen
+
+# MACHINE TRANSLATION, pending native review
+## Instellingen: de groepen van het register, en regionale instellingen.
+settings-group-workspace = Werkruimte
+settings-group-people = Personen
+settings-group-tickets = Tickets
+settings-group-email = E-mail en meldingen
+settings-group-portal = Portaal
+settings-group-assets = Activa
+settings-group-data = Gegevens en integraties
+settings-group-server = Server
+settings-group-account = Nosdesk-account
+admin-nav-regional-title = Regionale instellingen
+admin-nav-regional-description = Tijdzone, land, taal en valuta
+admin-nav-team-title = Team
+admin-nav-team-description = Medewerkers in deze werkruimte en hun rollen
+route-title-admin-regional = Regionale instellingen
+admin-regional-title = Regionale instellingen
+admin-regional-description = De tijdzone, het land, de taal en de valuta van deze werkruimte.
+admin-regional-heading = Regio
+admin-regional-never-set = Nooit ingesteld. Dit zijn de waarden waarmee Nosdesk begon.
+admin-regional-time-zone = Tijdzone
+admin-regional-country = Land
+admin-regional-language = Taal
+admin-regional-currency = Valuta
+admin-regional-not-set = Niet ingesteld
+admin-regional-change = Wijzigen
+admin-regional-done = Klaar
+admin-regional-currency-follow = De valuta van het land
+admin-regional-country-follow = Op basis van de taal
+admin-regional-effect-time-zone = Een vervaldatum zonder tijd eindigt om middernacht in deze tijdzone. { $count ->
+    [0] Geen open tickets hebben er een.
+    [one] 1 open ticket heeft er een.
+   *[other] { $count } open tickets hebben er een.
+}
+admin-regional-effect-sla = SLA-uren volgen hun eigen kalender: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA-instellingen
+admin-regional-effect-language = Gebruikt voor e-mail aan mensen die geen taal hebben gekozen, en voor nieuwe medewerkers tot ze er een kiezen.
+admin-regional-effect-currency = Gebruikt voor kosten die zonder valuta zijn ingevoerd.
+admin-regional-save = Opslaan
+admin-regional-saved = Regionale instellingen opgeslagen
+admin-regional-save-error = Regionale instellingen zijn niet opgeslagen
+admin-regional-load-error = Regionale instellingen konden niet worden geladen
+money-currency-pick = Valuta
+money-currency-pick-hint = Deze werkruimte heeft nog geen valuta. Een beheerder kan er een instellen bij Regionale instellingen.
+money-currency-needed = Kies de valuta van dit bedrag
+
+# MACHINE TRANSLATION, pending native review
+exchange-rates-about = ongeveer { $amount }
+exchange-rates-about-dated = ongeveer { $amount } tegen de koersen van { $date }
+exchange-rates-about-stale = ongeveer { $amount } tegen de koersen van { $date }, sindsdien niet bijgewerkt
+exchange-rates-about-not-counting = { $about }, zonder { $missing } (geen koers)
+admin-exchange-rates-heading = Wisselkoersen
+admin-exchange-rates-source = Totalen omrekenen met
+admin-exchange-rates-source-off = Geen koersen
+admin-exchange-rates-source-ecb = Dagelijkse koersen van de Europese Centrale Bank
+admin-exchange-rates-source-ecb-owner-only = Alleen de eigenaar van de server kan deze kiezen, omdat de hele server ze ophaalt
+admin-exchange-rates-source-manual = Alleen koersen die hier zijn ingevoerd
+admin-exchange-rates-effect-off = Totalen tonen elke valuta apart. Er wordt niets opgehaald.
+admin-exchange-rates-effect-manual = Totalen in andere valuta tonen ook een benaderd totaal, alleen met de koersen die hier zijn ingevoerd. Er wordt niets opgehaald.
+admin-exchange-rates-effect-ecb = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. Laatste koersen: { $date }.
+admin-exchange-rates-effect-ecb-pending = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. De eerste keer ophalen gebeurt binnen het uur.
+admin-exchange-rates-manual-heading = Hier ingevoerde koersen
+admin-exchange-rates-manual-wins = Een koers die hier is ingevoerd, wordt gebruikt in plaats van de referentiekoers voor dezelfde twee valuta.
+admin-exchange-rates-manual-only = Totalen worden alleen omgerekend tussen valuta die hier een koers hebben.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Verwijderen
+admin-exchange-rates-currency = Valuta
+admin-exchange-rates-rate = Koers in { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Koers toevoegen
+admin-exchange-rates-needs-currency = Stel hierboven de valuta van de werkruimte in om koersen in te voeren.
+admin-exchange-rates-saved = Wisselkoersen opgeslagen
+admin-exchange-rates-rate-saved = Koers opgeslagen
+admin-exchange-rates-rate-removed = Koers verwijderd
+admin-exchange-rates-save-error = De wisselkoersen zijn niet opgeslagen
+admin-exchange-rates-source-default = Standaard van deze server ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totalen in andere valuta tonen ook een benaderd totaal. Nosdesk haalt de openbare referentiekoersen één keer per dag op en verstuurt niets over deze werkruimte. Laatste koersen: { $date }, sindsdien niet bijgewerkt.
+# Help: de Help-pagina, het formulier, Uw verzoeken, de antwoordmail en de lijst van de beheerder.
+nav-help = Help
+help-page-title = Help
+help-page-description = Vind een antwoord, meld een probleem, vraag om een functie of vraag om hulp. Wat u verstuurt, ziet u hieronder met het antwoord.
+help-row-docs-title = Zoeken in de documentatie
+help-row-docs-description = De pagina's van deze werkruimte
+help-row-guide-title = De Nosdesk-handleiding
+help-row-problem-title = Probleem melden
+help-row-problem-description = Er is iets kapot of het ziet er verkeerd uit
+help-row-feature-title = Om een functie vragen
+help-row-feature-description = Iets wat Nosdesk nog niet doet
+help-row-help-title = Hulp vragen
+help-row-help-description-hosted = Schrijf naar Nosdesk-support. Het antwoord komt per e-mail en op deze pagina.
+help-row-help-description-self-hosted = Vraag het de mensen die deze server beheren. Het antwoord komt per e-mail en op deze pagina.
+help-row-github-title = Nosdesk op GitHub
+help-row-github-description = Openbare issues, waar de verzoeken voor het project staan
+help-terms = Nosdesk antwoordt wanneer het kan. Er is geen beloofde reactietijd. Gegarandeerde support wordt apart verkocht.
+help-terms-link = Supportabonnementen
+help-account-questions = Voor uw account, abonnement of facturering, mail naar
+help-requests-title = Uw verzoeken
+help-requests-empty = Nog niets verstuurd. Wat u vanaf deze pagina verstuurt, verschijnt hier met het antwoord.
+help-requests-error = Uw verzoeken konden niet worden geladen.
+help-requests-sent = Verstuurd op { $date }
+help-requests-answer-label = Beantwoord op { $date }
+help-requests-searched = Gezocht naar "{ $query }"
+help-requests-link = Meer hierover
+help-requests-shipped-in = Uitgebracht in { $release }
+help-requests-planned-for = Gepland voor { $release }
+help-state-received = Ontvangen
+help-state-seen = Gelezen
+help-state-answered = Beantwoord
+help-state-planned = Gepland
+help-state-shipped = Uitgebracht
+help-state-declined = Afgewezen
+help-kind-problem = Probleem
+help-kind-feature = Functieverzoek
+help-kind-help = Hulp
+feedback-form-title-problem = Probleem melden
+feedback-form-title-feature = Om een functie vragen
+feedback-form-title-help = Hulp vragen
+feedback-form-label-problem = Wat is er gebeurd?
+feedback-form-label-feature = Wat zou u willen dat Nosdesk doet?
+feedback-form-label-help = Waarmee heeft u hulp nodig?
+feedback-form-placeholder-problem = bv. ik probeerde een reactie op te slaan en kreeg een rode banner; stond net daarvoor op het menu voor toewijzing.
+feedback-form-placeholder-feature = bv. een korte enquête sturen als een ticket wordt gesloten
+feedback-form-placeholder-help = bv. antwoorden van één klant komen niet bij hun ticket aan
+feedback-form-hint = Een of twee zinnen zijn genoeg.
+feedback-form-context-problem-hosted = We voegen de pagina waar u vandaan kwam, de buildversie, en de laatste navigaties en API-aanroepen toe. Het gaat naar het Nosdesk-team.
+feedback-form-context-problem-self-hosted = We voegen de pagina waar u vandaan kwam, de buildversie, en de laatste navigaties en API-aanroepen toe. Het blijft op deze server, waar de beheerders het kunnen lezen.
+feedback-form-to-hosted = Het gaat naar het Nosdesk-team.
+feedback-form-to-self-hosted = Het blijft op deze server, waar de beheerders het kunnen lezen.
+feedback-form-cancel = Annuleren
+feedback-form-send = Versturen
+feedback-form-error = Versturen is niet gelukt. Probeer het zo opnieuw.
+feedback-form-too-long = Dit is te lang om te versturen. Maak het wat korter.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk heeft
+   *[other] De beheerders van deze server hebben
+} uw { $kind ->
+    [problem] probleemmelding
+    [feature] functieverzoek
+   *[other] hulpvraag
+} beantwoord
+feedback-answer-shipped-in = Uitgebracht in { $release }.
+feedback-answer-shipped = Uitgebracht.
+feedback-answer-you-asked = U schreef:
+feedback-answer-view = Uw verzoeken en de antwoorden: { $url }
+admin-nav-bug-reports-title = Feedback
+admin-nav-bug-reports-description = Probleemmeldingen, functieverzoeken en hulpvragen vanaf de Help-pagina
+route-title-admin-bug-reports = Feedback
+admin-bug-reports-title = Feedback
+admin-bug-reports-description = Wat mensen vanaf de Help-pagina versturen, nieuwste eerst, over alle werkruimten. Beantwoord een verzoek om de status te zetten; de persoon ziet het in Uw verzoeken en krijgt het antwoord per e-mail.
+admin-bug-reports-forbidden = Deze weergave is alleen beschikbaar voor platformbeheerders.
+admin-bug-reports-error-load = Feedback laden mislukt
+admin-bug-reports-empty-title = Hier staat nog niets
+admin-bug-reports-empty-description = Probleemmeldingen, functieverzoeken en hulpvragen vanaf de Help-pagina verschijnen hier.
+admin-bug-reports-anonymous = anon
+admin-bug-reports-filter-label = Tonen
+admin-bug-reports-filter-all = Alles
+admin-bug-reports-filter-unread = Nog niet gelezen
+admin-bug-reports-workspace = Werkruimte { $id }
+admin-bug-reports-answered = Antwoord: { $answer }
+admin-bug-reports-answer = Beantwoorden
+admin-bug-reports-answer-title = Dit verzoek beantwoorden
+admin-bug-reports-answer-state = Status
+admin-bug-reports-answer-text = Antwoord
+admin-bug-reports-answer-hint = Wie het verstuurde, ziet de status en het antwoord in Uw verzoeken en krijgt het antwoord per e-mail.
+admin-bug-reports-answer-needs-state = Zet de status op beantwoord, gepland, uitgebracht of afgewezen om een antwoord te schrijven.
+admin-bug-reports-answer-link = Link
+admin-bug-reports-answer-release = Versie
+admin-bug-reports-answer-save = Opslaan
+admin-bug-reports-answer-error = Het antwoord kon niet worden opgeslagen.
+admin-bug-reports-send-to-nosdesk = Naar Nosdesk sturen
+admin-bug-reports-send-to-nosdesk-hint = Naar Nosdesk sturen opent een nieuwe openbare issue op GitHub met de woorden van het verzoek en uw Nosdesk-versie, verder niets. Lees het na en plaats het daarna met uw eigen account. Deze server verstuurt niets.

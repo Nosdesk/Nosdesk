@@ -14,7 +14,7 @@ vi.mock('./pluginInstances', () => ({
 }))
 vi.mock('./permissions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./permissions')>()),
-  effectivePermissions: () => ['ticket:read'],
+  effectivePermissions: () => ['ticket:read', 'user:read'],
 }))
 
 import { initializeEventDispatcher, pluginEventsFor } from './eventDispatcher'
@@ -28,6 +28,10 @@ describe('pluginEventsFor', () => {
 
   it('leaves the destination-side merge event alone', () => {
     expect(pluginEventsFor('ticket.merged')).toEqual([])
+  })
+
+  it('tells plugins a person was erased', () => {
+    expect(pluginEventsFor('user.erased')).toEqual(['person:erased'])
   })
 })
 
@@ -83,5 +87,27 @@ describe('initializeEventDispatcher', () => {
   it('dispatches any host event to a manifest without subscriptions', () => {
     manifest.value = { events: [] }
     expect(dispatch(updated())).toBe(1)
+  })
+
+  // An erasure tells a plugin whose record to forget, and nothing of the
+  // tombstone row.
+  it('sends only the uuid of an erased person', () => {
+    manifest.value = { events: [], subscriptions: ['person:erased'] }
+    const action: SyncAction = {
+      sync_id: 2,
+      aggregate: 'user',
+      aggregate_id: 'u-9',
+      op: 'U',
+      event_type: 'user.erased',
+      schema_version: 1,
+      data: { uuid: 'u-9', name: '', erased_at: '2026-12-09T00:00:00Z' },
+      groups: ['workspace:1'],
+    }
+    expect(dispatch(action)).toBe(1)
+    expect(handler.mock.calls[0]![0]).toEqual({
+      event_type: 'user.erased',
+      aggregate_id: 'u-9',
+      data: { uuid: 'u-9' },
+    })
   })
 })

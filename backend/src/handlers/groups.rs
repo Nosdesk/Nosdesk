@@ -92,6 +92,11 @@ pub async fn get_group_details(
         crate::handlers::assets::asset_sight_for(conn, &auth)
             .retain(&mut details.devices, |a| a.client_id);
         crate::handlers::assets::strip_staff_asset_fields(conn, &mut details.devices, &auth);
+        // A group's members reach a caller only as people they may know of
+        // (`directory::roster`): everyone for staff.
+        let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+        let known = crate::repository::directory::roster_here(conn, &viewer)?;
+        details.members.retain(|m| known.admits(&m.uuid));
         Ok(details)
     }) {
         Ok(details) => HttpResponse::Ok().json(details),

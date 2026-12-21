@@ -58,7 +58,7 @@ export interface PortalComment {
   new_content: string | null
   quoted_content: string | null
   created_at: string
-  author: { name: string; avatar_url: string | null; is_staff: boolean; is_you: boolean }
+  author: { name: string; avatar_url: string | null; is_staff: boolean; is_you: boolean; erased?: boolean }
   attachments: PortalAttachment[]
 }
 

@@ -24,7 +24,9 @@
  *     for the lazy fetcher) lives here, not in every consumer.
  *
  * Pool membership is the source of truth: bootstrap loads every
- * workspace user, and SSE delivers user.created / .updated /
+ * workspace person the viewer may know of (a requester gets the staff and
+ * the people their records name, not the whole roster), and SSE delivers
+ * user.created / .updated /
  * .deleted as `sync_actions` frames the lifecycle layer pipes into
  * `pool.upsert` / `pool.remove`. Avatar / name changes propagate
  * within a single SSE round-trip, no manual cache coordination.
@@ -33,6 +35,7 @@ import { computed, type ComputedRef } from 'vue'
 import * as pool from '@nosdesk/core/sync/pool'
 import { useReference } from '@nosdesk/core/sync/composables'
 import type { User } from '@nosdesk/core/types/user'
+import { personName } from '@nosdesk/core/utils/personName'
 
 export type UserStatus = 'loading' | 'resolved' | 'missing'
 
@@ -57,6 +60,7 @@ type PoolUser = Pick<
   | 'pronouns'
   | 'avatar_url'
   | 'avatar_thumb'
+  | 'erased_at'
 >
 
 /**
@@ -71,7 +75,8 @@ type PoolUser = Pick<
 function asUser(u: PoolUser): User {
   return {
     uuid: u.uuid,
-    name: u.name,
+    name: personName(u),
+    erased_at: u.erased_at ?? null,
     email: u.email,
     platform_role: u.platform_role,
     workspace_role: u.workspace_role ?? null,

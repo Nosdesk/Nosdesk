@@ -18,6 +18,7 @@ import {
   UserProfileCard,
   AppearanceSettings,
   LocalizationSettings,
+  DisplayCurrencySettings,
   NotificationSettings,
   SecuritySettings,
   MFASettings,
@@ -40,6 +41,7 @@ import type { Group } from '@nosdesk/core/types/group';
 import { workspaceSlugOf } from '@/router/workspaceRouting';
 import apiClient from '@nosdesk/core/apiClient';
 import ConfirmIdentity from '@/components/auth/ConfirmIdentity.vue';
+import PersonErasureSection from '@/components/settings/PersonErasureSection.vue';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -771,13 +773,19 @@ const cancelDelete = () => {
           </div>
 
           <!-- Language Tab -->
-          <div v-if="activeTab === 'language'">
+          <div v-if="activeTab === 'language'" class="flex flex-col gap-4">
             <LocalizationSettings
               :target-user-uuid="targetUserUuid"
               :target-locale="targetUser?.locale"
               :target-timezone="targetUser?.timezone"
               @success="handleSuccess"
               @updated="handleTargetUpdated"
+              @error="handleError"
+            />
+            <!-- One's own: it shapes how this person reads totals. -->
+            <DisplayCurrencySettings
+              v-if="!isAdminMode"
+              @success="handleSuccess"
               @error="handleError"
             />
           </div>
@@ -869,6 +877,15 @@ const cancelDelete = () => {
             <p v-else-if="!isAdminMode && !identityManaged" class="text-sm text-secondary">
               {{ t('user-settings-delete-self-hint') }}
             </p>
+
+            <!-- Erase: a contact of this workspace, for its admins. The
+                 section asks the server and shows nothing for anyone else. -->
+            <PersonErasureSection
+              v-if="isManagingOtherUser && authStore.isAdmin && targetUser"
+              :uuid="targetUser.uuid"
+              :name="targetUser.name"
+              @erased="router.push({ path: '/users', query: { population: 'requesters' } })"
+            />
           </div>
           </template>
         </div>

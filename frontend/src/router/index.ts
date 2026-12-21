@@ -209,6 +209,27 @@ const router = createRouter({
       }
     },
     {
+      // Help, problem reports, feature requests and Your requests. Its own
+      // path: `/help` is the guest help centre. The answer mail links one
+      // request, `requests/:id`, which signs a signed-out reader in first.
+      path: '/help-and-feedback',
+      name: 'help',
+      component: () => import('@/views/HelpAndFeedbackView.vue'),
+      meta: {
+        requiresAuth: true,
+        titleKey: 'route-title-help',
+      }
+    },
+    {
+      path: '/help-and-feedback/requests/:id',
+      name: 'help-request',
+      component: () => import('@/views/HelpAndFeedbackView.vue'),
+      meta: {
+        requiresAuth: true,
+        titleKey: 'route-title-help',
+      }
+    },
+    {
       path: '/inbox',
       name: 'inbox',
       component: () => import('@/views/NotificationInboxView.vue'),
@@ -711,6 +732,12 @@ const router = createRouter({
         },
         { path: 'settings', redirect: '/admin' },
         {
+          path: 'regional',
+          name: 'admin-regional',
+          component: () => import('../views/admin/RegionalSettingsView.vue'),
+          meta: { titleKey: 'route-title-admin-regional' }
+        },
+        {
           path: 'groups',
           name: 'admin-groups',
           component: () => import('../views/GroupsManagementView.vue'),
@@ -805,7 +832,7 @@ const router = createRouter({
           name: 'admin-workspace-members',
           component: () => import('../views/admin/AdminWorkspaceMembersView.vue'),
           props: true,
-          meta: { titleKey: 'route-title-admin-workspace-members' }
+          meta: { titleKey: 'route-title-admin-workspace-members', platformAdminRequired: true }
         },
         {
           path: 'saved-replies',
@@ -968,6 +995,12 @@ const router = createRouter({
           path: 'email-suppressions',
           name: 'admin-email-suppressions',
           redirect: { name: 'admin-email-delivery', query: { tab: 'activity' } }
+        },
+        {
+          path: 'erasures',
+          name: 'admin-erasures',
+          component: () => import('../views/ErasureSettingsView.vue'),
+          meta: { titleKey: 'route-title-admin-erasures', adminRequired: true }
         },
         {
           path: 'approvals',

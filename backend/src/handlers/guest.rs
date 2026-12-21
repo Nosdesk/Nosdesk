@@ -553,17 +553,12 @@ pub fn create_guest_submission(
     };
 
     // Tag the activity row so the renderer can phrase the entry as
-    // "Created via public portal by <name> <<email>>" instead of the
+    // "Created via public portal by <requester>" instead of the
     // generic "System created this ticket". Same shape as inbound
-    // email tickets; the renderer switches on `source`.
+    // email tickets; the renderer switches on `source` and names the
+    // requester from their key.
     let creation_annotation = repository::tickets::TicketCreationAnnotation {
         source: Some("guest_portal".to_string()),
-        from_email: Some(email.to_string()),
-        from_name: if name.is_empty() {
-            None
-        } else {
-            Some(name.to_string())
-        },
         subject: Some(title.to_string()),
     };
 
@@ -592,12 +587,6 @@ pub fn create_guest_submission(
     };
     let comment_annotation = repository::comments::CommentCreationAnnotation {
         source: Some("guest_portal".to_string()),
-        from_email: Some(email.to_string()),
-        from_name: if name.is_empty() {
-            None
-        } else {
-            Some(name.to_string())
-        },
         imported: false,
     };
     let first_comment_id = match repository::comments::create_comment_with_annotation(

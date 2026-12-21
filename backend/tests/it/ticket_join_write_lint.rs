@@ -45,6 +45,9 @@ const ALLOWLIST: &[(&str, &str)] = &[
     ("bin/seed_demo.rs", "cycle_tickets"),
     // Workspace import writes every exported table's rows back as they were.
     ("services/workspace_import.rs", "*"),
+    // Key rewrap re-encrypts the registered secret columns in place; it names
+    // no ticket join table.
+    ("repository/encrypted_columns.rs", "*"),
 ];
 
 #[test]

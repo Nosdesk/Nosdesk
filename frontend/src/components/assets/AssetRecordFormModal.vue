@@ -43,6 +43,7 @@ import { getAssetById, getPaginatedAssetsExcluding } from '@/services/assetServi
 import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import { getDateConfig } from '@nosdesk/core/utils/dateUtils'
 import { currencyName, readAmountInput } from '@nosdesk/core/utils/money'
+import { CURRENCY_CODES } from '@nosdesk/core/constants/currencies'
 import { AMOUNT_ERROR_KEYS, localAmount } from '@/utils/moneyAttribute'
 import {
   assetRecordKeys,
@@ -529,6 +530,15 @@ function catalogueOutcomes(entry: { slug: string; outcomes: { key: string; label
 const effectiveCurrency = computed(
   () => props.record?.cost?.currency ?? currency.value ?? suggestedCurrency.value ?? '',
 )
+/** The currency chosen for the cost while the workspace has none. */
+const pickedCurrency = ref('')
+/** Nothing names the cost's currency: the form asks for one. */
+const asksCurrency = computed(() => !effectiveCurrency.value)
+const currencyOptions = computed(() =>
+  asksCurrency.value
+    ? CURRENCY_CODES.map((code) => ({ value: code, label: currencyName(code), description: code }))
+    : [],
+)
 const costHint = computed(() => {
   if (!effectiveCurrency.value) return undefined
   return currency.value
@@ -564,6 +574,9 @@ const missing = computed(() => {
   else if (costInput.value && !costInput.value.ok && form.cost !== seededCost.value) {
     out.cost = t(AMOUNT_ERROR_KEYS[costInput.value.error])
   }
+  else if (costInput.value?.ok && asksCurrency.value && !pickedCurrency.value) {
+    out.cost = t('money-currency-needed')
+  }
   if (needs('outcome') && !isOpen.value && !form.outcome) out.outcome = t('asset-record-form-required')
   if (needs('ticket') && !form.ticket) out.ticket = t('asset-record-form-required')
   if (needs('holder') && !form.holder) out.holder = t('asset-record-form-required')
@@ -577,7 +590,8 @@ const error = (key: keyof typeof missing.value) => (triedSubmit.value ? missing.
 function costBody(): CreateAssetRecordBody['cost'] {
   const input = costInput.value
   if (!input?.ok) return null
-  return { amount: input.amount, ...(props.record?.cost ? { currency: props.record.cost.currency } : {}) }
+  const code = props.record?.cost?.currency ?? (asksCurrency.value ? pickedCurrency.value : '')
+  return { amount: input.amount, ...(code ? { currency: code } : {}) }
 }
 
 function body(): CreateAssetRecordBody {
@@ -1103,14 +1117,24 @@ const reassurance = computed(() =>
             {{ effectiveCurrency }}
           </span>
         </div>
-        <p v-if="shows('cost') && !currency" class="col-span-2 -mt-1.5 text-xs leading-5 text-tertiary">{{ costHint }}</p>
+        <SearchableDropdown
+          v-if="shows('cost') && asksCurrency"
+          :model-value="pickedCurrency"
+          :options="currencyOptions"
+          size="sm"
+          :label="t('money-currency-pick')"
+          :description="t('money-currency-pick-hint')"
+          data-testid="record-cost-currency"
+          @update:model-value="pickedCurrency = String($event)"
+        />
+        <p v-else-if="shows('cost') && !currency" class="col-span-2 -mt-1.5 text-xs leading-5 text-tertiary">{{ costHint }}</p>
 
         <AssetRecordTypeFields
           v-if="type"
           :key="formRound"
           v-model="form.attributes"
           :type="type"
-          :currency="currency ?? suggestedCurrency"
+          :currency="recordTypes.workspaceCurrency.value"
           :show-errors="triedSubmit"
           @update:invalid="(v: boolean) => (fieldsInvalid = v)"
         />

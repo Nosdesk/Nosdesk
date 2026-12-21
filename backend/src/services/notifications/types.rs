@@ -344,7 +344,10 @@ impl NotificationEntity {
     }
 }
 
-/// Actor who triggered the notification
+/// Actor who triggered the notification. A person is kept by key on the
+/// notification row and in its history; their name and photo here are for
+/// the deliveries made now, and readers fill them in as they are now
+/// (`sync::user_rows`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationActor {
     pub uuid: Uuid,
@@ -356,6 +359,22 @@ pub struct NotificationActor {
     /// filter. `#[serde(default)]` reads a pre-`kind` payload as `User`.
     #[serde(default)]
     pub kind: ActorKind,
+}
+
+impl NotificationActor {
+    /// The person behind it, if a person acted.
+    pub fn person(&self) -> Option<Uuid> {
+        (self.kind == ActorKind::User && !self.uuid.is_nil()).then_some(self.uuid)
+    }
+
+    /// The name shown for an actor that isn't a person.
+    pub fn non_person_name(kind: ActorKind) -> &'static str {
+        match kind {
+            ActorKind::Plugin => "Plugin",
+            ActorKind::Operator => "Nosdesk support",
+            ActorKind::System | ActorKind::User => "System",
+        }
+    }
 }
 
 /// Core notification data structure - input to NotificationService
@@ -373,7 +392,14 @@ pub struct NotificationPayload {
     /// the workspace the entity actually lives in.
     pub workspace_id: i32,
     pub title: String,
+    /// The body as mail and push deliver it, naming people as they are when
+    /// it is made. Deliveries keep it until the retention prune.
     pub body: Option<String>,
+    /// The body as the notification row and its history keep it, when that
+    /// differs from `body`: no one named, a mention as its person's key
+    /// (`mentions::keyed_preview`). Readers name them as they are now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_body: Option<String>,
     #[serde(default)]
     pub metadata: serde_json::Value,
     #[serde(default = "Utc::now")]
@@ -402,6 +428,7 @@ impl NotificationPayload {
             workspace_id,
             title,
             body: None,
+            stored_body: None,
             metadata: serde_json::json!({}),
             created_at: Utc::now(),
             source_sync_id: None,
@@ -416,6 +443,18 @@ impl NotificationPayload {
     pub fn with_body(mut self, body: impl Into<String>) -> Self {
         self.body = Some(body.into());
         self
+    }
+
+    /// What the notification row and its history keep in place of the body
+    /// (see [`Self::stored_body`]).
+    pub fn with_stored_body(mut self, body: impl Into<String>) -> Self {
+        self.stored_body = Some(body.into());
+        self
+    }
+
+    /// The body the notification row and its history keep.
+    pub fn body_to_store(&self) -> Option<String> {
+        self.stored_body.clone().or_else(|| self.body.clone())
     }
 
     /// Replace the type's generic title, for a notification addressed to a

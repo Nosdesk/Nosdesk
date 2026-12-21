@@ -22,6 +22,7 @@ import { setReferenceFetcher } from '@nosdesk/core/sync/composables'
 import { notifySyncActions } from '@nosdesk/core/sync/observers'
 import { applyWorkspaceCapabilities } from '@/composables/useWorkspaceCapabilities'
 import { applyWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
+import { applyMetaExchangeRates } from '@/composables/exchangeRatesMeta'
 import { purgeAllCollabDocs } from '@/utils/collabLocalCache'
 import { authFetch } from '@/services/authFetch'
 import { workspaceReadyRef } from '@/services/activeWorkspace'
@@ -56,6 +57,7 @@ import { isWorkspaceGroup, ownersOnHydrate, SNAPSHOT_BACKED, stripGroupsAndCache
 import { cancelGroupReleases } from './useGroupSubscription'
 import { applyActions, cachedOwners, liveWindow, rowKey } from './apply'
 import { referenceFetcher } from './referenceFetchers'
+import { resetUnresolvedUsers } from './unresolvedUsers'
 import type {
   BootstrapLine,
   BootstrapMeta,
@@ -888,6 +890,7 @@ async function wipeForNewEpoch(newWorkspaceEpoch: string): Promise<void> {
   // the hash: runBootstrap compares the server's against it and would
   // otherwise warn on a mismatch against an empty string every resync.
   pool.reset()
+  resetUnresolvedUsers()
   state.notifiedAhead = new Set()
   // Every row is gone: nothing is loaded until the snapshot lands again.
   state.loadedGroups = new Set()
@@ -1314,6 +1317,7 @@ async function readBootstrap(
         // shared composable so any UI component can read them.
         applyWorkspaceCapabilities(meta)
         applyWorkspaceFeatures(meta.features)
+        applyMetaExchangeRates(meta.exchange_rates)
         noteSnapshotMaxAge(meta.snapshot_max_age_secs)
         await followAssetVisibility(
           meta.assets_visible,
@@ -1433,6 +1437,7 @@ export async function tearDown(): Promise<void> {
   queue.setIdbHandle(null)
   setReferenceFetcher(null)
   pool.reset()
+  resetUnresolvedUsers()
   state.schemaHash = ''
   state.memoryOnly = false
   state.openArgs = null

@@ -106,6 +106,11 @@ pub fn of_people(
         return Ok(HashMap::new());
     }
     Ok(user_profiles::table
+        .filter(
+            user_profiles::workspace_id
+                .nullable()
+                .eq(crate::repository::pinned_workspace().nullable()),
+        )
         .filter(user_profiles::user_uuid.eq_any(people))
         .filter(user_profiles::site_id.is_not_null())
         .select((

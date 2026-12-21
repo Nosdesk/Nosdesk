@@ -690,13 +690,19 @@ fn client_for_address(conn: &mut DbConnection, email: &str) -> QueryResult<Optio
 // People
 // ---------------------------------------------------------------------------
 
-/// The client each of `people` belongs to in the pinned workspace.
+/// The client each of `people` belongs to in the pinned workspace, named by
+/// the pin rather than left to row security: webhook delivery reads past it.
 // place-reader-exempt: profile reads for writers and previews that already hold a staff or system reader
 fn clients_of(conn: &mut DbConnection, people: &[Uuid]) -> QueryResult<HashMap<Uuid, Option<i32>>> {
     if people.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(user_profiles::table
+        .filter(
+            user_profiles::workspace_id
+                .nullable()
+                .eq(crate::repository::pinned_workspace().nullable()),
+        )
         .filter(user_profiles::user_uuid.eq_any(people))
         .select((user_profiles::user_uuid, user_profiles::client_id))
         .load::<(Uuid, Option<i32>)>(conn)?

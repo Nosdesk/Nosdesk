@@ -3,12 +3,13 @@
   "schema_version": 1,
   "audience": "staff",
   "fields": {
-    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
-    "assignee_uuid": { "rust": "Option<Uuid>", "ts": "string | null" },
-    "actor_uuid": { "rust": "Uuid", "ts": "string" },
-    "rule_id": { "rust": "Option<i32>", "ts": "number | null" }
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "assignee_uuid": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key" },
+    "actor_uuid": { "rust": "Uuid", "ts": "string", "class": "key" },
+    "rule_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
   },
-  "events": [],
+  "events": [
+  ],
   "note": "Reserved aggregate. Ticket assignment changes flow through ticket.assignee_changed events on the ticket aggregate. An assignment a rule makes is credited to the system actor rules_engine:<rule_id>, and the rule's rule_applications row and ticket.rule_applied event say which rule fired and why.",
   "groups": [
     "workspace:1",

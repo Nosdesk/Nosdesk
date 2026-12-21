@@ -565,6 +565,9 @@ export const PLUGIN_EVENTS = [
   'document:updated',
   'asset:created',
   'asset:updated',
+  // A person was erased; the payload carries only their uuid, so a plugin
+  // that keeps its own copy of people can forget them.
+  'person:erased',
 ] as const;
 
 export type PluginEvent = (typeof PLUGIN_EVENTS)[number];

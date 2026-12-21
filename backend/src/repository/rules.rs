@@ -1730,7 +1730,10 @@ fn execute_reply(
         channel_metadata["rule_id"] = json!(rule.id);
     }
     if let Some(html) = redacted_html {
-        channel_metadata["redacted_html"] = json!(html);
+        // Its mentions keep the key alone, as the comment's do; the relay
+        // names them when it sends.
+        channel_metadata["redacted_html"] =
+            json!(crate::services::notifications::mentions::key_only(&html));
     }
     let new_comment = NewComment {
         content: rendered,
@@ -2036,6 +2039,8 @@ fn execute_notify(
         &crate::utils::content::reply_template_html(&body),
         &template,
     );
+    // A mention in the template names the person as they are now.
+    let html = crate::services::notifications::mentions::named(conn, &html);
     let body = crate::services::channels::reply_body::ReplyBody {
         text: crate::utils::content::html_to_plaintext(&html),
         html,

@@ -538,23 +538,35 @@ pub async fn add_legacy_branding(
     }
 }
 
-/// The storage key of an uploaded avatar (`/uploads/users/avatars/x.webp`,
-/// as the storage layer hands out, or the bare key), or `None` for an
-/// external URL or anything that isn't one plain file under the avatars
-/// prefix.
+/// The storage key of an uploaded avatar (`/uploads/users/{uuid}/avatar.webp`
+/// or, from before photos had a prefix per person,
+/// `/uploads/users/avatars/x.webp`, as the storage layer hands out, or the
+/// bare key), or `None` for an external URL or anything that isn't one plain
+/// avatar file.
 pub(crate) fn avatar_storage_key(avatar_url: &str) -> Option<String> {
     let key = avatar_url
         .strip_prefix("/uploads/")
         .or_else(|| avatar_url.strip_prefix("uploads/"))
         .unwrap_or(avatar_url)
         .trim_start_matches('/');
-    let name = key.strip_prefix(AVATAR_STORAGE_PREFIX)?;
-    let plain = !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\'])
-        && crate::utils::storage::is_safe_storage_path(key);
-    plain.then(|| key.to_string())
+    avatar_archive_name(key)?;
+    crate::utils::storage::is_safe_storage_path(key).then(|| key.to_string())
+}
+
+/// The name an avatar's storage key has in the archive, under `avatars/`:
+/// the file's own name in the old shared folder, or `{uuid}_avatar.{ext}`
+/// for one under a person's prefix, so an archive reads the same whichever
+/// layout wrote it. `None` for any other key.
+pub(crate) fn avatar_archive_name(key: &str) -> Option<String> {
+    if let Some(name) = key.strip_prefix(AVATAR_STORAGE_PREFIX) {
+        let plain = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
+        return plain.then(|| name.to_string());
+    }
+    let (person, file) = key.strip_prefix("users/")?.split_once('/')?;
+    let person = uuid::Uuid::parse_str(person).ok()?;
+    let ext = file.strip_prefix("avatar.")?;
+    let plain = !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then(|| format!("{person}_avatar.{ext}"))
 }
 
 /// Read the exported people's avatars from storage, as `(storage key,
@@ -712,12 +724,12 @@ pub fn assemble_workspace_archive(
     for (key, bytes) in avatars {
         let Some(name) = carried
             .contains(key.as_str())
-            .then(|| key.strip_prefix(AVATAR_STORAGE_PREFIX))
+            .then(|| avatar_archive_name(key))
             .flatten()
         else {
             continue;
         };
-        if !written.insert(name) {
+        if !written.insert(name.clone()) {
             continue;
         }
         zip.start_file(format!("{AVATAR_ARCHIVE_PREFIX}{name}"), zip_options())?;
@@ -1023,9 +1035,21 @@ mod tests {
             avatar_storage_key("users/avatars/a.png").as_deref(),
             Some("users/avatars/a.png")
         );
+        let person = uuid::Uuid::new_v4();
+        assert_eq!(
+            avatar_storage_key(&format!("/uploads/users/{person}/avatar.webp")).as_deref(),
+            Some(format!("users/{person}/avatar.webp").as_str())
+        );
+        assert_eq!(
+            avatar_archive_name(&format!("users/{person}/avatar.webp")),
+            Some(format!("{person}_avatar.webp"))
+        );
         for other in [
             "https://example.com/a.png",
             "/uploads/users/banners/a.png",
+            &format!("/uploads/users/{person}/banner.webp"),
+            &format!("/uploads/users/{person}/x/avatar.webp"),
+            "/uploads/users/not-a-uuid/avatar.webp",
             "/uploads/users/avatars/",
             "/uploads/users/avatars/../secrets.txt",
             "/uploads/users/avatars/x/y.png",

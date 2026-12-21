@@ -24,6 +24,7 @@ use tracing::{info, warn};
 
 use crate::db::{DbConnection, Pool};
 use crate::repository::{active_sessions, refresh_tokens};
+use crate::services::person_erasure::Removal;
 use crate::services::search::SearchService;
 
 // Advisory-lock keys for scheduler jobs that must run on a single machine
@@ -46,9 +47,16 @@ const WORKSPACE_IMPORT_PRUNE_LOCK: i64 = 0x004e_6f73_5749_4d50;
 const RULES_ELAPSED_FIRE_LOCK: i64 = 0x004e_6f73_5245_4c46;
 const RULES_ELAPSED_RECONCILE_LOCK: i64 = 0x004e_6f73_5245_4c52;
 const ADDRESS_PINS_LOCK: i64 = 0x004e_6f73_4150_494e;
+const EXCHANGE_RATES_LOCK: i64 = 0x004e_6f73_4658_5254;
 // Partition drops take a session try-lock that skips the tick when a peer
 // machine is already pruning. Per-parent keys so audit_log and sync_actions
 // prune independently.
+const OUTBOUND_BODY_PRUNE_LOCK: i64 = 0x004e_6f73_4f42_5052;
+const CHANNEL_HEADER_PRUNE_LOCK: i64 = 0x004e_6f73_4348_5052;
+const DEAD_LETTER_PRUNE_LOCK: i64 = 0x004e_6f73_444c_5052;
+const ARCHIVED_NOTIFICATION_PRUNE_LOCK: i64 = 0x004e_6f73_414e_5052;
+const SEARCH_LOG_PRUNE_LOCK: i64 = 0x004e_6f73_5351_5052;
+const EMAIL_RAW_PRUNE_LOCK: i64 = 0x004e_6f73_4552_5052;
 const AUDIT_LOG_PARTITION_PRUNE_LOCK: i64 = 0x004e_6f73_414c_4450;
 const SYNC_ACTIONS_PARTITION_PRUNE_LOCK: i64 = 0x004e_6f73_5341_4450;
 
@@ -151,6 +159,28 @@ pub async fn place_address_pins(
         info!(
             count = tally.placed,
             "scheduler: addresses placed on the map"
+        );
+    }
+    Ok(())
+}
+
+/// Fetch the reference exchange rates when this deployment converts with
+/// them and the last fetch is about a day old (see
+/// [`crate::services::exchange_rates::refresh`]). A self-hosted server where
+/// no workspace turned them on makes no outbound call. Single-machine via
+/// lock.
+pub async fn refresh_exchange_rates(pool: Pool) -> Result<()> {
+    use crate::services::exchange_rates::{self as rates, Refreshed};
+    let _lock = match try_job_lock(&pool, EXCHANGE_RATES_LOCK, "exchange_rates.refresh")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    if let Refreshed::Stored { date, count } =
+        rates::refresh(&pool, chrono::Utc::now(), rates::fetch_ecb).await?
+    {
+        info!(
+            count,
+            "scheduler: reference exchange rates of {date} stored"
         );
     }
     Ok(())
@@ -669,6 +699,262 @@ pub async fn auto_archive_stale_notifications(pool: Pool) -> Result<()> {
             read_retention_days = read_days,
             max_retention_days = max_days,
             "scheduler: stale notifications auto-archived"
+        );
+    }
+    Ok(())
+}
+
+/// Rows one retention batch touches: a short transaction, however large
+/// the table.
+const RETENTION_BATCH: i64 = 1000;
+
+/// Run one retention step in batches across every workspace until a batch
+/// comes back short, each batch its own elevated transaction. Returns how
+/// many rows it touched.
+fn retention_batches(
+    pool: &Pool,
+    reference: &'static str,
+    step: impl Fn(&mut DbConnection) -> diesel::QueryResult<usize>,
+) -> Result<usize> {
+    let mut total = 0usize;
+    loop {
+        // cross-tenant: a retention schedule applies to every workspace's rows alike.
+        let n = crate::sync::session::background_run(pool, reference, &step)
+            .map_err(|e| anyhow::anyhow!("{reference}: {e}"))?;
+        total += n;
+        if (n as i64) < RETENTION_BATCH {
+            return Ok(total);
+        }
+    }
+}
+
+/// The days before `env_var`'s schedule lets go of a copy, as a cutoff.
+fn retention_cutoff(env_var: &str, default: i32) -> (i32, chrono::DateTime<chrono::Utc>) {
+    let days = retention_days(env_var, default);
+    (
+        days,
+        chrono::Utc::now() - chrono::Duration::days(days.into()),
+    )
+}
+
+/// Outbound mail keeps its body and headers 90 days
+/// (`OUTBOUND_EMAIL_BODY_RETENTION_DAYS`); the row stays as the thread's
+/// record of the message. Mail still queued or retrying is left alone.
+pub async fn prune_outbound_email_bodies(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(
+        &pool,
+        OUTBOUND_BODY_PRUNE_LOCK,
+        "outbound_emails.prune_bodies",
+    )? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("OUTBOUND_EMAIL_BODY_RETENTION_DAYS", 90);
+    let pruned = retention_batches(&pool, "scheduler:prune_outbound_bodies", |conn| {
+        crate::repository::retention::prune_outbound_bodies(conn, before, RETENTION_BATCH)
+    })?;
+    if pruned > 0 {
+        info!(
+            count = pruned,
+            retention_days = days,
+            "scheduler: outbound mail bodies pruned"
+        );
+    }
+    Ok(())
+}
+
+/// Inbound mail keeps its headers 90 days (`CHANNEL_HEADER_RETENTION_DAYS`).
+/// Whether a machine sent it outlives them, for the rules.
+pub async fn prune_channel_headers(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(
+        &pool,
+        CHANNEL_HEADER_PRUNE_LOCK,
+        "channel_messages.prune_headers",
+    )? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("CHANNEL_HEADER_RETENTION_DAYS", 90);
+    let pruned = retention_batches(&pool, "scheduler:prune_channel_headers", |conn| {
+        crate::repository::retention::prune_channel_headers(conn, before, RETENTION_BATCH)
+    })?;
+    if pruned > 0 {
+        info!(
+            count = pruned,
+            retention_days = days,
+            "scheduler: inbound mail headers pruned"
+        );
+    }
+    Ok(())
+}
+
+/// Dead letters (mail that reached no workspace) are kept 30 days
+/// (`INBOUND_DEAD_LETTER_RETENTION_DAYS`).
+pub async fn prune_inbound_dead_letters(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(&pool, DEAD_LETTER_PRUNE_LOCK, "inbound_dead_letters.prune")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("INBOUND_DEAD_LETTER_RETENTION_DAYS", 30);
+    let pruned = retention_batches(&pool, "scheduler:prune_dead_letters", |conn| {
+        crate::repository::retention::prune_dead_letters(conn, before, RETENTION_BATCH)
+    })?;
+    if pruned > 0 {
+        info!(
+            count = pruned,
+            retention_days = days,
+            "scheduler: dead letters pruned"
+        );
+    }
+    Ok(())
+}
+
+/// Archived notifications are kept 180 days after they were archived
+/// (`NOTIFICATION_ARCHIVE_RETENTION_DAYS`), and their deliveries with them.
+/// Every notification is archived within `NOTIFICATION_MAX_RETENTION_DAYS`.
+pub async fn prune_archived_notifications(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(
+        &pool,
+        ARCHIVED_NOTIFICATION_PRUNE_LOCK,
+        "notifications.prune_archived",
+    )? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("NOTIFICATION_ARCHIVE_RETENTION_DAYS", 180);
+    let pruned = retention_batches(&pool, "scheduler:prune_archived_notifications", |conn| {
+        crate::repository::retention::prune_archived_notifications(conn, before, RETENTION_BATCH)
+    })?;
+    if pruned > 0 {
+        info!(
+            count = pruned,
+            retention_days = days,
+            "scheduler: archived notifications pruned"
+        );
+    }
+    Ok(())
+}
+
+/// Searches are kept 90 days (`SEARCH_QUERY_LOG_RETENTION_DAYS`): long
+/// enough for the knowledge gaps they show.
+pub async fn prune_search_query_log(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(&pool, SEARCH_LOG_PRUNE_LOCK, "search_query_log.prune")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("SEARCH_QUERY_LOG_RETENTION_DAYS", 90);
+    let pruned = retention_batches(&pool, "scheduler:prune_search_query_log", |conn| {
+        crate::repository::search_query_log::prune_old_rows(conn, before, RETENTION_BATCH)
+    })?;
+    if pruned > 0 {
+        info!(
+            count = pruned,
+            retention_days = days,
+            "scheduler: searches pruned"
+        );
+    }
+    Ok(())
+}
+
+/// The original of each inbound message (`.eml`, under `email_raw`) is
+/// kept 90 days (`EMAIL_RAW_RETENTION_DAYS`): the file goes, then the
+/// comment's link to it. Mail held for review and never processed goes
+/// whole at the same age. A file storage won't delete keeps its link and is
+/// tried again next run.
+pub async fn prune_email_raw(pool: Pool) -> Result<()> {
+    let _lock = match try_job_lock(&pool, EMAIL_RAW_PRUNE_LOCK, "email_raw.prune")? {
+        Some(lock) => lock,
+        None => return Ok(()),
+    };
+    let (days, before) = retention_cutoff("EMAIL_RAW_RETENTION_DAYS", 90);
+    let storage = crate::utils::storage::process_storage();
+    let mut pruned = 0usize;
+    let mut failed = 0usize;
+    loop {
+        let due =
+            // cross-tenant: the schedule applies to every workspace's originals; each file is deleted from its own workspace's scope.
+            crate::sync::session::background_run(&pool, "scheduler:prune_email_raw", |conn| {
+                crate::repository::retention::originals_due(conn, before, RETENTION_BATCH)
+            })
+            .map_err(|e| anyhow::anyhow!("list due originals: {e}"))?;
+        let batch = due.len();
+        let mut gone = Vec::with_capacity(batch);
+        for original in due {
+            let mail = crate::repository::person_copies::RawMail {
+                workspace_id: original.workspace_id,
+                path: original.path,
+            };
+            if crate::services::person_erasure::delete_raw_mail(
+                storage.as_ref(),
+                std::slice::from_ref(&mail),
+            )
+            .await
+            {
+                gone.push(original.id);
+            } else {
+                failed += 1;
+            }
+        }
+        pruned +=
+            // cross-tenant: clears the links of originals already deleted, in whichever workspace each is.
+            crate::sync::session::background_run(&pool, "scheduler:prune_email_raw", |conn| {
+                crate::repository::comments::forget_originals(conn, &gone)
+            })
+            .map_err(|e| anyhow::anyhow!("forget pruned originals: {e}"))?;
+        if (batch as i64) < RETENTION_BATCH || gone.is_empty() {
+            break;
+        }
+    }
+    // Mail held for review and never processed goes whole once its
+    // original is due: processing it needs the original.
+    let mut holds = 0usize;
+    loop {
+        let due =
+            // cross-tenant: the schedule applies to every workspace's held mail; each file is deleted from its own workspace's scope.
+            crate::sync::session::background_run(&pool, "scheduler:prune_email_raw", |conn| {
+                crate::repository::retention::holds_due(conn, before, RETENTION_BATCH)
+            })
+            .map_err(|e| anyhow::anyhow!("list due holds: {e}"))?;
+        let batch = due.len();
+        let mut gone = Vec::with_capacity(batch);
+        for hold in due {
+            let mail = crate::repository::person_copies::RawMail {
+                workspace_id: hold.workspace_id,
+                path: hold.path,
+            };
+            if mail.path.is_empty()
+                || crate::services::person_erasure::delete_raw_mail(
+                    storage.as_ref(),
+                    std::slice::from_ref(&mail),
+                )
+                .await
+            {
+                gone.push(hold.id);
+            } else {
+                failed += 1;
+            }
+        }
+        holds +=
+            // cross-tenant: deletes holds whose originals are already gone, in whichever workspace each is.
+            crate::sync::session::background_run(&pool, "scheduler:prune_email_raw", |conn| {
+                crate::repository::retention::forget_holds(conn, &gone)
+            })
+            .map_err(|e| anyhow::anyhow!("forget pruned holds: {e}"))?;
+        if (batch as i64) < RETENTION_BATCH || gone.is_empty() {
+            break;
+        }
+    }
+    if pruned > 0 || holds > 0 {
+        info!(
+            count = pruned + holds,
+            retention_days = days,
+            "scheduler: original messages pruned"
+        );
+    }
+    if failed > 0 {
+        warn!(
+            count = failed,
+            "scheduler: original messages not deleted (will retry)"
         );
     }
     Ok(())
@@ -1213,21 +1499,22 @@ pub async fn reverify_dkim_domains(pool: Pool) -> Result<()> {
     Ok(())
 }
 
-/// Hard-delete soft-deleted users whose grace window has elapsed.
+/// Remove soft-deleted users whose grace window has elapsed.
 /// The single + bulk delete handlers stamp `users.deleted_at`; this
-/// worker is the only path that runs the destructive cascade for
-/// those rows after the configurable retention window
-/// (`NOSDESK_USER_PURGE_GRACE_DAYS`, default 30).
+/// worker is the only path that finishes the job for those rows after the
+/// configurable retention window (`NOSDESK_USER_PURGE_GRACE_DAYS`, default
+/// 30): a contact is erased in place in their home workspace (the row stays
+/// as a tombstone, their comments stay unlinked), anyone else is purged
+/// (`purge_user`), as `services::person_erasure::erase_or_purge` decides.
 ///
-/// Each purge gets its own transaction so an FK violation on one user
+/// Each removal gets its own transaction so an FK violation on one user
 /// doesn't abort the whole sweep. The "scheduler:user_purge" system
 /// actor lands in the audit_log, in the user's home workspace, for
-/// every purged row so the eventual hard-delete is traceable.
+/// every removed row so it is traceable.
 ///
-/// Search-index removal flows through the same
-/// `UserDeletedObserver` the admin-initiated purge uses, so a row
-/// purged by the worker disappears from search at the same moment
-/// it disappears from the table.
+/// Search-index removal flows through the same observer the admin-initiated
+/// purge uses (an erasure through `person_erasure::finish`), and the
+/// person's photo files go too.
 pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) -> Result<()> {
     let mut conn = pool.get().context("db pool")?;
     let grace = crate::repository::users::purge_grace_window();
@@ -1238,28 +1525,46 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
         return Ok(());
     }
 
-    // Purge is conceptually cross-tenant: a user typically spans
-    // multiple workspaces (workspace_members), and purge_user runs
-    // ~30 UPDATE/DELETE statements against tickets / comments /
-    // projects / attachments / assets / documentation_pages /
-    // article_contents / sync_history / etc., all RLS-enabled.
-    // A workspace-pinned actor matches only its workspace's rows
-    // and leaves orphans in every other workspace, causing the
-    // next purge to fail the FK check. with_actor_bypass_context
-    // (nosdesk_admin role, BYPASSRLS) is the correct shape.
+    let storage = crate::utils::storage::process_storage();
     let actor = crate::sync::actor::ActorContext::system("scheduler:user_purge");
     let mut purged = 0usize;
+    let mut erased = 0usize;
+    let mut held = 0usize;
     let mut failed = 0usize;
     let mut homeless = 0usize;
     for user in pending {
-        let result = purge_account_in_home_workspace(&mut conn, &actor, &user.uuid, Some(&search));
+        let result = crate::services::person_erasure::erase_or_purge(
+            &mut conn,
+            &actor,
+            &user,
+            crate::repository::person_erasure::Basis::Retention,
+            Some(&search),
+        );
         match result {
-            Ok(None) => homeless += 1,
-            Ok(Some(_)) => {
+            Ok(Removal::Homeless) => homeless += 1,
+            Ok(Removal::Held | Removal::AlreadyErased) => held += 1,
+            Ok(Removal::Erased(done)) => {
+                erased += 1;
+                crate::services::person_erasure::finish(
+                    &pool,
+                    &done,
+                    storage.clone(),
+                    Some(&search),
+                )
+                .await;
+                info!(user_uuid = %user.uuid, "scheduler:user_purge: erased");
+            }
+            Ok(Removal::Purged(_, raw_mail)) => {
                 purged += 1;
+                crate::services::person_erasure::delete_person_files(
+                    storage.as_ref(),
+                    user.uuid,
+                    &[],
+                )
+                .await;
+                crate::services::person_erasure::delete_raw_mail(storage.as_ref(), &raw_mail).await;
                 info!(
                     user_uuid = %user.uuid,
-                    name = %user.name,
                     deleted_at = ?user.deleted_at,
                     "scheduler:user_purge: purged"
                 );
@@ -1277,10 +1582,44 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
     warn_homeless_accounts("scheduler:user_purge", homeless);
     info!(
         purged,
+        erased,
+        held,
         failed,
         grace_days = grace.num_days(),
         "scheduler: soft-deleted users sweep complete"
     );
+    Ok(())
+}
+
+/// Clear the uuid and address hashes of every erasure ledger row past its
+/// `keys_expire_at` (`repository::person_erasure::KEYS_KEPT_DAYS` after the
+/// erasure). The date, scope, counts and certificate stay.
+pub async fn expire_erasure_ledger_keys(pool: Pool) -> Result<()> {
+    // cross-tenant: one statement over every workspace's ledger rows.
+    let cleared = crate::sync::session::background_run(
+        &pool,
+        "scheduler:erasure_ledger_expire_keys",
+        |conn| crate::repository::person_erasure::expire_keys(conn, chrono::Utc::now()),
+    )
+    .context("expire erasure ledger keys")?;
+    if cleared > 0 {
+        info!(cleared, "scheduler: erasure ledger keys expired");
+    }
+    Ok(())
+}
+
+/// Finish the cleanup of every erasure whose own finish didn't record it
+/// done (a storage or search failure after commit): the person's files and
+/// search documents, and those of tickets deleted with them.
+pub async fn retry_erasure_cleanups(pool: Pool, search: Arc<SearchService>) -> Result<()> {
+    let storage = crate::utils::storage::process_storage();
+    let done = crate::services::person_erasure::retry_cleanups(&pool, storage, Some(&search))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("retry erasure cleanups")?;
+    if done > 0 {
+        info!(done, "scheduler: erasure cleanups finished");
+    }
     Ok(())
 }
 
@@ -1291,16 +1630,15 @@ pub async fn purge_soft_deleted_users(pool: Pool, search: Arc<SearchService>) ->
 /// writes, and a background connection starts with none. `Ok(None)` when the
 /// account is in no workspace; it is left in place (see
 /// [`warn_homeless_accounts`]).
-///
-/// For an account in several workspaces, the audit rows for what the purge
-/// touches in the others are recorded in the home workspace too; the sync
-/// events go to each row's own workspace.
 fn purge_account_in_home_workspace(
     conn: &mut DbConnection,
     actor: &crate::sync::actor::ActorContext,
     user_uuid: &uuid::Uuid,
     observer: Option<&dyn crate::repository::users::UserDeletedObserver>,
-) -> std::result::Result<Option<usize>, diesel::result::Error> {
+) -> std::result::Result<
+    Option<(usize, Vec<crate::repository::person_copies::RawMail>)>,
+    diesel::result::Error,
+> {
     // cross-tenant: purging an account reaches every workspace it belongs to.
     crate::sync::session::with_actor_bypass_context(conn, actor, |conn| {
         let Some(workspace_id) = crate::repository::users::home_workspace_id(conn, user_uuid)?
@@ -1308,7 +1646,7 @@ fn purge_account_in_home_workspace(
             return Ok(None);
         };
         crate::sync::session::pin_workspace(conn, workspace_id)?;
-        crate::repository::users::purge_user(user_uuid, conn, observer).map(Some)
+        crate::repository::users::purge_user_with_mail(user_uuid, conn, observer).map(Some)
     })
 }
 
@@ -2286,7 +2624,14 @@ pub async fn guest_residue_sweep(pool: &Pool, search: Option<&Arc<SearchService>
             &uuid,
             search.map(|s| s as &dyn crate::repository::users::UserDeletedObserver),
         ) {
-            Ok(Some(_)) => purged += 1,
+            Ok(Some((_, raw_mail))) => {
+                purged += 1;
+                crate::services::person_erasure::delete_raw_mail(
+                    crate::utils::storage::process_storage().as_ref(),
+                    &raw_mail,
+                )
+                .await;
+            }
             Ok(None) => homeless += 1,
             Err(e) => warn!(error = ?e, "scheduler:guest_residue: account purge failed"),
         }

@@ -768,7 +768,10 @@ pub async fn get_users(
     // security, so the list is the workspace's people, not every account.
     helpers::pin_workspace(&mut conn, ws.workspace_id);
 
-    match repository::directory::list_people(&mut conn, ws.workspace_id) {
+    // The people this caller may know of: everyone for staff, else the staff
+    // and the people the records they can see name.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::list_visible_people(&mut conn, ws.workspace_id, &viewer) {
         Ok(users) => {
             // Convert users to UserResponse with emails (batch fetch for efficiency)
             let user_responses = repository::user_helpers::get_users_with_primary_emails(
@@ -889,6 +892,16 @@ pub async fn get_paginated_users(
         )
     };
 
+    // Only the people this caller may know of, in the page and its total.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    let roster = match repository::directory::roster(&mut conn, ws.workspace_id, &viewer) {
+        Ok(roster) => roster,
+        Err(e) => {
+            error!(error = ?e, "Error resolving the people a caller may see");
+            return Err(ApiError::Internal("Failed to get paginated users".into()));
+        }
+    };
+
     match repository::get_paginated_users(
         &mut conn,
         page,
@@ -902,6 +915,7 @@ pub async fn get_paginated_users(
         assignable,
         deleted,
         ws.workspace_id,
+        &roster,
     ) {
         Ok((users, total)) => {
             // Calculate total pages
@@ -1016,7 +1030,17 @@ pub async fn get_user_by_uuid(
     // the pin above only scopes the RLS-bearing tables joined alongside it, so
     // a bare `find(uuid)` here read any user in the deployment — name, avatar
     // and primary email — for any authenticated member of any workspace.
-    match repository::directory::find_member(&mut conn, ws.workspace_id, user_uuid_parsed) {
+    // Someone this caller may not know of (a requester asking after another
+    // requester) reads as a stranger does.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::find_visible(
+        &mut conn,
+        ws.workspace_id,
+        &viewer,
+        &[user_uuid_parsed],
+    )
+    .map(|mut found| found.pop())
+    {
         Ok(Some(user)) => {
             // Use helper function to fetch primary email from user_emails table
             let user_response =
@@ -1072,7 +1096,11 @@ pub async fn get_users_batch(
     // Same membership join as the singular lookup: a batch endpoint must not
     // become a cheaper oracle for the identities the singular one now hides.
     // Unknown uuids are simply absent from the response.
-    match repository::directory::find_members(&mut conn, ws.workspace_id, &uuids_vec) {
+    // Only the people this caller may know of: a client resolving a key a
+    // record names (a watcher just added to their ticket) gets that person,
+    // and a key no record they can see names comes back absent.
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    match repository::directory::find_visible(&mut conn, ws.workspace_id, &viewer, &uuids_vec) {
         Ok(users) => {
             // Convert users to UserResponse with emails (batch fetch for efficiency)
             let user_responses = repository::user_helpers::get_users_with_primary_emails(
@@ -1636,6 +1664,11 @@ pub async fn restore_user(
     if target.deleted_at.is_none() {
         return Err(ApiError::Conflict("User is not soft-deleted".into()));
     }
+    if target.erased_at.is_some() {
+        return Err(ApiError::Conflict(
+            "This person was erased and can't be restored".into(),
+        ));
+    }
     let actor = helpers::actor_for(&req, "users_admin");
     // In hosted, re-activating a control-plane-owned staff seat (in any
     // workspace) locally would diverge from the projection; hand off.
@@ -1705,30 +1738,48 @@ pub async fn purge_user_now(
         return Ok(errors::externally_managed());
     }
 
-    // Purge cascades across every workspace the user belongs to
-    // (workspace_members is many-to-many). A workspace-pinned
-    // actor would only match the admin's current workspace and
-    // leave orphans elsewhere, breaking the next purge with an
-    // FK violation. with_actor_bypass_context (nosdesk_admin,
-    // BYPASSRLS) is the correct shape — same as the scheduler-
-    // driven purge_soft_deleted_users path.
-    // cross-tenant: purging a user reaches every workspace they belong to.
-    let result = crate::sync::session::with_actor_bypass_context::<_, diesel::result::Error>(
+    // A contact is erased in place in their home workspace; anyone else is
+    // purged across every workspace they belong to, on the bypass role
+    // (`services::person_erasure::erase_or_purge`), the same as the
+    // scheduler's sweep.
+    let storage = crate::utils::storage::process_storage();
+    let result = crate::services::person_erasure::erase_or_purge(
         &mut conn,
         &actor,
-        |conn| {
-            repository::users::purge_user(&user_uuid_parsed, conn, Some(search_service.get_ref()))
-        },
+        &target,
+        crate::repository::person_erasure::Basis::WorkspaceAction,
+        Some(search_service.get_ref()),
     );
+    use crate::services::person_erasure::Removal;
     match result {
-        Ok(count) if count > 0 => {
+        Ok(Removal::Erased(erased)) => {
+            crate::services::person_erasure::finish(
+                pool.get_ref(),
+                &erased,
+                storage,
+                Some(search_service.get_ref().as_ref()),
+            )
+            .await;
+            info!(user_uuid = %target.uuid, "Contact erased by admin (skipped retention window)");
+            Ok(HttpResponse::NoContent().finish())
+        }
+        Ok(Removal::Purged(count, raw_mail)) if count > 0 => {
+            crate::services::person_erasure::delete_person_files(
+                storage.as_ref(),
+                target.uuid,
+                &[],
+            )
+            .await;
+            crate::services::person_erasure::delete_raw_mail(storage.as_ref(), &raw_mail).await;
             info!(
-                user = %target.name,
                 user_uuid = %target.uuid,
                 "User permanently deleted by admin (skipped retention window)"
             );
             Ok(HttpResponse::NoContent().finish())
         }
+        Ok(Removal::Held) => Err(ApiError::Conflict(
+            "This person is on hold in their workspace. Release the hold first.".into(),
+        )),
         Ok(_) => Err(ApiError::NotFoundMsg("User not found".into())),
         Err(e) => {
             error!(user_uuid = %user_uuid_parsed, error = ?e, "Failed to permanently delete user");
@@ -2536,6 +2587,18 @@ pub async fn update_user_by_uuid(
         }
     }
 
+    // The display currency, read before anything is written: the preference
+    // write below is best effort and would swallow a refusal. Empty follows
+    // the workspace.
+    let currency_code = match user_data.currency_code.as_deref().map(str::trim) {
+        None => None,
+        Some("") => Some(None),
+        Some(code) => match crate::utils::money::pickable_currency(code) {
+            Ok(code) => Some(Some(code)),
+            Err(message) => return errors::bad_request(message),
+        },
+    };
+
     // Identity orchestration O3: on hosted, the global display NAME is owned by
     // the control plane (projected here, read-only in the product) — reject a
     // name edit so the projected cache can't re-diverge; the user changes it in
@@ -2817,12 +2880,14 @@ pub async fn update_user_by_uuid(
         dashboard_layout: user_data.dashboard_layout.clone().map(Some),
         locale: user_data.locale.as_ref().map(empty_to_none),
         timezone: user_data.timezone.as_ref().map(empty_to_none),
+        currency_code: currency_code.clone(),
     };
     let prefs_changed = user_data.theme.is_some()
         || user_data.signature.is_some()
         || user_data.dashboard_layout.is_some()
         || user_data.locale.is_some()
-        || user_data.timezone.is_some();
+        || user_data.timezone.is_some()
+        || currency_code.is_some();
 
     // Apply preference changes (if any) BEFORE the core-user update so
     // the `user.updated` sync action that `update_user` emits reads the

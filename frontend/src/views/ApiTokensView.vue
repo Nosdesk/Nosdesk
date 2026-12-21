@@ -15,6 +15,14 @@ import FormNumber from '@/components/common/FormNumber.vue';
 import BaseDropdown, { type DropdownOption } from '@/components/common/BaseDropdown.vue';
 import UserPicker from '@/components/ticketComponents/UserPicker.vue';
 import Modal from '@/components/Modal.vue';
+import Checkbox from '@/components/common/Checkbox.vue';
+import {
+  mcpLevelFor,
+  tokenScopes,
+  type AccessLevel,
+  type McpChoice,
+  type McpLevel,
+} from '@/utils/apiTokenScopes';
 import apiTokenService from '@nosdesk/core/services/apiTokenService';
 import { formatRelativeTime } from '@nosdesk/core/utils/dateUtils';
 import type { ApiToken, ApiTokenCreated, CreateApiTokenRequest } from '@nosdesk/core/types/apiToken';
@@ -98,7 +106,9 @@ const resolvedExpiryDays = (): number | null => {
 // ['full'], Read-only -> ['*:read'], Custom -> a per-area selection. The
 // matrix levels map to `<domain>:<read|write>` (write implies read), with
 // admin -> the single `admin` scope and audit -> `audit:read`. Mirrors
-// utils/scopes.rs VALID_TOKEN_SCOPES.
+// utils/scopes.rs VALID_TOKEN_SCOPES. MCP access is a separate permission
+// that no access level includes: a checkbox beside the access levels adds
+// `mcp:read` or `mcp:write` to any of the three (utils/apiTokenScopes).
 type ScopeLevel = 'none' | 'read' | 'write' | 'manage';
 interface ScopeDomainCfg {
   key: string;
@@ -116,13 +126,17 @@ const SCOPE_DOMAINS: ScopeDomainCfg[] = [
   { key: 'audit', options: ['none', 'read'] },
   { key: 'admin', options: ['none', 'manage'] },
 ];
-const ACCESS_LEVELS = ['full', 'read', 'custom'] as const;
-type AccessLevel = (typeof ACCESS_LEVELS)[number];
+const MCP_LEVELS: McpLevel[] = ['read', 'write'];
+const ACCESS_LEVELS: AccessLevel[] = ['full', 'read', 'custom'];
 
 const accessLevel = ref<AccessLevel>('full');
 const blankMatrix = (): Record<string, ScopeLevel> =>
   Object.fromEntries(SCOPE_DOMAINS.map(d => [d.key, 'none'] as const));
 const scopeMatrix = ref<Record<string, ScopeLevel>>(blankMatrix());
+// MCP access: unticked by default. Read or write follows the access level
+// until the admin picks one.
+const mcpChoice = ref<McpChoice>({ enabled: false, level: null });
+const mcpLevel = computed(() => mcpLevelFor(accessLevel.value, mcpChoice.value));
 
 // Custom selection projected to scope strings (e.g. tickets:write, admin).
 const customScopes = computed<string[]>(() => {
@@ -135,28 +149,29 @@ const customScopes = computed<string[]>(() => {
   return out;
 });
 const customEmpty = computed(
-  () => accessLevel.value === 'custom' && customScopes.value.length === 0,
+  () =>
+    accessLevel.value === 'custom' && customScopes.value.length === 0 && !mcpChoice.value.enabled,
 );
-const selectedScopes = (): string[] => {
-  if (accessLevel.value === 'full') return ['full'];
-  if (accessLevel.value === 'read') return ['*:read'];
-  return customScopes.value;
-};
+const selectedScopes = (): string[] =>
+  tokenScopes(accessLevel.value, customScopes.value, mcpChoice.value);
 const resetScopes = () => {
   accessLevel.value = 'full';
   scopeMatrix.value = blankMatrix();
+  mcpChoice.value = { enabled: false, level: null };
 };
 
 // Humanise a token's stored scopes for the list. Full and read-only get a
-// friendly badge; custom scopes show as the precise scope strings.
+// friendly badge; other scopes, an MCP one beside them included, show as
+// the precise scope strings.
 const scopeChips = (scopes: string[]): { label: string; mono: boolean }[] => {
-  if (!scopes || scopes.length === 0 || (scopes.length === 1 && scopes[0] === 'full')) {
+  if (!scopes || scopes.length === 0) {
     return [{ label: t('admin-api-tokens-scope-chip-full'), mono: false }];
   }
-  if (scopes.length === 1 && scopes[0] === '*:read') {
-    return [{ label: t('admin-api-tokens-scope-chip-readonly'), mono: false }];
-  }
-  return scopes.map(s => ({ label: s, mono: true }));
+  return scopes.map(s => {
+    if (s === 'full') return { label: t('admin-api-tokens-scope-chip-full'), mono: false };
+    if (s === '*:read') return { label: t('admin-api-tokens-scope-chip-readonly'), mono: false };
+    return { label: s, mono: true };
+  });
 };
 
 // Computed - active (non-revoked) tokens
@@ -245,6 +260,19 @@ const copyToken = async () => {
   }
 };
 
+// The address an AI agent's MCP host connects to with one of these tokens.
+const mcpEndpoint = `${window.location.origin}/api/mcp`;
+const copiedEndpoint = ref(false);
+const copyEndpoint = async () => {
+  try {
+    await navigator.clipboard.writeText(mcpEndpoint);
+    copiedEndpoint.value = true;
+    setTimeout(() => copiedEndpoint.value = false, 2000);
+  } catch (error) {
+    console.error('Failed to copy the MCP endpoint:', error);
+  }
+};
+
 // Confirm revoke
 const confirmRevoke = (token: ApiToken) => {
   tokenToRevoke.value = token;
@@ -291,6 +319,24 @@ const revokeToken = async () => {
           <span class="hidden xs:inline">{{ $t('admin-api-tokens-create') }}</span>
           <span class="xs:hidden">{{ $t('admin-api-tokens-create-short') }}</span>
         </Button>
+      </div>
+
+      <!-- Where AI agents connect with a token -->
+      <div class="flex flex-col gap-1 p-3 bg-surface-alt border border-default rounded-lg">
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-medium text-primary">{{ $t('admin-api-tokens-mcp-endpoint') }}</span>
+          <code class="font-mono text-sm text-primary break-all" data-testid="mcp-endpoint">{{ mcpEndpoint }}</code>
+          <button
+            type="button"
+            @click="copyEndpoint"
+            class="ml-auto p-1.5 text-secondary hover:text-primary hover:bg-surface-hover rounded transition-colors"
+            :title="copiedEndpoint ? $t('admin-api-tokens-copied') : $t('admin-api-tokens-copy-title')"
+          >
+            <Icon v-if="!copiedEndpoint" name="copy" />
+            <Icon v-else name="check" class="text-status-success-ui" />
+          </button>
+        </div>
+        <p class="text-xs text-tertiary">{{ $t('admin-api-tokens-mcp-endpoint-hint') }}</p>
       </div>
 
       <!-- Success message -->
@@ -517,6 +563,35 @@ const revokeToken = async () => {
             <p v-if="scopesInvalid" class="text-xs text-status-error">
               {{ $t('admin-api-tokens-scope-custom-empty') }}
             </p>
+          </div>
+
+          <!-- MCP access: its own permission, beside any access level -->
+          <div class="flex flex-col gap-1.5 border border-default rounded-lg p-2.5 bg-surface-alt/50">
+            <div class="flex items-center justify-between gap-3">
+              <Checkbox
+                v-model="mcpChoice.enabled"
+                :label="$t('admin-api-tokens-mcp-access')"
+                data-testid="mcp-access"
+              />
+              <div
+                v-if="mcpChoice.enabled"
+                class="flex gap-1 p-0.5 bg-surface border border-default rounded-lg w-32 shrink-0"
+              >
+                <button
+                  v-for="opt in MCP_LEVELS"
+                  :key="opt"
+                  type="button"
+                  @click="mcpChoice.level = opt"
+                  :class="[
+                    'flex-1 px-2 py-1 text-xs font-medium rounded-md transition-colors',
+                    mcpLevel === opt ? 'bg-accent text-on-accent' : 'text-secondary hover:text-primary',
+                  ]"
+                >
+                  {{ t(`admin-api-tokens-scope-level-${opt}`) }}
+                </button>
+              </div>
+            </div>
+            <p class="text-xs text-tertiary">{{ $t('admin-api-tokens-scope-mcp-desc') }}</p>
           </div>
         </div>
 

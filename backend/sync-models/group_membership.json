@@ -3,12 +3,28 @@
   "schema_version": 1,
   "audience": "staff",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "name": { "rust": "String", "ts": "string", "note": "for group lifecycle events" },
-    "description": { "rust": "Option<String>", "ts": "string | null" },
-    "user_uuid": { "rust": "Option<Uuid>", "ts": "string | null", "note": "for membership events" },
-    "device_id": { "rust": "Option<i32>", "ts": "number | null", "note": "for device-membership events" },
-    "included_group_id": { "rust": "Option<i32>", "ts": "number | null", "note": "for group-include events" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "name": { "rust": "String", "ts": "string", "class": "content", "note": "for group lifecycle events" },
+    "description": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "user_uuid": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key", "note": "for membership events" },
+    "device_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content", "note": "for device-membership events" },
+    "included_group_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content", "note": "for group-include events" }
+  },
+  "event_fields": {
+    "uuid": { "class": "content" },
+    "group_id": { "class": "content" },
+    "group_ids": { "class": "content" },
+    "user_uuids": { "class": "key" },
+    "device_ids": { "class": "content" },
+    "child_group_id": { "class": "content" },
+    "child_group_ids": { "class": "content" },
+    "parent_group_id": { "class": "content" },
+    "color": { "class": "content" },
+    "external_id": { "class": "content" },
+    "external_source": { "class": "content" },
+    "kept_external_ids": { "class": "content" },
+    "affected_count": { "class": "content" },
+    "was_created": { "class": "content" }
   },
   "events": [
     { "type": "group.created", "op": "I" },

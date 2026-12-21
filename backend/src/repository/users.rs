@@ -33,80 +33,18 @@ pub fn purge_grace_window() -> chrono::Duration {
     chrono::Duration::days(days)
 }
 
-/// Emit a `user.*` sync_action carrying the projection the frontend's
-/// `useReference('user', uuid)` consumes (a delete carries only the uuid).
-/// Called from inside the same transaction as the SQL write so the event
-/// row appears atomically with the changed row. Pulls the primary email
-/// from `user_emails` since the canonical address lives outside the
-/// `users` table.
+/// Emit a `user.*` sync_action. History holds keys, never identity: the
+/// payload names the person by uuid alone, and every reader that sends it on
+/// (the delta, the live stream, webhooks) puts the person's current row in
+/// its place first ([`crate::sync::user_rows`]). Called from inside the same
+/// transaction as the SQL write so the event row appears atomically with the
+/// changed row.
 fn emit_user_event(
     conn: &mut DbConnection,
     user: &User,
     op: SyncOp,
     event_type: &'static str,
 ) -> QueryResult<()> {
-    // A delete names only the row, like a ticket prune: it must reach every
-    // session that may hold the row, and by then the person is gone from every
-    // record that made them one of the workspace's people, so nothing else
-    // about them may ride along.
-    let data = if matches!(op, SyncOp::Delete) {
-        json!({ "uuid": user.uuid })
-    } else {
-        let email = crate::repository::addresses::mail_address_here(conn, user.uuid)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        // The role in the workspace the event is recorded in, named by the pin
-        // rather than left to row security, so an elevated writer that pins
-        // each workspace in turn sends each one its own role.
-        let workspace_role = workspace_members::table
-            .filter(
-                workspace_members::workspace_id
-                    .nullable()
-                    .eq(crate::repository::pinned_workspace().nullable()),
-            )
-            .filter(workspace_members::user_uuid.eq(user.uuid))
-            .filter(workspace_members::removed_at.is_null())
-            .select(workspace_members::role)
-            .first::<String>(conn)
-            .optional()?
-            .map(|r| WorkspaceRole::from_db(&r).as_str().to_string());
-        // Personal dashboard layout lives in `user_preferences`; carry it
-        // so a user's own sessions sync the arrangement live through the
-        // pool.
-        let dashboard_layout = crate::repository::user_preferences::get(conn, user.uuid)
-            .ok()
-            .and_then(|p| p.dashboard_layout);
-        // Their client in the workspace the event is recorded in (staff and
-        // the person themselves see it: `sync::user_projection`).
-        let client_id = crate::repository::places::clients::client_of(
-            conn,
-            &crate::repository::places::PlaceReader::System,
-            user.uuid,
-        )?
-        .map(|(id, _)| id);
-        // Where they work there (staff and the person see it, as the client).
-        let work = crate::repository::places::work_sites::of(
-            conn,
-            &crate::repository::places::PlaceReader::System,
-            user.uuid,
-        )?;
-        json!({
-            "uuid": user.uuid,
-            "name": user.name,
-            "email": email,
-            "platform_role": user.platform_role,
-            "workspace_role": workspace_role,
-            "pronouns": user.pronouns,
-            "avatar_url": user.avatar_url,
-            "avatar_thumb": user.avatar_thumb,
-            "deleted_at": user.deleted_at,
-            "dashboard_layout": dashboard_layout,
-            "client_id": client_id,
-            "work_site_id": work.site_id,
-            "work_location_id": work.location_id,
-        })
-    };
     emit::record(
         conn,
         SyncEmit {
@@ -114,12 +52,74 @@ fn emit_user_event(
             aggregate_id: user.uuid.to_string(),
             op,
             event_type,
-            data,
+            data: json!({ "uuid": user.uuid }),
             groups: groups::workspace(),
             causation_id: None,
         },
     )?;
     Ok(())
+}
+
+/// The `user` sync row of each of `people` in the pinned workspace, as the
+/// person is now: what bootstrap sends and what a stored `user.*` event is
+/// hydrated to. The email is the person's mail address in that workspace and
+/// the role their role there (none once they have left). A person with no row
+/// is absent from the map.
+pub fn sync_rows(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> QueryResult<std::collections::HashMap<Uuid, serde_json::Value>> {
+    use std::collections::HashMap;
+    if people.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<User> = get_users_by_uuids(people, conn)?;
+    let emails = crate::repository::addresses::mail_addresses_here(conn, people)?;
+    let roles: HashMap<Uuid, String> = workspace_members::table
+        .filter(
+            workspace_members::workspace_id
+                .nullable()
+                .eq(crate::repository::pinned_workspace().nullable()),
+        )
+        .filter(workspace_members::user_uuid.eq_any(people))
+        .filter(workspace_members::removed_at.is_null())
+        .select((workspace_members::user_uuid, workspace_members::role))
+        .load::<(Uuid, String)>(conn)?
+        .into_iter()
+        .map(|(u, r)| (u, WorkspaceRole::from_db(&r).as_str().to_string()))
+        .collect();
+    let layouts: HashMap<Uuid, serde_json::Value> =
+        crate::repository::user_preferences::get_many(conn, people)?
+            .into_iter()
+            .filter_map(|p| p.dashboard_layout.map(|dl| (p.user_uuid, dl)))
+            .collect();
+    // Their client and where they work in the pinned workspace. The projection
+    // keeps both for staff and the person themselves.
+    let reader = crate::repository::places::PlaceReader::System;
+    let clients = crate::repository::places::clients::clients_of_people(conn, &reader, people)?;
+    let work = crate::repository::places::work_sites::of_people(conn, &reader, people)?;
+    Ok(rows
+        .into_iter()
+        .map(|user| {
+            let row = json!({
+                "uuid": user.uuid,
+                "name": user.name,
+                "email": emails.get(&user.uuid).cloned().unwrap_or_default(),
+                "platform_role": user.platform_role,
+                "workspace_role": roles.get(&user.uuid),
+                "pronouns": user.pronouns,
+                "avatar_url": user.avatar_url,
+                "avatar_thumb": user.avatar_thumb,
+                "deleted_at": user.deleted_at,
+                "erased_at": user.erased_at,
+                "dashboard_layout": layouts.get(&user.uuid),
+                "client_id": clients.get(&user.uuid),
+                "work_site_id": work.get(&user.uuid).and_then(|w| w.site_id),
+                "work_location_id": work.get(&user.uuid).and_then(|w| w.location_id),
+            });
+            (user.uuid, row)
+        })
+        .collect())
 }
 
 /// The workspaces a change to `user_uuid`'s row must reach: every one whose
@@ -182,6 +182,23 @@ pub fn emit_user_updated_everywhere(conn: &mut DbConnection, user_uuid: Uuid) ->
         let workspaces = workspaces_holding_user(conn, user_uuid)?;
         emit_user_event_in_each(conn, &workspaces, &user, SyncOp::Update, "user.updated")
     })
+}
+
+/// Send `user.erased` in `workspace_id` alone, carrying the tombstone row: the
+/// person was erased in place there (`repository::person_erasure`), and every
+/// pool replaces their row with it, so what names them shows an erased person.
+pub fn emit_user_erased(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+    tombstone: &User,
+) -> QueryResult<()> {
+    emit_user_event_in_each(
+        conn,
+        &[workspace_id],
+        tombstone,
+        SyncOp::Update,
+        "user.erased",
+    )
 }
 
 /// Observer fired after a user's row is updated. Mirrors
@@ -293,7 +310,14 @@ pub fn get_paginated_users(
     assignable: bool,
     deleted: DeletedFilter,
     workspace_id: i32,
+    roster: &crate::repository::directory::Roster,
 ) -> Result<(Vec<User>, i64), Error> {
+    // Of the workspace's people, those the caller may know of
+    // (`directory::roster`): a restriction on both the page and its total.
+    let seen: Option<Vec<Uuid>> = match roster {
+        crate::repository::directory::Roster::Everyone => None,
+        crate::repository::directory::Roster::Only(seen) => Some(seen.iter().copied().collect()),
+    };
     // Resolve search UUIDs once (if search is active). An address matches
     // only as this workspace records it (design P1).
     let search_uuids: Option<Vec<Uuid>> = match search.as_deref() {
@@ -454,11 +478,17 @@ pub fn get_paginated_users(
     let primary_email_sql = crate::repository::addresses::mail_address_sql(workspace_id);
 
     // Count query with filters
+    // An erased person is a tombstone that keeps their work resolving, not
+    // one of the people listed.
     let mut count_query = users::table
         .filter(crate::repository::directory::listed_people(workspace_id))
+        .filter(users::erased_at.is_null())
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         count_query = count_query.filter(users::uuid.eq_any(uuids.clone()));
+    }
+    if let Some(ref seen) = seen {
+        count_query = count_query.filter(users::uuid.eq_any(seen.clone()));
     }
     if let Some(ref filter) = role_sql_filter {
         count_query = count_query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
@@ -479,9 +509,13 @@ pub fn get_paginated_users(
     // Data query with same filters + sort + pagination
     let mut query = users::table
         .filter(crate::repository::directory::listed_people(workspace_id))
+        .filter(users::erased_at.is_null())
         .into_boxed();
     if let Some(ref uuids) = search_uuids {
         query = query.filter(users::uuid.eq_any(uuids.clone()));
+    }
+    if let Some(seen) = seen {
+        query = query.filter(users::uuid.eq_any(seen));
     }
     if let Some(ref filter) = population_sql {
         query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(filter));
@@ -709,6 +743,7 @@ pub fn list_users_pending_purge(
     users::table
         .filter(users::deleted_at.is_not_null())
         .filter(users::deleted_at.lt(before))
+        .filter(users::erased_at.is_null())
         .order(users::deleted_at.asc())
         .load::<User>(conn)
 }
@@ -812,9 +847,20 @@ pub fn purge_user(
     conn: &mut DbConnection,
     observer: Option<&dyn UserDeletedObserver>,
 ) -> Result<usize, Error> {
+    purge_user_with_mail(user_uuid, conn, observer).map(|(count, _)| count)
+}
+
+/// [`purge_user`], returning the stored originals of the person's messages
+/// as well, for the caller to delete once it commits
+/// (`services::person_erasure::delete_raw_mail`). Their copies go first
+/// (`repository::person_copies`), in every workspace the connection reads.
+pub fn purge_user_with_mail(
+    user_uuid: &Uuid,
+    conn: &mut DbConnection,
+    observer: Option<&dyn UserDeletedObserver>,
+) -> Result<(usize, Vec<crate::repository::person_copies::RawMail>), Error> {
     use crate::schema::{
-        article_contents, attachments, import_value_answers, projects, sync_history,
-        user_auth_identities,
+        article_contents, attachments, projects, sync_history, user_auth_identities,
     };
 
     // Start a transaction to ensure all-or-nothing deletion
@@ -839,6 +885,10 @@ pub fn purge_user(
                 format!("erasing the purged person's places: {other:?}").into(),
             ),
         })?;
+        // Their copies (mail, notifications, searches, originals), found by
+        // their addresses before those go.
+        let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
+        let copies = crate::repository::person_copies::forget(conn, *user_uuid, &addresses)?;
 
         // === Phase 1: Handle RESTRICT constraints ===
         // Tables with ON DELETE RESTRICT require explicit deletion/reassignment first
@@ -924,26 +974,8 @@ pub fn purge_user(
         // 2l. Saved import matches keep the answer, not who gave it, and
         // forget any that name the person: their email as the value in the
         // file, or the person as the answer.
-        diesel::update(
-            import_value_answers::table.filter(import_value_answers::answered_by.eq(user_uuid)),
-        )
-        .set(import_value_answers::answered_by.eq::<Option<Uuid>>(None))
-        .execute(conn)?;
-        let emails: Vec<String> = crate::repository::addresses::every_address_of(conn, *user_uuid)?
-            .iter()
-            .map(|e| crate::services::imports::values::normalize_value(e))
-            .collect();
-        diesel::delete(
-            import_value_answers::table.filter(
-                import_value_answers::normalized_value
-                    .eq_any(&emails)
-                    .or(
-                        diesel::dsl::sql::<diesel::sql_types::Bool>("answer->>'target' = ")
-                            .bind::<diesel::sql_types::Text, _>(user_uuid.to_string()),
-                    ),
-            ),
-        )
-        .execute(conn)?;
+        let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;
+        crate::repository::imports::forget_person_answers(conn, *user_uuid, &addresses)?;
 
         // 2n. A helpdesk import's mappings to the account go, so a rerun
         // brings the person across again instead of finding nothing.
@@ -986,9 +1018,9 @@ pub fn purge_user(
             emit_user_event_in_each(conn, &workspaces, &user_row, SyncOp::Delete, "user.deleted")?;
         }
 
-        Ok(deleted_count)
+        Ok((deleted_count, copies.raw_mail))
     })
-    .inspect(|count| {
+    .inspect(|(count, _)| {
         if *count > 0 {
             if let Some(observer) = observer {
                 observer.user_deleted(user_uuid);
@@ -1047,6 +1079,159 @@ pub fn get_user_map_by_uuids_with_persona(
         }
     }
     Ok(map)
+}
+
+/// How each of `people` is named to someone reading about them now: their
+/// name in the pinned workspace (its persona, when they have one), and
+/// "Erased person" for a tombstone, someone with no row left, or anyone who
+/// isn't one of the pinned workspace's people (`users` has no row security,
+/// and a key in written content is whatever its writer typed, so a name
+/// reaches a workspace only for its own people). With no workspace pinned no
+/// one is named. Every uuid given is in the map, so a caller never shows a
+/// bare key or an empty name.
+///
+/// For staff and for what the workspace keeps (its audit, its exports). A
+/// reader who may not know of everyone reads [`display_names_for`].
+pub fn display_names(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+    Ok(people_as_seen(conn, people, None)?
+        .into_iter()
+        .map(|(person, shown)| (person, shown.name))
+        .collect())
+}
+
+/// [`display_names`] as `viewer` reads them: someone they may not know of
+/// (`directory::roster`), such as another requester a reply mentions, reads
+/// "Someone", and no name of theirs leaves the server.
+pub fn display_names_for(
+    conn: &mut DbConnection,
+    viewer: &crate::repository::ticket_visibility::VisibilityContext,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, Error> {
+    Ok(people_as_seen(conn, people, Some(viewer))?
+        .into_iter()
+        .map(|(person, shown)| (person, shown.name))
+        .collect())
+}
+
+/// How a person is shown to someone reading about them now: a name, and a
+/// photo when they have one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    pub avatar_thumb: Option<String>,
+}
+
+/// [`display_names`], with each named person's photo (their thumbnail, or
+/// their workspace persona's image). An erased person or anyone not of the
+/// pinned workspace has none.
+pub fn display_people(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
+    people_as_seen(conn, people, None)
+}
+
+/// [`display_people`] as `viewer` reads them, as [`display_names_for`]
+/// does: someone they may not know of is "Someone", with no photo.
+pub fn display_people_for(
+    conn: &mut DbConnection,
+    viewer: &crate::repository::ticket_visibility::VisibilityContext,
+    people: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
+    people_as_seen(conn, people, Some(viewer))
+}
+
+/// `person` as a reader in the pinned workspace, for naming people to them
+/// ([`display_people_for`]): staff there read everyone; anyone else, their
+/// roster. With no workspace pinned, or no row, a reader who knows no one.
+pub fn reader_in_pinned(
+    conn: &mut DbConnection,
+    person: Uuid,
+) -> Result<crate::repository::ticket_visibility::VisibilityContext, Error> {
+    use crate::repository::ticket_visibility::VisibilityContext;
+    let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? else {
+        return Ok(VisibilityContext::requester_only(person));
+    };
+    let platform_role: Option<String> = users::table
+        .filter(users::uuid.eq(person))
+        .select(users::platform_role)
+        .first::<String>(conn)
+        .optional()?;
+    Ok(VisibilityContext::new(
+        person,
+        crate::models::PlatformRole::from_db(platform_role.as_deref().unwrap_or("")),
+        crate::repository::user_helpers::workspace_role_in(conn, workspace_id, person),
+    ))
+}
+
+/// The one reading behind the four above. "Erased person" with no photo
+/// for a tombstone or anyone not of the pinned workspace; "Someone" with no
+/// photo for one of its people `viewer` may not know of.
+fn people_as_seen(
+    conn: &mut DbConnection,
+    people: &[Uuid],
+    viewer: Option<&crate::repository::ticket_visibility::VisibilityContext>,
+) -> Result<std::collections::HashMap<Uuid, Shown>, Error> {
+    if people.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let locale =
+        crate::utils::locale::parse_bcp47(crate::utils::locale::DEFAULT_LOCALE).unwrap_or_default();
+    let erased = crate::utils::i18n::tr(&locale, "person-erased");
+    let workspace = crate::sync::session::current_workspace_id(conn)?;
+    let ours: Vec<Uuid> = match workspace {
+        Some(workspace_id) => {
+            crate::repository::directory::people_among(conn, workspace_id, people)?
+                .into_iter()
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    // Of the workspace's people, those this reader may not know of.
+    let unseen: std::collections::HashSet<Uuid> = match (viewer, workspace) {
+        (Some(viewer), Some(workspace_id)) if !viewer.sees_all() => {
+            let seen = crate::repository::directory::visible_people_among(
+                conn,
+                workspace_id,
+                viewer,
+                &ours,
+            )?;
+            ours.iter().filter(|u| !seen.contains(u)).copied().collect()
+        }
+        _ => std::collections::HashSet::new(),
+    };
+    let someone = crate::utils::i18n::tr(&locale, "person-unseen");
+    let named: Vec<Uuid> = ours.into_iter().filter(|u| !unseen.contains(u)).collect();
+    let found = get_user_map_by_uuids_with_persona(&named, conn)?;
+    Ok(people
+        .iter()
+        .map(|person| {
+            if unseen.contains(person) {
+                return (
+                    *person,
+                    Shown {
+                        name: someone.clone(),
+                        avatar_thumb: None,
+                    },
+                );
+            }
+            let shown = found
+                .get(person)
+                .filter(|u| u.erased_at.is_none() && !u.name.trim().is_empty())
+                .map(|u| Shown {
+                    name: u.name.clone(),
+                    avatar_thumb: u.avatar_thumb.clone().or_else(|| u.avatar_url.clone()),
+                })
+                .unwrap_or_else(|| Shown {
+                    name: erased.clone(),
+                    avatar_thumb: None,
+                });
+            (*person, shown)
+        })
+        .collect())
 }
 
 // Count total users in the database (for onboarding check)
@@ -1375,6 +1560,7 @@ mod tests {
             false,
             DeletedFilter::Active,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1402,6 +1588,7 @@ mod tests {
             false,
             DeletedFilter::Only,
             crate::sync::actor::BOOTSTRAP_WORKSPACE_ID,
+            &crate::repository::directory::Roster::Everyone,
         )
         .unwrap();
         let uuids: Vec<Uuid> = rows.iter().map(|u| u.uuid).collect();
@@ -1433,6 +1620,7 @@ mod tests {
                 false,
                 DeletedFilter::Active,
                 ws,
+                &crate::repository::directory::Roster::Everyone,
             )
             .unwrap()
             .0

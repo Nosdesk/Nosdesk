@@ -3,7 +3,9 @@
 //! Scopes narrow an API token within its owner's role: enforcement is
 //! always role AND scope, never scope alone (a scope cannot widen what
 //! the owner's role permits). `full` is the superscope every cookie
-//! session and every un-narrowed token carries.
+//! session and every un-narrowed token carries. It covers the API, not the
+//! MCP endpoint: MCP is its own permission model, reached only with an
+//! explicit `mcp:read` or `mcp:write` scope.
 //!
 //! This module is the single matcher for both the audit handler gate
 //! (`rbac::require_audit_read`) and the token-scope middleware, so the
@@ -26,6 +28,10 @@ pub enum Domain {
     Places,
     Audit,
     Admin,
+    /// The MCP endpoint's tools (`services::tools`): read tools need
+    /// `mcp:read`, write tools `mcp:write`. Granted only by those scopes,
+    /// never by `full` or `*:read`.
+    Mcp,
 }
 
 impl Domain {
@@ -43,6 +49,7 @@ impl Domain {
             "places" => Self::Places,
             "audit" => Self::Audit,
             "admin" => Self::Admin,
+            "mcp" => Self::Mcp,
             _ => return None,
         })
     }
@@ -77,6 +84,8 @@ pub const VALID_TOKEN_SCOPES: &[&str] = &[
     "places:write",
     "audit:read",
     "admin",
+    "mcp:read",
+    "mcp:write",
 ];
 
 /// True if `scope` is a recognised, mintable scope string.
@@ -89,9 +98,9 @@ pub fn is_valid_token_scope(scope: &str) -> bool {
 /// "may this credential do `action` on `domain`?".
 #[derive(Debug, Default)]
 pub struct ScopeSet {
-    /// `full`: grants every (domain, action), including audit.
+    /// `full`: grants every (domain, action), including audit, except MCP.
     full: bool,
-    /// `*:read`: grants read on every domain EXCEPT audit. The audit
+    /// `*:read`: grants read on every domain EXCEPT audit and MCP. The audit
     /// log is the security trail, so reading it requires the explicit
     /// `audit:read` scope (matching the SIEM-service-account model);
     /// a read-everything dashboard token must not pick it up silently.
@@ -125,9 +134,22 @@ impl ScopeSet {
         set
     }
 
+    /// Whether the set carries `full`, alone or beside other scopes.
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
     /// Whether this set grants `action` on `domain`. `write` implies
     /// `read` for the same domain.
+    ///
+    /// MCP is a separate permission model from the API: only an explicit
+    /// `mcp:read` or `mcp:write` grants it, so an API token, `full` or
+    /// read-everything, never becomes an agent credential by default.
     pub fn grants(&self, domain: Domain, action: Action) -> bool {
+        if domain == Domain::Mcp {
+            return self.caps.contains(&(domain, action))
+                || (action == Action::Read && self.caps.contains(&(domain, Action::Write)));
+        }
         if self.full {
             return true;
         }
@@ -190,6 +212,8 @@ mod tests {
         assert!(s.grants(Domain::Tickets, Action::Write));
         assert!(s.grants(Domain::Admin, Action::Write));
         assert!(s.grants(Domain::Audit, Action::Read));
+        // except MCP, which needs its own scope
+        assert!(!s.grants(Domain::Mcp, Action::Read));
     }
 
     #[test]
@@ -245,6 +269,31 @@ mod tests {
         assert!(s.grants(Domain::Assets, Action::Read));
         assert!(!s.grants(Domain::Assets, Action::Write));
         assert!(!s.grants(Domain::Docs, Action::Read));
+    }
+
+    #[test]
+    fn mcp_scopes_grant_the_mcp_domain_only() {
+        let read = ScopeSet::parse("mcp:read");
+        assert!(read.grants(Domain::Mcp, Action::Read));
+        assert!(!read.grants(Domain::Mcp, Action::Write));
+        assert!(!read.grants(Domain::Tickets, Action::Read));
+        let write = ScopeSet::parse("mcp:write");
+        assert!(write.grants(Domain::Mcp, Action::Read));
+        assert!(write.grants(Domain::Mcp, Action::Write));
+        assert!(!write.grants(Domain::Tickets, Action::Write));
+        // MCP takes an explicit scope: not full, not read-everything.
+        for scope in ["full", "*:read", "tickets:write", "admin"] {
+            let s = ScopeSet::parse(scope);
+            assert!(!s.grants(Domain::Mcp, Action::Read), "{scope} reads MCP");
+            assert!(!s.grants(Domain::Mcp, Action::Write), "{scope} writes MCP");
+        }
+        // Beside full, the MCP scope grants MCP and full keeps the API.
+        let both = ScopeSet::parse("full mcp:write");
+        assert!(both.is_full());
+        assert!(both.grants(Domain::Mcp, Action::Read));
+        assert!(both.grants(Domain::Mcp, Action::Write));
+        assert!(both.grants(Domain::Audit, Action::Read));
+        assert!(is_valid_token_scope("mcp:read") && is_valid_token_scope("mcp:write"));
     }
 
     #[test]

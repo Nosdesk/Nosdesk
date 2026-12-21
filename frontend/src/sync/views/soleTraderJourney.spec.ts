@@ -231,9 +231,12 @@ async function openNav(): Promise<VueWrapper> {
   const page = { render: () => null }
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/', '/tickets', '/projects', '/assets', '/users', '/documentation', '/inbox'].map(
-      (path) => ({ path, component: page }),
-    ),
+    routes: [
+      ...['/', '/tickets', '/projects', '/assets', '/users', '/documentation', '/inbox'].map(
+        (path) => ({ path, component: page }),
+      ),
+      { path: '/help-and-feedback', name: 'help', component: page },
+    ],
   })
   await router.push('/')
   await router.isReady()

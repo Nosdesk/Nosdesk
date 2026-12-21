@@ -363,6 +363,46 @@ fn mentions_ticket_links_and_embeds_are_the_schemas_elements() {
     );
 }
 
+/// An export names a mentioned person as they are now: the name read for
+/// the export beats the one an older node stored, and the stored photo goes.
+#[test]
+fn a_mention_reads_with_the_persons_current_name() {
+    let uuid = "0b9a3f8e-4c1d-4e5a-9f00-1234567890ab";
+    let bytes = yjs(doc(vec![para(vec![
+        json!({ "type": "mention", "attrs": { "uuid": uuid, "name": "Old Name", "avatarUrl": "/uploads/old.webp" } }),
+        json!({ "type": "mention", "attrs": { "uuid": "1c9a3f8e-4c1d-4e5a-9f00-1234567890ab", "name": "" } }),
+    ])]));
+    let doc = load(&bytes).expect("doc");
+    let txn = doc.transact();
+    let fragment = txn.get_xml_fragment(FRAGMENT).expect("fragment");
+    let numbers = TicketNumbers::new();
+    let people = PeopleNames::from([
+        (uuid.to_string(), "Erased person".to_string()),
+        (
+            "1c9a3f8e-4c1d-4e5a-9f00-1234567890ab".to_string(),
+            "Ana Current".to_string(),
+        ),
+    ]);
+    let mut writer = Writer {
+        txn: &txn,
+        numbers: &numbers,
+        people: &people,
+        links: &KeepLinks,
+        embeds: Embeds::Element,
+    };
+    let out = writer.fragment(&fragment);
+    assert!(
+        out.contains("data-name=\"Erased person\">@Erased person</span>"),
+        "{out}"
+    );
+    assert!(
+        out.contains("data-name=\"Ana Current\">@Ana Current</span>"),
+        "{out}"
+    );
+    assert!(!out.contains("Old Name"), "{out}");
+    assert!(!out.contains("old.webp"), "{out}");
+}
+
 /// A document whose one paragraph links ticket 42.
 fn linking_ticket_42() -> Doc {
     let doc = Doc::new();
@@ -387,9 +427,11 @@ fn a_ticket_link_quotes_the_tickets_number() {
     let txn = doc.transact();
     let fragment = txn.get_xml_fragment("prosemirror").expect("fragment");
     let numbers = TicketNumbers::from([(42, 7)]);
+    let people = PeopleNames::new();
     let mut writer = Writer {
         txn: &txn,
         numbers: &numbers,
+        people: &people,
         links: &KeepLinks,
         embeds: Embeds::Element,
     };
@@ -448,9 +490,11 @@ fn links_rewrite_hrefs_and_image_sources() {
     let txn = doc.transact();
     let fragment = txn.get_xml_fragment(FRAGMENT).expect("fragment");
     let numbers = TicketNumbers::new();
+    let people = PeopleNames::new();
     let mut writer = Writer {
         txn: &txn,
         numbers: &numbers,
+        people: &people,
         links: &Rewrite,
         embeds: Embeds::Element,
     };

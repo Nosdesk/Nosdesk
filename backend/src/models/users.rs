@@ -189,6 +189,9 @@ pub struct User {
     pub absorbed_into: Option<Uuid>,
     /// A contact that stands for a team or household mailbox.
     pub is_shared: bool,
+    /// When the person was erased: the row is a tombstone, kept so every key
+    /// naming them resolves, with no identity left (`repository::person_erasure`).
+    pub erased_at: Option<NaiveDateTime>,
 }
 
 impl User {
@@ -273,6 +276,10 @@ pub struct UserUpdateWithPassword {
     /// semantics as `locale`.
     #[serde(default)]
     pub timezone: Option<String>,
+    /// ISO 4217 code totals are shown in. Same omission / empty-string
+    /// semantics as `locale`; empty follows the workspace currency.
+    #[serde(default)]
+    pub currency_code: Option<String>,
 }
 
 /// Who owns a person's identity: the workspace (product) or, for hosted staff,
@@ -333,6 +340,10 @@ pub struct UserResponse {
     /// from site default".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    /// The currency the person reads totals in. None follows the workspace
+    /// currency. Display only: amounts are entered and stored in their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency_code: Option<String>,
     /// Resolved locale after walking user pref -> site default ->
     /// hardcoded fallback. Populated only by /auth/me; admin user
     /// listings leave it None to avoid the extra site_settings
@@ -343,6 +354,14 @@ pub struct UserResponse {
     /// only population rule as `effective_locale`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_timezone: Option<String>,
+    /// The workspace's currency, which an amount without one takes. Same
+    /// /me-only population rule as `effective_locale`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_currency: Option<String>,
+    /// The currency totals are shown in: `currency_code`, else the
+    /// workspace currency. Same /me-only population rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_currency: Option<String>,
     /// Who owns this person's identity. Absent when the response was built
     /// without a database read (treat as unknown, not as product-owned).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -351,6 +370,10 @@ pub struct UserResponse {
     /// view of the People list reads it for the badge, purge date and Restore.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<chrono::NaiveDateTime>,
+    /// When the person was erased; absent otherwise. An erased person's row
+    /// is a tombstone the app shows as "Erased person".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erased_at: Option<chrono::NaiveDateTime>,
 }
 
 // ============================================================================
@@ -374,6 +397,8 @@ pub struct UserPreferences {
     /// When true, only human-originated notifications interrupt (toast /
     /// desktop); system/automation-triggered ones land quietly in the bell.
     pub interrupt_human_only: bool,
+    /// The currency the person reads totals in; None follows the workspace.
+    pub currency_code: Option<String>,
 }
 
 // ============================================================================
@@ -470,6 +495,7 @@ pub struct UpdateUserPreferences {
     pub dashboard_layout: Option<Option<serde_json::Value>>,
     pub locale: Option<Option<String>>,
     pub timezone: Option<Option<String>>,
+    pub currency_code: Option<Option<String>>,
 }
 
 // User info for comments - minimal user data to include with comments
@@ -523,10 +549,14 @@ impl From<User> for UserResponse {
             signature: None,
             locale: None,
             timezone: None,
+            currency_code: None,
             effective_locale: None,
             effective_timezone: None,
+            workspace_currency: None,
+            effective_currency: None,
             managed_by: None,
             deleted_at: user.deleted_at,
+            erased_at: user.erased_at,
         }
     }
 }

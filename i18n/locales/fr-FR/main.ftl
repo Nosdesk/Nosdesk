@@ -426,9 +426,6 @@ user-menu-team = Équipe
 user-menu-plan-billing = Offre et facturation
 # MACHINE TRANSLATION, pending native review
 user-menu-help = Aide
-# MACHINE TRANSLATION, pending native review
-user-menu-contact-support = Contacter le support
-user-menu-report-problem = Signaler un problème
 user-menu-sign-out = Se déconnecter
 user-menu-guest-name = Invité
 
@@ -454,23 +451,6 @@ trial-notice-manage-billing = Gérer la facturation
 trial-notice-manage-billing-aria = Gérer la facturation, ouvre votre compte Nosdesk dans un nouvel onglet
 trial-notice-opens-account = Ouvre votre compte Nosdesk dans un nouvel onglet
 trial-notice-dismiss = Masquer le rappel de fin d'essai
-
-bug-report-modal-title = Signaler un problème
-bug-report-modal-description-label = Que s'est-il passé ?
-bug-report-modal-description-placeholder = ex. j'ai essayé d'enregistrer un commentaire et j'ai vu une bannière rouge ; j'étais sur le menu de l'assigné juste avant.
-bug-report-modal-description-hint = Une ou deux phrases suffisent.
-# MACHINE TRANSLATION, pending native review
-bug-report-modal-attachments-hint-self-hosted = Nous joignons la page actuelle, la version du build, et les dernières navigations et appels API. Le rapport reste sur ce serveur, où ses administrateurs peuvent le lire.
-bug-report-modal-attachments-hint-hosted = Nous joignons la page actuelle, la version du build, et les dernières navigations et appels API. Le rapport est envoyé à l'équipe Nosdesk.
-bug-report-modal-support-hint = Pour une question sur votre compte ou la facturation, contactez le support :
-bug-report-modal-cancel = Annuler
-bug-report-modal-submit = Envoyer le rapport
-bug-report-success-toast-title = Rapport envoyé
-# MACHINE TRANSLATION, pending native review
-bug-report-success-toast-body-self-hosted = Merci. Les administrateurs de ce serveur peuvent le lire.
-bug-report-success-toast-body-hosted = Merci. Il a été transmis à l'équipe Nosdesk.
-bug-report-error-toast-title = Impossible d'envoyer le rapport
-bug-report-error-toast-body = Veuillez réessayer dans un instant.
 
 # Contacter le support (Cloud uniquement).
 # MACHINE TRANSLATION, pending native review
@@ -653,6 +633,17 @@ settings-save = Enregistrer
 settings-saving = Enregistrement...
 settings-localization-saved = Préférences de langue et de fuseau enregistrées
 settings-localization-save-failed = Échec de l'enregistrement des préférences
+
+# MACHINE TRANSLATION, pending native review
+settings-display-currency-title = Devise
+settings-display-currency-label = Afficher les totaux en
+settings-display-currency-follow = Devise de l'espace de travail
+settings-display-currency-workspace-none = Non définie pour cet espace de travail
+settings-display-currency-effect = Les montants s'affichent toujours dans leur propre devise, et les nouveaux montants commencent dans celle de l'espace de travail. Lorsque les taux de change sont activés, les totaux en d'autres devises affichent aussi un total approximatif dans cette devise.
+settings-display-currency-search-placeholder = Rechercher une devise
+settings-display-currency-no-matches = Aucune devise ne correspond à cette recherche
+settings-display-currency-saved = Préférence de devise enregistrée
+settings-display-currency-save-failed = Échec de l'enregistrement de la préférence de devise
 
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Les réponses à cet e-mail ne nous parviennent pas. Pour répondre, ouvrez votre demande :
@@ -968,6 +959,7 @@ admin-suppressions-error-add = Échec de l'ajout de la suppression
 admin-suppressions-error-remove = Échec du retrait
 admin-suppressions-reason-hard-bounce = bounce dur
 admin-suppressions-reason-manual = manuelle
+admin-suppressions-erased-address = Adresse effacée
 
 # Admin : file d'attente des e-mails sortants.
 admin-email-queue-title = File d'attente des e-mails sortants
@@ -1544,13 +1536,7 @@ admin-search-empty = Aucun paramètre ne correspond à « { $query } »
 admin-clear-search = Effacer la recherche
 admin-index-subtitle = Gérez vos paramètres système, intégrations et la configuration de l'espace de travail
 
-admin-nav-group-tickets = Tickets et workflow
 # Groupe « Portail d'assistance » (machine, à relire par un locuteur natif).
-admin-nav-group-help-portal = Portail d'assistance
-admin-nav-group-integrations = Intégrations
-admin-nav-group-compliance = Conformité
-admin-nav-group-appearance = Apparence et notifications
-admin-nav-group-system = Système
 
 admin-nav-groups-title = Groupes
 admin-nav-groups-description = Gérez les groupes d'utilisateurs et leurs membres
@@ -1950,7 +1936,6 @@ admin-search-mgmt-rebuild-error-unexpected = Une erreur inattendue est survenue 
 # Admin : Configuration des e-mails.
 # (machine, à relire par un locuteur natif).
 # (machine, à relire par un locuteur natif).
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Distribution des e-mails
 admin-nav-email-delivery-description = Identité d'expéditeur, domaine et activité de distribution
 route-title-admin-email-delivery = Distribution des e-mails
@@ -2022,23 +2007,6 @@ admin-channels-held-result-nothing = Traité ; rien n'a été créé.
 admin-channels-held-error = Impossible de traiter le message
 # MT: pending native review (fr-FR)
 admin-nav-unrouted-inbound-title = Courrier entrant non routé
-# Machine-translated, pending native review (bug-reports admin view).
-admin-nav-bug-reports-title = Rapports de bogue
-admin-nav-bug-reports-description = Signalements « Signaler un problème » envoyés par les utilisateurs
-route-title-admin-bug-reports = Rapports de bogue
-admin-bug-reports-title = Rapports de bogue
-admin-bug-reports-description = Signalements envoyés depuis la fenêtre « Signaler un problème », les plus récents en premier, pour tous les espaces de travail.
-admin-bug-reports-forbidden = Cette vue est réservée aux opérateurs de la plateforme.
-admin-bug-reports-error-load = Échec du chargement des rapports de bogue
-admin-bug-reports-empty-title = Aucun rapport de bogue
-admin-bug-reports-empty-description = Aucun signalement pour le moment. Les envois depuis la fenêtre « Signaler un problème » apparaîtront ici.
-admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Reçu
-admin-bug-reports-col-workspace = Espace de travail
-admin-bug-reports-col-reporter = Auteur
-admin-bug-reports-col-description = Description
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Version
 # MT: pending native review (fr-FR)
 admin-nav-unrouted-inbound-description = Courrier transféré ne correspondant à aucune adresse
 # MT: pending native review (fr-FR)
@@ -2219,8 +2187,10 @@ admin-api-tokens-revoking = Révocation...
 # Portées des jetons API (machine, à relire par un locuteur natif).
 admin-api-tokens-modal-scopes-label = Autorisations
 admin-api-tokens-scope-access-full = Accès complet
-admin-api-tokens-scope-access-full-desc = Tout ce que l'utilisateur sélectionné peut faire.
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-access-full-desc = Tout ce que l'utilisateur sélectionné peut faire via l'API.
 admin-api-tokens-scope-access-read = Lecture seule
+# MACHINE TRANSLATION, pending native review
 admin-api-tokens-scope-access-read-desc = Lire tous les domaines sauf le journal d'audit.
 admin-api-tokens-scope-access-custom = Personnalisé
 admin-api-tokens-scope-access-custom-desc = N'accorder que des domaines précis.
@@ -2239,6 +2209,11 @@ admin-api-tokens-scope-domain-places = Lieux
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-mcp-access = Accès MCP
+admin-api-tokens-mcp-endpoint = Point de terminaison MCP
+admin-api-tokens-mcp-endpoint-hint = Donnez à un agent IA cette adresse et un jeton avec l'accès MCP. La lecture lui permet de rechercher et de lire ; l'écriture lui permet aussi d'ajouter des notes internes et de modifier ou d'ouvrir des tickets.
+admin-api-tokens-scope-mcp-desc = Permet à un agent IA d'utiliser ce jeton. Non inclus dans l'accès complet.
 admin-api-tokens-scope-custom-empty = Sélectionnez au moins une autorisation.
 admin-api-tokens-scope-chip-full = Accès complet
 admin-api-tokens-scope-chip-readonly = Lecture seule
@@ -3021,6 +2996,7 @@ admin-webhooks-event-documentation-updated = Documentation mise à jour
 admin-webhooks-event-user-created = Utilisateur créé
 admin-webhooks-event-user-updated = Utilisateur mis à jour
 admin-webhooks-event-user-deleted = Utilisateur supprimé
+admin-webhooks-event-person-erased = Personne effacée
 # TODO native-review fr-FR for the webhook event keys below.
 admin-webhooks-event-ticket-sla-breached = SLA du ticket dépassé
 admin-webhooks-event-asset-created = Appareil créé
@@ -6758,6 +6734,7 @@ ticket-detail-print-asset-fallback = Équipement sans nom
 # Ticket : commentaires & pièces jointes (CommentsAndAttachments).
 ticket-comments-section-title = Commentaires et pièces jointes
 ticket-comments-drop-files = Déposez les fichiers ici
+ticket-comments-unknown-author = Inconnu
 ticket-comments-internal-banner = Visible par l'équipe uniquement. Non transmis via le canal du ticket.
 ticket-comments-placeholder-public = Répondre au demandeur... (@ pour mentionner, # pour un ticket)
 ticket-comments-placeholder-internal = Ajouter une note interne... (@ pour mentionner, # pour un ticket)
@@ -6863,7 +6840,6 @@ ticket-comments-action-delete-comment = Supprimer le commentaire
 ticket-comments-action-delete-voice = Supprimer le message vocal
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Message vocal
-ticket-comments-print-unknown-author = Inconnu
 ticket-comments-show-quoted-thread = Afficher le fil cité
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Afficher la réponse citée ({ $lines } ligne)
@@ -6896,8 +6872,6 @@ ticket-activity-channel-slack = Slack
 ticket-activity-channel-teams = Microsoft Teams
 ticket-activity-channel-discord = Discord
 ticket-activity-actor-title-subject = { $name } — Objet : { $subject }
-ticket-activity-actor-title-named = { $name } <{ $email }>
-ticket-activity-actor-title-named-subject = { $name } <{ $email }> — Objet : { $subject }
 ticket-activity-to-assignee = à { $name }
 # MACHINE TRANSLATION, pending native review
 ticket-activity-made-changes = a effectué { $count } { $count ->
@@ -14429,3 +14403,280 @@ import-export-sites = Exporter les sites
 import-export-sites-help = Ou partez des sites existants : Exporter les sites les enregistre dans ces colonnes, à modifier puis à réimporter.
 import-export-sites-failed = Les sites n’ont pas pu être exportés. Réessayez.
 # End of location 1.2, typed locations and the sites export.
+
+# MACHINE TRANSLATION, pending native review
+## Effacer une personne : un contact de l'espace de travail, effacé par ses administrateurs.
+person-erased = Personne effacée
+# Une personne qu'un demandeur ne connaît pas, citée dans une réponse qu'il peut lire.
+person-unseen = Quelqu'un
+person-erasure-action-title = Effacer { $name }
+person-erasure-action-description = Son nom, ses adresses, sa photo, ses connexions et ses paramètres disparaissent immédiatement, sans délai de grâce ni annulation possible. Ses commentaires et pièces jointes restent, dissociés de cette personne.
+person-erasure-button = Effacer
+person-erasure-refused-held = Cette personne est en suspens. Levez la suspension pour l'effacer.
+person-erasure-refused-account = Cette personne possède un compte Nosdesk au-delà de cet espace de travail ; elle ne peut pas encore être effacée ici.
+person-erasure-refused-named-elsewhere = Les données d'un autre espace de travail mentionnent cette personne ; elle ne peut pas encore être effacée ici.
+person-erasure-refused-absorbed = Ce contact a été fusionné avec un compte.
+person-erasure-refused-already-erased = Cette personne a déjà été effacée.
+person-erasure-hold-off = Aucune suspension. Une suspension empêche quiconque d'effacer cette personne, en cas de litige ou de procédure juridique.
+person-erasure-hold-on = En suspens : { $reason }
+person-erasure-hold-place = Suspendre
+person-erasure-hold-release = Lever la suspension
+person-erasure-hold-reason = Motif de la suspension
+person-erasure-hold-failed = La suspension n'a pas pu être modifiée
+person-erasure-done = Personne effacée
+person-erasure-failed = La personne n'a pas pu être effacée
+person-erasure-modal-title = Effacer cette personne ?
+person-erasure-modal-warning = { $name } sera effacé(e) dès votre confirmation. Cette action est irréversible.
+person-erasure-modal-removes = Cette action supprime :
+person-erasure-modal-keeps = Cette action conserve, dissocié de cette personne et affiché comme « Personne effacée » :
+person-erasure-item-identity = Son nom, sa photo, ses paramètres et { $addresses ->
+    [one] { $addresses } adresse
+   *[other] { $addresses } adresses
+}
+person-erasure-item-sessions = Ses connexions ({ $sessions ->
+    [one] { $sessions } session
+   *[other] { $sessions } sessions
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } ticket qu'elle a demandé
+   *[other] { $count } tickets qu'elle a demandés
+} (cet espace de travail les supprime)
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } commentaire
+   *[other] { $comments } commentaires
+} et { $attachments ->
+    [one] { $attachments } pièce jointe
+   *[other] { $attachments } pièces jointes
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } ticket qu'elle a demandé
+   *[other] { $count } tickets qu'elle a demandés
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il reste ouvert avec « Personne effacée » comme demandeur, et ne peut plus recevoir de réponse par e-mail.
+   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils restent ouverts avec « Personne effacée » comme demandeur, et ne peuvent plus recevoir de réponse par e-mail.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } ticket qu'elle a demandé est encore ouvert. Il est supprimé avec les autres.
+   *[other] { $count } tickets qu'elle a demandés sont encore ouverts. Ils sont supprimés avec les autres.
+}
+person-erasure-cancel = Annuler
+person-erasure-confirm = Effacer maintenant
+
+admin-nav-erasures-title = Effacements
+admin-nav-erasures-description = Les personnes effacées de cet espace de travail, chacune avec un certificat, et ce qu'un effacement fait de leurs tickets
+route-title-admin-erasures = Effacements
+erasures-title = Effacements
+erasures-description = Chaque effacement conserve un certificat de ce qui a été supprimé et de ce qui reste dissocié. Les certificats contiennent des nombres, pas des noms.
+erasures-settings-tickets-label = Tickets demandés par la personne
+erasures-settings-tickets-keep = Conserver, dissociés
+erasures-settings-tickets-delete = Supprimer
+erasures-settings-tickets-keep-hint = Les tickets restent, avec « Personne effacée » comme demandeur.
+erasures-settings-tickets-delete-hint = Les tickets sont supprimés avec leurs commentaires et fichiers, y compris ceux encore ouverts.
+erasures-settings-save = Enregistrer
+erasures-settings-saved = Paramètres d'effacement enregistrés
+erasures-settings-save-failed = Les paramètres d'effacement n'ont pas pu être enregistrés
+erasures-list-title = Personnes effacées
+erasures-list-empty = Personne n'a été effacé de cet espace de travail.
+erasures-actor-retention = Purge de conservation
+erasures-certificate = Certificat
+erasures-certificate-erased = Effacé
+erasures-certificate-kept = Conservé
+erasures-certificate-not-yet = Pas encore effacé
+erasures-certificate-not-yet-hint = Une prochaine mise à jour de l'effacement les supprimera.
+erasures-certificate-not-reached = Hors de portée
+erasures-item-person-record = Fiche de la personne
+erasures-item-addresses = Adresses ({ $count })
+erasures-item-identity-records = Données d'identité ({ $count })
+erasures-item-activity-records = Données d'activité ({ $count })
+erasures-item-sessions = Sessions ({ $count })
+erasures-item-photos = Photos ({ $count })
+erasures-item-requested-tickets = Tickets demandés ({ $count })
+erasures-item-comments = Commentaires ({ $count })
+erasures-item-attachments = Pièces jointes ({ $count })
+erasures-item-change-history = Historique des modifications
+erasures-item-mail-copies = Copies des e-mails
+erasures-item-mail-records = Enregistrements d'e-mails ({ $count })
+erasures-item-original-messages = Messages d'origine ({ $count })
+erasures-item-notifications = Notifications ({ $count })
+erasures-item-searches = Recherches ({ $count })
+erasures-item-mail-suppressions = Blocages d'e-mails ({ $count })
+erasures-reason-content-unlinked = ce qu'elle a écrit reste, dissocié
+erasures-reason-workspace-setting = conservé, selon le paramètre de l'espace de travail
+erasures-reason-suppression-hashed = l'adresse reste bloquée, conservée uniquement sous forme de hachage à clé
+erasures-not-reached-mail-already-delivered = E-mails déjà remis à d'autres personnes
+erasures-not-reached-webhook-receivers = Copies déjà envoyées ailleurs par un webhook
+erasures-not-reached-downloaded-exports = Exports déjà téléchargés
+erasures-not-reached-backups = Sauvegardes, jusqu'à leur expiration
+
+# MACHINE TRANSLATION, pending native review
+## Paramètres : les groupes du registre, et les paramètres régionaux.
+settings-group-workspace = Espace de travail
+settings-group-people = Personnes
+settings-group-tickets = Tickets
+settings-group-email = E-mail et notifications
+settings-group-portal = Portail
+settings-group-assets = Ressources matérielles
+settings-group-data = Données et intégrations
+settings-group-server = Serveur
+settings-group-account = Compte Nosdesk
+admin-nav-regional-title = Paramètres régionaux
+admin-nav-regional-description = Fuseau horaire, pays, langue et devise
+admin-nav-team-title = Équipe
+admin-nav-team-description = Le personnel de cet espace de travail et ses rôles
+route-title-admin-regional = Paramètres régionaux
+admin-regional-title = Paramètres régionaux
+admin-regional-description = Le fuseau horaire, le pays, la langue et la devise de cet espace de travail.
+admin-regional-heading = Région
+admin-regional-never-set = Jamais défini. Ce sont les valeurs de départ de Nosdesk.
+admin-regional-time-zone = Fuseau horaire
+admin-regional-country = Pays
+admin-regional-language = Langue
+admin-regional-currency = Devise
+admin-regional-not-set = Non défini
+admin-regional-change = Modifier
+admin-regional-done = Terminé
+admin-regional-currency-follow = La devise du pays
+admin-regional-country-follow = D’après la langue
+admin-regional-effect-time-zone = Une échéance sans heure se termine à minuit dans ce fuseau horaire. { $count ->
+    [0] Aucun ticket ouvert n'en a une.
+    [one] 1 ticket ouvert en a une.
+   *[other] { $count } tickets ouverts en ont une.
+}
+admin-regional-effect-sla = Les heures SLA suivent leur propre calendrier : { $name }, { $zone }.
+admin-regional-effect-sla-link = Paramètres SLA
+admin-regional-effect-language = Utilisée pour les e-mails aux personnes qui n'ont pas choisi de langue, et pour le nouveau personnel jusqu'à ce qu'il en choisisse une.
+admin-regional-effect-currency = Utilisée pour un coût saisi sans devise.
+admin-regional-save = Enregistrer
+admin-regional-saved = Paramètres régionaux enregistrés
+admin-regional-save-error = Les paramètres régionaux n'ont pas été enregistrés
+admin-regional-load-error = Impossible de charger les paramètres régionaux
+money-currency-pick = Devise
+money-currency-pick-hint = Cet espace de travail n’a pas encore de devise. Un administrateur peut en définir une dans les paramètres régionaux.
+money-currency-needed = Choisissez la devise de ce montant
+
+# MACHINE TRANSLATION, pending native review
+exchange-rates-about = environ { $amount }
+exchange-rates-about-dated = environ { $amount } aux taux du { $date }
+exchange-rates-about-stale = environ { $amount } aux taux du { $date }, non mis à jour depuis
+exchange-rates-about-not-counting = { $about }, sans compter { $missing } (aucun taux)
+admin-exchange-rates-heading = Taux de change
+admin-exchange-rates-source = Convertir les totaux avec
+admin-exchange-rates-source-off = Aucun taux
+admin-exchange-rates-source-ecb = Taux quotidiens de la Banque centrale européenne
+admin-exchange-rates-source-ecb-owner-only = Seul le propriétaire du serveur peut les choisir, car tout le serveur les récupère
+admin-exchange-rates-source-manual = Uniquement les taux saisis ici
+admin-exchange-rates-effect-off = Les totaux indiquent chaque devise séparément. Rien n'est récupéré.
+admin-exchange-rates-effect-manual = Les totaux en d'autres devises affichent aussi un total approximatif, avec uniquement les taux saisis ici. Rien n'est récupéré.
+admin-exchange-rates-effect-ecb = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }.
+admin-exchange-rates-effect-ecb-pending = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. La première récupération a lieu dans l'heure.
+admin-exchange-rates-manual-heading = Taux saisis ici
+admin-exchange-rates-manual-wins = Un taux saisi ici remplace le taux de référence pour les deux mêmes devises.
+admin-exchange-rates-manual-only = Les totaux ne se convertissent qu'entre des devises qui ont un taux ici.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Supprimer
+admin-exchange-rates-currency = Devise
+admin-exchange-rates-rate = Taux en { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Ajouter un taux
+admin-exchange-rates-needs-currency = Définissez la devise de l'espace de travail ci-dessus pour saisir des taux.
+admin-exchange-rates-saved = Taux de change enregistrés
+admin-exchange-rates-rate-saved = Taux enregistré
+admin-exchange-rates-rate-removed = Taux supprimé
+admin-exchange-rates-save-error = Les taux de change n'ont pas été enregistrés
+admin-exchange-rates-source-default = Valeur par défaut de ce serveur ({ $source })
+admin-exchange-rates-effect-ecb-stale = Les totaux en d'autres devises affichent aussi un total approximatif. Nosdesk récupère les taux de référence publics une fois par jour et n'envoie rien sur cet espace de travail. Derniers taux : { $date }, non mis à jour depuis.
+# Aide : la page Aide, son formulaire, Vos demandes, l'e-mail de réponse et la liste de l'opérateur.
+nav-help = Aide
+help-page-title = Aide
+help-page-description = Trouvez une réponse, signalez un problème, demandez une fonctionnalité ou demandez de l'aide. Ce que vous envoyez apparaît ci-dessous avec sa réponse.
+help-row-docs-title = Rechercher dans la documentation
+help-row-docs-description = Les pages de cet espace de travail
+help-row-guide-title = Le guide Nosdesk
+help-row-problem-title = Signaler un problème
+help-row-problem-description = Quelque chose ne fonctionne pas ou semble incorrect
+help-row-feature-title = Demander une fonctionnalité
+help-row-feature-description = Quelque chose que Nosdesk ne fait pas encore
+help-row-help-title = Obtenir de l'aide
+help-row-help-description-hosted = Écrivez au support Nosdesk. La réponse arrive par e-mail et sur cette page.
+help-row-help-description-self-hosted = Demandez aux personnes qui gèrent ce serveur. La réponse arrive par e-mail et sur cette page.
+help-row-github-title = Nosdesk sur GitHub
+help-row-github-description = Les tickets publics, où vivent les demandes du projet
+help-terms = Nosdesk répond quand il le peut. Aucun délai de réponse n'est promis. Le support garanti est vendu séparément.
+help-terms-link = Offres de support
+help-account-questions = Pour votre compte, votre offre ou la facturation, écrivez à
+help-requests-title = Vos demandes
+help-requests-empty = Rien d'envoyé pour l'instant. Ce que vous envoyez depuis cette page apparaît ici, avec sa réponse.
+help-requests-error = Impossible de charger vos demandes.
+help-requests-sent = Envoyée le { $date }
+help-requests-answer-label = Réponse du { $date }
+help-requests-searched = Recherche : « { $query } »
+help-requests-link = En savoir plus
+help-requests-shipped-in = Livrée dans la version { $release }
+help-requests-planned-for = Prévue pour la version { $release }
+help-state-received = Reçue
+help-state-seen = Lue
+help-state-answered = Répondue
+help-state-planned = Prévue
+help-state-shipped = Livrée
+help-state-declined = Refusée
+help-kind-problem = Problème
+help-kind-feature = Demande de fonctionnalité
+help-kind-help = Aide
+feedback-form-title-problem = Signaler un problème
+feedback-form-title-feature = Demander une fonctionnalité
+feedback-form-title-help = Obtenir de l'aide
+feedback-form-label-problem = Que s'est-il passé ?
+feedback-form-label-feature = Qu'aimeriez-vous que Nosdesk fasse ?
+feedback-form-label-help = Pour quoi avez-vous besoin d'aide ?
+feedback-form-placeholder-problem = ex. j'ai essayé d'enregistrer un commentaire et j'ai vu une bannière rouge ; j'étais sur le menu de l'assigné juste avant.
+feedback-form-placeholder-feature = ex. envoyer un court questionnaire à la clôture d'un ticket
+feedback-form-placeholder-help = ex. les réponses d'un client n'arrivent pas sur son ticket
+feedback-form-hint = Une ou deux phrases suffisent.
+feedback-form-context-problem-hosted = Nous joignons la page d'où vous venez, la version du build, et les dernières navigations et appels API. Le tout est envoyé à l'équipe Nosdesk.
+feedback-form-context-problem-self-hosted = Nous joignons la page d'où vous venez, la version du build, et les dernières navigations et appels API. Le tout reste sur ce serveur, où ses administrateurs peuvent le lire.
+feedback-form-to-hosted = Votre message est envoyé à l'équipe Nosdesk.
+feedback-form-to-self-hosted = Votre message reste sur ce serveur, où ses administrateurs peuvent le lire.
+feedback-form-cancel = Annuler
+feedback-form-send = Envoyer
+feedback-form-error = Envoi impossible. Veuillez réessayer dans un instant.
+feedback-form-too-long = Ce texte est trop long pour être envoyé. Raccourcissez-le un peu.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk a répondu
+   *[other] Les administrateurs de ce serveur ont répondu
+} à votre { $kind ->
+    [problem] signalement de problème
+    [feature] demande de fonctionnalité
+   *[other] demande d'aide
+}
+feedback-answer-shipped-in = Livrée dans la version { $release }.
+feedback-answer-shipped = Livrée.
+feedback-answer-you-asked = Vous avez écrit :
+feedback-answer-view = Vos demandes et leurs réponses : { $url }
+admin-nav-bug-reports-title = Retours
+admin-nav-bug-reports-description = Signalements de problèmes, demandes de fonctionnalités et demandes d'aide envoyés depuis la page Aide
+route-title-admin-bug-reports = Retours
+admin-bug-reports-title = Retours
+admin-bug-reports-description = Ce que les personnes envoient depuis la page Aide, les plus récents en premier, pour tous les espaces de travail. Répondez à une demande pour définir son état ; la personne la voit dans Vos demandes et reçoit la réponse par e-mail.
+admin-bug-reports-forbidden = Cette vue est réservée aux opérateurs de la plateforme.
+admin-bug-reports-error-load = Échec du chargement des retours
+admin-bug-reports-empty-title = Rien pour l'instant
+admin-bug-reports-empty-description = Les signalements, demandes de fonctionnalités et demandes d'aide envoyés depuis la page Aide apparaîtront ici.
+admin-bug-reports-anonymous = anon
+admin-bug-reports-filter-label = Afficher
+admin-bug-reports-filter-all = Tout
+admin-bug-reports-filter-unread = Pas encore lus
+admin-bug-reports-workspace = Espace de travail { $id }
+admin-bug-reports-answered = Réponse : { $answer }
+admin-bug-reports-answer = Répondre
+admin-bug-reports-answer-title = Répondre à cette demande
+admin-bug-reports-answer-state = État
+admin-bug-reports-answer-text = Réponse
+admin-bug-reports-answer-hint = La personne qui l'a envoyée voit l'état et la réponse dans Vos demandes, et reçoit la réponse par e-mail.
+admin-bug-reports-answer-needs-state = Choisissez l'état répondue, prévue, livrée ou refusée pour écrire une réponse.
+admin-bug-reports-answer-link = Lien
+admin-bug-reports-answer-release = Version
+admin-bug-reports-answer-save = Enregistrer
+admin-bug-reports-answer-error = Impossible d'enregistrer la réponse.
+admin-bug-reports-send-to-nosdesk = Envoyer à Nosdesk
+admin-bug-reports-send-to-nosdesk-hint = Envoyer à Nosdesk ouvre un nouveau ticket public sur GitHub avec les mots de la demande et votre version de Nosdesk, rien d'autre. Relisez-le, puis publiez-le avec votre propre compte. Ce serveur n'envoie rien.

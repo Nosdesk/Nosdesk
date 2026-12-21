@@ -5,6 +5,7 @@
 import { logger } from '@nosdesk/core/utils/logger'
 import * as pool from '@nosdesk/core/sync/pool'
 import { cachePooledRows } from './ownership'
+import { noteUserFetch } from './unresolvedUsers'
 import type { SyncAggregate } from '@nosdesk/core/sync/types'
 
 /**
@@ -94,10 +95,13 @@ async function fetchMissingTickets(ids: string[], owners?: ReadonlySet<string>):
 }
 
 /**
- * Lazy reference fetcher for the `user` aggregate. Bootstrap loads
- * the full workspace user set up-front, so this only fires when an
- * unknown uuid is referenced (e.g. a comment whose author was
- * created mid-session before that user.created SSE arrived).
+ * Lazy reference fetcher for the `user` aggregate. Bootstrap loads the
+ * people the viewer may know of up-front (everyone for staff; for a
+ * requester, the staff and the people their records name), so this fires
+ * when an unknown uuid is referenced: a comment whose author was created
+ * mid-session, or someone just added to a requester's ticket. A uuid the
+ * server doesn't return is someone the viewer may not know of; it stays
+ * absent and renders with the caller's fallback.
  *
  * Lives in the sync engine (rather than the directory composable) so
  * it's installed once at hydrate-time, before any UserCell mounts.
@@ -109,6 +113,7 @@ async function fetchMissingUsers(uuids: string[], owners?: ReadonlySet<string>):
   const { default: userService } = await import('@/services/userService')
   try {
     const users = await userService.getUsersBatch(uuids)
+    noteUserFetch(uuids, users.map((u) => String(u.uuid)))
     const fetched: Array<[SyncAggregate, string]> = []
     for (const user of users) {
       fetched.push(['user', String(user.uuid)])

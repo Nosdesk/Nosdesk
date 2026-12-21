@@ -223,7 +223,13 @@ function formatDateTime(iso: string): string {
                 >
                     {{ reasonLabel(row.reason) }}
                 </span>
-                <span class="text-sm font-mono text-primary flex-1 truncate" :title="row.email">
+                <span
+                    v-if="row.erased"
+                    class="text-sm text-secondary flex-1 truncate"
+                >
+                    {{ $t('admin-suppressions-erased-address') }}
+                </span>
+                <span v-else class="text-sm font-mono text-primary flex-1 truncate" :title="row.email">
                     {{ row.email }}
                 </span>
                 <span

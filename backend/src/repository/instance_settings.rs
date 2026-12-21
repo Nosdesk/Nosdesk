@@ -15,7 +15,7 @@ use crate::utils::encryption;
 
 /// AAD for the licence blob. Binds the ciphertext to this column so a blob
 /// copied from another encrypted column does not decrypt here.
-const LICENSE_AAD: &[u8] = b"instance_settings.license_key";
+pub(crate) const LICENSE_AAD: &[u8] = b"instance_settings.license_key";
 
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = crate::schema::instance_settings)]
@@ -84,6 +84,7 @@ pub fn set_license(
     installed_by: Option<Uuid>,
 ) -> Result<(), InstanceSettingsError> {
     let kr = encryption::keyring();
+    // encrypted-column: instance_settings.license_key_encrypted
     let encrypted = kr
         .encrypt(token.as_bytes(), LICENSE_AAD)
         .map_err(|e| InstanceSettingsError::Crypto(e.to_string()))?;

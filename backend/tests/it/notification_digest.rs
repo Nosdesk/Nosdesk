@@ -57,6 +57,7 @@ fn notify(
                 channels_delivered: serde_json::json!([]),
                 interrupts: true,
                 source_sync_id: None,
+                actor_uuid: None,
             })
             .execute(c)
     });

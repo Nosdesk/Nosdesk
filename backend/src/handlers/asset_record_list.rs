@@ -198,6 +198,45 @@ pub(crate) fn costs_json(totals: &SetTotals, last: Option<&str>) -> Value {
     )
 }
 
+/// How to sort `totals`' records by cost: by what one minor unit of each
+/// currency is worth in the workspace currency, by the rates the workspace
+/// converts with, else grouped by currency. Factors only when sorting by
+/// cost with rates on and a workspace currency, and costs in more than it.
+fn cost_order(
+    conn: &mut crate::db::DbConnection,
+    totals: &SetTotals,
+    currency: Option<&str>,
+    sort: Sort,
+) -> Result<list_repo::CostOrder, Refusal> {
+    use crate::services::exchange_rates as fx;
+    let mut order = list_repo::CostOrder {
+        factors: Vec::new(),
+        home: currency.map(str::to_string),
+    };
+    let Some(currency) = currency else {
+        return Ok(order);
+    };
+    if sort != Sort::Cost || totals.costs.keys().all(|c| c == currency) {
+        return Ok(order);
+    }
+    let settings = repository::site_settings::get_site_settings(conn)?;
+    let source = fx::source_of(&settings);
+    if source == fx::Source::Off {
+        return Ok(order);
+    }
+    let rates = repository::exchange_rates::rates_for(conn, source)?;
+    order.factors = totals
+        .costs
+        .keys()
+        .filter_map(|code| {
+            let factor = fx::factor(&rates, code, currency)?.factor;
+            let exponent = money::currency(code)?.exponent;
+            Some((code.clone(), factor / 10f64.powi(i32::from(exponent))))
+        })
+        .collect();
+    Ok(order)
+}
+
 /// `GET /api/assets/records`.
 pub async fn list(mut tc: TenantConn, auth: AuthContext, req: HttpRequest) -> HttpResponse {
     let query = match parse_query(req.query_string()) {
@@ -216,11 +255,13 @@ pub async fn list(mut tc: TenantConn, auth: AuthContext, req: HttpRequest) -> Ht
             )),
             None => None,
         };
+        let cost = cost_order(conn, &totals, currency.as_deref(), query.sort)?;
         let rows = list_repo::page(
             conn,
             &filter,
             query.sort,
             query.descending,
+            &cost,
             groups.as_ref().map(|(axis, g)| (*axis, g.as_slice())),
             query.offset,
             Some(query.limit),
@@ -306,12 +347,16 @@ pub async fn export(mut tc: TenantConn, auth: AuthContext, req: HttpRequest) -> 
     let result = tc.run_result(|conn| {
         require_staff(&auth)?;
         let filter = filter_for(conn, &query)?;
-        let total = list_repo::totals(conn, &filter)?.count;
+        let totals = list_repo::totals(conn, &filter)?;
+        let total = totals.count;
+        let currency = workspace_currency(conn)?;
+        let cost = cost_order(conn, &totals, currency.as_deref(), query.sort)?;
         let rows = list_repo::page(
             conn,
             &filter,
             query.sort,
             query.descending,
+            &cost,
             None,
             0,
             Some(EXPORT_MAX),

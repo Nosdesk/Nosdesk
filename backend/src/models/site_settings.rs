@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -102,6 +102,21 @@ pub struct SiteSettings {
     /// are the domains inbound mail treats as the organisation's (see
     /// [`crate::repository::site_settings::organisation_domains`]).
     pub organisation_domains: Vec<Option<String>>,
+    /// What an erasure does with the tickets the person requested: `keep`
+    /// (the default; their requester shows as an erased person) or `delete`.
+    pub erasure_requested_tickets: String,
+    /// The workspace's country, ISO 3166-1 alpha-2; `None` until an admin
+    /// picks one. Read through [`crate::services::regional`], never directly.
+    pub country_code: Option<String>,
+    /// When an admin last saved the regional settings. `None` means never
+    /// set: `default_locale` and `default_timezone` still hold what Nosdesk
+    /// started with.
+    pub regional_confirmed_at: Option<DateTime<Utc>>,
+    pub regional_confirmed_by: Option<Uuid>,
+    /// Which rates the workspace converts totals with: `off`, `ecb` or
+    /// `manual`. `None` follows the deployment. Read through
+    /// [`crate::services::exchange_rates::source_of`], never directly.
+    pub exchange_rates: Option<String>,
 }
 
 impl SiteSettings {
@@ -194,6 +209,12 @@ pub struct UpdateSiteSettings {
     pub requester_ack_template: Option<Option<String>>,
     /// Cleaned by [`crate::utils::email_domains::clean_domains`] first.
     pub organisation_domains: Option<Vec<Option<String>>>,
+    pub erasure_requested_tickets: Option<String>,
+    /// `Some(None)` clears the country.
+    pub country_code: Option<Option<String>>,
+    pub regional_confirmed_at: Option<DateTime<Utc>>,
+    pub regional_confirmed_by: Option<Uuid>,
+    pub exchange_rates: Option<Option<String>>,
 }
 
 // API response for site settings (without internal fields)
@@ -349,4 +370,37 @@ impl From<&SiteSettings> for PublicSiteSettings {
             guest_ticket_intro_message: s.guest_ticket_intro_message.clone(),
         }
     }
+}
+
+/// What a workspace's regional settings may be set to (`GET /api/admin/regional`,
+/// and the first admin's setup form).
+#[derive(Debug, Serialize)]
+pub struct RegionalOptions {
+    /// The languages Nosdesk ships.
+    pub languages: Vec<&'static str>,
+    pub countries: Vec<CountryOption>,
+    /// The currencies a workspace can pick.
+    pub currencies: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CountryOption {
+    pub code: &'static str,
+    /// The currency the country uses, which it suggests.
+    pub currency: Option<&'static str>,
+}
+
+/// A change to the settings: a field left out keeps its value; `null` clears
+/// the country or the currency, which then follow the resolver.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionalUpdate {
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub time_zone: Option<String>,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub country: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub currency: Option<Option<String>>,
 }

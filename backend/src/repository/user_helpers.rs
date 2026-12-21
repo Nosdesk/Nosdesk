@@ -304,12 +304,7 @@ pub fn create_user_with_email(
                 addresses::Added::Added | addresses::Added::Already => {}
                 _ => return Err(addresses::held_in_workspace_error()),
             }
-            addresses::emit_person_created(
-                conn,
-                &user,
-                Some(&email),
-                Some(workspace_role.as_str()),
-            )?;
+            addresses::emit_person_created(conn, &user)?;
             return Ok((user, email.clone()));
         }
 
@@ -344,7 +339,7 @@ pub fn create_user_with_email(
                 authority,
             )?;
         }
-        addresses::emit_person_created(conn, &user, Some(&email), Some(workspace_role.as_str()))?;
+        addresses::emit_person_created(conn, &user)?;
         Ok((user, email.clone()))
     })?;
 
@@ -367,8 +362,20 @@ pub fn create_contact_with_email(
     email: String,
     email_source: Option<String>,
 ) -> Result<User, diesel::result::Error> {
-    use crate::repository::addresses::{self, Recorded, Trust};
     let _ = email_source;
+    create_named_contact(conn, new_user, Some(&email))
+}
+
+/// Create a contact of the pinned workspace under `name`, with `email` as
+/// its mail address there when given, as one of its people with no seat.
+/// Nothing signs it in. For a helpdesk import's people and the source
+/// authors it can't attach to an account.
+pub fn create_named_contact(
+    conn: &mut DbConnection,
+    new_user: crate::models::NewUser,
+    email: Option<&str>,
+) -> Result<User, diesel::result::Error> {
+    use crate::repository::addresses::{self, Recorded, Trust};
     let workspace_id =
         crate::sync::session::current_workspace_id(conn)?.ok_or(diesel::result::Error::NotFound)?;
     conn.transaction::<_, diesel::result::Error, _>(|conn| {
@@ -376,7 +383,7 @@ pub fn create_contact_with_email(
             conn,
             workspace_id,
             &new_user.name,
-            Some(&email),
+            email,
             Recorded::Typed,
             Trust::None,
             None,
@@ -385,7 +392,7 @@ pub fn create_contact_with_email(
         crate::repository::user_contact::set_display_name_if_unset(
             conn, user.uuid, &user.name, None,
         )?;
-        addresses::emit_person_created(conn, &user, Some(&email), None)?;
+        addresses::emit_person_created(conn, &user)?;
         Ok(user)
     })
 }
@@ -571,10 +578,14 @@ pub fn get_user_with_primary_email(
         signature: prefs.as_ref().and_then(|p| p.signature.clone()),
         locale: prefs.as_ref().and_then(|p| p.locale.clone()),
         timezone: prefs.as_ref().and_then(|p| p.timezone.clone()),
+        currency_code: prefs.as_ref().and_then(|p| p.currency_code.clone()),
         effective_locale: None,
         effective_timezone: None,
+        workspace_currency: None,
+        effective_currency: None,
         managed_by: Some(identity_owner(&managed, user.uuid)),
         deleted_at: user.deleted_at,
+        erased_at: user.erased_at,
     }
 }
 
@@ -663,10 +674,14 @@ pub fn get_users_with_primary_emails(
                 signature: prefs.and_then(|p| p.signature.clone()),
                 locale: prefs.and_then(|p| p.locale.clone()),
                 timezone: prefs.and_then(|p| p.timezone.clone()),
+                currency_code: prefs.and_then(|p| p.currency_code.clone()),
                 effective_locale: None,
                 effective_timezone: None,
+                workspace_currency: None,
+                effective_currency: None,
                 managed_by: Some(identity_owner(&managed, user.uuid)),
                 deleted_at: user.deleted_at,
+                erased_at: user.erased_at,
             }
         })
         .collect()

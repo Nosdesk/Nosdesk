@@ -364,6 +364,23 @@ pub async fn delta(
     // so the client asks again instead of moving its cursor past what may
     // be a withdrawal of access.
     let (actions, decided, asset_keys) = match tc.run(move |conn| {
+        // A stored `user.*` event names the person by key; it is sent as
+        // their row now (`sync::user_rows`), before the viewer's projection.
+        let mut actions = actions;
+        if let Some(workspace_id) = crate::sync::session::current_workspace_id(conn)? {
+            crate::sync::user_rows::hydrate(
+                conn,
+                actions
+                    .iter_mut()
+                    .map(|a| crate::sync::user_rows::Stored {
+                        workspace_id,
+                        aggregate: a.aggregate,
+                        event_type: &a.event_type,
+                        data: &mut a.data,
+                    })
+                    .collect(),
+            )?;
+        }
         let decided =
             crate::sync::visibility::deliveries(conn, &viewer, &actions, action_row_to_view);
         let asset_keys = crate::sync::visibility::asset_keys_for(

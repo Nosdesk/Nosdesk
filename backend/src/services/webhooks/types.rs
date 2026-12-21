@@ -49,6 +49,9 @@ pub enum WebhookEventType {
     UserCreated,
     UserUpdated,
     UserDeleted,
+    /// A person was erased: the uuid only, so a receiver can delete its own
+    /// copies of them.
+    PersonErased,
 
     // SLA events
     TicketSlaBreached,
@@ -93,6 +96,7 @@ impl WebhookEventType {
             Self::UserCreated => "user.created",
             Self::UserUpdated => "user.updated",
             Self::UserDeleted => "user.deleted",
+            Self::PersonErased => "person.erased",
             Self::TicketSlaBreached => "ticket.sla_breached",
             Self::SiteCreated => "site.created",
             Self::SiteUpdated => "site.updated",
@@ -108,7 +112,7 @@ impl WebhookEventType {
     /// Every event type, in the order the API lists them. `all()` and
     /// `from_str` both derive from this, so an event name can't be offered
     /// without also being accepted and delivered.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::TicketCreated,
         Self::TicketUpdated,
         Self::TicketDeleted,
@@ -133,6 +137,7 @@ impl WebhookEventType {
         Self::UserCreated,
         Self::UserUpdated,
         Self::UserDeleted,
+        Self::PersonErased,
         Self::TicketSlaBreached,
         Self::SiteCreated,
         Self::SiteUpdated,
@@ -213,6 +218,7 @@ impl WebhookEventType {
             "user.created" => Self::UserCreated,
             "user.updated" => Self::UserUpdated,
             "user.deleted" => Self::UserDeleted,
+            "user.erased" => Self::PersonErased,
             // A site's own edits. Its pin set, cleared or placed by the
             // geocoder, a resend when who sees it changed, and erasure carry
             // their own event types and raise nothing: a webhook is told no
@@ -278,7 +284,7 @@ mod tests {
                 | AssetDeleted | AssetLinked | AssetUnlinked | AssetRecordCreated
                 | AssetRecordUpdated | AssetRecordDeleted | ProjectAssigned | ProjectUnassigned
                 | TicketLinked | TicketUnlinked | DocumentationCreated | DocumentationUpdated
-                | UserCreated | UserUpdated | UserDeleted | TicketSlaBreached | SiteCreated
+                | UserCreated | UserUpdated | UserDeleted | PersonErased | TicketSlaBreached | SiteCreated
                 | SiteUpdated | SiteArchived | SiteRestored | AssetMoved | AssetStandinStarted
                 | AssetStandinEnded | TicketPlaceChanged => WebhookEventType::ALL.contains(&e),
             }
@@ -354,6 +360,7 @@ mod tests {
             ),
             ("documentation_page.verified", Some(DocumentationUpdated)),
             ("user.created", Some(UserCreated)),
+            ("user.erased", Some(PersonErased)),
             // Ticket<->asset and ticket<->ticket links are their own
             // sync aggregates now; the external webhook names are kept
             // stable by mapping the new event types.

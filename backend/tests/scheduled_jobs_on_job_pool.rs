@@ -52,6 +52,8 @@ const SEEDED: &[&str] = &[
     "webhook_deliveries.prune",
     "audit_log.drop_old_partitions",
     "users.purge_soft_deleted",
+    "erasure_ledger.expire_keys",
+    "erasure_ledger.retry_cleanup",
     "workspaces.purge_archived",
     "workspaces.purge_files",
     "sla.detect_breaches",
@@ -64,6 +66,12 @@ const SEEDED: &[&str] = &[
     "rules.budget_sweep",
     "rules.elapsed_fire",
     "rules.elapsed_reconcile",
+    "outbound_emails.prune_bodies",
+    "channel_messages.prune_headers",
+    "inbound_dead_letters.prune",
+    "notifications.prune_archived",
+    "search_query_log.prune",
+    "email_raw.prune",
 ];
 
 /// Jobs that still run here, but with nothing to do, and why.
@@ -94,6 +102,10 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     (
         "location.address_pins",
         "needs LOCATION_ENABLED and address packs; tests/address_pins.rs runs it",
+    ),
+    (
+        "exchange_rates.refresh",
+        "fetches over the network where wanted, and nothing here wants it; tests/it/exchange_rates.rs covers the fetch with a fixture",
     ),
     (
         "approvals.timeouts",
@@ -199,6 +211,21 @@ fn seed(conn: &mut Conn) -> Seeded {
         "INSERT INTO idempotency_keys (key, response_body, response_status, created_at) \
          VALUES ('old-key', '{}'::jsonb, 200, now() - interval '3 days')",
     );
+    // An erasure whose keys have been kept their 90 days, and whose files
+    // and search documents were never recorded gone.
+    exec(
+        conn,
+        &format!(
+            "INSERT INTO erasure_ledger (workspace_id, person_uuid, scope, basis, engine_version, \
+                                         address_hashes, key_id, certificate, keys_expire_at, \
+                                         erased_at, cleanup) \
+             VALUES ({a}, NULL, 'workspace', 'workspace_action', 1, ARRAY['hash'], 'v1', \
+                     '{{}}'::jsonb, now() - interval '1 day', now() - interval '91 days', \
+                     jsonb_build_object('person', gen_random_uuid(), 'photo_keys', '[]'::jsonb, \
+                                        'ticket_files', '[]'::jsonb, 'tickets', '[]'::jsonb, \
+                                        'comments', '[]'::jsonb))"
+        ),
+    );
     exec(
         conn,
         "INSERT INTO security_events (event_type, created_at) \
@@ -259,6 +286,7 @@ fn seed(conn: &mut Conn) -> Seeded {
         channels_delivered: serde_json::json!([]),
         interrupts: true,
         source_sync_id: None,
+        actor_uuid: None,
     };
     {
         use backend::schema::{notification_preferences, notifications, user_emails};
@@ -285,6 +313,7 @@ fn seed(conn: &mut Conn) -> Seeded {
             .expect("digest preference");
         let old = notification("Old and read");
         let due = notification("Waiting for the digest");
+        let long_archived = notification("Archived long ago");
         pinned(conn, a, |c| {
             let old_id: i32 = diesel::insert_into(notifications::table)
                 .values(old)
@@ -298,7 +327,17 @@ fn seed(conn: &mut Conn) -> Seeded {
             .execute(c)?;
             diesel::insert_into(notifications::table)
                 .values(due)
-                .execute(c)
+                .execute(c)?;
+            let archived_id: i32 = diesel::insert_into(notifications::table)
+                .values(long_archived)
+                .returning(notifications::id)
+                .get_result(c)?;
+            diesel::sql_query(
+                "UPDATE notifications SET is_read = true, archived_at = now() - interval '200 days', \
+                                          created_at = now() - interval '300 days' WHERE id = $1",
+            )
+            .bind::<Integer, _>(archived_id)
+            .execute(c)
         });
     }
     let old_delivery = pinned(conn, a, |c| {
@@ -399,6 +438,66 @@ fn seed(conn: &mut Conn) -> Seeded {
         .bind::<SqlUuid, _>(ws.a.member_uuid)
         .get_result::<Id>(c)?
         .id)
+    });
+
+    // Copies past their schedules: a sent email's body, an inbound message's
+    // headers, a dead letter, a notification archived long ago, a search,
+    // and the stored original of an inbound reply.
+    exec(
+        conn,
+        "INSERT INTO inbound_dead_letters (envelope_recipient, from_address, s3_key, reason, received_at) \
+         VALUES ('nobody@inbound.test', 'old@example.test', 'inbound/old', 'no_route', \
+                 now() - interval '40 days')",
+    );
+    pinned(conn, a, |c| {
+        diesel::sql_query(
+            "INSERT INTO outbound_emails (recipient, subject, body_text, message_id, status, \
+                                          headers_json, created_at) \
+             VALUES ('old@example.test', 'Old', 'Hi Old', '<old-body@desk.test>', 'sent', \
+                     '{\"To\": \"old@example.test\"}', now() - interval '100 days')",
+        )
+        .execute(c)?;
+        // Queued all this time: it won't be sent now.
+        diesel::sql_query(
+            "INSERT INTO outbound_emails (recipient, subject, body_text, message_id, status, created_at) \
+             VALUES ('old@example.test', 'Old', 'Hi again', '<old-pending@desk.test>', 'pending', \
+                     now() - interval '100 days')",
+        )
+        .execute(c)?;
+        diesel::sql_query(
+            "INSERT INTO channels (provider, name, config) VALUES ('email_imap', 'Old mail', '{}'::jsonb)",
+        )
+        .execute(c)?;
+        diesel::sql_query(
+            "INSERT INTO channel_messages (channel_id, external_id, direction, from_address, \
+                                           raw_metadata, received_at) \
+             SELECT max(id), '<old-headers@example.test>', 'inbound', 'old@example.test', \
+                    '{\"headers\": [[\"From\", \"Old <old@example.test>\"], [\"List-Id\", \"news\"]]}', \
+                    now() - interval '100 days' FROM channels",
+        )
+        .execute(c)?;
+        // Held for review and never processed: it goes whole.
+        diesel::sql_query(
+            "INSERT INTO channel_messages (channel_id, external_id, direction, from_address, \
+                                           raw_metadata, received_at) \
+             SELECT max(id), '<old-held@example.test>', 'inbound', 'old@example.test', \
+                    '{\"headers\": [], \"held\": {\"reason\": \"own_address\"}}', \
+                    now() - interval '100 days' FROM channels",
+        )
+        .execute(c)?;
+        diesel::sql_query(
+            "INSERT INTO search_query_log (user_uuid, query_raw, query_norm, result_count, searched_at) \
+             VALUES ($1, 'Old search', 'old search', 0, now() - interval '100 days')",
+        )
+        .bind::<SqlUuid, _>(ws.a.admin_uuid)
+        .execute(c)?;
+        diesel::sql_query(
+            "INSERT INTO comments (content, ticket_id, user_uuid, raw_source_uri, created_at) \
+             SELECT 'Old mail', id, $1, 'email_raw/old.eml', now() - interval '100 days' \
+               FROM tickets ORDER BY id LIMIT 1",
+        )
+        .bind::<SqlUuid, _>(ws.a.admin_uuid)
+        .execute(c)
     });
 
     // A reply upload nobody attached, past the claim window.
@@ -635,6 +734,16 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
     );
     gone(
         &mut conn,
+        "expired erasure ledger keys cleared",
+        "SELECT count(*) AS n FROM erasure_ledger WHERE address_hashes IS NOT NULL".into(),
+    );
+    gone(
+        &mut conn,
+        "unfinished erasure cleanup retried",
+        "SELECT count(*) AS n FROM erasure_ledger WHERE cleaned_at IS NULL".into(),
+    );
+    gone(
+        &mut conn,
         "old idempotency key pruned",
         "SELECT count(*) AS n FROM idempotency_keys WHERE key = 'old-key'".into(),
     );
@@ -782,6 +891,53 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
              AND state <> 'uploaded'",
             seeded.stalled_workspace_import
         ),
+    );
+    gone(
+        &mut conn,
+        "an old sent email's body and headers let go",
+        "SELECT count(*) AS n FROM outbound_emails WHERE message_id = '<old-body@desk.test>' \
+         AND (body_pruned_at IS NULL OR body_text <> '' OR headers_json <> '{}'::jsonb)"
+            .into(),
+    );
+    gone(
+        &mut conn,
+        "an old inbound message's headers let go, its automated mark kept",
+        "SELECT count(*) AS n FROM channel_messages WHERE external_id = '<old-headers@example.test>' \
+         AND (raw_metadata ? 'headers' OR NOT raw_metadata @> '{\"automated\": true}'::jsonb)"
+            .into(),
+    );
+    gone(
+        &mut conn,
+        "mail queued 90 days lets go of its body and is never sent",
+        "SELECT count(*) AS n FROM outbound_emails WHERE message_id = '<old-pending@desk.test>' \
+         AND (body_pruned_at IS NULL OR body_text <> '' OR status <> 'dead')"
+            .into(),
+    );
+    gone(
+        &mut conn,
+        "old unprocessed held message removed",
+        "SELECT count(*) AS n FROM channel_messages WHERE external_id = '<old-held@example.test>'"
+            .into(),
+    );
+    gone(
+        &mut conn,
+        "old dead letter pruned",
+        "SELECT count(*) AS n FROM inbound_dead_letters WHERE s3_key = 'inbound/old'".into(),
+    );
+    gone(
+        &mut conn,
+        "notification archived long ago pruned",
+        "SELECT count(*) AS n FROM notifications WHERE title = 'Archived long ago'".into(),
+    );
+    gone(
+        &mut conn,
+        "old search pruned",
+        "SELECT count(*) AS n FROM search_query_log WHERE query_norm = 'old search'".into(),
+    );
+    gone(
+        &mut conn,
+        "old original message let go",
+        "SELECT count(*) AS n FROM comments WHERE raw_source_uri = 'email_raw/old.eml'".into(),
     );
     gone(
         &mut conn,

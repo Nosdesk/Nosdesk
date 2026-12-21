@@ -449,8 +449,6 @@ user-menu-administration = Administration
 user-menu-team = Team
 user-menu-plan-billing = Plan and billing
 user-menu-help = Help
-user-menu-contact-support = Contact support
-user-menu-report-problem = Report a problem
 user-menu-sign-out = Sign out
 user-menu-guest-name = Guest
 
@@ -477,22 +475,75 @@ trial-notice-manage-billing-aria = Manage billing, opens your Nosdesk account in
 trial-notice-opens-account = Opens your Nosdesk account in a new tab
 trial-notice-dismiss = Dismiss trial reminder
 
-# In-app bug report modal. Workspace-local diagnostics; the data
-# never leaves the operator's deployment.
-bug-report-modal-title = Report a problem
-bug-report-modal-description-label = What happened?
-bug-report-modal-description-placeholder = e.g. tried to save a comment and saw a red banner; was on the assignee dropdown just before.
-bug-report-modal-description-hint = A sentence or two is plenty.
-bug-report-modal-attachments-hint-self-hosted = We attach the current page, build version, and the last few navigations and API calls. The report stays on this server, for its administrators to read.
-bug-report-modal-attachments-hint-hosted = We attach the current page, build version, and the last few navigations and API calls. The report goes to the Nosdesk team.
-bug-report-modal-support-hint = For account or billing questions, contact support:
-bug-report-modal-cancel = Cancel
-bug-report-modal-submit = Send report
-bug-report-success-toast-title = Report sent
-bug-report-success-toast-body-self-hosted = Thanks. This server's administrators can read it.
-bug-report-success-toast-body-hosted = Thanks. It's on its way to the Nosdesk team.
-bug-report-error-toast-title = Couldn't send report
-bug-report-error-toast-body = Try again in a moment.
+# Help: the one place for help, problem reports, feature requests and the
+# person's own requests (the Help page, its form and Your requests).
+nav-help = Help
+help-page-title = Help
+help-page-description = Find an answer, report a problem, ask for a feature or ask for help. What you send shows below with its answer.
+help-row-docs-title = Search the documentation
+help-row-docs-description = This workspace's own pages
+help-row-guide-title = The Nosdesk guide
+help-row-problem-title = Report a problem
+help-row-problem-description = Something broke or looks wrong
+help-row-feature-title = Ask for a feature
+help-row-feature-description = Something Nosdesk doesn't do yet
+help-row-help-title = Get help
+help-row-help-description-hosted = Write to Nosdesk support. The answer comes by email and on this page.
+help-row-help-description-self-hosted = Ask the people who run this server. The answer comes by email and on this page.
+help-row-github-title = Nosdesk on GitHub
+help-row-github-description = Public issues, where the project's requests live
+help-terms = Nosdesk answers when it can. There is no promised response time. Guaranteed support is sold separately.
+help-terms-link = Support plans
+help-account-questions = For your account, plan or billing, email
+help-requests-title = Your requests
+help-requests-empty = Nothing sent yet. What you send from this page shows here, with its answer.
+help-requests-error = Couldn't load your requests.
+help-requests-sent = Sent { $date }
+help-requests-answer-label = Answered { $date }
+help-requests-searched = Searched for "{ $query }"
+help-requests-link = More about this
+help-requests-shipped-in = Shipped in { $release }
+help-requests-planned-for = Planned for { $release }
+help-state-received = Received
+help-state-seen = Seen
+help-state-answered = Answered
+help-state-planned = Planned
+help-state-shipped = Shipped
+help-state-declined = Declined
+help-kind-problem = Problem
+help-kind-feature = Feature request
+help-kind-help = Help
+feedback-form-title-problem = Report a problem
+feedback-form-title-feature = Ask for a feature
+feedback-form-title-help = Get help
+feedback-form-label-problem = What happened?
+feedback-form-label-feature = What would you like Nosdesk to do?
+feedback-form-label-help = What do you need help with?
+feedback-form-placeholder-problem = e.g. tried to save a comment and saw a red banner; was on the assignee dropdown just before.
+feedback-form-placeholder-feature = e.g. send a short survey when a ticket is closed
+feedback-form-placeholder-help = e.g. replies from one customer don't reach their ticket
+feedback-form-hint = A sentence or two is plenty.
+feedback-form-context-problem-hosted = We attach the page you came from, the build version, and the last few navigations and API calls. It goes to the Nosdesk team.
+feedback-form-context-problem-self-hosted = We attach the page you came from, the build version, and the last few navigations and API calls. It stays on this server, for its administrators to read.
+feedback-form-to-hosted = It goes to the Nosdesk team.
+feedback-form-to-self-hosted = It stays on this server, for its administrators to read.
+feedback-form-cancel = Cancel
+feedback-form-send = Send
+feedback-form-error = Couldn't send. Try again in a moment.
+feedback-form-too-long = This is too long to send. Shorten it a little.
+# The email that brings a person the answer to what they sent.
+feedback-answer-subject = { $from ->
+    [hosted] Nosdesk
+   *[other] This server's administrators
+} answered your { $kind ->
+    [problem] problem report
+    [feature] feature request
+   *[other] request for help
+}
+feedback-answer-shipped-in = Shipped in { $release }.
+feedback-answer-shipped = Shipped.
+feedback-answer-you-asked = You wrote:
+feedback-answer-view = Your requests and their answers: { $url }
 
 # Contact support (Cloud only).
 contact-support-title = Contact support
@@ -661,6 +712,17 @@ settings-save = Save
 settings-saving = Saving...
 settings-localization-saved = Language and timezone preferences saved
 settings-localization-save-failed = Failed to save preferences
+
+# The currency a person reads totals in (display only).
+settings-display-currency-title = Currency
+settings-display-currency-label = Show totals in
+settings-display-currency-follow = Workspace currency
+settings-display-currency-workspace-none = Not set for this workspace
+settings-display-currency-effect = Amounts always show in their own currency, and new amounts start in the workspace's. While exchange rates are on, totals in other currencies also show an approximate total in this currency.
+settings-display-currency-search-placeholder = Search currencies
+settings-display-currency-no-matches = No currencies match that search
+settings-display-currency-saved = Currency preference saved
+settings-display-currency-save-failed = Failed to save the currency preference
 
 # Footer on an agent reply sent with no email channel (replies to it are lost).
 reply-email-reply-elsewhere = Replies to this email don't reach us. To reply, open your request:
@@ -959,6 +1021,7 @@ admin-suppressions-error-add = Failed to add suppression
 admin-suppressions-error-remove = Failed to remove
 admin-suppressions-reason-hard-bounce = hard bounce
 admin-suppressions-reason-manual = manual
+admin-suppressions-erased-address = Erased address
 
 # Admin: outbound email queue (EmailQueueView).
 admin-email-queue-title = Outbound email queue
@@ -1409,12 +1472,6 @@ admin-search-empty = No settings match "{ $query }"
 admin-clear-search = Clear search
 admin-index-subtitle = Manage your system settings, integrations, and workspace configuration
 
-admin-nav-group-tickets = Tickets & Workflow
-admin-nav-group-help-portal = Help portal
-admin-nav-group-integrations = Integrations
-admin-nav-group-compliance = Compliance
-admin-nav-group-appearance = Appearance & Notifications
-admin-nav-group-system = System
 
 admin-nav-groups-title = Groups
 admin-nav-groups-description = Manage user groups and memberships
@@ -1865,7 +1922,6 @@ admin-search-mgmt-rebuild-error-unexpected = An unexpected error occurred while 
 # of SMTP env vars plus a "send test" form.
 # Hosted only: shown instead of the platform SMTP relay (Nosdesk-managed infra).
 # Email delivery: the consolidated outbound-email admin page + its nav group.
-admin-nav-group-communication = Communication
 admin-nav-email-delivery-title = Email delivery
 admin-nav-email-delivery-description = Sending identity, domain, and delivery activity
 route-title-admin-email-delivery = Email delivery
@@ -1918,22 +1974,33 @@ admin-channels-held-result-nothing = Processed; nothing was created.
 admin-channels-held-error = Could not process the message
 admin-nav-unrouted-inbound-title = Unrouted inbound
 admin-nav-unrouted-inbound-description = Forwarded mail that matched no address
-admin-nav-bug-reports-title = Bug reports
-admin-nav-bug-reports-description = User-submitted "Report a problem" reports
-route-title-admin-bug-reports = Bug reports
-admin-bug-reports-title = Bug reports
-admin-bug-reports-description = Reports submitted from the in-app "Report a problem" modal, newest first, across every workspace.
+admin-nav-bug-reports-title = Feedback
+admin-nav-bug-reports-description = Problem reports, feature requests and requests for help from the Help page
+route-title-admin-bug-reports = Feedback
+admin-bug-reports-title = Feedback
+admin-bug-reports-description = What people send from the Help page, newest first, across every workspace. Answer one to set its state; the person sees it in Your requests and gets the answer by email.
 admin-bug-reports-forbidden = This view is available to platform operators only.
-admin-bug-reports-error-load = Failed to load bug reports
-admin-bug-reports-empty-title = No bug reports
-admin-bug-reports-empty-description = Nothing has been reported yet. Submissions from the "Report a problem" modal will appear here.
+admin-bug-reports-error-load = Failed to load feedback
+admin-bug-reports-empty-title = Nothing here
+admin-bug-reports-empty-description = Problem reports, feature requests and requests for help from the Help page will appear here.
 admin-bug-reports-anonymous = anon
-admin-bug-reports-col-received = Received
-admin-bug-reports-col-workspace = Workspace
-admin-bug-reports-col-reporter = Reporter
-admin-bug-reports-col-description = Description
-admin-bug-reports-col-url = URL
-admin-bug-reports-col-build = Build
+admin-bug-reports-filter-label = Show
+admin-bug-reports-filter-all = All
+admin-bug-reports-filter-unread = Not read yet
+admin-bug-reports-workspace = Workspace { $id }
+admin-bug-reports-answered = Answer: { $answer }
+admin-bug-reports-answer = Answer
+admin-bug-reports-answer-title = Answer this request
+admin-bug-reports-answer-state = State
+admin-bug-reports-answer-text = Answer
+admin-bug-reports-answer-hint = The person who sent it sees the state and answer in Your requests, and gets the answer by email.
+admin-bug-reports-answer-needs-state = Set the state to answered, planned, shipped or declined to write an answer.
+admin-bug-reports-answer-link = Link
+admin-bug-reports-answer-release = Release
+admin-bug-reports-answer-save = Save
+admin-bug-reports-answer-error = Couldn't save the answer.
+admin-bug-reports-send-to-nosdesk = Send to Nosdesk
+admin-bug-reports-send-to-nosdesk-hint = Send to Nosdesk opens a new public issue on GitHub with the request's words and your Nosdesk version, nothing else. Read it, then post it under your own account. This server sends nothing.
 admin-unrouted-title = Unrouted inbound mail
 admin-unrouted-description = Forwarded mail that passed spam and virus scans but matched no active forwarding address, usually a mistyped or stale forward target.
 admin-unrouted-count-label = in the last 7 days
@@ -2089,7 +2156,7 @@ admin-api-tokens-revoke-warning = This action cannot be undone. Any systems usin
 admin-api-tokens-revoking = Revoking...
 admin-api-tokens-modal-scopes-label = Permissions
 admin-api-tokens-scope-access-full = Full access
-admin-api-tokens-scope-access-full-desc = Everything the selected user can do.
+admin-api-tokens-scope-access-full-desc = Everything the selected user can do through the API.
 admin-api-tokens-scope-access-read = Read-only
 admin-api-tokens-scope-access-read-desc = Read every area except the audit log.
 admin-api-tokens-scope-access-custom = Custom
@@ -2108,6 +2175,10 @@ admin-api-tokens-scope-domain-places = Places
 admin-api-tokens-scope-domain-analytics = Analytics
 admin-api-tokens-scope-domain-admin = Admin settings
 admin-api-tokens-scope-domain-audit = Audit log
+admin-api-tokens-mcp-access = MCP access
+admin-api-tokens-mcp-endpoint = MCP endpoint
+admin-api-tokens-mcp-endpoint-hint = Give an AI agent this address and a token with MCP access. Read lets it search and read; write also lets it add internal notes and change or open tickets.
+admin-api-tokens-scope-mcp-desc = Lets an AI agent use this token. Not included in Full access.
 admin-api-tokens-scope-custom-empty = Select at least one permission.
 admin-api-tokens-scope-chip-full = Full access
 admin-api-tokens-scope-chip-readonly = Read-only
@@ -2887,6 +2958,7 @@ admin-webhooks-event-documentation-updated = Documentation Updated
 admin-webhooks-event-user-created = User Created
 admin-webhooks-event-user-updated = User Updated
 admin-webhooks-event-user-deleted = User Deleted
+admin-webhooks-event-person-erased = Person Erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA Breached
 admin-webhooks-event-asset-created = Asset Created
 admin-webhooks-event-asset-deleted = Asset Deleted
@@ -5970,6 +6042,7 @@ ticket-detail-print-asset-fallback = Unnamed asset
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Visible to staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Reply to the requester... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Add an internal note... (@ to mention, # for a ticket)
@@ -6058,7 +6131,6 @@ ticket-comments-action-delete-comment = Delete comment
 ticket-comments-action-delete-voice = Delete voice message
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Voice Message
-ticket-comments-print-unknown-author = Unknown
 ticket-comments-show-quoted-thread = Show quoted thread
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Show quoted reply ({ $lines } line)
@@ -6088,8 +6160,6 @@ ticket-activity-channel-slack = Slack
 ticket-activity-channel-teams = Microsoft Teams
 ticket-activity-channel-discord = Discord
 ticket-activity-actor-title-subject = { $name } — Subject: { $subject }
-ticket-activity-actor-title-named = { $name } <{ $email }>
-ticket-activity-actor-title-named-subject = { $name } <{ $email }> — Subject: { $subject }
 ticket-activity-to-assignee = to { $name }
 ticket-activity-made-changes = made { $count } { $count ->
     [one] change
@@ -12500,3 +12570,185 @@ import-export-sites = Export sites
 import-export-sites-help = Or start from the sites you have: Export sites saves them in these columns, to edit and import back.
 import-export-sites-failed = The sites couldn’t be exported. Try again.
 # End of location 1.2, typed locations and the sites export.
+
+## Erasing a person: a workspace's contact, erased by its admins. Copy says
+## "unlinked", never "anonymised": what they wrote stays, with no name on it.
+person-erased = Erased person
+# Someone a requester may not know of, named in a reply they can read.
+person-unseen = Someone
+person-erasure-action-title = Erase { $name }
+person-erasure-action-description = Their name, addresses, photo, sign-ins and settings go now, with no grace period and no undo. Their comments and attachments stay, unlinked from them.
+person-erasure-button = Erase
+person-erasure-refused-held = This person is on hold. Release the hold to erase them.
+person-erasure-refused-account = This person has a Nosdesk account beyond this workspace, so they can't be erased here yet.
+person-erasure-refused-named-elsewhere = Another workspace's records name this person, so they can't be erased here yet.
+person-erasure-refused-absorbed = This contact was merged into an account.
+person-erasure-refused-already-erased = This person was erased already.
+person-erasure-hold-off = No hold. A hold stops anyone erasing this person, for a dispute or a legal matter.
+person-erasure-hold-on = On hold: { $reason }
+person-erasure-hold-place = Place hold
+person-erasure-hold-release = Release hold
+person-erasure-hold-reason = Why they're held
+person-erasure-hold-failed = The hold couldn't be changed
+person-erasure-done = Person erased
+person-erasure-failed = The person couldn't be erased
+person-erasure-modal-title = Erase this person?
+person-erasure-modal-warning = { $name } is erased as soon as you confirm. This can't be undone.
+person-erasure-modal-removes = This removes:
+person-erasure-modal-keeps = This keeps, unlinked from them and shown as "Erased person":
+person-erasure-item-identity = Their name, photo, settings and { $addresses ->
+    [one] { $addresses } address
+   *[other] { $addresses } addresses
+}
+person-erasure-item-sessions = Their sign-ins ({ $sessions ->
+    [one] { $sessions } session
+   *[other] { $sessions } sessions
+})
+person-erasure-item-tickets-deleted = { $count ->
+    [one] { $count } ticket they requested
+   *[other] { $count } tickets they requested
+} (this workspace deletes them)
+person-erasure-item-comments = { $comments ->
+    [one] { $comments } comment
+   *[other] { $comments } comments
+} and { $attachments ->
+    [one] { $attachments } attachment
+   *[other] { $attachments } attachments
+}
+person-erasure-item-tickets-kept = { $count ->
+    [one] { $count } ticket they requested
+   *[other] { $count } tickets they requested
+}
+person-erasure-open-tickets-kept = { $count ->
+    [one] { $count } ticket they requested is still open. It stays open with "Erased person" as the requester, and can't be answered by email.
+   *[other] { $count } tickets they requested are still open. They stay open with "Erased person" as the requester, and can't be answered by email.
+}
+person-erasure-open-tickets-deleted = { $count ->
+    [one] { $count } ticket they requested is still open. It is deleted with the others.
+   *[other] { $count } tickets they requested are still open. They are deleted with the others.
+}
+person-erasure-cancel = Cancel
+person-erasure-confirm = Erase now
+
+admin-nav-erasures-title = Erasures
+admin-nav-erasures-description = People erased from this workspace, each with a certificate, and what an erasure does with their tickets
+route-title-admin-erasures = Erasures
+erasures-title = Erasures
+erasures-description = Each erasure keeps a certificate of what was removed and what stays unlinked. Certificates hold counts, not names.
+erasures-settings-tickets-label = Tickets the person requested
+erasures-settings-tickets-keep = Keep, unlinked
+erasures-settings-tickets-delete = Delete
+erasures-settings-tickets-keep-hint = The tickets stay, with "Erased person" as their requester.
+erasures-settings-tickets-delete-hint = The tickets are deleted with their comments and files, open ones included.
+erasures-settings-save = Save
+erasures-settings-saved = Erasure settings saved
+erasures-settings-save-failed = Erasure settings couldn't be saved
+erasures-list-title = Erased people
+erasures-list-empty = Nobody has been erased from this workspace.
+erasures-actor-retention = Retention purge
+erasures-certificate = Certificate
+erasures-certificate-erased = Erased
+erasures-certificate-kept = Kept
+erasures-certificate-not-yet = Not erased yet
+erasures-certificate-not-yet-hint = A later update to erasure removes these.
+erasures-certificate-not-reached = Out of reach
+erasures-item-person-record = Person record
+erasures-item-addresses = Addresses ({ $count })
+erasures-item-identity-records = Identity records ({ $count })
+erasures-item-activity-records = Activity records ({ $count })
+erasures-item-sessions = Sessions ({ $count })
+erasures-item-photos = Photos ({ $count })
+erasures-item-requested-tickets = Requested tickets ({ $count })
+erasures-item-comments = Comments ({ $count })
+erasures-item-attachments = Attachments ({ $count })
+erasures-item-change-history = Change history
+erasures-item-mail-copies = Mail copies
+erasures-item-mail-records = Mail records ({ $count })
+erasures-item-original-messages = Original messages ({ $count })
+erasures-item-notifications = Notifications ({ $count })
+erasures-item-searches = Searches ({ $count })
+erasures-item-mail-suppressions = Mail suppressions ({ $count })
+erasures-reason-content-unlinked = what they wrote stays, unlinked
+erasures-reason-workspace-setting = kept, as the workspace's setting says
+erasures-reason-suppression-hashed = the address stays blocked, kept only as a keyed hash
+erasures-not-reached-mail-already-delivered = Mail already delivered to other people
+erasures-not-reached-webhook-receivers = Copies a webhook already sent elsewhere
+erasures-not-reached-downloaded-exports = Exports someone already downloaded
+erasures-not-reached-backups = Backups, until they age out
+
+## Settings: the registry's groups, and Regional settings.
+settings-group-workspace = Workspace
+settings-group-people = People
+settings-group-tickets = Tickets
+settings-group-email = Email and notifications
+settings-group-portal = Portal
+settings-group-assets = Assets
+settings-group-data = Data and integrations
+settings-group-server = Server
+settings-group-account = Nosdesk account
+admin-nav-regional-title = Regional settings
+admin-nav-regional-description = Time zone, country, language and currency
+admin-nav-team-title = Team
+admin-nav-team-description = Staff in this workspace and their roles
+route-title-admin-regional = Regional settings
+admin-regional-title = Regional settings
+admin-regional-description = The time zone, country, language and currency this workspace works in.
+admin-regional-heading = Region
+admin-regional-never-set = Never set. These are the values Nosdesk started with.
+admin-regional-time-zone = Time zone
+admin-regional-country = Country
+admin-regional-language = Language
+admin-regional-currency = Currency
+admin-regional-not-set = Not set
+admin-regional-change = Change
+admin-regional-done = Done
+admin-regional-currency-follow = The country's currency
+admin-regional-country-follow = From the language
+admin-regional-effect-time-zone = A due date with no time ends at midnight in this time zone. { $count ->
+    [0] No open tickets have one.
+    [one] 1 open ticket has one.
+   *[other] { $count } open tickets have one.
+}
+admin-regional-effect-sla = SLA hours use their own calendar: { $name }, { $zone }.
+admin-regional-effect-sla-link = SLA settings
+admin-regional-effect-language = Used for mail to people who have not chosen a language, and for new staff until they choose.
+admin-regional-effect-currency = Used for a cost entered with no currency.
+admin-regional-save = Save
+admin-regional-saved = Regional settings saved
+admin-regional-save-error = Regional settings were not saved
+admin-regional-load-error = Regional settings could not be loaded
+money-currency-pick = Currency
+money-currency-pick-hint = This workspace has no currency yet. An admin can set one in Regional settings.
+money-currency-needed = Choose the currency this amount is in
+
+# Exchange rates: an approximate total in the reader's currency, display only.
+exchange-rates-about = about { $amount }
+exchange-rates-about-dated = about { $amount } at rates of { $date }
+exchange-rates-about-stale = about { $amount } at rates of { $date }, not updated since
+exchange-rates-about-not-counting = { $about }, not counting { $missing } (no rate)
+admin-exchange-rates-heading = Exchange rates
+admin-exchange-rates-source = Convert totals with
+admin-exchange-rates-source-off = No rates
+admin-exchange-rates-source-ecb = European Central Bank daily rates
+admin-exchange-rates-source-ecb-owner-only = Only the server's owner can choose these, since the whole server fetches them
+admin-exchange-rates-source-manual = Only rates entered here
+admin-exchange-rates-effect-off = Totals list each currency on its own. Nothing is fetched.
+admin-exchange-rates-effect-manual = Totals in other currencies also show an approximate total, using only the rates entered here. Nothing is fetched.
+admin-exchange-rates-effect-ecb = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }.
+admin-exchange-rates-effect-ecb-pending = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. The first fetch runs within the hour.
+admin-exchange-rates-manual-heading = Rates entered here
+admin-exchange-rates-manual-wins = A rate entered here is used instead of the reference rate for the same two currencies.
+admin-exchange-rates-manual-only = Totals convert only between currencies that have a rate here.
+admin-exchange-rates-pair = 1 { $base } = { $rate } { $quote }
+admin-exchange-rates-remove = Remove
+admin-exchange-rates-currency = Currency
+admin-exchange-rates-rate = Rate in { $quote }
+admin-exchange-rates-rate-placeholder = 1.52
+admin-exchange-rates-add = Add rate
+admin-exchange-rates-needs-currency = Set the workspace currency above to enter rates.
+admin-exchange-rates-saved = Exchange rates saved
+admin-exchange-rates-rate-saved = Rate saved
+admin-exchange-rates-rate-removed = Rate removed
+admin-exchange-rates-save-error = Exchange rates were not saved
+admin-exchange-rates-source-default = This server's default ({ $source })
+admin-exchange-rates-effect-ecb-stale = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }, not updated since.

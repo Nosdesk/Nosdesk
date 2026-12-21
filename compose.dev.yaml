@@ -92,6 +92,11 @@ services:
         - action: sync+restart
           path: ./i18n
           target: /i18n
+        # Debug builds `include_str!` the sync manifests to check every
+        # emitted payload key against them (src/sync/manifest.rs).
+        - action: sync+restart
+          path: ./backend/sync-models
+          target: /app/sync-models
         # Manifest changes need cargo to re-resolve dependencies.
         # `sync+restart` syncs the file then restarts bacon, which
         # re-runs `cargo run` and picks up the new deps. Cheaper

@@ -190,8 +190,29 @@ impl Harness {
         })
     }
 
-    /// Run the dispatcher until it claims nothing.
+    /// Run the dispatcher until every event has run or gone dead. An event a
+    /// transient error put back (a lock timeout on a loaded test database)
+    /// is made due and runs again, so a test reads what its rules did, not
+    /// whether a retry had come due yet.
     pub async fn drain(&self) {
+        for _ in 0..MAX_ATTEMPTS {
+            self.drain_leaving_retries().await;
+            let waiting: i64 = self.bypass(|c| {
+                rule_event_outbox::table
+                    .filter(rule_event_outbox::dead_at.is_null())
+                    .count()
+                    .get_result(c)
+            });
+            if waiting == 0 {
+                return;
+            }
+            self.due_now();
+        }
+    }
+
+    /// Run the dispatcher until it claims nothing, leaving an event a
+    /// transient error rescheduled where the backoff put it.
+    pub async fn drain_leaving_retries(&self) {
         for _ in 0..50 {
             if self.engine.dispatch_batch().await.expect("dispatch") == 0 {
                 return;
@@ -744,7 +765,7 @@ async fn a_transient_error_retries_the_event_without_a_failed_row() {
     let ticket = h.ticket(a, "Printer offline");
 
     let lock = h.hold_ticket_lock(a, ticket);
-    h.drain().await;
+    h.drain_leaving_retries().await;
     assert!(
         h.applications(a, first).is_empty(),
         "no row for a transient error"
@@ -910,7 +931,7 @@ async fn the_last_attempt_records_the_failure_and_dead_letters_the_event() {
     });
 
     let lock = h.hold_ticket_lock(a, ticket);
-    h.drain().await;
+    h.drain_leaving_retries().await;
     drop(lock);
 
     let failed = h.applications(a, rule);

@@ -20,7 +20,11 @@ fn emit(conn: &mut DbConnection, event_type: &'static str, data: serde_json::Val
     record(
         conn,
         SyncEmit {
-            aggregate: SyncAggregate::Ticket,
+            aggregate: if event_type.starts_with("comment.") {
+                SyncAggregate::Comment
+            } else {
+                SyncAggregate::Ticket
+            },
             aggregate_id: "1".into(),
             op: SyncOp::Update,
             event_type,
@@ -192,6 +196,7 @@ fn a_derived_notification_persists_once_per_event_recipient_and_type() {
         channels_delivered: serde_json::json!([]),
         interrupts: true,
         source_sync_id: Some(4242),
+        actor_uuid: None,
     };
     let inserted = |conn: &mut DbConnection| {
         diesel::insert_into(notifications::table)

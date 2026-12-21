@@ -29,7 +29,7 @@ use crate::utils::encryption;
 /// different workspace's row fails to decrypt.
 const WS_EMAIL_AAD_TAG: &[u8] = b".nosdesk.workspace.email.v1";
 
-fn ws_email_aad(workspace_id: i32) -> Vec<u8> {
+pub(crate) fn ws_email_aad(workspace_id: i32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + WS_EMAIL_AAD_TAG.len());
     buf.extend_from_slice(&workspace_id.to_be_bytes());
     buf.extend_from_slice(WS_EMAIL_AAD_TAG);
@@ -142,6 +142,7 @@ pub fn set_password(
     use crate::schema::workspace_email_settings::dsl as w;
 
     let kr = encryption::keyring();
+    // encrypted-column: workspace_email_settings.encrypted_smtp_password
     let aad = ws_email_aad(workspace_id);
     let encrypted = kr
         .encrypt(plaintext.as_bytes(), &aad)
@@ -221,7 +222,7 @@ pub fn decrypt_password(row: &WorkspaceEmailSettings) -> Result<Option<String>, 
 /// workspace-bound so it can't be lifted to another workspace.
 const WS_DKIM_AAD_TAG: &[u8] = b".nosdesk.workspace.dkim.v1";
 
-fn ws_dkim_aad(workspace_id: i32) -> Vec<u8> {
+pub(crate) fn ws_dkim_aad(workspace_id: i32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + WS_DKIM_AAD_TAG.len());
     buf.extend_from_slice(&workspace_id.to_be_bytes());
     buf.extend_from_slice(WS_DKIM_AAD_TAG);
@@ -315,6 +316,7 @@ pub fn provision_dkim(
     let selector = selector_for_key(spki.as_bytes());
 
     let kr = encryption::keyring();
+    // encrypted-column: workspace_email_settings.encrypted_dkim_private_key
     let aad = ws_dkim_aad(workspace_id);
     let encrypted = kr
         .encrypt(private_pem.as_bytes(), &aad)

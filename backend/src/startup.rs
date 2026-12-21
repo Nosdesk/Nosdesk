@@ -58,6 +58,8 @@ pub struct AppState {
     pub auth_limiter_data: web::Data<RequestLimiter>,
     pub frontend_logs_limiter_data: web::Data<RequestLimiter>,
     pub client_errors_limiter_data: web::Data<RequestLimiter>,
+    /// The MCP endpoint's per-token quota (`handlers::mcp`).
+    pub mcp_limiter_data: web::Data<RequestLimiter>,
     pub storage_data: web::Data<Arc<dyn crate::utils::storage::Storage>>,
     /// Whether location is on for this server (`LOCATION_ENABLED`) and where
     /// map tiles come from (`TILE_BASE`), for the security headers and
@@ -508,6 +510,7 @@ pub fn build_state(
     let auth_limiter_data = web::Data::new(limiters.auth);
     let frontend_logs_limiter_data = web::Data::new(limiters.frontend_logs);
     let client_errors_limiter_data = web::Data::new(limiters.client_errors);
+    let mcp_limiter_data = web::Data::new(limiters.mcp);
 
     if host == "0.0.0.0" {
         warn!("Server bound to all interfaces (0.0.0.0)");
@@ -610,6 +613,7 @@ pub fn build_state(
             auth_limiter_data,
             frontend_logs_limiter_data,
             client_errors_limiter_data,
+            mcp_limiter_data,
             storage_data,
             map_tiles_data,
             inbound_s3_data,
@@ -903,6 +907,12 @@ pub fn configure_app(
             .route("/uploads/users/avatars/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/banners/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/thumbs/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
+            // A person's own photos, one prefix each (`users/{uuid}/`). The
+            // uuid pattern keeps it off the three folders above.
+            .route(
+                "/uploads/users/{person:[0-9a-fA-F-]{36}}/{filename}",
+                web::get().to(crate::handlers::serve_person_photo),
+            )
             // Workspace-scoped branding first. The legacy route below is
             // single-segment (not `{filename:.*}`) so it cannot swallow this
             // two-segment path, which a greedy tail pattern would.
@@ -1146,6 +1156,9 @@ pub fn configure_app(
                     // platform middleware sorts each by surface; the
                     // support gate wraps every support route.
                     .configure(crate::handlers::internal_support::config)
+                    // What people send Nosdesk from the Help page: the
+                    // operator console's list and its answer.
+                    .configure(crate::handlers::internal_feedback::config)
             )
 
             // === PLUGIN SANDBOX (unauthenticated; token-gated) ===
@@ -1176,6 +1189,10 @@ pub fn configure_app(
                     // must satisfy the route's required scope; cookie sessions
                     // and un-narrowed tokens carry `full` and short-circuit.
                     .wrap(actix_web::middleware::from_fn(crate::middleware::dual_auth_middleware))
+
+                    // The MCP endpoint agents reach with an API token, with its
+                    // own per-token quota inside the scope's per-address one.
+                    .configure(crate::handlers::mcp::config_limited(state.mcp_limiter_data.clone()))
 
                     // Authentication Provider management (admin only) - simplified for environment-based config
                     .configure(crate::handlers::auth_providers::config)
@@ -1358,6 +1375,11 @@ pub fn configure_app(
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)
                     .configure(crate::handlers::asset_settings::config)
+                    .configure(crate::handlers::regional::config)
+                    .configure(crate::handlers::exchange_rates::config)
+                    // Erasing a person: preview, erase, holds, the Erasures
+                    // list and the requested-tickets setting (workspace admins).
+                    .configure(crate::handlers::person_erasure::config)
                     .configure(crate::handlers::approvals::config)
                     .configure(crate::handlers::widget::config)
                     .configure(crate::handlers::teams::config)
@@ -1556,6 +1578,9 @@ pub struct RequestLimiters {
     pub auth: RequestLimiter,
     pub frontend_logs: RequestLimiter,
     pub client_errors: RequestLimiter,
+    /// One bucket per API token on the MCP endpoint, so one agent in a loop
+    /// spends its own quota and not its office's address.
+    pub mcp: RequestLimiter,
 }
 
 /// Build [`RequestLimiters`] without contacting Redis. Fails only on a
@@ -1671,12 +1696,25 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
         std::io::Error::other("Client-errors rate limiter initialization failed")
     })?;
 
+    let mcp = RequestLimiter::build(
+        "mcp",
+        &config.redis_url,
+        config.mcp_rate_limit_per_minute as usize,
+        Duration::from_secs(60),
+        crate::handlers::mcp::rate_limit_key,
+    )
+    .map_err(|e| {
+        error!(error = %e, "Failed to build the MCP rate limiter (check REDIS_URL)");
+        std::io::Error::other("MCP rate limiter initialization failed")
+    })?;
+
     Ok(RequestLimiters {
         public,
         public_form,
         auth,
         frontend_logs,
         client_errors,
+        mcp,
     })
 }
 

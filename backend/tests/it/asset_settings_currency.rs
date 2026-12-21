@@ -1,6 +1,6 @@
 //! The workspace currency (`site_settings.currency_code`) on
 //! `/api/admin/asset-settings`: unset by default with a suggestion from the
-//! default locale, set and cleared by workspace admins only, refused for a
+//! workspace's country (`services::regional`), set and cleared by workspace admins only, refused for a
 //! code that isn't a current ISO 4217 currency, and saved apart from the
 //! requester visibility on the same endpoint.
 
@@ -121,11 +121,12 @@ async fn admins_set_and_clear_the_workspace_currency() {
     let db = common::TestDb::new();
     let f = seed(&db);
 
-    // Unset by default, with the default locale's suggestion and the codes
-    // an admin can pick.
+    // Unset by default and, with regional settings never set, nothing
+    // suggested: nobody chose the en-US Nosdesk started with. The codes an
+    // admin can pick are offered.
     let initial = get(&f, &f.ws, f.ws.admin_uuid).await;
     assert_eq!(initial["currency"], Value::Null);
-    assert_eq!(initial["suggested_currency"], json!("USD"));
+    assert_eq!(initial["suggested_currency"], Value::Null);
     let codes = initial["currencies"].as_array().expect("currencies");
     assert!(codes.contains(&json!("AUD")) && codes.contains(&json!("JPY")));
     assert!(
@@ -230,4 +231,39 @@ async fn currency_and_requester_visibility_save_apart() {
     let now = get(&f, &f.ws, f.ws.admin_uuid).await;
     assert_eq!(now["requester_visibility"], json!("all"));
     assert_eq!(now["currency"], json!("EUR"));
+}
+
+#[actix_web::test]
+async fn the_suggestion_follows_the_workspace_country() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let bare_amounts_take = |ws: i32| {
+        run_in_workspace(&f.pool, REF, ws, |c| {
+            backend::repository::site_settings::workspace_currency(c)
+        })
+        .expect("read the workspace currency")
+    };
+    // A workspace nobody has set a region for has no currency for an amount
+    // written without one, so that amount is refused rather than guessed.
+    assert_eq!(bare_amounts_take(f.ws.workspace_id), None);
+
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        backend::repository::site_settings::update_site_settings(
+            c,
+            backend::models::UpdateSiteSettings {
+                country_code: Some(Some("NZ".to_string())),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("set the country");
+    let now = get(&f, &f.ws, f.ws.admin_uuid).await;
+    assert_eq!(now["currency"], Value::Null);
+    assert_eq!(now["suggested_currency"], json!("NZD"));
+    assert_eq!(bare_amounts_take(f.ws.workspace_id).as_deref(), Some("NZD"));
+    assert_eq!(bare_amounts_take(f.other.workspace_id), None);
+    assert_eq!(
+        get(&f, &f.other, f.other.admin_uuid).await["suggested_currency"],
+        Value::Null
+    );
 }

@@ -369,8 +369,12 @@ async fn the_list_sorts_by_borrower_and_last_status_change() {
     );
 }
 
+/// A requester sees that an asset is out and until when. The borrower is a
+/// key: their name reaches a requester only when the requester's roster
+/// holds them (`repository::directory::roster`), and another requester's
+/// loan doesn't put them there.
 #[actix_web::test]
-async fn a_requester_sees_who_has_it_but_not_why_it_changed() {
+async fn a_requester_sees_that_it_is_out_but_not_who_has_it_or_why_it_changed() {
     common::ensure_test_keyring();
     let db = common::TestDb::new();
     let f = seed(&db);
@@ -383,11 +387,11 @@ async fn a_requester_sees_who_has_it_but_not_why_it_changed() {
         a["current_loan"],
         json!({
             "borrower_user_uuid": f.persona_borrower.to_string(),
-            "borrower_name": "Zoe Persona",
+            "borrower_name": null,
             "loaned_at": a["current_loan"]["loaned_at"],
             "due_back": "2026-12-01",
         }),
-        "who has the asset and until when, as the loan ledger shows a requester"
+        "that the asset is out and until when, with no name for a borrower the requester doesn't know of"
     );
 
     let event = &by_name(&rows, "e repaired")["latest_lifecycle"];

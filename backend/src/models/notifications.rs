@@ -60,6 +60,10 @@ pub struct Notification {
     /// notification_type_id)` it is unique, which is what makes a
     /// redelivery of the same event insert nothing.
     pub source_sync_id: Option<i64>,
+    /// The person whose action this notification is about, by key; none for
+    /// a system, plugin or support actor. An erasure removes the
+    /// notifications a person caused by it, as well as those sent to them.
+    pub actor_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Insertable)]
@@ -76,6 +80,7 @@ pub struct NewNotification {
     pub channels_delivered: serde_json::Value,
     pub interrupts: bool,
     pub source_sync_id: Option<i64>,
+    pub actor_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Insertable)]

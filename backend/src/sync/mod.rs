@@ -19,11 +19,14 @@ pub mod emit;
 pub mod feed;
 pub mod groups;
 pub mod hold;
+#[cfg(debug_assertions)]
+pub mod manifest;
 pub mod partitions;
 pub mod registry;
 pub mod session;
 pub mod system_meta;
 pub mod user_projection;
+pub mod user_rows;
 pub mod visibility;
 
 #[cfg(test)]

@@ -1477,6 +1477,8 @@ pub struct CustomerAuthor {
     /// Staff reply (agent/admin/owner) rather than the requester's own.
     pub is_staff: bool,
     pub is_you: bool,
+    /// The author was erased: the app shows "Erased person".
+    pub erased: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1517,6 +1519,7 @@ fn customer_thread(
     conn: &mut DbConnection,
     ticket_id: i32,
     viewer: Uuid,
+    vis: &VisibilityContext,
 ) -> QueryResult<Vec<CustomerComment>> {
     let mut comments =
         crate::repository::comments::get_public_comments_by_ticket_id(conn, ticket_id)?;
@@ -1531,6 +1534,38 @@ fn customer_thread(
     // A reply an import credited to its placeholder author shows who wrote
     // it at the source, by name only, never their address.
     let placeholders = crate::repository::import_source_ids::placeholders_among(conn, &authors)?;
+    // A mention keeps the person's key, and the requester's app holds only
+    // the people they may know of (`directory::roster`): each one reads
+    // `@Name` here, with the person's name as it is now (an agent's alias in
+    // this workspace), and anyone else reads `@Someone`.
+    let mut mentioned: Vec<Uuid> = comments
+        .iter()
+        .filter(|c| c.content_format == crate::models::ContentFormat::Html)
+        .flat_map(|c| {
+            [
+                Some(&c.content),
+                c.new_content.as_ref(),
+                c.quoted_content.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .flat_map(|text| {
+                use crate::services::notifications::mentions;
+                mentions::parse_mentions(&mentions::key_only(text))
+            })
+        })
+        .collect();
+    mentioned.sort();
+    mentioned.dedup();
+    let names = crate::repository::users::display_names_for(conn, vis, &mentioned)?;
+    let named = |c: &crate::models::Comment, text: String| -> String {
+        use crate::services::notifications::mentions;
+        if c.content_format == crate::models::ContentFormat::Html {
+            mentions::with_names(&mentions::key_only(&text), &names)
+        } else {
+            text
+        }
+    };
     Ok(comments
         .into_iter()
         .map(|c| {
@@ -1539,9 +1574,12 @@ fn customer_thread(
             let source_name = on_placeholder
                 .then(|| imported_author_name(c.channel_metadata.as_ref()))
                 .flatten();
-            // The placeholder holds no seat: a reply credited to it is a
-            // staff reply when its author was staff at the source.
-            let source_staff = on_placeholder.then(|| {
+            // The placeholder, and a contact or account an import made for
+            // someone with no seat here, hold no staff role: an imported
+            // reply by one is a staff reply when its author was staff at
+            // the source.
+            let unseated = on_placeholder || !roles.contains_key(&c.user_uuid);
+            let source_staff = unseated.then(|| {
                 c.channel_metadata
                     .as_ref()
                     .and_then(|m| m.get("import")?.get("author_role")?.as_str())
@@ -1556,6 +1594,7 @@ fn customer_thread(
                     is_staff: source_staff
                         .unwrap_or_else(|| roles.get(&c.user_uuid).is_some_and(|r| r.is_staff())),
                     is_you: c.user_uuid == viewer,
+                    erased: user.is_some_and(|u| u.erased_at.is_some()),
                 },
                 attachments: attachments
                     .remove(&c.id)
@@ -1569,11 +1608,11 @@ fn customer_thread(
                     })
                     .collect(),
                 id: c.id,
-                content: c.content,
+                content: named(&c, c.content.clone()),
+                new_content: c.new_content.clone().map(|t| named(&c, t)),
+                quoted_content: c.quoted_content.clone().map(|t| named(&c, t)),
                 content_format: c.content_format,
                 render_kind: c.render_kind,
-                new_content: c.new_content,
-                quoted_content: c.quoted_content,
                 created_at: c.created_at,
             }
         })
@@ -1660,7 +1699,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
         let can_reply = can_view_ticket(conn, &own, ticket_id)?;
         let ticket = crate::repository::tickets::get_ticket_by_id(conn, ticket_id)?;
         let states = state_map(conn)?;
-        let comments = customer_thread(conn, ticket_id, viewer)?;
+        let comments = customer_thread(conn, ticket_id, viewer, &vis)?;
         // The requester's own answer to "is it fixed?", if they gave one.
         let rating = crate::repository::ticket_ratings::for_ticket(conn, ticket_id)?
             .filter(|r| r.rater_uuid == viewer)
@@ -2170,7 +2209,6 @@ pub async fn create_my_ticket(
         let annotation = crate::repository::tickets::TicketCreationAnnotation {
             source: Some("portal".to_string()),
             subject: Some(title.clone()),
-            ..Default::default()
         };
         let ticket = crate::repository::tickets::create_ticket_with_annotation(
             conn, new_ticket, annotation, None,

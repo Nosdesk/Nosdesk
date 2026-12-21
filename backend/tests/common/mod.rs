@@ -312,6 +312,12 @@ pub struct TestDb {
 impl TestDb {
     pub fn new() -> Self {
         ensure_template_ready();
+        // JWT_SECRET keys the erasure ledger, which a test of any
+        // repository may reach. Only the variable: a test that boots the
+        // server inits the keyring itself.
+        if std::env::var("JWT_SECRET").is_err() {
+            std::env::set_var("JWT_SECRET", "test-jwt-secret-32-characters-min-for-tests");
+        }
 
         // 24 hex chars from a v4 UUID. v7's first 48 bits are a
         // timestamp, so tests starting in the same millisecond
@@ -877,7 +883,7 @@ pub fn insert_contact(
 
 /// Seed one workspace end-to-end and return its handle. `label` is
 /// woven into the slug/name/plugin so A and B never collide.
-fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
+pub fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
     use backend::models::{NewPlugin, NewWorkspace, PluginState};
     use backend::repository::webhooks::create_webhook;
     use backend::repository::workspaces::{add_membership, create_workspace, SeatWriteAuthority};

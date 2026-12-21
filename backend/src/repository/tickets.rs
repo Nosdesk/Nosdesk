@@ -188,12 +188,6 @@ pub struct TicketCreationAnnotation {
     ///   * `"api"` — programmatic create via an API token.
     /// Unknown values fall through to a generic "Created" line.
     pub source: Option<String>,
-    /// Sender's email (channel-derived). Surfaces in the activity
-    /// entry's actor slot so the agent sees who reported the issue
-    /// before opening the comment thread.
-    pub from_email: Option<String>,
-    /// Display name attached to the sender's address, when present.
-    pub from_name: Option<String>,
     /// Subject line for email-sourced tickets. Useful in the rare
     /// case the original sender's address differs from the
     /// ticket's requester record (forwarded messages, list-bots).
@@ -351,6 +345,19 @@ pub fn lock_blank_ticket(conn: &mut DbConnection, requester: Uuid) -> QueryResul
         .map(|_| ())
 }
 
+/// How many open tickets in the pinned workspace have a due date with no
+/// time: each ends at midnight in the workspace time zone, so a change of
+/// zone moves when it falls due (`services::ticket_dates::due_instant`).
+pub fn count_open_with_bare_due_date(conn: &mut DbConnection) -> QueryResult<i64> {
+    tickets::table
+        .filter(tickets::workspace_id.eq(crate::repository::pinned_workspace()))
+        .filter(tickets::closed_at.is_null())
+        .filter(tickets::due_date.is_not_null())
+        .filter(tickets::due_time.is_null())
+        .count()
+        .get_result(conn)
+}
+
 /// The requester's blank ticket: one "New ticket" made for them that nothing
 /// has touched since (any edit, comment or description moves `updated_at`
 /// past `blank_at`), and that is still open.
@@ -476,11 +483,11 @@ pub fn create_ticket_acknowledged(
         // working; the activity renderer reads `created_via.source`
         // and friends when present. Always emitted (even when all
         // annotation fields are None) so the renderer can rely on a
-        // stable shape rather than probing for missing keys.
+        // stable shape rather than probing for missing keys. The sender
+        // is the ticket's `requester_uuid`, never their address or name:
+        // history holds keys.
         let mut created_via = json!({
             "source": annotation.source,
-            "from_email": annotation.from_email,
-            "from_name": annotation.from_name,
             "subject": annotation.subject,
         });
         if !acknowledge {
@@ -596,8 +603,6 @@ pub fn import_ticket(
         let groups = groups::for_ticket(conn, &ticket)?;
         let created_via = json!({
             "source": format!("import:{source}"),
-            "from_email": serde_json::Value::Null,
-            "from_name": serde_json::Value::Null,
             "subject": serde_json::Value::Null,
             "imported": true,
         });
@@ -706,9 +711,8 @@ fn release_pending_tickets(
             })
             .collect::<QueryResult<Vec<Ticket>>>()?;
         for ticket in &released {
-            let created_via = held_created_via(conn, ticket.id)?.unwrap_or_else(|| {
-                json!({ "source": "guest_portal", "from_email": null, "from_name": null, "subject": ticket.title })
-            });
+            let created_via = held_created_via(conn, ticket.id)?
+                .unwrap_or_else(|| json!({ "source": "guest_portal", "subject": ticket.title }));
             let data = ticket_created_data(conn, ticket, created_via)?;
             let groups = groups::for_ticket(conn, ticket)?;
             emit::record(
@@ -1081,7 +1085,8 @@ pub fn update_ticket_partial(
         // history reports count, and the pill reads only marks from its
         // current clock (`services::sla::compute_pill`).
         let result = if was_untimed {
-            let now = Some(chrono::Utc::now().naive_utc());
+            // The clock `on_since` reads (`workspace_features::sla_clock_now`).
+            let now = Some(crate::repository::workspace_features::sla_clock_now(conn)?);
             let none: Option<chrono::NaiveDateTime> = None;
             diesel::update(tickets::table.find(ticket_id))
                 .set((
@@ -1384,6 +1389,8 @@ fn create_next_occurrence(
 /// the storage I/O afterwards without holding the connection.
 pub struct DeletedTicket {
     pub rows_affected: usize,
+    /// Paths in the ticket's workspace storage scope: attachments and the
+    /// originals of emailed comments.
     pub attachment_paths: Vec<String>,
 }
 
@@ -1424,9 +1431,11 @@ pub fn delete_ticket_with_cleanup(
         crate::repository::ticket_visibility::CommentAudience::system(),
     )?;
 
-    // 2. Collect all attachment paths for file cleanup
+    // 2. Collect all attachment paths for file cleanup, and the stored
+    // original of each emailed comment (a path in the same scope).
     let mut attachment_paths = Vec::new();
     for comment in &comments {
+        attachment_paths.extend(comment.raw_source_uri.clone());
         let attachments =
             crate::repository::comments::get_attachments_by_comment_id(conn, comment.id)?;
         for attachment in &attachments {

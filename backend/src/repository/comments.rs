@@ -92,12 +92,6 @@ pub struct CommentCreationAnnotation {
     ///   * `"guest_portal"` for the initial portal-form comment.
     /// Other values fall through to a generic "commented" line.
     pub source: Option<String>,
-    /// Sender's email — surfaces in the actor slot of the activity
-    /// entry so an inbound reply renders as "alice@example.com
-    /// replied via email" rather than "System commented".
-    pub from_email: Option<String>,
-    /// Display name for the sender, when present.
-    pub from_name: Option<String>,
     /// Old mail a newly connected mailbox brought in: it reopens nothing,
     /// notifies nobody and runs no reply rules. Carried on `created_via` as
     /// `imported: true` for the notification deriver and the rules engine.
@@ -221,6 +215,21 @@ pub fn create_comment(
     )
 }
 
+/// A comment's channel record with no one in it but by key: the To and Cc
+/// of the mail it came from go (whoever was copied in is a watcher), and so
+/// do the name and address an import found for its author (the comment's
+/// author is its key, and the source's id stays).
+pub fn channel_record_without_people(metadata: &mut Option<serde_json::Value>) {
+    let Some(serde_json::Value::Object(map)) = metadata else {
+        return;
+    };
+    map.remove("recipients");
+    if let Some(serde_json::Value::Object(import)) = map.get_mut("import") {
+        import.remove("author_name");
+        import.remove("author_email");
+    }
+}
+
 /// Create with explicit origin annotation. The inbound channel
 /// pipeline and the guest portal handler use this; everything else
 /// stays on the bare `create_comment`.
@@ -244,6 +253,17 @@ pub fn create_comment_with_annotation(
     if new_comment.content_format == ContentFormat::Html && new_comment.render_kind.is_none() {
         new_comment.render_kind = Some("simple".to_string());
     }
+    channel_record_without_people(&mut new_comment.channel_metadata);
+    // A mention names its person by key: the stored comment keeps the
+    // `data-uuid` and drops the name and photo a composer may have written,
+    // and whoever renders it names the person as they are now.
+    if new_comment.content_format == ContentFormat::Html {
+        use crate::services::notifications::mentions::key_only;
+        new_comment.content = key_only(&new_comment.content).into_owned();
+        if let Some(new_content) = new_comment.new_content.take() {
+            new_comment.new_content = Some(key_only(&new_content).into_owned());
+        }
+    }
     let ticket_id = new_comment.ticket_id;
     let comment = conn.transaction::<Comment, diesel::result::Error, _>(|conn| {
         // Resolve the parent ticket up front. Loading it here surfaces
@@ -263,11 +283,10 @@ pub fn create_comment_with_annotation(
         // Mirrors the `ticket.created` annotation shape so the
         // frontend reads `data.created_via` the same way regardless
         // of event aggregate. Always emitted (even with all fields
-        // None) for shape stability.
+        // None) for shape stability. The sender is the comment's
+        // `user_uuid`, never their address or name: history holds keys.
         let mut created_via = json!({
             "source": annotation.source,
-            "from_email": annotation.from_email,
-            "from_name": annotation.from_name,
         });
         if annotation.imported {
             created_via["imported"] = json!(true);
@@ -418,6 +437,13 @@ pub fn import_comment(
             return Err(crate::repository::tickets::TicketWriteError::Merged.into());
         }
         crate::repository::tickets::ensure_requester(conn, parent.workspace_id, row.user_uuid)?;
+        // Mentions keep the person's key alone, as a live reply's do.
+        let mut row = row;
+        channel_record_without_people(&mut row.channel_metadata);
+        if row.content_format == ContentFormat::Html {
+            use crate::services::notifications::mentions::key_only;
+            row.content = key_only(&row.content).into_owned();
+        }
         let comment: Comment = diesel::insert_into(comments::table)
             .values(&row)
             .get_result(conn)?;
@@ -442,8 +468,6 @@ pub fn import_comment(
                     "created_at": comment.created_at,
                     "created_via": {
                         "source": format!("import:{source}"),
-                        "from_email": serde_json::Value::Null,
-                        "from_name": serde_json::Value::Null,
                         "imported": true,
                     },
                     "ticket_title": parent.title,
@@ -1057,6 +1081,37 @@ pub fn delete_attachment(conn: &mut DbConnection, attachment_id: i32) -> QueryRe
         }
         Ok(result)
     })
+}
+
+// sync-audit-only: raw_source_uri is off the comment payload; the "original message" link reads it per request
+/// The stored originals of the messages `person` sent, which their comments
+/// let go of: the caller deletes the files once it commits.
+pub fn take_originals_of(
+    conn: &mut DbConnection,
+    person: uuid::Uuid,
+) -> QueryResult<Vec<crate::repository::person_copies::RawMail>> {
+    use diesel::sql_types::Uuid as SqlUuid;
+    diesel::sql_query(
+        "UPDATE comments c SET raw_source_uri = NULL \
+         FROM (SELECT id, raw_source_uri FROM comments \
+               WHERE user_uuid = $1 AND raw_source_uri IS NOT NULL FOR UPDATE) old \
+         WHERE c.id = old.id \
+         RETURNING c.workspace_id, old.raw_source_uri AS path",
+    )
+    .bind::<SqlUuid, _>(person)
+    .load(conn)
+}
+
+// sync-audit-only: raw_source_uri is off the comment payload; the "original message" link reads it per request
+/// Record that the originals of comments `ids` are gone from storage.
+pub fn forget_originals(conn: &mut DbConnection, ids: &[i32]) -> QueryResult<usize> {
+    use diesel::sql_types::{Array, Integer};
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    diesel::sql_query("UPDATE comments SET raw_source_uri = NULL WHERE id = ANY($1)")
+        .bind::<Array<Integer>, _>(ids)
+        .execute(conn)
 }
 
 #[cfg(test)]

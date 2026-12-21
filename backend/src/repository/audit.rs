@@ -53,6 +53,10 @@ impl AuditSource {
 pub struct TargetRef {
     pub kind: String,
     pub id: String,
+    /// For a person (a `user` event, a `users` row), how they are named now
+    /// (`users::display_names`): the event keeps only their key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One unified audit entry.
@@ -223,6 +227,7 @@ pub fn list(
         .load(conn)?;
 
     let mut entries: Vec<AuditEntry> = rows.into_iter().map(into_entry).collect();
+    name_people(conn, &mut entries)?;
 
     let next_cursor = if entries.len() as i64 > limit {
         entries.pop();
@@ -243,6 +248,31 @@ pub fn list(
     })
 }
 
+/// The person each `user` / `users` entry concerns, by name.
+fn name_people(conn: &mut DbConnection, entries: &mut [AuditEntry]) -> Result<(), DieselError> {
+    let person = |e: &AuditEntry| {
+        e.target
+            .as_ref()
+            .filter(|t| t.kind == "user" || t.kind == "users")
+            .and_then(|t| Uuid::parse_str(&t.id).ok())
+    };
+    let mut people: Vec<Uuid> = entries.iter().filter_map(person).collect();
+    people.sort();
+    people.dedup();
+    if people.is_empty() {
+        return Ok(());
+    }
+    let names = crate::repository::users::display_names(conn, &people)?;
+    for e in entries.iter_mut() {
+        if let Some(name) = person(e).and_then(|p| names.get(&p)) {
+            if let Some(target) = e.target.as_mut() {
+                target.name = Some(name.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn tier_of(e: &AuditEntry) -> i16 {
     match e.source {
         AuditSource::Tier1 => 1,
@@ -260,10 +290,15 @@ fn row_id_of(e: &AuditEntry) -> i64 {
 fn into_entry(r: UnifiedRow) -> AuditEntry {
     let source = AuditSource::from_tier(r.tier);
     let target = match (r.target_type, r.target_id) {
-        (Some(kind), Some(id)) => Some(TargetRef { kind, id }),
+        (Some(kind), Some(id)) => Some(TargetRef {
+            kind,
+            id,
+            name: None,
+        }),
         (Some(kind), None) => Some(TargetRef {
             kind,
             id: String::new(),
+            name: None,
         }),
         _ => None,
     };

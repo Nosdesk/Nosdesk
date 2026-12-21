@@ -3,13 +3,16 @@
   "schema_version": 1,
   "audience": "all",
   "fields": {
-    "uuid": { "rust": "Uuid", "ts": "string", "primary": true },
-    "name": { "rust": "String", "ts": "string" },
-    "version": { "rust": "String", "ts": "string" },
-    "trust_level": { "rust": "String", "ts": "string" },
-    "source": { "rust": "String", "ts": "string" },
-    "bundle_hash": { "rust": "Option<String>", "ts": "string | null" },
-    "bundle_size": { "rust": "Option<i32>", "ts": "number | null" }
+    "uuid": { "rust": "Uuid", "ts": "string", "class": "content", "primary": true },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "version": { "rust": "String", "ts": "string", "class": "content" },
+    "trust_level": { "rust": "String", "ts": "string", "class": "content" },
+    "source": { "rust": "String", "ts": "string", "class": "content" },
+    "bundle_hash": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "bundle_size": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
+  },
+  "event_fields": {
+    "event": { "class": "content" }
   },
   "events": [
     { "type": "plugin.installed", "op": "I" },

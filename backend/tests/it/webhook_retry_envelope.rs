@@ -47,7 +47,7 @@ async fn a_retry_sends_the_first_attempts_envelope_unchanged() {
     let data = json!({
         "id": 41,
         "title": "Printer jams on tray 2",
-        "tags": ["hardware", { "z": 1.5, "a": null }],
+        "sla": ["hardware", { "z": 1.5, "a": null }],
     });
     run_in_workspace(&pool, REF, ws, |c| {
         emit::record(

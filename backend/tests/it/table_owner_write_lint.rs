@@ -54,6 +54,12 @@ const OWNERS: &[(&str, &[&str])] = &[
 /// Writes outside a table's owners, as (file, table, reason).
 const ALLOWLIST: &[(&str, &str, &str)] = &[
     (
+        "repository/person_erasure.rs",
+        "users",
+        "writes the tombstone of an erased person, column list read from the data class \
+         registry, and sends `user.erased` through the user repository's emitter",
+    ),
+    (
         "repository/asset_lifecycle.rs",
         "assets",
         "sets `status`, which only moves the status rules allowed may write, and sends \

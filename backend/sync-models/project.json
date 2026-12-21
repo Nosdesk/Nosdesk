@@ -3,12 +3,12 @@
   "schema_version": 1,
   "audience": "all",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "name": { "rust": "String", "ts": "string" },
-    "description": { "rust": "Option<String>", "ts": "string | null" },
-    "status": { "rust": "ProjectStatus", "ts": "ProjectStatus" },
-    "created_at": { "rust": "NaiveDateTime", "ts": "string" },
-    "updated_at": { "rust": "NaiveDateTime", "ts": "string" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "description": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "status": { "rust": "ProjectStatus", "ts": "ProjectStatus", "class": "content" },
+    "created_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" },
+    "updated_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" }
   },
   "events": [
     { "type": "project.created", "op": "I" },

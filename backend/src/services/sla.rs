@@ -743,12 +743,15 @@ pub fn recompute_and_stamp_sla_on_release(
     if crate::repository::workspace_features::sla_running(conn, ticket.workspace_id)
         .unwrap_or(false)
     {
-        let now = Utc::now().naive_utc();
-        match diesel::update(tickets::table.find(ticket.id))
-            .set(tickets::sla_timed_from.eq(Some(now)))
-            .execute(conn)
-        {
-            Ok(_) => ticket.sla_timed_from = Some(now),
+        // The clock `on_since` reads (`workspace_features::sla_clock_now`),
+        // so a ticket released after SLA came back on is timed.
+        match crate::repository::workspace_features::sla_clock_now(conn).and_then(|now| {
+            diesel::update(tickets::table.find(ticket.id))
+                .set(tickets::sla_timed_from.eq(Some(now)))
+                .execute(conn)
+                .map(|_| now)
+        }) {
+            Ok(now) => ticket.sla_timed_from = Some(now),
             Err(e) => {
                 tracing::warn!(ticket_id = ticket.id, error = %e, "timing a released ticket failed")
             }

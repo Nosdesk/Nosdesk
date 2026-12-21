@@ -299,7 +299,9 @@ function actorKindIcon(kind: string): IconName {
 
 function targetLabel(entry: AuditEntry): string {
   if (!entry.target) return '';
-  return `${entry.target.kind}${entry.target.id ? '.' + entry.target.id : ''}`;
+  const ref = `${entry.target.kind}${entry.target.id ? '.' + entry.target.id : ''}`;
+  // A person is named; the key stays beside the name for lookups.
+  return entry.target.name ? `${entry.target.name} (${ref})` : ref;
 }
 
 function previewValue(value: unknown): string {

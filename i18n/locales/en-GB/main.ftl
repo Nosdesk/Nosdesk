@@ -241,19 +241,8 @@ user-menu-account = Account
 user-menu-administration = Administration
 user-menu-team = Team
 user-menu-help = Help
-user-menu-report-problem = Report a problem
 user-menu-sign-out = Sign out
 user-menu-guest-name = Guest
-
-bug-report-modal-title = Report a problem
-bug-report-modal-description-label = What happened?
-bug-report-modal-description-placeholder = e.g. tried to save a comment and saw a red banner; was on the assignee dropdown just before.
-bug-report-modal-description-hint = A sentence or two is plenty.
-bug-report-modal-cancel = Cancel
-bug-report-modal-submit = Send report
-bug-report-success-toast-title = Report sent
-bug-report-error-toast-title = Couldn't send report
-bug-report-error-toast-body = Try again in a moment.
 
 ticket-list-loading = Loading tickets…
 ticket-list-view-loading = Loading this view…
@@ -747,11 +736,6 @@ admin-search-empty = No settings match "{ $query }"
 admin-clear-search = Clear search
 admin-index-subtitle = Manage your system settings, integrations, and workspace configuration
 
-admin-nav-group-tickets = Tickets & Workflow
-admin-nav-group-integrations = Integrations
-admin-nav-group-compliance = Compliance
-admin-nav-group-appearance = Appearance & Notifications
-admin-nav-group-system = System
 
 admin-nav-groups-title = Groups
 admin-nav-groups-description = Manage user groups and memberships
@@ -1648,6 +1632,7 @@ admin-webhooks-event-documentation-updated = Documentation updated
 admin-webhooks-event-user-created = User created
 admin-webhooks-event-user-updated = User updated
 admin-webhooks-event-user-deleted = User deleted
+admin-webhooks-event-person-erased = Person erased
 admin-webhooks-event-ticket-sla-breached = Ticket SLA breached
 admin-webhooks-event-asset-created = Asset created
 admin-webhooks-event-asset-deleted = Asset deleted
@@ -3217,6 +3202,7 @@ ticket-detail-print-qr-label = Scan to open
 # Ticket: comments & attachments composer (CommentsAndAttachments).
 ticket-comments-section-title = Comments and Attachments
 ticket-comments-drop-files = Drop files here
+ticket-comments-unknown-author = Unknown
 ticket-comments-internal-banner = Visible to staff only. Not sent through the ticket's channel.
 ticket-comments-placeholder-public = Add a new comment... (@ to mention, # for a ticket)
 ticket-comments-placeholder-internal = Note for the team... (@ to mention, # for a ticket)
@@ -3242,7 +3228,6 @@ ticket-comments-action-delete-comment = Delete comment
 ticket-comments-action-delete-voice = Delete voice message
 ticket-comments-audio-default = Audio
 ticket-comments-audio-voice-message = Voice Message
-ticket-comments-print-unknown-author = Unknown
 ticket-comments-show-quoted-thread = Show quoted thread
 ticket-comments-show-quoted-reply = { $lines ->
     [one] Show quoted reply ({ $lines } line)
@@ -3269,8 +3254,6 @@ ticket-activity-channel-slack = Slack
 ticket-activity-channel-teams = Microsoft Teams
 ticket-activity-channel-discord = Discord
 ticket-activity-actor-title-subject = { $name } — Subject: { $subject }
-ticket-activity-actor-title-named = { $name } <{ $email }>
-ticket-activity-actor-title-named-subject = { $name } <{ $email }> — Subject: { $subject }
 ticket-activity-to-assignee = to { $name }
 ticket-activity-phrase-created = created this ticket
 ticket-activity-phrase-opened-via = opened this ticket via { $channel }

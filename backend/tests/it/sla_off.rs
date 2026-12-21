@@ -218,6 +218,7 @@ async fn a_new_install_starts_its_first_workspace_with_sla_off() {
             name: "Ada Admin",
             email: "ada@example.com",
             password_hash: "$2b$12$abcdefghijklmnopqrstuuv0123456789abcdefghijklmnopqrstu",
+            regional: None,
         },
     )
     .expect("create the first administrator");

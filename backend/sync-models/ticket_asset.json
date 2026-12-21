@@ -3,8 +3,8 @@
   "schema_version": 1,
   "audience": "ticket",
   "fields": {
-    "ticket_id": { "rust": "i32", "ts": "number", "primary": true },
-    "asset_id": { "rust": "i32", "ts": "number", "primary": true }
+    "ticket_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "asset_id": { "rust": "i32", "ts": "number", "class": "content", "primary": true }
   },
   "events": [
     { "type": "ticket_asset.added", "op": "I" },

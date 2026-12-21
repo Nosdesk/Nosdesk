@@ -307,6 +307,33 @@ enum SecretsCommand {
         )]
         stdin: bool,
     },
+
+    /// Print the erasure ledger key in use, in hex. Reads
+    /// `ERASURE_LEDGER_KEY` when set, otherwise derives the key from
+    /// `JWT_SECRET` as the server does.
+    ///
+    /// Set the printed value as `ERASURE_LEDGER_KEY` before rotating
+    /// `JWT_SECRET`, and never change it afterwards: the erasure ledger
+    /// only recognises addresses hashed under the same key.
+    LedgerKey,
+
+    /// Re-encrypt every stored secret that isn't under the current key
+    /// (`MFA_KEK_VERSION`), so an older `MFA_KEK_V{n}` can be removed.
+    /// Safe to run while the server is up, and to run again: a value the
+    /// server rewrites meanwhile is left as the server wrote it. Needs
+    /// DATABASE_URL and every `MFA_KEK_V{n}` still in use.
+    Rewrap {
+        #[arg(long, default_value_t = 500, help = "Rows per transaction.")]
+        batch: u32,
+        #[arg(long, help = "Report what would change and write nothing.")]
+        dry_run: bool,
+        #[arg(
+            long,
+            conflicts_with = "dry_run",
+            help = "Count stored values per key version and change nothing. Exits non-zero if any value uses a key that isn't loaded."
+        )]
+        check: bool,
+    },
 }
 
 // ---------------------------------------------------------------
@@ -956,6 +983,7 @@ fn admin_create(name: &str, email: &str, password_stdin: bool) -> Result<()> {
             name: trimmed_name,
             email: trimmed_email,
             password_hash: &hashed,
+            regional: None,
         },
     )
     .map_err(|e| match e {
@@ -989,7 +1017,109 @@ fn admin_create(name: &str, email: &str, password_stdin: bool) -> Result<()> {
 fn run_secrets(cmd: SecretsCommand) -> Result<()> {
     match cmd {
         SecretsCommand::BcryptHash { stdin } => secrets_bcrypt_hash(stdin),
+        SecretsCommand::LedgerKey => secrets_ledger_key(),
+        SecretsCommand::Rewrap {
+            batch,
+            dry_run,
+            check,
+        } => secrets_rewrap(batch, dry_run, check),
     }
+}
+
+fn secrets_ledger_key() -> Result<()> {
+    use backend::repository::person_erasure::ledger_key_bytes_from_env;
+    let key = ledger_key_bytes_from_env()
+        .map_err(|e| anyhow!(e))?
+        .ok_or_else(|| anyhow!("neither ERASURE_LEDGER_KEY nor JWT_SECRET is set"))?;
+    println!("{}", hex::encode(key));
+    Ok(())
+}
+
+fn secrets_rewrap(batch: u32, dry_run: bool, check: bool) -> Result<()> {
+    use backend::services::secrets_rewrap::{self as rewrap, ColumnReport, Options};
+
+    let keyring = backend::utils::encryption::Keyring::from_env()
+        .map_err(|e| anyhow!("loading the encryption keys: {e}"))?;
+    let current = keyring.current_version();
+    println!(
+        "keys loaded: {}; current: v{current}",
+        keyring
+            .versions()
+            .iter()
+            .map(|v| format!("v{v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let batch = i64::from(batch.max(1));
+    let mut conn = connect_db()?;
+
+    if check {
+        let reports = rewrap::key_usage(&mut conn, batch)?;
+        let mut unloaded = 0;
+        let mut unreadable = 0;
+        let mut old = 0;
+        for r in &reports {
+            println!("{}", r.usage_line(&keyring));
+            unloaded += r.unloaded_versions(&keyring).len();
+            unreadable += r.malformed;
+            old += r.not_current(current) - r.malformed;
+        }
+        if unloaded > 0 || unreadable > 0 {
+            bail!(
+                "some stored values use a key that isn't loaded or can't be read; \
+                 load the missing MFA_KEK_V{{n}} before removing any key"
+            );
+        }
+        if old > 0 {
+            println!("{old} values are under an older key; run `secrets rewrap`");
+        } else {
+            println!("every stored value is under v{current}");
+        }
+        return Ok(());
+    }
+
+    let verb = if dry_run { "would rewrap" } else { "rewrapped" };
+    let line = |r: &ColumnReport| {
+        let mut s = format!("{}: {} values, {verb} {}", r.name, r.total(), r.rewrapped);
+        if r.changed_concurrently > 0 {
+            s.push_str(&format!(
+                ", {} changed by the server meanwhile",
+                r.changed_concurrently
+            ));
+        }
+        if !r.failures.is_empty() {
+            s.push_str(&format!(", {} failed", r.failures.len()));
+        }
+        s
+    };
+    let opts = Options { batch, dry_run };
+    let reports = rewrap::rewrap(&mut conn, &keyring, opts, &mut |r, done| {
+        if done {
+            println!("{}", line(r));
+        } else {
+            println!("  {} ...", line(r));
+        }
+    })?;
+
+    let failures: Vec<&String> = reports.iter().flat_map(|r| &r.failures).collect();
+    for f in &failures {
+        eprintln!("failed: {f}");
+    }
+    if !failures.is_empty() {
+        bail!(
+            "{} values could not be re-encrypted; they are unchanged",
+            failures.len()
+        );
+    }
+    if !dry_run {
+        let left: u64 = reports.iter().map(|r| r.changed_concurrently).sum();
+        if left > 0 {
+            println!("{left} values changed while this ran; run it again to confirm");
+        } else {
+            println!("done; confirm with `secrets rewrap --check`");
+        }
+    }
+    Ok(())
 }
 
 fn secrets_bcrypt_hash(from_stdin: bool) -> Result<()> {

@@ -644,7 +644,7 @@ diesel::table! {
         user_uuid -> Nullable<Uuid>,
         session_id -> Uuid,
         description -> Text,
-        url -> Text,
+        url -> Nullable<Text>,
         breadcrumbs -> Jsonb,
         #[max_length = 64]
         build_sha -> Varchar,
@@ -652,6 +652,14 @@ diesel::table! {
         viewport -> Nullable<Jsonb>,
         occurred_at -> Timestamptz,
         received_at -> Timestamptz,
+        kind -> Text,
+        query -> Nullable<Text>,
+        state -> Text,
+        state_changed_at -> Nullable<Timestamptz>,
+        answer -> Nullable<Text>,
+        answered_at -> Nullable<Timestamptz>,
+        link -> Nullable<Text>,
+        release_version -> Nullable<Text>,
     }
 }
 
@@ -886,6 +894,22 @@ diesel::table! {
 }
 
 diesel::table! {
+    data_class_column_entries (table_name, column_name) {
+        table_name -> Text,
+        column_name -> Text,
+        class -> Text,
+    }
+}
+
+diesel::table! {
+    data_class_table_entries (table_name) {
+        table_name -> Text,
+        class -> Text,
+        subject -> Nullable<Array<Nullable<Text>>>,
+    }
+}
+
+diesel::table! {
     documentation_collection_pages (collection_id, page_id) {
         collection_id -> Int4,
         page_id -> Int4,
@@ -1054,6 +1078,38 @@ diesel::table! {
         last_seen_at -> Timestamptz,
         metadata -> Jsonb,
         workspace_id -> Int4,
+    }
+}
+
+diesel::table! {
+    erasure_ledger (id) {
+        id -> Int8,
+        workspace_id -> Int4,
+        person_uuid -> Nullable<Uuid>,
+        scope -> Text,
+        basis -> Text,
+        actor_uuid -> Nullable<Uuid>,
+        erased_at -> Timestamptz,
+        engine_version -> Int4,
+        address_hashes -> Nullable<Array<Nullable<Text>>>,
+        key_id -> Text,
+        certificate -> Jsonb,
+        keys_expire_at -> Timestamptz,
+        cleanup -> Nullable<Jsonb>,
+        cleaned_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    exchange_rates (source, rate_date, base, quote) {
+        rate_date -> Date,
+        #[max_length = 3]
+        base -> Bpchar,
+        #[max_length = 3]
+        quote -> Bpchar,
+        rate -> Numeric,
+        source -> Text,
+        fetched_at -> Timestamptz,
     }
 }
 
@@ -1378,6 +1434,7 @@ diesel::table! {
         snoozed_until -> Nullable<Timestamptz>,
         interrupts -> Bool,
         source_sync_id -> Nullable<Int8>,
+        actor_uuid -> Nullable<Uuid>,
     }
 }
 
@@ -1417,6 +1474,7 @@ diesel::table! {
         #[max_length = 16]
         mail_class -> Varchar,
         skip_if_seen_by -> Nullable<Uuid>,
+        body_pruned_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -1454,6 +1512,16 @@ diesel::table! {
         source -> Nullable<Text>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    person_holds (workspace_id, user_uuid) {
+        workspace_id -> Int4,
+        user_uuid -> Uuid,
+        reason -> Text,
+        placed_by -> Nullable<Uuid>,
+        placed_at -> Timestamptz,
     }
 }
 
@@ -1916,6 +1984,12 @@ diesel::table! {
         requester_ack_enabled -> Bool,
         requester_ack_template -> Nullable<Text>,
         organisation_domains -> Array<Nullable<Text>>,
+        erasure_requested_tickets -> Text,
+        #[max_length = 2]
+        country_code -> Nullable<Bpchar>,
+        regional_confirmed_at -> Nullable<Timestamptz>,
+        regional_confirmed_by -> Nullable<Uuid>,
+        exchange_rates -> Nullable<Text>,
     }
 }
 
@@ -2496,6 +2570,8 @@ diesel::table! {
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
         interrupt_human_only -> Bool,
+        #[max_length = 3]
+        currency_code -> Nullable<Bpchar>,
     }
 }
 
@@ -2597,6 +2673,7 @@ diesel::table! {
         claim_reason -> Nullable<Text>,
         absorbed_into -> Nullable<Uuid>,
         is_shared -> Bool,
+        erased_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2733,6 +2810,20 @@ diesel::table! {
         #[max_length = 16]
         verification_status -> Varchar,
         verified_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    workspace_exchange_rates (workspace_id, base, quote) {
+        workspace_id -> Int4,
+        #[max_length = 3]
+        base -> Bpchar,
+        #[max_length = 3]
+        quote -> Bpchar,
+        rate -> Numeric,
+        pair -> Text,
+        updated_at -> Timestamptz,
+        updated_by -> Nullable<Uuid>,
     }
 }
 
@@ -3035,6 +3126,7 @@ diesel::joinable!(cycle_tickets -> users (added_by));
 diesel::joinable!(cycle_tickets -> workspaces (workspace_id));
 diesel::joinable!(cycles -> users (created_by));
 diesel::joinable!(cycles -> workspaces (workspace_id));
+diesel::joinable!(data_class_column_entries -> data_class_table_entries (table_name));
 diesel::joinable!(documentation_collection_pages -> users (created_by));
 diesel::joinable!(documentation_collection_pages -> workspaces (workspace_id));
 diesel::joinable!(documentation_collection_visibility -> workspaces (workspace_id));
@@ -3052,6 +3144,7 @@ diesel::joinable!(documentation_starred_pages -> workspaces (workspace_id));
 diesel::joinable!(documentation_subscriptions -> users (user_uuid));
 diesel::joinable!(documentation_subscriptions -> workspaces (workspace_id));
 diesel::joinable!(email_suppressions -> workspaces (workspace_id));
+diesel::joinable!(erasure_ledger -> workspaces (workspace_id));
 diesel::joinable!(group_includes -> users (created_by));
 diesel::joinable!(group_includes -> workspaces (workspace_id));
 diesel::joinable!(groups -> users (created_by));
@@ -3074,11 +3167,11 @@ diesel::joinable!(notification_preferences -> workspaces (workspace_id));
 diesel::joinable!(notification_rate_limits -> notification_types (notification_type_id));
 diesel::joinable!(notification_rate_limits -> users (user_uuid));
 diesel::joinable!(notifications -> notification_types (notification_type_id));
-diesel::joinable!(notifications -> users (user_uuid));
 diesel::joinable!(notifications -> workspaces (workspace_id));
 diesel::joinable!(outbound_emails -> workspaces (workspace_id));
 diesel::joinable!(passkey_credentials -> users (user_uuid));
 diesel::joinable!(person_addresses -> workspaces (workspace_id));
+diesel::joinable!(person_holds -> workspaces (workspace_id));
 diesel::joinable!(plugin_activity -> users (user_uuid));
 diesel::joinable!(plugin_activity -> workspaces (workspace_id));
 diesel::joinable!(plugin_collection_rows -> users (created_by));
@@ -3157,6 +3250,8 @@ diesel::joinable!(working_calendar_holidays -> workspaces (workspace_id));
 diesel::joinable!(working_calendars -> users (created_by));
 diesel::joinable!(working_calendars -> workspaces (workspace_id));
 diesel::joinable!(workspace_email_settings -> workspaces (workspace_id));
+diesel::joinable!(workspace_exchange_rates -> users (updated_by));
+diesel::joinable!(workspace_exchange_rates -> workspaces (workspace_id));
 diesel::joinable!(workspace_export_jobs -> workspaces (workspace_id));
 diesel::joinable!(workspace_features -> users (updated_by));
 diesel::joinable!(workspace_features -> workspaces (workspace_id));
@@ -3218,6 +3313,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     csp_reports,
     cycle_tickets,
     cycles,
+    data_class_column_entries,
+    data_class_table_entries,
     documentation_collection_pages,
     documentation_collection_visibility,
     documentation_collections,
@@ -3229,6 +3326,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     documentation_starred_pages,
     documentation_subscriptions,
     email_suppressions,
+    erasure_ledger,
+    exchange_rates,
     group_includes,
     groups,
     idempotency_keys,
@@ -3251,6 +3350,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     outbound_emails,
     passkey_credentials,
     person_addresses,
+    person_holds,
     plugin_activity,
     plugin_collection_rows,
     plugin_collection_schemas,
@@ -3314,6 +3414,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     working_calendar_holidays,
     working_calendars,
     workspace_email_settings,
+    workspace_exchange_rates,
     workspace_export_jobs,
     workspace_features,
     workspace_file_purges,

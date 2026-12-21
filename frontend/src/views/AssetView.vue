@@ -655,9 +655,7 @@ const canChangeLifecycle = computed(() => auth.isTechnician);
 // The currency a money attribute is first entered in: the one the server
 // would fill. Staff only, as the endpoint is.
 const recordTypes = useAssetRecordTypes(() => auth.isTechnician);
-const workspaceCurrency = computed(
-  () => recordTypes.currency.value ?? recordTypes.suggestedCurrency.value,
-);
+const workspaceCurrency = recordTypes.workspaceCurrency;
 
 // A status transition from the state header doesn't flow back through
 // the own-change sync filter, so reflect it optimistically (the status

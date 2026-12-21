@@ -322,6 +322,10 @@ export const ICON_REGISTRY = {
   headerColumn: { d: 'M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM9 4v16M15 4v16M6 8v8' },
   /** A table whose first row carries a bar, "header row". */
   headerRow: { d: 'M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2zM3 10h18M3 15h18M7 7h10' },
+  /** Help: the Help page (Heroicons `question-mark-circle`). */
+  help: {
+    d: 'M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5.25h.008v.008H12v-.008z',
+  },
   /** Location marker (Heroicons `map-pin`). */
   mapPin: {
     d: 'M15 10.5a3 3 0 11-6 0 3 3 0 016 0z M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z',

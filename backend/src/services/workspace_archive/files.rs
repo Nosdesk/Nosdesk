@@ -45,7 +45,8 @@ use crate::db::DbConnection;
 use crate::handlers::branding::{is_allowed_branding_filename, BRANDING_DIR};
 use crate::repository::site_settings::{self, KeptBranding};
 use crate::services::workspace_export::{
-    avatar_storage_key, is_exported_file, AVATAR_ARCHIVE_PREFIX, AVATAR_STORAGE_PREFIX,
+    avatar_archive_name, avatar_storage_key, is_exported_file, AVATAR_ARCHIVE_PREFIX,
+    AVATAR_STORAGE_PREFIX,
 };
 use crate::services::workspace_import::ArchiveContents;
 use crate::utils::file_validation::{get_max_file_size, FileValidator};
@@ -256,23 +257,34 @@ impl FilePlan {
 // ---------------------------------------------------------------------------
 
 /// The storage key of account `account`'s avatar, an image of extension
-/// `ext`.
+/// `ext`, under the account's own prefix.
 fn avatar_key(account: Uuid, ext: &str) -> String {
-    format!("{AVATAR_STORAGE_PREFIX}{account}_avatar.{ext}")
+    format!(
+        "{}/avatar.{ext}",
+        crate::utils::image::person_storage_prefix(account)
+    )
 }
 
 /// The storage key of account `account`'s avatar thumbnail, where the
 /// avatar upload and the thumbnail sweep put it.
 fn avatar_thumb_key(account: Uuid) -> String {
-    format!("users/thumbs/{account}_thumb.webp")
+    format!(
+        "{}/thumb.webp",
+        crate::utils::image::person_storage_prefix(account)
+    )
 }
 
-/// The account an avatar key ([`avatar_key`]) belongs to.
+/// The account an avatar key belongs to: one under the account's prefix
+/// ([`avatar_key`]), or one named `{uuid}_avatar.*` in the old shared folder.
 fn avatar_account(key: &str) -> Option<Uuid> {
-    let (account, _) = key
-        .strip_prefix(AVATAR_STORAGE_PREFIX)?
-        .split_once("_avatar.")?;
-    Uuid::parse_str(account).ok()
+    if let Some(name) = key.strip_prefix(AVATAR_STORAGE_PREFIX) {
+        let (account, _) = name.split_once("_avatar.")?;
+        return Uuid::parse_str(account).ok();
+    }
+    let (account, file) = key.strip_prefix("users/")?.split_once('/')?;
+    file.starts_with("avatar.")
+        .then(|| Uuid::parse_str(account).ok())
+        .flatten()
 }
 
 /// The content type and key extension of an avatar, or why the import
@@ -318,7 +330,7 @@ pub fn plan_avatar(
     account: Uuid,
 ) -> Option<PlannedAvatar> {
     let stored = avatar_storage_key(avatar_url)?;
-    let name = stored.strip_prefix(AVATAR_STORAGE_PREFIX)?;
+    let name = avatar_archive_name(&stored)?;
     let path = format!("{AVATAR_ARCHIVE_PREFIX}{name}");
     let (_, bytes) = contents.avatars.iter().find(|(p, _)| *p == path)?;
     let (_, ext) = avatar_type(&path, bytes).ok()?;
@@ -860,14 +872,11 @@ mod tests {
         ];
         let planned = plan_avatar(&archive, "/uploads/users/avatars/old_avatar.png", account)
             .expect("planned");
-        assert_eq!(planned.key, format!("users/avatars/{account}_avatar.png"));
-        assert_eq!(
-            planned.url,
-            format!("/uploads/users/avatars/{account}_avatar.png")
-        );
+        assert_eq!(planned.key, format!("users/{account}/avatar.png"));
+        assert_eq!(planned.url, format!("/uploads/users/{account}/avatar.png"));
         assert_eq!(
             planned.thumb_url,
-            format!("/uploads/users/thumbs/{account}_thumb.webp")
+            format!("/uploads/users/{account}/thumb.webp")
         );
         assert_eq!(
             plan_avatar(&archive, "/uploads/users/avatars/script.png", account),
