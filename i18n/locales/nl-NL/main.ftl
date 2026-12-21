@@ -13587,6 +13587,8 @@ import-field-sites-time-zone = Tijdzone
 # MT: pending native review (nl-NL)
 import-field-sites-residential = Woning
 # MT: pending native review (nl-NL)
+import-field-sites-resident = Bewoner
+# MT: pending native review (nl-NL)
 import-field-sites-notes = Notities
 # MT: pending native review (nl-NL)
 import-field-sites-parent = Bovenliggende plek

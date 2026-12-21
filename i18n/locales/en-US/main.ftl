@@ -11780,6 +11780,7 @@ import-field-sites-latitude = Latitude
 import-field-sites-longitude = Longitude
 import-field-sites-time-zone = Time zone
 import-field-sites-residential = Residential
+import-field-sites-resident = Resident
 import-field-sites-notes = Notes
 import-field-sites-parent = Parent location
 import-field-sites-location = Location

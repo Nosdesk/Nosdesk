@@ -13596,6 +13596,8 @@ import-field-sites-time-zone = Fuseau horaire
 # MT: pending native review (fr-FR)
 import-field-sites-residential = Résidentiel
 # MT: pending native review (fr-FR)
+import-field-sites-resident = Occupant
+# MT: pending native review (fr-FR)
 import-field-sites-notes = Notes
 # MT: pending native review (fr-FR)
 import-field-sites-parent = Emplacement parent

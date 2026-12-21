@@ -340,5 +340,11 @@ async fn the_audit_log_records_that_an_address_changed_never_the_address() {
     let update = rows[1].after_jsonb.as_ref().expect("after");
     assert_eq!(update["street_changed"], true, "{update}");
     assert_eq!(update["city_changed"], false, "{update}");
-    assert_eq!(update["label"], "Home", "other columns keep their values");
+    // Someone can type a name or a place into the label, so it is identity too.
+    assert!(update.get("label").is_none(), "{update}");
+    assert_eq!(update["label_changed"], true, "{update}");
+    assert!(
+        update["is_primary"].is_boolean(),
+        "flags keep their values: {update}"
+    );
 }

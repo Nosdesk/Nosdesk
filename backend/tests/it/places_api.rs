@@ -987,7 +987,7 @@ async fn writes_send_no_notes_and_no_residential_address() {
         .filter(|(e, d)| e.starts_with("site.") && d["id"] == home["id"])
         .map(|(_, d)| d)
         .collect();
-    assert_eq!(home_rows.len(), 2);
+    assert_eq!(home_rows.len(), 3, "made, then edited twice");
     for row in home_rows {
         assert_eq!(row["residential"], true);
         assert_eq!(row["address"], Value::Null);

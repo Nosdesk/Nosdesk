@@ -148,17 +148,22 @@ fn set_client(f: &Fixture, person: Uuid, client: Option<i32>) {
     });
 }
 
-/// The `data` of the last `user.updated` recorded for `person`.
+/// The person's row as the last `user.updated` recorded for them goes out:
+/// the event names them alone, and readers put their current row in its place.
 fn last_user_update(f: &Fixture, person: Uuid) -> Value {
     use backend::schema::sync_actions;
-    ok(f, |c| {
+    let stored = ok(f, |c| {
         sync_actions::table
             .filter(sync_actions::aggregate_id.eq(person.to_string()))
             .filter(sync_actions::event_type.eq("user.updated"))
             .order(sync_actions::sync_id.desc())
             .select(sync_actions::data)
             .first::<Value>(c)
-    })
+    });
+    assert_eq!(stored, json!({ "uuid": person }), "the event holds the key");
+    ok(f, |c| backend::repository::users::sync_rows(c, &[person]))
+        .remove(&person)
+        .expect("their row")
 }
 
 async fn call(f: &Fixture, viewer: Uuid, person: Uuid, body: Value) -> (StatusCode, Value, String) {
