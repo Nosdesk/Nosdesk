@@ -259,7 +259,7 @@ function openWorkspace() {
         <div class="flex flex-col gap-1.5 px-4 py-3">
           <p class="text-sm text-secondary">
             {{ $t('workspace-import-done-detail', { name, workspace, tickets: counts.tickets, pages: counts.pages, assets: counts.assets, people: counts.people }) }}
-            <template v-if="duration"> {{ $t('workspace-import-done-took', { time: when(job.finished_at), duration }) }}</template>
+            <template v-if="duration">{{ $t('workspace-import-done-took', { time: when(job.finished_at), duration }) }}</template>
           </p>
           <p class="text-xs text-tertiary">{{ $t('workspace-import-done-reloaded') }}</p>
           <p v-if="files.skipped" class="text-xs text-tertiary" data-test="workspace-files-skipped">

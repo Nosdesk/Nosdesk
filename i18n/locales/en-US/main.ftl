@@ -8161,7 +8161,8 @@ gantt-dependencies-failed = Dependencies failed to load; arrows are hidden.
 gantt-retry = Retry
 user-cell-missing-tooltip = This user no longer exists
 user-cell-unknown = Unknown
-user-settings-managing-for = Managing settings for
+# $name and $email are placed by the page, which styles them.
+user-settings-managing = Managing settings for { $name } ({ $email })
 user-settings-groups-title = Groups
 user-settings-role-management-title = Role Management
 user-settings-account-setup-title = Account Setup

@@ -273,7 +273,7 @@ function confirm() {
           <span class="sm:w-36 shrink-0 font-medium text-primary">{{ $t('workspace-import-signin-secrets') }}</span>
           <p class="flex-1 min-w-0 text-secondary">
             {{ $t('workspace-import-signin-secrets-detail') }}
-            <template v-if="ssoOff"> {{ $t('workspace-import-signin-sso-off') }}</template>
+            <template v-if="ssoOff">{{ $t('workspace-import-signin-sso-off') }}</template>
           </p>
         </li>
       </ul>

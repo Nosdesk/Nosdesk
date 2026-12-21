@@ -8881,7 +8881,8 @@ gantt-dependencies-failed = Afhankelijkheden konden niet worden geladen; pijlen 
 gantt-retry = Opnieuw proberen
 user-cell-missing-tooltip = Deze gebruiker bestaat niet meer
 user-cell-unknown = Onbekend
-user-settings-managing-for = Instellingen beheren voor
+# $name and $email are placed by the page, which styles them.
+user-settings-managing = Instellingen beheren voor { $name } ({ $email })
 user-settings-groups-title = Groepen
 user-settings-role-management-title = Rolbeheer
 # user-settings-cp-managed-* (machine, door een moedertaalspreker na te kijken).

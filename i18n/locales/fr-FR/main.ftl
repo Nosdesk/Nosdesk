@@ -8891,7 +8891,8 @@ gantt-dependencies-failed = Le chargement des dépendances a échoué ; les flè
 gantt-retry = Réessayer
 user-cell-missing-tooltip = Cet utilisateur n'existe plus
 user-cell-unknown = Inconnu
-user-settings-managing-for = Gestion des paramètres pour
+# $name and $email are placed by the page, which styles them.
+user-settings-managing = Gestion des paramètres pour { $name } ({ $email })
 user-settings-groups-title = Groupes
 user-settings-role-management-title = Gestion des rôles
 # user-settings-cp-managed-* (machine, à relire par un locuteur natif).

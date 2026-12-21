@@ -38,7 +38,7 @@ import Icon from '@/components/common/Icon.vue'
 import Spinner from '@/components/common/Spinner.vue'
 import ResponsivePanel from '@/components/common/ResponsivePanel.vue'
 import { useMobileDetection } from '@/composables/useMobileDetection'
-import { useUserPicker, type PickerUser, type UserPickerType } from '@/composables/useUserPicker'
+import { useUserPicker, type PickerSeed, type PickerUser, type UserPickerType } from '@/composables/useUserPicker'
 
 const { $t } = useFluent()
 
@@ -49,7 +49,7 @@ const props = withDefaults(defineProps<{
   /** Optional pre-resolved row for the current selection. Lets the
    *  picker show the assignee/requester name on a fresh ticket page
    *  load without an extra round trip. */
-  currentUser?: { uuid: string; name: string; email?: string; avatar_thumb?: string | null; avatar_url?: string | null } | null
+  currentUser?: PickerSeed | null
   /** Hide the inline trailing clear-X. The ticket sidebar puts its
    *  own clear button outside the picker, so we suppress the inline
    *  one when both would render. */
@@ -389,8 +389,7 @@ const inputPlaceholder = computed(
               />
               <div class="flex-1 min-w-0">
                 <div class="text-xs-plus text-primary truncate">
-                  {{ user.name
-                  }}<span v-if="section.key === 'you'" class="text-tertiary font-normal"> {{ $t('ticket-picker-user-you-suffix') }}</span>
+                  {{ user.name }} <span v-if="section.key === 'you'" class="text-tertiary font-normal">{{ $t('ticket-picker-user-you-suffix') }}</span>
                 </div>
                 <div v-if="user.email" class="text-2xs text-tertiary truncate">
                   {{ user.email }}
@@ -465,8 +464,7 @@ const inputPlaceholder = computed(
               />
               <div class="flex-1 min-w-0">
                 <div class="text-sm text-primary truncate">
-                  {{ user.name
-                  }}<span v-if="section.key === 'you'" class="text-tertiary font-normal"> {{ $t('ticket-picker-user-you-suffix') }}</span>
+                  {{ user.name }} <span v-if="section.key === 'you'" class="text-tertiary font-normal">{{ $t('ticket-picker-user-you-suffix') }}</span>
                 </div>
                 <div v-if="user.email" class="text-xs text-tertiary truncate">
                   {{ user.email }}
