@@ -22,6 +22,7 @@ describe('"Managing settings for" and the name', () => {
     const w = mount(Line, { global: { plugins: [createFluentVue({ bundles: [bundle] })] } })
     expect(w.text()).toMatch(/^\S.* Ella Martin \(ella@example\.test\)$/)
     expect(w.find('b').exists()).toBe(true)
+    expect(bundle.formatPattern(bundle.getMessage('user-settings-managing-no-email')!.value!, { name: 'Ella' })).toMatch(/^\S.* Ella$/)
   })
 })
 

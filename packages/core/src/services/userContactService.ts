@@ -22,7 +22,9 @@ export interface UserProfileFields {
 
 export interface UserManagerRef {
   uuid: string;
+  /** Empty for an erased person; `personName` says what to show. */
   name: string;
+  erased_at: string | null;
 }
 
 export interface UserPhone {

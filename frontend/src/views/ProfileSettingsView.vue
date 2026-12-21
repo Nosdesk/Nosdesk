@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import { ref, watch, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useFluent } from 'fluent-vue';
@@ -502,8 +503,8 @@ const cancelDelete = () => {
             </div>
             <div class="min-w-0 flex-1 overflow-hidden">
               <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ $t('settings-user-heading') }}</h1>
-              <i18n path="user-settings-managing" tag="p" class="text-sm sm:text-base text-secondary">
-                <template #name><span class="text-accent font-medium break-words">{{ targetUser.name }}</span></template>
+              <i18n :path="targetUser.email ? 'user-settings-managing' : 'user-settings-managing-no-email'" tag="p" class="text-sm sm:text-base text-secondary">
+                <template #name><span class="text-accent font-medium break-words">{{ personName(targetUser) }}</span></template>
                 <template #email><span class="text-tertiary break-all">{{ targetUser.email }}</span></template>
               </i18n>
             </div>

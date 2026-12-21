@@ -8885,6 +8885,7 @@ user-cell-missing-tooltip = Deze gebruiker bestaat niet meer
 user-cell-unknown = Onbekend
 # $name and $email are placed by the page, which styles them.
 user-settings-managing = Instellingen beheren voor { $name } ({ $email })
+user-settings-managing-no-email = Instellingen beheren voor { $name }
 user-settings-groups-title = Groepen
 user-settings-role-management-title = Rolbeheer
 # user-settings-cp-managed-* (machine, door een moedertaalspreker na te kijken).

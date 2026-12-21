@@ -250,10 +250,10 @@ fn empty_profile(user_uuid: Uuid) -> Value {
 
 /// `{ uuid, name }` for a manager, so the profile shows a name.
 fn manager_ref(conn: &mut crate::db::DbConnection, uuid: Uuid) -> Value {
-    let name = crate::repository::users::get_user_by_uuid(&uuid, conn)
-        .map(|u| u.name)
+    let (name, erased_at) = crate::repository::users::get_user_by_uuid(&uuid, conn)
+        .map(|u| (u.name, u.erased_at))
         .unwrap_or_default();
-    json!({ "uuid": uuid, "name": name })
+    json!({ "uuid": uuid, "name": name, "erased_at": erased_at })
 }
 
 pub async fn get_user_profile_fields(
