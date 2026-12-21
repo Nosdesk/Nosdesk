@@ -41,7 +41,7 @@ import { applyWorkspaceFeatures, resetWorkspaceFeatures } from '@/composables/us
 import { mountWithProviders } from '@/test/mountWithProviders'
 import { makeWorkspaceRouter, stubRoute } from '@/test/workspaceRouter'
 
-const routes = ['/', '/tickets', '/projects', '/assets', '/places', '/users', '/clients', '/documentation', '/inbox'].map((path) =>
+const routes = ['/', '/tickets', '/projects', '/assets', '/places', '/users', '/clients', '/documentation', '/inbox', '/help'].map((path) =>
   stubRoute(path, path === '/' ? 'home' : path.slice(1)),
 )
 const noopDirective = { install: (app: import('vue').App) => void app.directive('prefetch', {}) }
