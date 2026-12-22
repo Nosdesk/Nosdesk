@@ -11997,3 +11997,4 @@ setup-flow-areas-people = Your customers and your team
 setup-flow-areas-docs = Guides for your team and answers for your customers
 
 settings-finish-setting-up = Finish setting up
+settings-finish-see-setup = See everything on Setup

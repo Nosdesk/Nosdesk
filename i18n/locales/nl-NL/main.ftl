@@ -13846,3 +13846,4 @@ setup-flow-areas-people = Je klanten en je team
 setup-flow-areas-docs = Handleidingen voor je team en antwoorden voor je klanten
 
 settings-finish-setting-up = Instellen afronden
+settings-finish-see-setup = Alles bekijken in Inrichting

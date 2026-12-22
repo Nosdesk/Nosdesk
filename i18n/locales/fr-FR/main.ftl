@@ -13855,3 +13855,4 @@ setup-flow-areas-people = Vos clients et votre équipe
 setup-flow-areas-docs = Des guides pour votre équipe et des réponses pour vos clients
 
 settings-finish-setting-up = Terminer la configuration
+settings-finish-see-setup = Tout voir dans la Configuration

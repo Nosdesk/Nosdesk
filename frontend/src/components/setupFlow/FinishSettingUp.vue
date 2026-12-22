@@ -62,5 +62,12 @@ function stepLink(id: string) {
         </RouterLink>
       </li>
     </ul>
+    <RouterLink
+      v-if="authStore.isAdmin"
+      :to="{ name: 'admin-setup', params: route.params.workspace ? { workspace: route.params.workspace } : {} }"
+      class="block border-t border-default px-4 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+    >
+      {{ $t('settings-finish-see-setup') }}
+    </RouterLink>
   </section>
 </template>
