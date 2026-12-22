@@ -62,6 +62,12 @@ export interface SetupFlowStep {
   pending?: (facts: SetupFlowFacts) => boolean
   /** False hides the step from this person entirely. */
   applies?: (facts: SetupFlowFacts) => boolean
+  /** Home's welcome does this step's act (the first ticket, every way one
+   *  arrives, each area's first act), and the welcome shows exactly when the
+   *  workspace steps are offered: the workspace has no ticket and no import.
+   *  So the walk leaves it to the welcome instead of asking twice in a row.
+   *  It can still be opened alone from Finish setting up. */
+  doneByWelcome?: true
 }
 
 const keys = (id: SetupFlowStepId, pending = false) => ({
@@ -126,6 +132,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
     bodyKeyFor: (f) => (receivingAddress(f) ? undefined : 'setup-flow-requests-body-no-address'),
     pendingKeyFor: (f) => (receivingAddress(f) ? undefined : 'setup-flow-requests-pending-no-address'),
     settingsTo: '/admin/setup#setup-email',
+    doneByWelcome: true,
     keywords: ['email', 'address', 'mailbox', 'request form', 'first ticket', 'test'],
     pending: (f) => f.setup !== null && f.setup.email.last_received_at === null,
   },
@@ -153,6 +160,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
     icon: 'home',
     ...keys('areas'),
     settingsTo: '/',
+    doneByWelcome: true,
     keywords: [],
   },
 ]
@@ -164,11 +172,15 @@ function workspaceStepsOffered(f: SetupFlowFacts): boolean {
   return f.isAdmin && f.setup !== null && f.setup.untouched
 }
 
-/** The steps this person walks, in order. */
+/** The steps this person walks, in order. An admin of a new workspace ends
+ *  on Home's welcome, which does the steps marked `doneByWelcome`. */
 export function stepsFor(f: SetupFlowFacts): SetupFlowStep[] {
+  const welcomeFollows = workspaceStepsOffered(f)
   return SETUP_FLOW_STEPS.filter(
     (s) =>
-      (s.audience === 'everyone' || workspaceStepsOffered(f)) && (s.applies?.(f) ?? true),
+      (s.audience === 'everyone' || welcomeFollows) &&
+      !(welcomeFollows && s.doneByWelcome) &&
+      (s.applies?.(f) ?? true),
   )
 }
 

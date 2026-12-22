@@ -43,9 +43,15 @@ describe('the steps a person walks', () => {
     expect(ids(stepsFor(facts()))).toEqual(['language', 'look', 'notifications', 'phone', 'areas'])
   })
 
-  it('add the workspace essentials for an admin of an untouched workspace, before the areas', () => {
+  it('add the workspace essentials for an admin of an untouched workspace, and leave the first ticket and the areas to Home\'s welcome', () => {
     expect(ids(stepsFor(facts({ isAdmin: true, setup: setupState() })))).toEqual([
-      'language', 'look', 'notifications', 'phone', 'requests', 'team', 'bring-data', 'areas',
+      'language', 'look', 'notifications', 'phone', 'team', 'bring-data',
+    ])
+  })
+
+  it('keep the areas for an admin who joins a workspace that is already in use, since no welcome follows', () => {
+    expect(ids(stepsFor(facts({ isAdmin: true, setup: setupState({ untouched: false }) })))).toEqual([
+      'language', 'look', 'notifications', 'phone', 'areas',
     ])
   })
 
