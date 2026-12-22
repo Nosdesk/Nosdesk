@@ -13697,6 +13697,7 @@ admin-bug-reports-send-to-nosdesk-hint = Naar Nosdesk sturen opent een nieuwe op
 ## Inrichting: de stand van de werkruimte, als regels met label en waarde.
 admin-nav-setup-title = Inrichting
 nav-setup = Inrichting
+ticket-list-first-turn-on-form = Zet het aanvraagformulier aan
 admin-nav-setup-description = Hoe de werkruimte is ingericht, in één oogopslag
 route-title-admin-setup = Inrichting
 setup-title = Inrichting

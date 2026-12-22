@@ -13706,6 +13706,7 @@ admin-bug-reports-send-to-nosdesk-hint = Envoyer à Nosdesk ouvre un nouveau tic
 ## Configuration : l'état de l'espace de travail, en lignes libellé et valeur.
 admin-nav-setup-title = Configuration
 nav-setup = Configuration
+ticket-list-first-turn-on-form = Activer le formulaire de demande
 admin-nav-setup-description = La configuration de l'espace de travail, d'un coup d'œil
 route-title-admin-setup = Configuration
 setup-title = Configuration

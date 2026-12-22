@@ -11846,6 +11846,7 @@ admin-exchange-rates-effect-ecb-stale = Totals in other currencies also show an 
 ## way in. Values name themselves (an address, a name, a count).
 admin-nav-setup-title = Setup
 nav-setup = Setup
+ticket-list-first-turn-on-form = Turn on the request form
 admin-nav-setup-description = How the workspace is set up, at a glance
 route-title-admin-setup = Setup
 setup-title = Setup
