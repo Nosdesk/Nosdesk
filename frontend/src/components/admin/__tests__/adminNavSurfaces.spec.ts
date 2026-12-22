@@ -86,6 +86,6 @@ describe('the admin sidebar and index', () => {
       (e) => e.route && e.tier !== 'platform' && e.deployment !== 'hosted',
     ).map((e) => e.route)
     expect(links).toEqual(expected)
-    expect(links[0]).toBe('/admin/regional')
+    expect(links.slice(0, 2)).toEqual(['/admin/setup', '/admin/regional'])
   })
 })

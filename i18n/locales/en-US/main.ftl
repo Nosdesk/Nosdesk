@@ -11841,3 +11841,74 @@ admin-exchange-rates-rate-removed = Rate removed
 admin-exchange-rates-save-error = Exchange rates were not saved
 admin-exchange-rates-source-default = This server's default ({ $source })
 admin-exchange-rates-effect-ecb-stale = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }, not updated since.
+
+## Setup: how the workspace is set up, as label and value rows, each with a
+## way in. Values name themselves (an address, a name, a count).
+admin-nav-setup-title = Setup
+nav-setup = Setup
+admin-nav-setup-description = How the workspace is set up, at a glance
+route-title-admin-setup = Setup
+setup-title = Setup
+setup-load-error = Setup couldn't be loaded. Try again in a moment.
+setup-switching = Coming from another helpdesk?
+setup-switching-link = Bring it with you.
+setup-checked = Checked { $when }
+setup-email-title = Email
+setup-email-write-to = Customers write to
+setup-email-no-address = No address set up yet
+setup-email-sent-from = Replies are sent from
+setup-email-no-sender = No sending address yet, so replies wait
+setup-email-new-mail = New requests wait in
+setup-email-new-mail-triage = Triage, unassigned
+setup-email-nothing-yet = Nothing has arrived yet.
+setup-email-not-set-up = No mail can arrive yet.
+setup-email-last-message = Last message { $when }.
+setup-email-last-reply = Last reply sent { $when }.
+setup-notifications-title = Notifications
+setup-notifications-new-requests = New requests reach staff
+setup-notifications-by-push = on their phone
+setup-notifications-by-email = by email
+setup-notifications-by-in-app = inside Nosdesk
+setup-notifications-nobody = Nobody is told
+setup-app-title = Mobile app
+setup-app-in-use = In use on this phone
+setup-app-none = Not installed on a phone
+setup-app-installed = Installed on { $phones }
+setup-app-iphone = an iPhone
+setup-app-android = an Android phone
+setup-team-title = Team
+setup-team-only = { $name } only
+setup-team-staff = { $count ->
+    [one] 1 staff member
+   *[other] { $count } staff
+}
+setup-team-with-invites = { $team }, { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+} waiting since { $since }
+setup-regional-title = Region
+setup-regional-never-set = { $values }. Never confirmed
+setup-features-title = Features
+setup-features-sla-on = SLA timing on
+setup-features-sla-off = SLA timing off
+setup-features-all-shown = All features shown, { $sla }
+setup-features-tucked = { $names } tucked away, { $sla }
+setup-feature-projects = Projects
+setup-feature-assets = Assets
+setup-feature-docs = Documentation
+setup-feature-sizes = Sizes
+setup-feature-recurrence = Repeating tickets
+setup-feature-costs = Costs
+setup-form-title = Request form
+setup-form-off = Public form off
+setup-form-on = On, open to anyone with the link
+setup-form-on-confirmed = On, senders confirm their address first
+setup-sign-in-title = Portal sign-in
+setup-sign-in-email-link = Email link
+setup-sign-in-with = Email link and { $providers }
+setup-imports-title = Bring your data
+setup-imports-none = Nothing imported
+setup-imports-done = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+}, the last on { $last }

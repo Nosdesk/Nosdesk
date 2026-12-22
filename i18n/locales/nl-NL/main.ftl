@@ -13692,3 +13692,74 @@ admin-bug-reports-answer-save = Opslaan
 admin-bug-reports-answer-error = Het antwoord kon niet worden opgeslagen.
 admin-bug-reports-send-to-nosdesk = Naar Nosdesk sturen
 admin-bug-reports-send-to-nosdesk-hint = Naar Nosdesk sturen opent een nieuwe openbare issue op GitHub met de woorden van het verzoek en uw Nosdesk-versie, verder niets. Lees het na en plaats het daarna met uw eigen account. Deze server verstuurt niets.
+
+# MACHINE TRANSLATION, pending native review
+## Inrichting: de stand van de werkruimte, als regels met label en waarde.
+admin-nav-setup-title = Inrichting
+nav-setup = Inrichting
+admin-nav-setup-description = Hoe de werkruimte is ingericht, in één oogopslag
+route-title-admin-setup = Inrichting
+setup-title = Inrichting
+setup-load-error = De inrichting kon niet worden geladen. Probeer het zo opnieuw.
+setup-switching = Komt u van een andere helpdesk?
+setup-switching-link = Neem uw gegevens mee.
+setup-checked = Gecontroleerd { $when }
+setup-email-title = E-mail
+setup-email-write-to = Klanten schrijven naar
+setup-email-no-address = Nog geen adres ingesteld
+setup-email-sent-from = Antwoorden worden verstuurd vanaf
+setup-email-no-sender = Nog geen verzendadres, dus antwoorden wachten
+setup-email-new-mail = Nieuwe verzoeken wachten in
+setup-email-new-mail-triage = Triage, niet toegewezen
+setup-email-nothing-yet = Er is nog niets binnengekomen.
+setup-email-not-set-up = Er kan nog geen e-mail binnenkomen.
+setup-email-last-message = Laatste bericht { $when }.
+setup-email-last-reply = Laatste antwoord verstuurd { $when }.
+setup-notifications-title = Meldingen
+setup-notifications-new-requests = Nieuwe verzoeken bereiken medewerkers
+setup-notifications-by-push = op hun telefoon
+setup-notifications-by-email = per e-mail
+setup-notifications-by-in-app = in Nosdesk
+setup-notifications-nobody = Niemand krijgt een melding
+setup-app-title = Mobiele app
+setup-app-in-use = In gebruik op deze telefoon
+setup-app-none = Op geen enkele telefoon geïnstalleerd
+setup-app-installed = Geïnstalleerd op { $phones }
+setup-app-iphone = een iPhone
+setup-app-android = een Android-telefoon
+setup-team-title = Team
+setup-team-only = Alleen { $name }
+setup-team-staff = { $count ->
+    [one] 1 medewerker
+   *[other] { $count } medewerkers
+}
+setup-team-with-invites = { $team }, { $count ->
+    [one] 1 uitnodiging wacht
+   *[other] { $count } uitnodigingen wachten
+} sinds { $since }
+setup-regional-title = Regio
+setup-regional-never-set = { $values }. Nooit bevestigd
+setup-features-title = Functies
+setup-features-sla-on = SLA-tijdmeting aan
+setup-features-sla-off = SLA-tijdmeting uit
+setup-features-all-shown = Alle functies zichtbaar, { $sla }
+setup-features-tucked = { $names } weggezet, { $sla }
+setup-feature-projects = Projecten
+setup-feature-assets = Activa
+setup-feature-docs = Documentatie
+setup-feature-sizes = Groottes
+setup-feature-recurrence = Terugkerende tickets
+setup-feature-costs = Kosten
+setup-form-title = Aanvraagformulier
+setup-form-off = Openbaar formulier uit
+setup-form-on = Aan, open voor iedereen met de link
+setup-form-on-confirmed = Aan, afzenders bevestigen eerst hun adres
+setup-sign-in-title = Aanmelden bij het portaal
+setup-sign-in-email-link = Link per e-mail
+setup-sign-in-with = Link per e-mail en { $providers }
+setup-imports-title = Neem uw gegevens mee
+setup-imports-none = Niets geïmporteerd
+setup-imports-done = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+}, de laatste op { $last }

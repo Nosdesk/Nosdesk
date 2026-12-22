@@ -659,6 +659,12 @@ const router = createRouter({
         },
         { path: 'settings', redirect: '/admin' },
         {
+          path: 'setup',
+          name: 'admin-setup',
+          component: () => import('../views/admin/SetupView.vue'),
+          meta: { titleKey: 'route-title-admin-setup' }
+        },
+        {
           path: 'regional',
           name: 'admin-regional',
           component: () => import('../views/admin/RegionalSettingsView.vue'),

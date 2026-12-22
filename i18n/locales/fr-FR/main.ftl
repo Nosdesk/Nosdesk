@@ -13701,3 +13701,74 @@ admin-bug-reports-answer-save = Enregistrer
 admin-bug-reports-answer-error = Impossible d'enregistrer la réponse.
 admin-bug-reports-send-to-nosdesk = Envoyer à Nosdesk
 admin-bug-reports-send-to-nosdesk-hint = Envoyer à Nosdesk ouvre un nouveau ticket public sur GitHub avec les mots de la demande et votre version de Nosdesk, rien d'autre. Relisez-le, puis publiez-le avec votre propre compte. Ce serveur n'envoie rien.
+
+# MACHINE TRANSLATION, pending native review
+## Configuration : l'état de l'espace de travail, en lignes libellé et valeur.
+admin-nav-setup-title = Configuration
+nav-setup = Configuration
+admin-nav-setup-description = La configuration de l'espace de travail, d'un coup d'œil
+route-title-admin-setup = Configuration
+setup-title = Configuration
+setup-load-error = Impossible de charger la configuration. Réessayez dans un instant.
+setup-switching = Vous venez d'un autre helpdesk ?
+setup-switching-link = Apportez vos données.
+setup-checked = Vérifié { $when }
+setup-email-title = E-mail
+setup-email-write-to = Les clients écrivent à
+setup-email-no-address = Aucune adresse configurée pour l'instant
+setup-email-sent-from = Les réponses partent de
+setup-email-no-sender = Pas encore d'adresse d'envoi, les réponses attendent donc
+setup-email-new-mail = Les nouvelles demandes attendent dans
+setup-email-new-mail-triage = Tri, sans responsable
+setup-email-nothing-yet = Rien n'est encore arrivé.
+setup-email-not-set-up = Aucun e-mail ne peut encore arriver.
+setup-email-last-message = Dernier message { $when }.
+setup-email-last-reply = Dernière réponse envoyée { $when }.
+setup-notifications-title = Notifications
+setup-notifications-new-requests = Les nouvelles demandes parviennent à l'équipe
+setup-notifications-by-push = sur leur téléphone
+setup-notifications-by-email = par e-mail
+setup-notifications-by-in-app = dans Nosdesk
+setup-notifications-nobody = Personne n'est prévenu
+setup-app-title = Application mobile
+setup-app-in-use = Utilisée sur ce téléphone
+setup-app-none = Installée sur aucun téléphone
+setup-app-installed = Installée sur { $phones }
+setup-app-iphone = un iPhone
+setup-app-android = un téléphone Android
+setup-team-title = Équipe
+setup-team-only = { $name } seul
+setup-team-staff = { $count ->
+    [one] 1 membre de l'équipe
+   *[other] { $count } membres de l'équipe
+}
+setup-team-with-invites = { $team }, { $count ->
+    [one] 1 invitation en attente
+   *[other] { $count } invitations en attente
+} depuis le { $since }
+setup-regional-title = Région
+setup-regional-never-set = { $values }. Jamais confirmé
+setup-features-title = Fonctionnalités
+setup-features-sla-on = SLA activé
+setup-features-sla-off = SLA désactivé
+setup-features-all-shown = Toutes les fonctionnalités affichées, { $sla }
+setup-features-tucked = { $names } rangés, { $sla }
+setup-feature-projects = Projets
+setup-feature-assets = Ressources matérielles
+setup-feature-docs = Documentation
+setup-feature-sizes = Tailles
+setup-feature-recurrence = Tickets récurrents
+setup-feature-costs = Coûts
+setup-form-title = Formulaire de demande
+setup-form-off = Formulaire public désactivé
+setup-form-on = Activé, ouvert à toute personne ayant le lien
+setup-form-on-confirmed = Activé, les expéditeurs confirment d'abord leur adresse
+setup-sign-in-title = Connexion au portail
+setup-sign-in-email-link = Lien par e-mail
+setup-sign-in-with = Lien par e-mail et { $providers }
+setup-imports-title = Apportez vos données
+setup-imports-none = Rien n'a été importé
+setup-imports-done = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+}, le dernier le { $last }
