@@ -374,7 +374,7 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
 
 /// A new request waiting for triage, for each of the workspace's staff but
 /// whoever opened it and whoever sent it in, unless whoever sent it in is the
-/// only staff member (`triage::pages_among`). Read again as it stands now: a
+/// only staff member and didn't open it (`triage::pages_among`). Read again as it stands now: a
 /// rule may have assigned it, or the workspace hold it for approval, since
 /// the row was written, and then it pages nobody. Nor does a ticket flagged
 /// as suspected spam, which still waits in triage.
@@ -396,7 +396,8 @@ fn awaiting_triage(
     }
     let actor = actor_for(conn, row);
     let staff = crate::services::triage::pages_among(
-        crate::services::triage::staff_to_page(conn, row.workspace_id, row.actor_uuid)?,
+        crate::services::triage::staff_to_page(conn, row.workspace_id, None)?,
+        row.actor_uuid,
         ticket.requester_uuid,
     );
     Ok(staff
