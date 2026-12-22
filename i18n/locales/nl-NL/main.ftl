@@ -13766,3 +13766,81 @@ setup-imports-done = { $count ->
     [one] 1 import
    *[other] { $count } imports
 }, de laatste op { $last }
+
+## Setup flow
+
+route-title-setup-flow = Nosdesk instellen
+setup-flow-back = Terug
+setup-flow-skip = Instellen overslaan
+setup-flow-continue = Doorgaan
+setup-flow-later = Later instellen in Instellingen
+setup-flow-start = Aan de slag met Nosdesk
+setup-flow-done = Klaar
+setup-flow-copy = Kopiëren
+setup-flow-copied = Gekopieerd
+setup-flow-save-failed = Dat is niet opgeslagen. Probeer het opnieuw, of stel het later in bij Instellingen.
+
+setup-flow-language-title = Taal en tijd
+setup-flow-language-body = Nosdesk toont datums, deadlines en herinneringen in jouw tijdzone en jouw taal.
+
+setup-flow-look-title = Kies een weergave
+setup-flow-look-body = Volg je apparaat, of kies licht of donker. Meer thema's en de tekstgrootte vind je in Instellingen.
+
+setup-flow-notifications-title = Hoor het als er een verzoek binnenkomt
+setup-flow-notifications-body = Laat deze browser je waarschuwen als er een verzoek binnenkomt of iemand je nodig heeft, ook als Nosdesk niet het tabblad is waar je bent.
+setup-flow-notifications-pending = Zet meldingen aan zodat een nieuw verzoek je bereikt
+setup-flow-notifications-allow = Meldingen toestaan
+setup-flow-notifications-on = Meldingen staan aan in deze browser.
+setup-flow-notifications-blocked = Deze browser blokkeert de meldingen van Nosdesk. Je kunt ze toestaan in de site-instellingen van de browser.
+setup-flow-notifications-anyway = De bel en e-mail bereiken je hoe dan ook. Wat je onderbreekt, en waarvoor, kies je in Instellingen.
+
+setup-flow-phone-title = Nosdesk op je telefoon
+setup-flow-phone-body = Beantwoord verzoeken, voeg foto's van een klus toe en krijg meldingen onderweg.
+setup-flow-phone-pending = Zet de app op je telefoon
+setup-flow-phone-app-store = App Store
+setup-flow-phone-play-store = Google Play
+setup-flow-phone-qr-alt = QR-code voor { $store }
+setup-flow-phone-server = Serveradres
+setup-flow-phone-server-note = Typ dit in de app als die vraagt bij welke Nosdesk je wilt inloggen.
+
+setup-flow-requests-title = Waar verzoeken binnenkomen
+setup-flow-requests-body = Klanten mailen naar dit adres en elk bericht wordt een ticket. Probeer het: stuur jezelf er een.
+setup-flow-requests-pending = Stuur jezelf een eerste ticket
+setup-flow-requests-address = Je supportadres
+setup-flow-requests-send-yourself = Stuur jezelf een ticket
+setup-flow-requests-send-yourself-note = Je mailprogramma opent. Je bericht komt binnen als een ticket van jou.
+setup-flow-requests-no-address = Er ontvangt nog geen adres mail. Je kunt op elk moment een mailbox koppelen of doorsturen vanuit Inrichting.
+setup-flow-requests-form-on = Mensen kunnen het ook via je aanvraagformulier vragen, dat aan staat.
+setup-flow-requests-form-off = Een aanvraagformulier dat mensen zonder account kunnen invullen, staat klaar wanneer je wilt. Het staat nu uit.
+setup-flow-requests-write = Een verzoek dat op een andere manier binnenkomt, telefonisch of persoonlijk, schrijf je zelf als ticket.
+
+setup-flow-team-title = Je team
+setup-flow-team-body = Nodig de mensen uit die samen met jou verzoeken beantwoorden. Ze krijgen een e-mail om hun wachtwoord in te stellen.
+setup-flow-team-pending = Nodig je team uit
+setup-flow-team-name = Naam
+setup-flow-team-email = E-mail
+setup-flow-team-invite = Uitnodiging sturen
+setup-flow-team-invited = { $name } ({ $email }) uitgenodigd
+setup-flow-team-failed = De uitnodiging is niet verstuurd.
+setup-flow-team-note = Iedereen die je hier uitnodigt, komt bij het team. Rollen en groepen pas je aan bij Personen.
+
+setup-flow-bring-data-title = Kom je ergens anders vandaan?
+setup-flow-bring-data-body = Neem je mensen, apparaten en geschiedenis mee, nu of wanneer je er klaar voor bent.
+setup-flow-bring-data-sheet = Een spreadsheet
+setup-flow-bring-data-sheet-note = Mensen, assets of tickets uit een CSV- of Excelbestand
+setup-flow-bring-data-entra = Microsoft Entra ID
+setup-flow-bring-data-entra-note = Gebruikers, groepen en apparaten uit je Microsoft-tenant
+setup-flow-bring-data-nosdesk = Een andere Nosdesk
+setup-flow-bring-data-nosdesk-note = Een hele werkruimte, uit de export
+setup-flow-bring-data-fresh = Ik begin opnieuw
+
+setup-flow-areas-title = Je helpdesk
+setup-flow-areas-body = Dit zit erin. Alles blijft in de zijbalk staan, zodat het er is wanneer je het nodig hebt.
+setup-flow-areas-home = Je dag: wat op je wacht, wat moet en wat nieuw is
+setup-flow-areas-tickets = Elk verzoek, via e-mail, het formulier of zelf geschreven
+setup-flow-areas-projects = Grotere klussen, opgedeeld in tickets
+setup-flow-areas-assets = Apparaten en uitrusting, wie ze heeft en waar
+setup-flow-areas-people = Je klanten en je team
+setup-flow-areas-docs = Handleidingen voor je team en antwoorden voor je klanten
+
+settings-finish-setting-up = Instellen afronden

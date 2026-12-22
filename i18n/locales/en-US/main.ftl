@@ -11915,3 +11915,83 @@ setup-imports-done = { $count ->
     [one] 1 import
    *[other] { $count } imports
 }, the last on { $last }
+
+## Setup flow: a new staff member's essentials, once, on first sign-in
+## (docs/plans/onboarding-1.2/10-setup-flow.md). Every step can be left for
+## later; Finish setting up in Settings lists what is still open.
+
+route-title-setup-flow = Set up Nosdesk
+setup-flow-back = Back
+setup-flow-skip = Skip setup
+setup-flow-continue = Continue
+setup-flow-later = Set up later in Settings
+setup-flow-start = Start using Nosdesk
+setup-flow-done = Done
+setup-flow-copy = Copy
+setup-flow-copied = Copied
+setup-flow-save-failed = That didn't save. Try again, or set it up later in Settings.
+
+setup-flow-language-title = Language and time
+setup-flow-language-body = Nosdesk shows dates, due times and reminders in your time zone, in your language.
+
+setup-flow-look-title = Choose a look
+setup-flow-look-body = Follow your device, or pick light or dark. There are more themes and a text size setting in Settings.
+
+setup-flow-notifications-title = Hear about new requests
+setup-flow-notifications-body = Let this browser tell you when a request arrives or someone needs you, even when Nosdesk isn't the tab you're on.
+setup-flow-notifications-pending = Turn on notifications so a new request reaches you
+setup-flow-notifications-allow = Allow notifications
+setup-flow-notifications-on = Notifications are on in this browser.
+setup-flow-notifications-blocked = This browser is blocking Nosdesk's notifications. You can allow them in the browser's site settings.
+setup-flow-notifications-anyway = The bell and email reach you either way. You choose what interrupts you, and for what, in Settings.
+
+setup-flow-phone-title = Nosdesk on your phone
+setup-flow-phone-body = Answer requests, add photos from a job and get notified on the go.
+setup-flow-phone-pending = Get the app on your phone
+setup-flow-phone-app-store = App Store
+setup-flow-phone-play-store = Google Play
+setup-flow-phone-qr-alt = QR code for { $store }
+setup-flow-phone-server = Server address
+setup-flow-phone-server-note = Type this into the app when it asks which Nosdesk to sign in to.
+
+setup-flow-requests-title = Where requests arrive
+setup-flow-requests-body = Customers email this address and each message becomes a ticket. Try it: send yourself one.
+setup-flow-requests-pending = Send yourself a first ticket
+setup-flow-requests-address = Your support address
+setup-flow-requests-send-yourself = Send yourself a ticket
+setup-flow-requests-send-yourself-note = It opens your mail app. Your message arrives as a ticket from you.
+setup-flow-requests-no-address = No address receives mail yet. You can connect a mailbox or forward one from Setup at any time.
+setup-flow-requests-form-on = People can also ask through your request form, which is on.
+setup-flow-requests-form-off = A request form people can fill in without an account is ready when you want it. It's off for now.
+setup-flow-requests-write = A request that arrives some other way, by phone or in person, you write as a ticket yourself.
+
+setup-flow-team-title = Your team
+setup-flow-team-body = Invite the people who answer requests with you. They get an email to set their password.
+setup-flow-team-pending = Invite your team
+setup-flow-team-name = Name
+setup-flow-team-email = Email
+setup-flow-team-invite = Send invite
+setup-flow-team-invited = Invited { $name } ({ $email })
+setup-flow-team-failed = The invite didn't send.
+setup-flow-team-note = Everyone you invite here joins as staff. You can change roles and add groups on People.
+
+setup-flow-bring-data-title = Coming from somewhere else?
+setup-flow-bring-data-body = Bring your people, devices and history with you, now or whenever you're ready.
+setup-flow-bring-data-sheet = A spreadsheet
+setup-flow-bring-data-sheet-note = People, assets or tickets from a CSV or Excel file
+setup-flow-bring-data-entra = Microsoft Entra ID
+setup-flow-bring-data-entra-note = Users, groups and devices from your Microsoft tenant
+setup-flow-bring-data-nosdesk = Another Nosdesk
+setup-flow-bring-data-nosdesk-note = A whole workspace, from its export
+setup-flow-bring-data-fresh = I'm starting fresh
+
+setup-flow-areas-title = Your helpdesk
+setup-flow-areas-body = Here's what's in it. Everything stays in the sidebar, so it's there when you need it.
+setup-flow-areas-home = Your day: what needs you, what's due and what's new
+setup-flow-areas-tickets = Every request, from email, the form or written in
+setup-flow-areas-projects = Bigger pieces of work, broken into tickets
+setup-flow-areas-assets = Devices and equipment, who has them and where
+setup-flow-areas-people = Your customers and your team
+setup-flow-areas-docs = Guides for your team and answers for your customers
+
+settings-finish-setting-up = Finish setting up

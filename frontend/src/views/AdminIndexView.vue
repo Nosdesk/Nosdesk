@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/auth';
 import { getControlPlaneUrl, isHostedDeployment } from '@nosdesk/core/services/instanceConfig';
 import { openExternalUrl } from '@/platform';
 import Icon from '@/components/common/Icon.vue';
+import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
 
 const fluent = useFluent();
 const authStore = useAuthStore();
@@ -81,6 +82,7 @@ const filteredGroups = computed(() =>
 
       <!-- Grouped sections -->
       <div class="flex flex-col gap-5">
+        <FinishSettingUp v-if="!searchQuery" />
         <div v-for="group in filteredGroups" :key="group.labelKey">
           <h2 class="text-2xs font-semibold uppercase tracking-wider text-tertiary mb-2 px-1">
             {{ $t(group.labelKey) }}

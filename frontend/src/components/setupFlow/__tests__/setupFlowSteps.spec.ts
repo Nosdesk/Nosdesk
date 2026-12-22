@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest'
+import type { SetupState } from '@nosdesk/core/services/setupService'
+import { pendingSteps, stepsFor, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
+
+function setupState(over: Partial<{ untouched: boolean; devices: string[]; received: string | null; staff: number; invites: number }> = {}): SetupState {
+  return {
+    untouched: over.untouched ?? true,
+    email: {
+      addresses: [],
+      sends_from: null,
+      sending_mode: 'fallback',
+      domain_verified: false,
+      last_received_at: over.received ?? null,
+      last_sent_at: null,
+      new_mail_goes_to: { kind: 'triage' },
+      can_forward: true,
+      evidence: 'not_checked',
+    },
+    notifications: { new_request_delivery: ['email'], staff: 1, evidence: 'not_checked' },
+    mobile_app: { devices: over.devices ?? [] },
+    team: { staff_count: over.staff ?? 1, staff: [], pending_invites: over.invites ?? 0, oldest_invite_at: null },
+    regional: { language: 'en-US', time_zone: 'UTC', country: null, currency: null, confirmed_at: null },
+    features: { tucked: [], sla_on: false },
+    request_form: { enabled: false, email_verification: false },
+    portal_sign_in: { providers: [] },
+    imports: { completed: 0, last_completed_at: null },
+    checked_at: '2026-12-23T00:00:00Z',
+  }
+}
+
+const facts = (over: Partial<SetupFlowFacts> = {}): SetupFlowFacts => ({
+  isAdmin: false,
+  inApp: false,
+  notificationPermission: 'default',
+  setup: null,
+  ...over,
+})
+
+const ids = (steps: { id: string }[]) => steps.map((s) => s.id)
+
+describe('the steps a person walks', () => {
+  it('are the personal essentials and the areas for staff', () => {
+    expect(ids(stepsFor(facts()))).toEqual(['language', 'look', 'notifications', 'phone', 'areas'])
+  })
+
+  it('add the workspace essentials for an admin of an untouched workspace, before the areas', () => {
+    expect(ids(stepsFor(facts({ isAdmin: true, setup: setupState() })))).toEqual([
+      'language', 'look', 'notifications', 'phone', 'requests', 'team', 'bring-data', 'areas',
+    ])
+  })
+
+  it('leave the workspace essentials out once the workspace has been used', () => {
+    expect(ids(stepsFor(facts({ isAdmin: true, setup: setupState({ untouched: false }) })))).not.toContain('requests')
+  })
+
+  it('leave out the browser and phone steps inside the app', () => {
+    const steps = ids(stepsFor(facts({ inApp: true })))
+    expect(steps).not.toContain('notifications')
+    expect(steps).not.toContain('phone')
+  })
+
+  it('leave out notifications where the browser has none', () => {
+    expect(ids(stepsFor(facts({ notificationPermission: 'unsupported' })))).not.toContain('notifications')
+  })
+})
+
+describe('Finish setting up', () => {
+  it('lists only what is still open, from real state', () => {
+    expect(ids(pendingSteps(facts({ isAdmin: true, setup: setupState() })))).toEqual([
+      'notifications', 'phone', 'requests', 'team',
+    ])
+  })
+
+  it('drops each row when the thing it names is true', () => {
+    const done = setupState({ devices: ['ios'], received: '2026-12-22T10:00:00Z', invites: 1 })
+    expect(ids(pendingSteps(facts({ isAdmin: true, setup: done })))).toEqual([])
+  })
+
+  it('treats allowed browser notifications as reaching the person', () => {
+    expect(ids(pendingSteps(facts({ notificationPermission: 'granted' })))).toEqual([])
+  })
+
+  it('never claims a staff member has no phone, since only Setup knows', () => {
+    expect(ids(pendingSteps(facts()))).toEqual(['notifications'])
+  })
+
+  it('never lists the choices that have a fine default or would be nagging', () => {
+    const never = SETUP_FLOW_STEPS.filter((s) => !s.pending).map((s) => s.id)
+    expect(never).toEqual(['language', 'look', 'bring-data', 'areas'])
+  })
+})

@@ -13775,3 +13775,81 @@ setup-imports-done = { $count ->
     [one] 1 import
    *[other] { $count } imports
 }, le dernier le { $last }
+
+## Setup flow
+
+route-title-setup-flow = Configurer Nosdesk
+setup-flow-back = Retour
+setup-flow-skip = Passer la configuration
+setup-flow-continue = Continuer
+setup-flow-later = Configurer plus tard dans les Paramètres
+setup-flow-start = Commencer à utiliser Nosdesk
+setup-flow-done = Terminé
+setup-flow-copy = Copier
+setup-flow-copied = Copié
+setup-flow-save-failed = L'enregistrement a échoué. Réessayez, ou configurez-le plus tard dans les Paramètres.
+
+setup-flow-language-title = Langue et heure
+setup-flow-language-body = Nosdesk affiche les dates, les échéances et les rappels dans votre fuseau horaire et votre langue.
+
+setup-flow-look-title = Choisissez une apparence
+setup-flow-look-body = Suivez votre appareil, ou choisissez clair ou sombre. D'autres thèmes et la taille du texte sont dans les Paramètres.
+
+setup-flow-notifications-title = Soyez averti des nouvelles demandes
+setup-flow-notifications-body = Laissez ce navigateur vous prévenir quand une demande arrive ou qu'on a besoin de vous, même si Nosdesk n'est pas l'onglet ouvert.
+setup-flow-notifications-pending = Activez les notifications pour être averti des nouvelles demandes
+setup-flow-notifications-allow = Autoriser les notifications
+setup-flow-notifications-on = Les notifications sont activées dans ce navigateur.
+setup-flow-notifications-blocked = Ce navigateur bloque les notifications de Nosdesk. Vous pouvez les autoriser dans les paramètres du site du navigateur.
+setup-flow-notifications-anyway = La cloche et les e-mails vous parviennent dans tous les cas. Vous choisissez ce qui vous interrompt, et pour quoi, dans les Paramètres.
+
+setup-flow-phone-title = Nosdesk sur votre téléphone
+setup-flow-phone-body = Répondez aux demandes, ajoutez des photos d'une intervention et recevez les notifications en déplacement.
+setup-flow-phone-pending = Installez l'application sur votre téléphone
+setup-flow-phone-app-store = App Store
+setup-flow-phone-play-store = Google Play
+setup-flow-phone-qr-alt = Code QR pour { $store }
+setup-flow-phone-server = Adresse du serveur
+setup-flow-phone-server-note = Saisissez-la dans l'application quand elle demande à quel Nosdesk vous connecter.
+
+setup-flow-requests-title = Où arrivent les demandes
+setup-flow-requests-body = Vos clients écrivent à cette adresse et chaque message devient un ticket. Essayez : envoyez-vous-en un.
+setup-flow-requests-pending = Envoyez-vous un premier ticket
+setup-flow-requests-address = Votre adresse d'assistance
+setup-flow-requests-send-yourself = Vous envoyer un ticket
+setup-flow-requests-send-yourself-note = Votre messagerie s'ouvre. Votre message arrive comme un ticket de votre part.
+setup-flow-requests-no-address = Aucune adresse ne reçoit encore de courrier. Vous pouvez connecter ou transférer une boîte mail depuis la Configuration à tout moment.
+setup-flow-requests-form-on = On peut aussi vous écrire via votre formulaire de demande, qui est activé.
+setup-flow-requests-form-off = Un formulaire de demande, utilisable sans compte, est prêt quand vous le voulez. Il est désactivé pour l'instant.
+setup-flow-requests-write = Une demande qui arrive autrement, par téléphone ou en personne, vous la saisissez vous-même comme ticket.
+
+setup-flow-team-title = Votre équipe
+setup-flow-team-body = Invitez les personnes qui répondent aux demandes avec vous. Elles reçoivent un e-mail pour définir leur mot de passe.
+setup-flow-team-pending = Invitez votre équipe
+setup-flow-team-name = Nom
+setup-flow-team-email = E-mail
+setup-flow-team-invite = Envoyer l'invitation
+setup-flow-team-invited = { $name } ({ $email }) invité
+setup-flow-team-failed = L'invitation n'est pas partie.
+setup-flow-team-note = Les personnes invitées ici rejoignent l'équipe. Vous pouvez changer les rôles et ajouter des groupes dans Personnes.
+
+setup-flow-bring-data-title = Vous venez d'un autre outil ?
+setup-flow-bring-data-body = Apportez vos personnes, vos appareils et votre historique, maintenant ou quand vous serez prêt.
+setup-flow-bring-data-sheet = Un tableur
+setup-flow-bring-data-sheet-note = Personnes, équipements ou tickets depuis un fichier CSV ou Excel
+setup-flow-bring-data-entra = Microsoft Entra ID
+setup-flow-bring-data-entra-note = Utilisateurs, groupes et appareils de votre tenant Microsoft
+setup-flow-bring-data-nosdesk = Un autre Nosdesk
+setup-flow-bring-data-nosdesk-note = Un espace de travail complet, depuis son export
+setup-flow-bring-data-fresh = Je pars de zéro
+
+setup-flow-areas-title = Votre service d'assistance
+setup-flow-areas-body = Voici ce qu'il contient. Tout reste dans la barre latérale, à portée de main quand vous en avez besoin.
+setup-flow-areas-home = Votre journée : ce qui vous attend, ce qui est dû et ce qui est nouveau
+setup-flow-areas-tickets = Toutes les demandes, par e-mail, par le formulaire ou saisies
+setup-flow-areas-projects = Les travaux plus importants, découpés en tickets
+setup-flow-areas-assets = Appareils et équipements, qui les a et où
+setup-flow-areas-people = Vos clients et votre équipe
+setup-flow-areas-docs = Des guides pour votre équipe et des réponses pour vos clients
+
+settings-finish-setting-up = Terminer la configuration

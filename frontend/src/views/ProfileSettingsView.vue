@@ -42,6 +42,7 @@ import { workspaceSlugOf } from '@/router/workspaceRouting';
 import apiClient from '@nosdesk/core/apiClient';
 import ConfirmIdentity from '@/components/auth/ConfirmIdentity.vue';
 import PersonErasureSection from '@/components/settings/PersonErasureSection.vue';
+import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -517,6 +518,10 @@ const cancelDelete = () => {
           </p>
         </div>
       </div>
+
+      <!-- Setup steps whose real state is still open (setup flow). Your own
+           settings only, not someone you manage. -->
+      <FinishSettingUp v-if="!isAdminMode" />
 
       <!-- Error messages only -->
       <div v-if="error" class="p-3 sm:p-4 bg-status-error-muted text-status-error rounded-lg text-sm sm:text-base border border-status-error/50">

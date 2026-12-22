@@ -195,6 +195,14 @@ const router = createRouter({
       meta: { layout: 'blank', requiresAuth: false, titleKey: 'route-title-help' }
     },
     {
+      // The setup flow: a new staff member's essentials, once, on first
+      // sign-in; any single step again from Finish setting up.
+      path: '/welcome/:step?',
+      name: 'setup-flow',
+      component: () => import('@/views/SetupFlowView.vue'),
+      meta: { layout: 'blank', requiresAuth: true, titleKey: 'route-title-setup-flow' },
+    },
+    {
       path: '/',
       name: 'home',
       component: DashboardView,
@@ -1447,10 +1455,26 @@ async function checkRouteAccess(to: RouteLocationNormalized) {
   return { name: 'home' };
 }
 
+/**
+ * A new staff member's first landing opens the setup flow instead of Home,
+ * once (`components/setupFlow/setupFlowState.ts`). Only Home is redirected:
+ * a link into a ticket or anywhere else is honoured as it is.
+ */
+async function offerSetupFlow(to: RouteLocationNormalized) {
+  if (to.name !== 'home') return
+  const { useAuthStore } = await import('@/stores/auth')
+  const user = useAuthStore().user
+  if (!user) return
+  const { shouldOfferSetupFlow } = await import('@/components/setupFlow/setupFlowState')
+  if (!shouldOfferSetupFlow(user, activeWorkspaceSlug())) return
+  return { name: 'setup-flow', params: { ...to.params } }
+}
+
 // Register middleware in order of execution
 router.beforeEach(checkOnboarding);
 router.beforeEach(checkAuthentication);
 router.beforeEach(checkRouteAccess);
+router.beforeEach(offerSetupFlow);
 // A bare /tickets opens the default view, in place when the list already shows.
 router.beforeEach(canonicalTicketListEntry);
 

@@ -1,0 +1,67 @@
+<!--
+Finish setting up: the setup flow's steps whose real state is still open
+(`pendingSteps`), each opening that one step and coming back here. Shown at
+the top of Settings, as on iOS; it renders nothing once nothing is open, and
+a row leaves when the thing it names is true, never because it was tapped.
+-->
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { setupService, type SetupState } from '@nosdesk/core/services/setupService'
+import { isTauriRuntime } from '@/platform/runtime'
+import Icon from '@/components/common/Icon.vue'
+import { pendingSteps } from './setupFlowSteps'
+
+const route = useRoute()
+const authStore = useAuthStore()
+const setup = ref<SetupState | null>(null)
+
+onMounted(async () => {
+  if (!authStore.isAdmin) return
+  try {
+    setup.value = await setupService.get()
+  } catch {
+    setup.value = null
+  }
+})
+
+const rows = computed(() =>
+  pendingSteps({
+    isAdmin: authStore.isAdmin,
+    inApp: isTauriRuntime(),
+    notificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
+    setup: setup.value,
+  }),
+)
+
+function stepLink(id: string) {
+  return {
+    name: 'setup-flow',
+    params: { ...(route.params.workspace ? { workspace: route.params.workspace } : {}), step: id },
+    query: { return: route.fullPath },
+  }
+}
+</script>
+
+<template>
+  <section v-if="rows.length > 0" aria-labelledby="finish-setting-up" class="overflow-hidden rounded-xl border border-default bg-surface">
+    <h2 id="finish-setting-up" class="px-4 pb-1 pt-3 text-sm font-semibold text-primary">
+      {{ $t('settings-finish-setting-up') }}
+    </h2>
+    <ul>
+      <li v-for="s in rows" :key="s.id">
+        <RouterLink
+          :to="stepLink(s.id)"
+          class="group flex items-center gap-3 px-4 py-3 hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        >
+          <span aria-hidden="true" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent-on-tint">
+            <Icon :name="s.icon" size="sm" />
+          </span>
+          <span class="min-w-0 flex-1 text-sm text-primary">{{ $t(s.pendingKey ?? s.titleKey) }}</span>
+          <Icon name="chevronRight" size="sm" aria-hidden="true" class="shrink-0 text-tertiary group-hover:text-secondary" />
+        </RouterLink>
+      </li>
+    </ul>
+  </section>
+</template>
