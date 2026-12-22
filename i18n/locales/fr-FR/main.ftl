@@ -13856,3 +13856,66 @@ setup-flow-areas-docs = Des guides pour votre équipe et des réponses pour vos 
 
 settings-finish-setting-up = Terminer la configuration
 settings-finish-see-setup = Tout voir dans la Configuration
+
+## Settings search: one search over personal and workspace settings, down to
+## single rows (frontend/src/components/settings/search/settingsIndex.ts).
+## A `-words` message is a comma-separated list of extra search words in this
+## language; it is never shown.
+
+settings-search-placeholder = Rechercher dans les paramètres
+settings-search-results-label = Paramètres trouvés
+settings-search-count = { $count ->
+    [0] Aucun paramètre trouvé
+    [one] 1 paramètre trouvé
+   *[other] { $count } paramètres trouvés
+}
+settings-search-none = Aucun paramètre ne correspond à « { $query } ».
+settings-search-everything = Rechercher « { $query } » partout
+settings-search-ask = Le demander, ou obtenir de l'aide
+settings-finish-setting-up-all = Voir toute la configuration
+
+settings-find-profile-details = Nom et photo
+settings-find-profile-emails = Adresses e-mail
+settings-find-time-zone = Fuseau horaire
+settings-find-display-currency = Devise des totaux
+settings-find-notification-channels = Comment vous êtes averti
+settings-find-two-factor = Authentification à deux facteurs
+settings-find-sign-in-methods = Méthodes de connexion
+settings-find-setup-email = Où arrivent les demandes
+settings-find-setup-notifications = Qui est averti des nouvelles demandes
+settings-find-branding-app-name = Nom et couleur
+settings-find-guest-request-form = Formulaire de demande
+settings-find-guest-org-domains = Domaines e-mail de l'organisation
+
+settings-find-profile-details-words = nom, prénom, photo de profil, avatar
+settings-find-profile-pronouns-words = pronoms, pronom
+settings-find-profile-signature-words = signature, pied de mail
+settings-find-profile-emails-words = adresse e-mail, courriel, e-mail secondaire
+settings-find-appearance-theme-words = thème, mode sombre, mode clair, couleurs
+settings-find-appearance-text-size-words = taille du texte, police, agrandir, lisibilité
+settings-find-appearance-color-blind-words = daltonisme, daltonien, accessibilité, contraste
+settings-find-language-language-words = langue, français, anglais, néerlandais
+settings-find-language-time-zone-words = fuseau horaire, heure locale, horaire
+settings-find-language-currency-words = devise, monnaie, euros, totaux
+settings-find-notifications-channels-words = notifications, alertes, avertir, fréquence, résumé
+settings-find-notifications-interruptions-words = interruptions, ne pas déranger, fenêtres, bannières
+settings-find-security-password-words = mot de passe, changer le mot de passe, oublié
+settings-find-security-two-factor-words = double authentification, 2FA, application d'authentification, code
+settings-find-security-passkeys-words = clé d'accès, empreinte, biométrie, clé de sécurité
+settings-find-security-sign-in-methods-words = connexion, comptes liés, authentification unique
+settings-find-security-sessions-words = sessions, appareils, se déconnecter partout
+settings-find-setup-email-words = adresse de support, transfert, boîte aux lettres, courriel
+settings-find-setup-notifications-words = nouvelles demandes, nouveaux tickets, qui est averti
+settings-find-regional-time-zone-words = fuseau horaire, heures de travail, échéances
+settings-find-regional-country-words = pays, région, localisation
+settings-find-regional-language-words = langue, langue par défaut
+settings-find-regional-currency-words = devise, monnaie, coûts, prix
+settings-find-regional-exchange-rates-words = taux de change, conversion, BCE
+settings-find-branding-app-name-words = nom de l'entreprise, couleur principale, marque
+settings-find-branding-logo-words = logo, image, marque
+settings-find-branding-favicon-words = icône d'onglet, icône
+settings-find-guest-request-form-words = formulaire, formulaire web, soumettre une demande, invités
+settings-find-guest-public-docs-words = documentation publique, base de connaissances, centre d'aide, FAQ
+settings-find-guest-org-domains-words = domaines, domaine de l'entreprise, organisation
+settings-find-notification-push-detail-words = aperçu, écran verrouillé, masquer le contenu, privé
+settings-find-system-export-words = exporter, télécharger, sauvegarde, mes données

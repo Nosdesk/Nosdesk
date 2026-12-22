@@ -13,13 +13,21 @@ vi.mock('vue-router', () => ({
     setup: (props, { slots }) => () => h('a', { href: props.to, 'data-route': props.to }, slots.default?.()),
   }),
   useRoute: () => ({ path: '/admin', params: {} }),
+  useRouter: () => router,
 }))
-vi.mock('@/router/workspaceRouting', () => ({ workspacePath: () => '/admin' }))
-vi.mock('@/platform', () => ({ openExternalUrl: vi.fn() }))
+const router = vi.hoisted(() => ({
+  push: vi.fn(),
+  currentRoute: { value: { path: '/admin', params: {}, hash: '' } },
+}))
+vi.mock('@nosdesk/core/services/setupService', () => ({ setupService: { get: vi.fn().mockResolvedValue(null) } }))
+const workspace = vi.hoisted(() => ({ path: '/admin' }))
+vi.mock('@/router/workspaceRouting', () => ({ workspacePath: () => workspace.path }))
+vi.mock('@/platform', () => ({ openExternalUrl: vi.fn(), isTauriRuntime: () => false }))
 const hosted = vi.hoisted(() => ({ value: false }))
 vi.mock('@nosdesk/core/services/instanceConfig', () => ({
   isHostedDeployment: () => hosted.value,
   getControlPlaneUrl: () => 'https://cp.invalid',
+  isIdentityExternallyManaged: () => false,
 }))
 const auth = vi.hoisted(() => ({
   isAdmin: true,
@@ -87,5 +95,52 @@ describe('the admin sidebar and index', () => {
     ).map((e) => e.route)
     expect(links).toEqual(expected)
     expect(links.slice(0, 2)).toEqual(['/admin/setup', '/admin/regional'])
+  })
+})
+
+describe('searching settings from the sidebar', () => {
+  it('finds a single setting and opens its page at the row', async () => {
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    await w.find('input').setValue('currency')
+    const result = w.find('[data-test="settings-search-result-setting:regional-currency"]')
+    expect(result.exists()).toBe(true)
+    // Personal settings come with it: one search for everything.
+    expect(w.find('[data-test="settings-search-result-setting:language-currency"]').exists()).toBe(true)
+    await result.trigger('click')
+    expect(router.push).toHaveBeenCalledWith('/admin/regional#regional-currency')
+  })
+
+  it('says when nothing matches and offers the search of everything', async () => {
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    await w.find('input').setValue('zzqx')
+    expect(w.find('[data-test="settings-search-empty"]').exists()).toBe(true)
+  })
+
+  it('lands on the row again when the result is the address already open', async () => {
+    const { settingTargetRequests } = await import('@/composables/useSettingTarget')
+    router.push.mockClear()
+    router.currentRoute.value = { path: '/admin/regional', params: {}, hash: '#regional-currency' }
+    workspace.path = '/admin/regional'
+    const before = settingTargetRequests.value
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    await w.find('input').setValue('currency')
+    await w.find('[data-test="settings-search-result-setting:regional-currency"]').trigger('click')
+    expect(router.push).not.toHaveBeenCalled()
+    expect(settingTargetRequests.value).toBe(before + 1)
+    router.currentRoute.value = { path: '/admin', params: {}, hash: '' }
+    workspace.path = '/admin'
+  })
+
+  it('opens the active result with Enter', async () => {
+    router.push.mockClear()
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    const input = w.find('input')
+    await input.setValue('logo')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(router.push).toHaveBeenCalledWith('/admin/settings/branding#branding-logo')
   })
 })

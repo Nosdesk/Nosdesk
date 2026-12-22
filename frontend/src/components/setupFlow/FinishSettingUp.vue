@@ -44,7 +44,7 @@ function stepLink(id: string) {
 </script>
 
 <template>
-  <section v-if="rows.length > 0" aria-labelledby="finish-setting-up" class="overflow-hidden rounded-xl border border-default bg-surface">
+  <section v-if="rows.length > 0" data-test="finish-setting-up" aria-labelledby="finish-setting-up" class="overflow-hidden rounded-xl border border-default bg-surface">
     <h2 id="finish-setting-up" class="px-4 pb-1 pt-3 text-sm font-semibold text-primary">
       {{ $t('settings-finish-setting-up') }}
     </h2>
@@ -64,6 +64,7 @@ function stepLink(id: string) {
     </ul>
     <RouterLink
       v-if="authStore.isAdmin"
+      data-test="finish-setting-up-all"
       :to="{ name: 'admin-setup', params: route.params.workspace ? { workspace: route.params.workspace } : {} }"
       class="block border-t border-default px-4 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
     >

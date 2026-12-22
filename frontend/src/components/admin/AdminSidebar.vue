@@ -1,29 +1,30 @@
 <script setup lang="ts">
 import IconButton from '@/components/common/IconButton.vue'
-import { ref, computed } from 'vue';
+import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { workspacePath } from '@/router/workspaceRouting';
-import { useFluent } from 'fluent-vue';
 import {
   adminNavGroups,
   adminNavItemHref,
   type AdminNavItem,
   isAdminRouteActive,
-  filterAdminNavGroups,
   filterAdminNavGroupsForRole
 } from '@/components/admin/adminNavData';
 import { useAuthStore } from '@/stores/auth';
 import { getControlPlaneUrl, isHostedDeployment } from '@nosdesk/core/services/instanceConfig';
 import { openExternalUrl } from '@/platform';
 import Icon from '@/components/common/Icon.vue';
+import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
+import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
 
 const route = useRoute();
-const fluent = useFluent();
 const authStore = useAuthStore();
-const searchQuery = ref('');
+// Typing replaces the list with results in place, as macOS System Settings
+// does: settings and pages, down to single rows.
+const search = useSettingsSearch();
+const searchQuery = search.query;
 
-// First narrow by role (an audit reviewer only ever sees the audit
-// entry), then apply the search filter.
+// Narrow by role (an audit reviewer only ever sees the audit entry).
 const roleGroups = computed(() =>
   filterAdminNavGroupsForRole(adminNavGroups, {
     isAdmin: authStore.isAdmin,
@@ -35,9 +36,6 @@ const roleGroups = computed(() =>
   })
 );
 
-const filteredGroups = computed(() =>
-  filterAdminNavGroups(roleGroups.value, searchQuery.value, (key) => fluent.$t(key))
-);
 
 // Nav items are bare app paths; on Cloud the route path starts with the
 // workspace slug, so compare the path inside the workspace.
@@ -81,8 +79,11 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
         <input
           v-model="searchQuery"
           type="text"
+          v-bind="search.inputAttrs.value"
+          :aria-label="$t('admin-search-placeholder')"
           :placeholder="$t('admin-search-placeholder')"
           class="w-full pl-8 pr-3 py-1.5 text-sm bg-surface-alt text-primary rounded-lg border border-default focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+          @keydown="search.onKeydown"
         />
         <IconButton
             v-if="searchQuery"
@@ -95,9 +96,14 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
       </div>
     </div>
 
+    <!-- Search results, in place of the groups while there is a query. -->
+    <div v-if="search.hasQuery.value" class="flex-1 px-2 pb-4 overflow-y-auto">
+      <SettingsSearchResults :search="search" compact />
+    </div>
+
     <!-- Nav Groups -->
-    <nav class="flex-1 px-2 pb-4 flex flex-col gap-4 overflow-y-auto">
-      <div v-for="group in filteredGroups" :key="group.labelKey">
+    <nav v-else class="flex-1 px-2 pb-4 flex flex-col gap-4 overflow-y-auto">
+      <div v-for="group in roleGroups" :key="group.labelKey">
         <h3 class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider text-tertiary">
           {{ $t(group.labelKey) }}
         </h3>
@@ -129,10 +135,6 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
             <Icon v-if="!item.route" name="openExternal" size="sm" class="ml-auto flex-shrink-0 text-tertiary" />
           </component>
         </div>
-      </div>
-
-      <div v-if="filteredGroups.length === 0" class="px-3 py-4 text-center">
-        <p class="text-sm text-tertiary">{{ $t('admin-search-empty', { query: searchQuery }) }}</p>
       </div>
     </nav>
   </aside>

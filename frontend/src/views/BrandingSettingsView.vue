@@ -331,7 +331,7 @@ async function confirmDeleteBrandingImage(): Promise<void> {
       <!-- Branding configuration -->
       <div v-else-if="brandingConfig" class="flex flex-col gap-6">
         <!-- App Name and Primary Color -->
-        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors">
+        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors" data-setting-anchor="branding-app-name">
           <h2 class="text-lg font-semibold text-primary mb-4">{{ $t('admin-branding-general-heading') }}</h2>
 
           <div class="flex flex-col gap-4">
@@ -380,7 +380,7 @@ async function confirmDeleteBrandingImage(): Promise<void> {
         </div>
 
         <!-- Logo Upload -->
-        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors">
+        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors" data-setting-anchor="branding-logo">
           <h2 class="text-lg font-semibold text-primary mb-4">{{ $t('admin-branding-logo-heading') }}</h2>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -467,7 +467,7 @@ async function confirmDeleteBrandingImage(): Promise<void> {
         </div>
 
         <!-- Favicon Upload -->
-        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors">
+        <div class="bg-surface border border-default rounded-xl p-6 hover:border-strong transition-colors" data-setting-anchor="branding-favicon">
           <h2 class="text-lg font-semibold text-primary mb-4">{{ $t('admin-branding-favicon-heading') }}</h2>
 
           <div class="flex flex-col gap-3">

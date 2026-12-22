@@ -13847,3 +13847,66 @@ setup-flow-areas-docs = Handleidingen voor je team en antwoorden voor je klanten
 
 settings-finish-setting-up = Instellen afronden
 settings-finish-see-setup = Alles bekijken in Inrichting
+
+## Settings search: one search over personal and workspace settings, down to
+## single rows (frontend/src/components/settings/search/settingsIndex.ts).
+## A `-words` message is a comma-separated list of extra search words in this
+## language; it is never shown.
+
+settings-search-placeholder = Instellingen zoeken
+settings-search-results-label = Gevonden instellingen
+settings-search-count = { $count ->
+    [0] Geen instellingen gevonden
+    [one] 1 instelling gevonden
+   *[other] { $count } instellingen gevonden
+}
+settings-search-none = Geen instellingen gevonden voor ‘{ $query }’.
+settings-search-everything = Overal zoeken naar ‘{ $query }’
+settings-search-ask = Erom vragen, of hulp krijgen
+settings-finish-setting-up-all = Alles van Instellen bekijken
+
+settings-find-profile-details = Naam en foto
+settings-find-profile-emails = E-mailadressen
+settings-find-time-zone = Tijdzone
+settings-find-display-currency = Valuta voor totalen
+settings-find-notification-channels = Hoe u een melding krijgt
+settings-find-two-factor = Tweestapsverificatie
+settings-find-sign-in-methods = Aanmeldmethoden
+settings-find-setup-email = Waar verzoeken binnenkomen
+settings-find-setup-notifications = Wie over nieuwe verzoeken hoort
+settings-find-branding-app-name = Naam en kleur
+settings-find-guest-request-form = Verzoekformulier
+settings-find-guest-org-domains = E-maildomeinen van de organisatie
+
+settings-find-profile-details-words = naam, voornaam, profielfoto, avatar
+settings-find-profile-pronouns-words = voornaamwoorden, voornaamwoord
+settings-find-profile-signature-words = handtekening, ondertekening
+settings-find-profile-emails-words = e-mailadres, mail, tweede adres
+settings-find-appearance-theme-words = thema, donkere modus, lichte modus, kleuren
+settings-find-appearance-text-size-words = tekstgrootte, lettergrootte, groter, leesbaarheid
+settings-find-appearance-color-blind-words = kleurenblind, kleurenblindheid, toegankelijkheid, contrast
+settings-find-language-language-words = taal, Nederlands, Engels, Frans
+settings-find-language-time-zone-words = tijdzone, lokale tijd, klok
+settings-find-language-currency-words = valuta, munteenheid, euro, totalen
+settings-find-notifications-channels-words = meldingen, notificaties, waarschuwingen, frequentie, samenvatting
+settings-find-notifications-interruptions-words = onderbrekingen, niet storen, pop-ups, banners
+settings-find-security-password-words = wachtwoord, wachtwoord wijzigen, vergeten
+settings-find-security-two-factor-words = tweestaps, 2FA, authenticator-app, code
+settings-find-security-passkeys-words = toegangssleutel, vingerafdruk, biometrie, beveiligingssleutel
+settings-find-security-sign-in-methods-words = aanmelden, inloggen, gekoppelde accounts, eenmalige aanmelding
+settings-find-security-sessions-words = sessies, apparaten, overal afmelden
+settings-find-setup-email-words = supportadres, doorsturen, mailbox, e-mail
+settings-find-setup-notifications-words = nieuwe verzoeken, nieuwe tickets, wie hoort het
+settings-find-regional-time-zone-words = tijdzone, werktijden, deadlines
+settings-find-regional-country-words = land, regio, locatie
+settings-find-regional-language-words = taal, standaardtaal
+settings-find-regional-currency-words = valuta, munteenheid, kosten, prijzen
+settings-find-regional-exchange-rates-words = wisselkoersen, omrekenen, ECB
+settings-find-branding-app-name-words = bedrijfsnaam, hoofdkleur, merk
+settings-find-branding-logo-words = logo, afbeelding, merk
+settings-find-branding-favicon-words = tabbladpictogram, pictogram
+settings-find-guest-request-form-words = formulier, webformulier, verzoek indienen, gasten
+settings-find-guest-public-docs-words = openbare documentatie, kennisbank, helpcentrum, FAQ
+settings-find-guest-org-domains-words = domeinen, bedrijfsdomein, organisatie
+settings-find-notification-push-detail-words = voorbeeld, vergrendelscherm, inhoud verbergen, privé
+settings-find-system-export-words = exporteren, downloaden, back-up, mijn gegevens

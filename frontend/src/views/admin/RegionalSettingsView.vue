@@ -134,7 +134,7 @@ async function save(): Promise<void> {
         </div>
       </SectionCard>
 
-      <SectionCard v-if="settings?.exchange_rates" content-padding="p-4 sm:p-5">
+      <SectionCard v-if="settings?.exchange_rates" content-padding="p-4 sm:p-5" data-setting-anchor="regional-exchange-rates">
         <template #title>{{ $t('admin-exchange-rates-heading') }}</template>
         <ExchangeRatesCard
           :state="settings.exchange_rates"
