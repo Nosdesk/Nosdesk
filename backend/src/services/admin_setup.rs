@@ -208,6 +208,16 @@ pub fn create_initial_admin(
             )?;
         }
 
+        // The Getting Started page, authored by the new admin. Startup seeds
+        // it only once an admin exists, so an install set up from the browser
+        // would otherwise go without it until a restart. In a savepoint: a
+        // failure here costs the page, never the admin.
+        if let Err(e) = c.transaction::<_, diesel::result::Error, _>(|c| {
+            crate::services::seed::seed_getting_started(c, user.uuid)
+        }) {
+            tracing::warn!(error = %e, "setup: Getting Started page not seeded");
+        }
+
         Ok((user, user_email))
     })
     .map_err(|e| match e {
