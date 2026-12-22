@@ -23,7 +23,6 @@ import Icon from '@/components/common/Icon.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useClipboard } from '@/composables/useClipboard'
-import { useUsersDirectory } from '@/composables/useUsersDirectory'
 import { button } from '@/recipes/button'
 import { ticketPath } from '@/utils/ticketNumbers'
 import WelcomeArea from './WelcomeArea.vue'
@@ -39,7 +38,6 @@ const { first } = useWorkspaceAtZero()
 const { receiving, sends } = useReceiving()
 const form = useRequestForm()
 const acts = useFirstActs()
-const directory = useUsersDirectory()
 const { copied, copy } = useClipboard()
 const formCopy = useClipboard()
 
@@ -67,7 +65,6 @@ function create(): void {
   if (title.value.trim()) void acts.ticket(title.value)
 }
 
-const requester = computed(() => (first.value?.requester_uuid ? directory.getUser(first.value.requester_uuid).value : null))
 
 // Receiving or not. The arrived ticket above is the state once one is here.
 const mailState = computed(() => (address.value ? t('home-welcome-email-waiting') : t('home-welcome-email-none')))
@@ -103,7 +100,7 @@ const writeBody = computed(() => (admin.value ? t('home-welcome-write-body-admin
           <Icon name="ticket" size="sm" class="shrink-0 text-tertiary group-hover:text-primary" />
         </RouterLink>
         <p :class="LINE">
-          {{ requester?.email ? t('home-welcome-arrived-reply', { email: requester.email }) : t('home-welcome-arrived-reply-inside') }}
+          {{ sends === false ? t('home-welcome-arrived-reply-inside') : t('home-welcome-arrived-reply') }}
         </p>
       </div>
 

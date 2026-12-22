@@ -29,7 +29,7 @@ import { isHostedDeployment } from '@nosdesk/core/services/instanceConfig'
 import * as pool from '@nosdesk/core/sync/pool'
 import { useToastStore } from '@nosdesk/core/stores/toast'
 import { createEmptyAsset } from '@/services/assetService'
-import { openControlPlaneSeats } from '@/services/activeWorkspace'
+import { activeWorkspaceSlug, openControlPlaneSeats } from '@/services/activeWorkspace'
 import { docUrl } from '@nosdesk/core/utils/docUrl'
 import { extractErrorMessage } from '@/utils/errors'
 
@@ -101,7 +101,19 @@ export function useReceiving() {
     query: () => workspaceEmailService.getServerConfig(),
     enabled: admin,
   })
-  const receiving = computed<Receiving | null>(() => receivingOf(channels.data.value ?? []))
+  const { portal } = useWorkspacePortal()
+  // On Cloud the managed channel row is made by the first inbound message,
+  // so a new workspace has none to read. Its address is support@ its own
+  // host (`tenant_origin::managed_email_address`), which is the portal's
+  // host while no custom domain is set. A stopgap until the server states
+  // the address itself.
+  const hostedFallback = computed<Receiving | null>(() => {
+    const slug = activeWorkspaceSlug()
+    if (!isHostedDeployment() || !slug || !portal.value?.portal_url) return null
+    const host = new URL(portal.value.portal_url).host
+    return host.startsWith(`${slug}.`) ? { kind: 'managed', address: `support@${host}` } : null
+  })
+  const receiving = computed<Receiving | null>(() => receivingOf(channels.data.value ?? []) ?? hostedFallback.value)
   /** Outgoing mail is set up, so a reply reaches the requester's inbox. */
   const sends = computed<boolean | null>(() => {
     const cfg = server.data.value
