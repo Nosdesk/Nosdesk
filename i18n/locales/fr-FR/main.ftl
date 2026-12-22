@@ -2103,7 +2103,7 @@ admin-data-import-docs-description = Des fichiers Markdown, ou un export de Book
 # MT: pending native review (fr-FR)
 admin-data-import-microsoft-title = Microsoft Entra ID
 # MT: pending native review (fr-FR)
-admin-data-import-microsoft-description = Des utilisateurs, des groupes et des appareils depuis Microsoft Entra ID et Intune.
+admin-data-import-microsoft-description = Des utilisateurs, des groupes et des appareils depuis Microsoft Entra ID.
 # MT: pending native review (fr-FR)
 admin-data-import-csv-title = Feuille de calcul
 # MT: pending native review (fr-FR)

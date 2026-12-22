@@ -2099,7 +2099,7 @@ admin-data-import-docs-description = Markdown-bestanden, of een export uit BookS
 # MT: pending native review (nl-NL)
 admin-data-import-microsoft-title = Microsoft Entra ID
 # MT: pending native review (nl-NL)
-admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit Microsoft Entra ID en Intune.
+admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit Microsoft Entra ID.
 # MT: pending native review (nl-NL)
 admin-data-import-csv-title = Spreadsheet
 # MT: pending native review (nl-NL)
