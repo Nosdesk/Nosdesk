@@ -92,6 +92,7 @@ pub mod workspace_features;
 pub mod workspace_file_purges;
 pub mod workspace_identity_providers;
 pub mod workspace_notices;
+pub mod workspace_setup;
 pub mod workspace_widget_settings;
 pub mod workspaces;
 pub mod yjs_snapshots;

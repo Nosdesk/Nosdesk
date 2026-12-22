@@ -18,8 +18,8 @@ use crate::models::{
     SupportPersonRow, SupportTicketRow, WorkflowStateCategory, WorkspaceSetup,
 };
 use crate::schema::{
-    channel_messages, channels, email_suppressions, rules, support_access_log, tickets,
-    workflow_states, workspace_members,
+    channels, email_suppressions, rules, support_access_log, tickets, workflow_states,
+    workspace_members,
 };
 
 // sync-audit-only: the access log is itself the record of the call; it is not workspace content and never syncs
@@ -243,17 +243,7 @@ pub fn channels(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<Vec<S
             channels::last_polled_at,
         ))
         .load(conn)?;
-    let received: BTreeMap<i32, Option<chrono::DateTime<chrono::Utc>>> = channel_messages::table
-        .filter(channel_messages::workspace_id.eq(workspace_id))
-        .filter(channel_messages::direction.eq("inbound"))
-        .group_by(channel_messages::channel_id)
-        .select((
-            channel_messages::channel_id,
-            diesel::dsl::max(channel_messages::received_at),
-        ))
-        .load::<(i32, Option<chrono::DateTime<chrono::Utc>>)>(conn)?
-        .into_iter()
-        .collect();
+    let received = crate::repository::workspace_setup::last_inbound_by_channel(conn, workspace_id)?;
     Ok(polled
         .into_iter()
         .map(|(id, kind, enabled, last_polled_at)| SupportChannelRow {
@@ -261,7 +251,7 @@ pub fn channels(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<Vec<S
             kind: known_channel_kind(&kind).to_string(),
             enabled,
             last_polled_at,
-            last_received_at: received.get(&id).copied().flatten(),
+            last_received_at: received.get(&id).copied(),
         })
         .collect())
 }
