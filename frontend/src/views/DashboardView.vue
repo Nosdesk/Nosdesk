@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, provide, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter, type NavigationGuardNext } from 'vue-router'
+import { onBeforeRouteLeave, type NavigationGuardNext } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useDashboardGreeting } from '@/composables/useDashboardGreeting'
@@ -10,8 +10,6 @@ import {
   useDashboardStats,
 } from '@/composables/useDashboardStats'
 import { useCreateTicketAction } from '@/composables/useCreateTicketAction'
-import { useSyncTicketsStore } from '@/sync/stores/tickets'
-import { useWorkspaceGroupSubscription } from '@/sync/useWorkspaceGroup'
 import { useDashboardLiveRefresh } from '@/composables/useDashboardLiveRefresh'
 import DashboardGrid from './dashboard/DashboardGrid.vue'
 import DashboardEditBar from './dashboard/DashboardEditBar.vue'
@@ -22,7 +20,8 @@ import ConfirmModal from '@/components/common/ConfirmModal.vue'
 import PullToRefresh from '@/components/common/PullToRefresh.vue'
 import { useDashboardKeybindings } from '@/composables/useDashboardKeybindings'
 import { widgetById, type ChromeDependency } from './dashboard/widgets'
-import { DEFAULT_TICKET_VIEW, ticketListLink } from '@/utils/ticketListLink'
+import HomeWelcome from '@/components/welcome/HomeWelcome.vue'
+import { useWorkspaceAtZero } from '@/components/welcome/useWelcome'
 
 const authStore = useAuthStore()
 const dashboardLayout = useDashboardLayoutStore()
@@ -76,23 +75,16 @@ const authReady = computed(() => !!authStore.user?.uuid)
 onMounted(() => dashboardLayout.loadFromUser())
 watch(() => authStore.user?.uuid, () => dashboardLayout.loadFromUser())
 
-// A workspace that has never had a ticket lands on the queue instead
-// (docs/plans/first-run.md slice 4): nine empty tiles answer none of a
-// new admin's questions, the queue's first-run state does. The pool holds
-// every ticket in every state, so "empty, and reflecting the server" is
-// the whole condition; no flag to persist, and the dashboard is back the
-// moment a ticket exists. Staff only: end users have no queue to land on.
-const router = useRouter()
-const ticketsStore = useSyncTicketsStore()
-const pool = ticketsStore.all()
-const { populated } = useWorkspaceGroupSubscription()
-watch(
-  [populated, () => pool.value.length, () => authStore.isTechnician],
-  ([known, count, staff]) => {
-    if (known && count === 0 && staff) void router.replace(ticketListLink({ view: DEFAULT_TICKET_VIEW }))
-  },
-  { immediate: true },
-)
+// A workspace that has never had a ticket gets Home as its welcome
+// (release plan decision 22): the first ticket, every way one arrives, and
+// each area's first act, in place of nine empty tiles. The pool holds every
+// ticket in every state, so "empty, and reflecting the server" is the whole
+// condition; no flag to persist, and the dashboard is back on the next visit
+// once a ticket exists. Staff only: end users have no queue.
+const { known, welcome, tickets } = useWorkspaceAtZero()
+// Until the first snapshot lands, an empty pool says nothing: show neither,
+// so a new workspace never flashes the dashboard before its welcome.
+const showGrid = computed(() => authReady.value && !welcome.value && (known.value || tickets.value.length > 0))
 
 function enterEditMode() {
   dashboardLayout.beginEdit()
@@ -170,7 +162,8 @@ const rootEl = ref<HTMLElement | null>(null)
 <template>
   <div ref="rootEl" class="flex flex-col h-full">
     <PullToRefresh :target="rootEl" />
-    <div class="flex flex-col gap-3 p-4 sm:px-6 min-w-0">
+    <HomeWelcome v-if="welcome" :greeting="formattedGreeting" />
+    <div v-else class="flex flex-col gap-3 p-4 sm:px-6 min-w-0">
       <!-- Chrome row: greeting (left), conditional time-range +
            compare + Edit (right). The time-range and compare controls
            render only when at least one visible widget on the active
@@ -206,7 +199,7 @@ const rootEl = ref<HTMLElement | null>(null)
 
       <DashboardEditBar v-if="dashboardLayout.editMode" />
 
-      <DashboardGrid v-if="authReady" />
+      <DashboardGrid v-if="showGrid" />
     </div>
 
     <ConfirmModal
