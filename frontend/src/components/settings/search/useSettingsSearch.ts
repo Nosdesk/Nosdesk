@@ -18,6 +18,8 @@ import {
 } from '@nosdesk/core/services/instanceConfig'
 import { openExternalUrl } from '@/platform'
 import { defaultLocaleText } from '@/i18n'
+import { workspacePath } from '@/router/workspaceRouting'
+import { requestSettingTarget } from '@/composables/useSettingTarget'
 import {
   adminNavGroups,
   adminNavItemHref,
@@ -75,15 +77,13 @@ export function useSettingsSearch() {
   const optionId = (i: number) => `${listId}-${i}`
   const activeDescendant = computed(() => (activeIndex.value >= 0 ? optionId(activeIndex.value) : undefined))
 
-  function hrefOf(entry: SettingsSearchEntry): string {
-    if (entry.route) return router.resolve(entryLocation(entry) ?? entry.route).href
-    return entry.registryEntry ? adminNavItemHref(entry.registryEntry, getControlPlaneUrl()) : ''
-  }
-
   function open(entry: SettingsSearchEntry): void {
     const to = entryLocation(entry)
     if (to) {
-      void router.push(to)
+      const current = router.currentRoute.value
+      // Already there by the router's account: land on the row again.
+      if (`${workspacePath(current)}${current.hash}` === to) requestSettingTarget()
+      else void router.push(to)
     } else if (entry.registryEntry) {
       void openExternalUrl(adminNavItemHref(entry.registryEntry, getControlPlaneUrl()))
     }
@@ -136,7 +136,6 @@ export function useSettingsSearch() {
     open,
     clear,
     setActive,
-    hrefOf,
   }
 }
 

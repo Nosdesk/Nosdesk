@@ -17,10 +17,11 @@ vi.mock('vue-router', () => ({
 }))
 const router = vi.hoisted(() => ({
   push: vi.fn(),
-  resolve: (to: string) => ({ href: to }),
+  currentRoute: { value: { path: '/admin', params: {}, hash: '' } },
 }))
 vi.mock('@nosdesk/core/services/setupService', () => ({ setupService: { get: vi.fn().mockResolvedValue(null) } }))
-vi.mock('@/router/workspaceRouting', () => ({ workspacePath: () => '/admin' }))
+const workspace = vi.hoisted(() => ({ path: '/admin' }))
+vi.mock('@/router/workspaceRouting', () => ({ workspacePath: () => workspace.path }))
 vi.mock('@/platform', () => ({ openExternalUrl: vi.fn(), isTauriRuntime: () => false }))
 const hosted = vi.hoisted(() => ({ value: false }))
 vi.mock('@nosdesk/core/services/instanceConfig', () => ({
@@ -115,6 +116,22 @@ describe('searching settings from the sidebar', () => {
     mounted.push(w)
     await w.find('input').setValue('zzqx')
     expect(w.find('[data-test="settings-search-empty"]').exists()).toBe(true)
+  })
+
+  it('lands on the row again when the result is the address already open', async () => {
+    const { settingTargetRequests } = await import('@/composables/useSettingTarget')
+    router.push.mockClear()
+    router.currentRoute.value = { path: '/admin/regional', params: {}, hash: '#regional-currency' }
+    workspace.path = '/admin/regional'
+    const before = settingTargetRequests.value
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    await w.find('input').setValue('currency')
+    await w.find('[data-test="settings-search-result-setting:regional-currency"]').trigger('click')
+    expect(router.push).not.toHaveBeenCalled()
+    expect(settingTargetRequests.value).toBe(before + 1)
+    router.currentRoute.value = { path: '/admin', params: {}, hash: '' }
+    workspace.path = '/admin'
   })
 
   it('opens the active result with Enter', async () => {

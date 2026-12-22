@@ -45,7 +45,8 @@ import PersonErasureSection from '@/components/settings/PersonErasureSection.vue
 import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
 import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
 import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
-import { useSettingTarget } from '@/composables/useSettingTarget';
+import { settingTargetRequests, useSettingTarget } from '@/composables/useSettingTarget';
+import { useMobileDetection } from '@/composables/useMobileDetection';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -204,7 +205,7 @@ watch(activeTab, (newTab) => {
 // Security while Appearance is open) arrives as a route change on the same
 // mounted page, since tab clicks only replace the address. Follow it.
 watch(
-  () => [route.params.section, route.hash] as const,
+  () => [route.params.section, route.hash, settingTargetRequests.value] as const,
   ([section]) => {
     const next = typeof section === 'string' && validTabs.includes(section) ? section : 'profile';
     if (next !== activeTab.value) activeTab.value = next;
@@ -214,6 +215,9 @@ watch(
 // Search over everything this person may change: their own settings and,
 // for an admin, the workspace's. Own settings only, not someone managed.
 const search = useSettingsSearch();
+// One results list at a time (the sidebar's or the phone's), so the
+// listbox ids the input points at are never doubled.
+const { isMobile: narrow } = useMobileDetection('lg');
 // `#<anchor>` in the address lands on that row (search results, links).
 useSettingTarget();
 
@@ -506,7 +510,7 @@ const cancelDelete = () => {
             @keydown="search.onKeydown"
           />
         </div>
-        <SettingsSearchResults :search="search" />
+        <SettingsSearchResults v-if="narrow" :search="search" />
       </div>
       <div class="flex flex-wrap gap-2 px-4 sm:px-6 py-2">
         <button
@@ -589,7 +593,7 @@ const cancelDelete = () => {
                   />
                 </div>
               </div>
-              <div v-if="!isAdminMode && search.hasQuery.value" class="px-1 pb-1">
+              <div v-if="!isAdminMode && search.hasQuery.value && !narrow" class="px-1 pb-1">
                 <SettingsSearchResults :search="search" compact />
               </div>
               <nav v-else class="flex flex-col gap-1">

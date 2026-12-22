@@ -12,10 +12,21 @@
  * Call it from the layout that owns the scrolling area: AdminLayout for
  * admin pages, ProfileSettingsView for personal settings.
  */
-import { onBeforeUnmount, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 export const SETTING_TARGET_CLASS = 'setting-target'
+
+/**
+ * Bumped to land again on the address already open: a person who scrolled
+ * away, or changed tab (which only replaces the address), picks the same
+ * result, and a push to the current address is no navigation at all.
+ */
+export const settingTargetRequests = ref(0)
+
+export function requestSettingTarget(): void {
+  settingTargetRequests.value++
+}
 const MARK_MS = 2400
 
 function cssEscape(value: string): string {
@@ -70,8 +81,8 @@ export function useSettingTarget(options: { timeoutMs?: number } = {}): void {
   let run = 0
 
   watch(
-    () => route.hash,
-    async (hash) => {
+    [() => route.hash, settingTargetRequests],
+    async ([hash]) => {
       const anchor = decodeURIComponent(hash.replace(/^#/, ''))
       const mine = ++run
       undo?.()
