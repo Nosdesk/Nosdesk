@@ -177,3 +177,15 @@ export function createI18n(pinia: Pinia): FluentVue {
 /** Locales we ship catalogues for. Exposed so the settings UI
  * picker can render the list without duplicating the constant. */
 export const SUPPORTED_LOCALES = [...Object.keys(bundles), ...Object.keys(loaders)].sort()
+
+/**
+ * A message as the default catalogue (en-US) words it, whatever the active
+ * locale, or `null` when it has none. Settings search matches it beside the
+ * reader's language, so the English name of a setting finds it too.
+ */
+export function defaultLocaleText(key: string): string | null {
+  const bundle = bundles[DEFAULT_LOCALE]
+  const message = bundle?.getMessage(key)
+  if (!message?.value) return null
+  return bundle.formatPattern(message.value, {}, [])
+}

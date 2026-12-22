@@ -1,0 +1,143 @@
+/**
+ * One settings search, for any surface that shows it (the admin index, the
+ * admin sidebar, personal Settings). The person types; the results are the
+ * settings and pages they may reach here, best first; the arrow keys move
+ * through them and Enter opens one.
+ *
+ * The input is a combobox over a listbox (WAI-ARIA 1.2): focus stays in the
+ * input, `aria-activedescendant` names the active result.
+ */
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useFluent } from 'fluent-vue'
+import { useAuthStore } from '@/stores/auth'
+import {
+  getControlPlaneUrl,
+  isHostedDeployment,
+  isIdentityExternallyManaged,
+} from '@nosdesk/core/services/instanceConfig'
+import { openExternalUrl } from '@/platform'
+import { defaultLocaleText } from '@/i18n'
+import {
+  adminNavGroups,
+  adminNavItemHref,
+  filterAdminNavGroupsForRole,
+} from '@/components/admin/adminNavData'
+import {
+  SETTINGS_INDEX,
+  entryLocation,
+  searchSettings,
+  visibleSettingsIndex,
+  type SettingsSearchEntry,
+} from './settingsIndex'
+
+let uid = 0
+
+export function useSettingsSearch() {
+  const fluent = useFluent()
+  const router = useRouter()
+  const authStore = useAuthStore()
+  const listId = `settings-search-${++uid}`
+
+  const query = ref('')
+  const activeIndex = ref(-1)
+
+  const workspaceEntries = computed(() =>
+    filterAdminNavGroupsForRole(adminNavGroups, {
+      isAdmin: authStore.isAdmin,
+      isAuditReviewer: authStore.isAuditReviewer,
+      isPlatformAdmin: authStore.isPlatformAdmin,
+      isHosted: isHostedDeployment(),
+      isOwner: authStore.isOwner,
+      controlPlaneUrl: getControlPlaneUrl(),
+    }).flatMap((g) => g.items),
+  )
+
+  const visible = computed(() =>
+    visibleSettingsIndex(SETTINGS_INDEX, {
+      workspaceEntries: workspaceEntries.value,
+      identityManaged: isIdentityExternallyManaged(authStore.user),
+      isOwner: authStore.isOwner,
+      isAdmin: authStore.isAdmin,
+    }),
+  )
+
+  // fluent-vue answers a missing key with the key; searchSettings drops those.
+  const results = computed(() =>
+    searchSettings(visible.value, query.value, (k) => fluent.$t(k), defaultLocaleText),
+  )
+  const hasQuery = computed(() => query.value.trim().length > 0)
+
+  watch(query, () => {
+    activeIndex.value = results.value.length > 0 ? 0 : -1
+  })
+
+  const optionId = (i: number) => `${listId}-${i}`
+  const activeDescendant = computed(() => (activeIndex.value >= 0 ? optionId(activeIndex.value) : undefined))
+
+  function hrefOf(entry: SettingsSearchEntry): string {
+    if (entry.route) return router.resolve(entryLocation(entry) ?? entry.route).href
+    return entry.registryEntry ? adminNavItemHref(entry.registryEntry, getControlPlaneUrl()) : ''
+  }
+
+  function open(entry: SettingsSearchEntry): void {
+    const to = entryLocation(entry)
+    if (to) {
+      void router.push(to)
+    } else if (entry.registryEntry) {
+      void openExternalUrl(adminNavItemHref(entry.registryEntry, getControlPlaneUrl()))
+    }
+    query.value = ''
+  }
+
+  function onKeydown(event: KeyboardEvent): void {
+    const n = results.value.length
+    if (event.key === 'ArrowDown' && n > 0) {
+      event.preventDefault()
+      activeIndex.value = (activeIndex.value + 1) % n
+    } else if (event.key === 'ArrowUp' && n > 0) {
+      event.preventDefault()
+      activeIndex.value = (activeIndex.value - 1 + n) % n
+    } else if (event.key === 'Enter' && activeIndex.value >= 0 && activeIndex.value < n) {
+      event.preventDefault()
+      open(results.value[activeIndex.value].entry)
+    } else if (event.key === 'Escape' && query.value) {
+      event.preventDefault()
+      query.value = ''
+    }
+  }
+
+  function clear(): void {
+    query.value = ''
+  }
+
+  function setActive(i: number): void {
+    activeIndex.value = i
+  }
+
+  /** Attributes for the search input. */
+  const inputAttrs = computed(() => ({
+    role: 'combobox',
+    'aria-autocomplete': 'list' as const,
+    'aria-expanded': hasQuery.value,
+    'aria-controls': listId,
+    'aria-activedescendant': activeDescendant.value,
+  }))
+
+  return {
+    query,
+    results,
+    hasQuery,
+    activeIndex,
+    listId,
+    optionId,
+    inputAttrs,
+    onKeydown,
+    open,
+    clear,
+    setActive,
+    hrefOf,
+  }
+}
+
+export type SettingsSearch = ReturnType<typeof useSettingsSearch>

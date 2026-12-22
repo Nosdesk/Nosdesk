@@ -685,7 +685,7 @@ const getRoleDisplayName = (role: string) => {
                 <!-- Editable fields: full width below the avatar. -->
                 <div class="flex flex-col gap-6 pt-4 pb-6 sm:pt-6">
                     <!-- Pronouns -->
-                    <div v-if="showPronouns" class="flex flex-col gap-1.5">
+                    <div v-if="showPronouns" class="flex flex-col gap-1.5" data-setting-anchor="profile-pronouns">
                         <label
                             for="profile-pronouns"
                             class="text-xs font-medium text-tertiary uppercase tracking-wide"
@@ -706,7 +706,7 @@ const getRoleDisplayName = (role: string) => {
                     </div>
 
                     <!-- Email signature — appended to outbound channel replies -->
-                    <div v-if="showSignature" class="flex flex-col gap-1.5">
+                    <div v-if="showSignature" class="flex flex-col gap-1.5" data-setting-anchor="profile-signature">
                         <label
                             for="user-email-signature"
                             class="text-xs font-medium text-tertiary uppercase tracking-wide"
