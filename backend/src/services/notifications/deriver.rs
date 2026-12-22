@@ -373,7 +373,8 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
 }
 
 /// A new request waiting for triage, for each of the workspace's staff but
-/// whoever opened it and whoever sent it in. Read again as it stands now: a
+/// whoever opened it and whoever sent it in, unless whoever sent it in is the
+/// only staff member (`triage::pages_among`). Read again as it stands now: a
 /// rule may have assigned it, or the workspace hold it for approval, since
 /// the row was written, and then it pages nobody. Nor does a ticket flagged
 /// as suspected spam, which still waits in triage.
@@ -394,8 +395,10 @@ fn awaiting_triage(
         return Ok(Vec::new());
     }
     let actor = actor_for(conn, row);
-    let mut staff = crate::services::triage::staff_to_page(conn, row.workspace_id, row.actor_uuid)?;
-    staff.retain(|u| Some(*u) != ticket.requester_uuid);
+    let staff = crate::services::triage::pages_among(
+        crate::services::triage::staff_to_page(conn, row.workspace_id, row.actor_uuid)?,
+        ticket.requester_uuid,
+    );
     Ok(staff
         .into_iter()
         .map(|recipient| {
@@ -983,6 +986,72 @@ mod tests {
             payloads[0].body.as_deref(),
             Some(format!("You have been auto-assigned to ticket #{}", ticket.number).as_str())
         );
+    }
+
+    /// Kyle's default for a workspace of one: the owner emails their own
+    /// support address to try it, the request opens unassigned in Triage,
+    /// and the owner is told it came in. Nobody is assigned.
+    #[test]
+    fn a_workspace_of_one_hears_about_its_owners_own_test_email() {
+        use crate::schema::{tickets, workspace_members};
+        use crate::test_helpers::{setup_test_connection, TestFixtures};
+        let mut conn = setup_test_connection();
+        let owner = TestFixtures::create_user(&mut conn, "Owner", "technician");
+        diesel::update(workspace_members::table)
+            .filter(workspace_members::workspace_id.eq(1))
+            .filter(workspace_members::user_uuid.eq(owner.uuid))
+            .set(workspace_members::role.eq("owner"))
+            .execute(&mut conn)
+            .unwrap();
+        diesel::update(workspace_members::table)
+            .filter(workspace_members::workspace_id.eq(1))
+            .filter(workspace_members::user_uuid.ne(owner.uuid))
+            .filter(workspace_members::removed_at.is_null())
+            .set(workspace_members::removed_at.eq(Some(Utc::now())))
+            .execute(&mut conn)
+            .unwrap();
+        assert_eq!(
+            crate::services::triage::staff_to_page(&mut conn, 1, None).unwrap(),
+            vec![owner.uuid],
+            "the owner is the workspace's only staff"
+        );
+        let ticket = TestFixtures::create_ticket(&mut conn, "Testing", Some(owner.uuid), None);
+        let ticket: crate::models::Ticket = diesel::update(tickets::table.find(ticket.id))
+            .set(tickets::triage_state.eq(Some(crate::services::triage::UNTRIAGED)))
+            .get_result(&mut conn)
+            .unwrap();
+        let ticket = TestFixtures::renumber_ticket(&mut conn, ticket);
+        assert_eq!(ticket.assignee_uuid, None);
+        // Inbound mail is the channel pipeline's write, not a person's.
+        let mut r = row("ticket.created", json!({}), None);
+        r.actor_kind = "system".into();
+
+        let payloads = resolve(
+            &mut conn,
+            &r,
+            Intent::AwaitingTriage {
+                ticket_id: ticket.id,
+                ticket_title: ticket.title.clone(),
+            },
+        )
+        .unwrap();
+        let to: Vec<Uuid> = payloads.iter().map(|p| p.recipient_uuid).collect();
+        assert_eq!(to, vec![owner.uuid]);
+        assert_eq!(payloads[0].title, "New request");
+
+        // With a second staff member, the owner's own request pages only them.
+        let agent = TestFixtures::create_user(&mut conn, "Agent", "technician");
+        let payloads = resolve(
+            &mut conn,
+            &r,
+            Intent::AwaitingTriage {
+                ticket_id: ticket.id,
+                ticket_title: ticket.title.clone(),
+            },
+        )
+        .unwrap();
+        let to: Vec<Uuid> = payloads.iter().map(|p| p.recipient_uuid).collect();
+        assert_eq!(to, vec![agent.uuid]);
     }
 
     #[test]

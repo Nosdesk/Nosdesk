@@ -210,11 +210,37 @@ pub fn staff_to_page(
     Ok(staff)
 }
 
+/// Who among `staff` (from [`staff_to_page`]) a new request pages: all of
+/// them but its requester, who sent it and needs no telling. Unless the
+/// requester is the only one: a request never pages nobody because the one
+/// staff member there sent it. In a workspace of one, the owner's own test
+/// email to their address still tells them it arrived, as a customer's would.
+pub fn pages_among(mut staff: Vec<Uuid>, requester: Option<Uuid>) -> Vec<Uuid> {
+    if staff.iter().any(|u| Some(*u) != requester) {
+        staff.retain(|u| Some(*u) != requester);
+    }
+    staff
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use WorkflowStateCategory as Cat;
+
+    #[test]
+    fn a_request_pages_everyone_but_its_requester_unless_nobody_else_is_there() {
+        let (owner, agent) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        assert_eq!(pages_among(vec![owner, agent], Some(owner)), vec![agent]);
+        assert_eq!(pages_among(vec![owner, agent], None), vec![owner, agent]);
+        assert_eq!(
+            pages_among(vec![owner], Some(Uuid::from_u128(9))),
+            vec![owner]
+        );
+        // The one staff member sent it: they are still told.
+        assert_eq!(pages_among(vec![owner], Some(owner)), vec![owner]);
+        assert!(pages_among(Vec::new(), Some(owner)).is_empty());
+    }
 
     #[test]
     fn a_request_opens_untriaged() {
