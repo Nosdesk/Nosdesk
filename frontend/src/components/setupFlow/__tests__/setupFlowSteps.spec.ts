@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SetupState } from '@nosdesk/core/services/setupService'
-import { pendingSteps, stepsFor, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
+import { bodyKeyOf, pendingKeyOf, pendingSteps, stepById, stepsFor, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
 
 function setupState(over: Partial<{ untouched: boolean; devices: string[]; received: string | null; staff: number; invites: number }> = {}): SetupState {
   return {
@@ -87,5 +87,26 @@ describe('Finish setting up', () => {
   it('never lists the choices that have a fine default or would be nagging', () => {
     const never = SETUP_FLOW_STEPS.filter((s) => !s.pending).map((s) => s.id)
     expect(never).toEqual(['language', 'look', 'bring-data', 'areas'])
+  })
+})
+
+describe('where requests arrive', () => {
+  const requests = stepById('requests')!
+  const withAddress = (): SetupState => {
+    const s = setupState()
+    s.email.addresses = [{ channel_id: 1, kind: 'managed', name: null, address: 'help@acme.example', enabled: true, last_received_at: null }]
+    return s
+  }
+
+  it('asks to send yourself a ticket when there is an address to write to', () => {
+    const f = facts({ isAdmin: true, setup: withAddress() })
+    expect(bodyKeyOf(requests, f)).toBe('setup-flow-requests-body')
+    expect(pendingKeyOf(requests, f)).toBe('setup-flow-requests-pending')
+  })
+
+  it('asks where customers email you when no address receives mail yet', () => {
+    const f = facts({ isAdmin: true, setup: setupState() })
+    expect(bodyKeyOf(requests, f)).toBe('setup-flow-requests-body-no-address')
+    expect(pendingKeyOf(requests, f)).toBe('setup-flow-requests-pending-no-address')
   })
 })

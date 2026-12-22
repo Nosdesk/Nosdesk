@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { setupService, type SetupState } from '@nosdesk/core/services/setupService'
 import { isTauriRuntime } from '@/platform/runtime'
 import Icon from '@/components/common/Icon.vue'
-import { pendingSteps } from './setupFlowSteps'
+import { pendingKeyOf, pendingSteps, type SetupFlowFacts } from './setupFlowSteps'
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -26,14 +26,13 @@ onMounted(async () => {
   }
 })
 
-const rows = computed(() =>
-  pendingSteps({
-    isAdmin: authStore.isAdmin,
-    inApp: isTauriRuntime(),
-    notificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
-    setup: setup.value,
-  }),
-)
+const facts = computed<SetupFlowFacts>(() => ({
+  isAdmin: authStore.isAdmin,
+  inApp: isTauriRuntime(),
+  notificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
+  setup: setup.value,
+}))
+const rows = computed(() => pendingSteps(facts.value))
 
 function stepLink(id: string) {
   return {
@@ -58,7 +57,7 @@ function stepLink(id: string) {
           <span aria-hidden="true" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent-on-tint">
             <Icon :name="s.icon" size="sm" />
           </span>
-          <span class="min-w-0 flex-1 text-sm text-primary">{{ $t(s.pendingKey ?? s.titleKey) }}</span>
+          <span class="min-w-0 flex-1 text-sm text-primary">{{ $t(pendingKeyOf(s, facts)) }}</span>
           <Icon name="chevronRight" size="sm" aria-hidden="true" class="shrink-0 text-tertiary group-hover:text-secondary" />
         </RouterLink>
       </li>

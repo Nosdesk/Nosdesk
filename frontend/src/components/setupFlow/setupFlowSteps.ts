@@ -48,6 +48,10 @@ export interface SetupFlowStep {
   titleKey: string
   bodyKey: string
   pendingKey?: string
+  /** Replaces `bodyKey` / `pendingKey` when the facts call for other words
+   *  (an address to write to, or none yet). */
+  bodyKeyFor?: (facts: SetupFlowFacts) => string | undefined
+  pendingKeyFor?: (facts: SetupFlowFacts) => string | undefined
   /** Where the same setting lives in Settings, for search and for "Set up
    *  later in Settings". */
   settingsTo: string
@@ -65,6 +69,9 @@ const keys = (id: SetupFlowStepId, pending = false) => ({
   bodyKey: `setup-flow-${id}-body`,
   ...(pending ? { pendingKey: `setup-flow-${id}-pending` } : {}),
 })
+
+const receivingAddress = (f: SetupFlowFacts) =>
+  f.setup?.email.addresses.some((a) => a.enabled && a.address) ?? false
 
 const hasPhone = (f: SetupFlowFacts) => (f.setup?.mobile_app.devices.length ?? 0) > 0
 
@@ -114,6 +121,10 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
     audience: 'admin',
     icon: 'email',
     ...keys('requests', true),
+    // With nowhere to write to yet, the act is connecting a mailbox, not
+    // sending yourself a ticket.
+    bodyKeyFor: (f) => (receivingAddress(f) ? undefined : 'setup-flow-requests-body-no-address'),
+    pendingKeyFor: (f) => (receivingAddress(f) ? undefined : 'setup-flow-requests-pending-no-address'),
     settingsTo: '/admin/setup#setup-email',
     keywords: ['email', 'address', 'mailbox', 'request form', 'first ticket', 'test'],
     pending: (f) => f.setup !== null && f.setup.email.last_received_at === null,
@@ -172,6 +183,14 @@ export function pendingSteps(f: SetupFlowFacts): SetupFlowStep[] {
       (s.applies?.(f) ?? true) &&
       s.pending(f),
   )
+}
+
+export function bodyKeyOf(s: SetupFlowStep, f: SetupFlowFacts): string {
+  return s.bodyKeyFor?.(f) ?? s.bodyKey
+}
+
+export function pendingKeyOf(s: SetupFlowStep, f: SetupFlowFacts): string {
+  return s.pendingKeyFor?.(f) ?? s.pendingKey ?? s.titleKey
 }
 
 export function stepById(id: string): SetupFlowStep | undefined {

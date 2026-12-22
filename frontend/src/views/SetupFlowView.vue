@@ -20,6 +20,7 @@ import Spinner from '@/components/common/Spinner.vue'
 import {
   stepsFor,
   stepById,
+  bodyKeyOf,
   type SetupFlowFacts,
   type SetupFlowStep,
   type SetupFlowStepId,
@@ -166,7 +167,7 @@ function refreshPermission() {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col bg-app">
+  <div class="flex h-full min-h-0 flex-col bg-surface">
     <header class="flex items-center justify-between px-4 py-3 sm:px-6">
       <button
         v-if="index > 0 && !single"
@@ -200,7 +201,7 @@ function refreshPermission() {
           <h1 ref="heading" tabindex="-1" class="text-2xl font-semibold tracking-tight text-primary outline-none sm:text-3xl">
             {{ $t(step.titleKey) }}
           </h1>
-          <p class="text-base text-secondary">{{ $t(step.bodyKey) }}</p>
+          <p class="text-base text-secondary">{{ $t(bodyKeyOf(step, facts)) }}</p>
         </div>
 
         <component
