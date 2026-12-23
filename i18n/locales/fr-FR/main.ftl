@@ -13723,6 +13723,23 @@ setup-email-sent-from = Les réponses partent de
 setup-email-no-sender = Pas encore d'adresse d'envoi, les réponses attendent donc
 setup-email-new-mail = Les nouvelles demandes attendent dans
 setup-email-new-mail-triage = Tri, sans responsable
+setup-email-new-mail-triage-team = Toute l'équipe est prévenue. La personne qui en prend une se l'attribue.
+setup-email-new-mail-triage-solo = Vous êtes prévenu de chacune.
+setup-email-route-link = Répartir les demandes automatiquement
+setup-email-new-requests = Nouvelles demandes
+setup-email-new-mail-rules = Réparties par { $count ->
+    [one] une règle
+   *[other] { $count } règles
+}. Ce qu'elles n'attribuent pas attend dans Tri.
+setup-email-rule-failed = { $rule } n'a pas pu attribuer { $count ->
+    [one] une demande
+   *[other] { $count } demandes
+} la semaine dernière : { $reason }
+setup-email-rule-failed-no-team-member = personne dans l'équipe ne peut traiter de tickets.
+setup-email-rule-failed-ineligible = la personne indiquée ne peut pas recevoir de tickets.
+setup-email-rule-failed-other = l'activité des règles en donne la raison.
+setup-email-rule-trying-out = { $rule } est à l'essai : elle note ce qu'elle ferait et n'attribue rien.
+setup-email-routing-undo = Désactivez une règle et les nouvelles demandes attendent de nouveau dans Tri.
 setup-email-nothing-yet = Rien n'est encore arrivé.
 setup-email-not-set-up = Aucun e-mail ne peut encore arriver.
 setup-email-last-message = Dernier message { $when }.

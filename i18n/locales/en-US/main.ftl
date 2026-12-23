@@ -11863,6 +11863,23 @@ setup-email-sent-from = Replies are sent from
 setup-email-no-sender = No sending address yet, so replies wait
 setup-email-new-mail = New requests wait in
 setup-email-new-mail-triage = Triage, unassigned
+setup-email-new-mail-triage-team = Everyone on the team is told. Whoever picks one up assigns it.
+setup-email-new-mail-triage-solo = You're told about each one.
+setup-email-route-link = Route requests automatically
+setup-email-new-requests = New requests
+setup-email-new-mail-rules = Routed by { $count ->
+    [one] a rule
+   *[other] { $count } rules
+}. Anything they don't assign waits in Triage.
+setup-email-rule-failed = { $rule } couldn't assign { $count ->
+    [one] a request
+   *[other] { $count } requests
+} in the last week: { $reason }
+setup-email-rule-failed-no-team-member = the team has no one who can work tickets.
+setup-email-rule-failed-ineligible = the person it names can't be assigned tickets.
+setup-email-rule-failed-other = Rule activity says why.
+setup-email-rule-trying-out = Trying out { $rule }: it records what it would do and assigns nothing.
+setup-email-routing-undo = Turn a rule off and new requests wait in Triage again.
 setup-email-nothing-yet = Nothing has arrived yet.
 setup-email-not-set-up = No mail can arrive yet.
 setup-email-last-message = Last message { $when }.

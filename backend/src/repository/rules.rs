@@ -683,6 +683,10 @@ pub struct RunFailed {
     pub recorded: Option<Box<RuleApplication>>,
 }
 
+/// Why a team assign step failed, as its recorded reason ends. Setup reads
+/// it back to say why a routing rule couldn't assign.
+pub const NO_ASSIGNABLE_TEAM_MEMBER: &str = "the team has no one who can work tickets";
+
 /// Errors specific to the apply lifecycle. Distinct from
 /// [`WriteError`] because handler callers map these to user-facing
 /// 400/404/409 codes.
@@ -720,7 +724,7 @@ pub enum ApplyError {
     #[error("{}", crate::repository::tickets::INELIGIBLE_ASSIGNEE)]
     IneligibleAssignee(Uuid),
     /// A team assign step's team has no one who can work tickets.
-    #[error("Step {index}: the team has no one who can work tickets")]
+    #[error("Step {index}: {NO_ASSIGNABLE_TEAM_MEMBER}")]
     NoAssignableTeamMember { index: usize },
     /// An asset step needs the ticket's requester and the ticket has none.
     #[error("Step {index}: the ticket has no requester to give assets to or take them back from")]

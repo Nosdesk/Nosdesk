@@ -48,7 +48,7 @@ function setupState(overrides: Partial<SetupState> = {}): SetupState {
       domain_verified: false,
       last_received_at: null,
       last_sent_at: null,
-      new_mail_goes_to: { kind: 'triage' },
+      new_mail_goes_to: { kind: 'triage', trying_out: [] },
       can_forward: true,
       evidence: 'not_checked',
     },
@@ -118,6 +118,45 @@ describe('a new workspace', () => {
     runtime.tauri = true
     const page = await open(setupState())
     expect(value(page, 'mobile-app')).toBe('setup-app-in-use')
+  })
+})
+
+describe('where new requests go', () => {
+  it('says Triage, who is told and how to start routing, outside the card link', async () => {
+    const page = await open(setupState())
+    const routing = page.find('[data-test="setup-routing"]')
+    expect(routing.find('[data-test="setup-routing-told"]').text()).toBe('setup-email-new-mail-triage-solo')
+    expect(routing.find('[data-test="setup-routing-link"]').attributes('href')).toBe('/admin/rules')
+    expect(routing.find('[data-test="setup-routing-undo"]').text()).toBe('setup-email-routing-undo')
+    expect(routing.findAll('[data-test="setup-routing-rule"]')).toHaveLength(0)
+    // Not nested in the card's link to the channels.
+    expect(page.find('[data-test="setup-email"] > a [data-test="setup-routing"]').exists()).toBe(false)
+  })
+
+  it('names each routing rule with a link, and a failing one links to its failures', async () => {
+    const s = setupState()
+    s.email.new_mail_goes_to = {
+      kind: 'rules',
+      rules: [
+        { id: 7, name: 'Route printers to Facilities', failed_recently: { count: 3, reason: 'no_assignable_team_member' } },
+        { id: 8, name: 'Route the rest', failed_recently: null },
+      ],
+      trying_out: [{ id: 9, name: 'Try it' }],
+    }
+    const page = await open(s)
+    expect(page.find('[data-test="setup-email"]').text()).toContain('setup-email-new-mail-rules')
+    const rules = page.findAll('[data-test="setup-routing-rule"]')
+    expect(rules.map((r) => [r.text(), r.attributes('href')])).toEqual([
+      ['Route printers to Facilities', '/admin/rules/7'],
+      ['Route the rest', '/admin/rules/8'],
+    ])
+    const failures = page.findAll('[data-test="setup-routing-failure"]')
+    expect(failures).toHaveLength(1)
+    expect(failures[0].attributes('href')).toBe('/admin/rules/activity?rule=7&status=failed')
+    expect(page.find('[data-test="setup-routing-trying"]').attributes('href')).toBe('/admin/rules/9')
+    expect(page.find('[data-test="setup-routing-link"]').exists()).toBe(false)
+    expect(page.find('[data-test="setup-routing-told"]').exists()).toBe(false)
+    expect(page.find('[data-test="setup-routing-undo"]').exists()).toBe(true)
   })
 })
 

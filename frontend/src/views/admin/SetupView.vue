@@ -29,6 +29,7 @@ import {
   emailItems,
   emailStatus,
   notificationItems,
+  routingDetail,
   setupRows,
 } from '@/components/admin/setup/setupRows'
 import { SETUP_KEY } from '@/components/admin/setup/setupQuery'
@@ -45,6 +46,7 @@ const state = computed(() => setupQuery.data.value ?? null)
 const locale = computed(() => dateStore.locale ?? undefined)
 
 const email = computed(() => (state.value ? emailItems(state.value, t) : []))
+const routing = computed(() => (state.value ? routingDetail(state.value, t) : null))
 const status = computed(() => (state.value ? emailStatus(state.value, t) : ''))
 const notifications = computed(() => (state.value ? notificationItems(state.value, t, locale.value) : []))
 const rows = computed(() =>
@@ -70,6 +72,7 @@ const marked = (id: string) => (target.value === id ? 'border-strong' : 'border-
 const CARD = 'rounded-xl border bg-surface'
 const TITLE = 'text-base leading-snug font-medium text-primary [overflow-wrap:anywhere]'
 const LINE = 'text-sm leading-[1.45] text-secondary [overflow-wrap:anywhere]'
+const LINK = 'self-start text-sm leading-[1.45] font-medium text-accent hover:underline [overflow-wrap:anywhere]'
 </script>
 
 <template>
@@ -104,6 +107,45 @@ const LINE = 'text-sm leading-[1.45] text-secondary [overflow-wrap:anywhere]'
             <SetupItems :items="email" />
             <span :class="LINE" data-test="setup-email-status">{{ status }}</span>
           </RouterLink>
+          <!-- Where new requests go: each rule links to itself, so this sits
+               outside the card's own link. -->
+          <div
+            v-if="routing"
+            class="flex flex-col gap-1.5 border-t border-default px-4 py-3"
+            data-test="setup-routing"
+          >
+            <ul v-if="routing.rules.length > 0" class="flex flex-col gap-1.5">
+              <li v-for="rule in routing.rules" :key="rule.to" class="flex flex-col gap-0.5">
+                <RouterLink :to="rule.to" :class="LINK" data-test="setup-routing-rule">
+                  {{ rule.text }}
+                </RouterLink>
+                <RouterLink
+                  v-if="rule.failure"
+                  :to="rule.failure.to"
+                  class="flex items-start gap-1.5 text-sm leading-[1.45] text-status-warning hover:underline [overflow-wrap:anywhere]"
+                  data-test="setup-routing-failure"
+                >
+                  <Icon name="warning" size="xs" class="mt-[0.2em] shrink-0" />
+                  <span>{{ rule.failure.text }}</span>
+                </RouterLink>
+              </li>
+            </ul>
+            <RouterLink
+              v-for="trial in routing.trying"
+              :key="trial.to"
+              :to="trial.to"
+              :class="LINE"
+              class="hover:underline"
+              data-test="setup-routing-trying"
+            >
+              {{ trial.text }}
+            </RouterLink>
+            <p v-if="routing.told" :class="LINE" data-test="setup-routing-told">{{ routing.told }}</p>
+            <RouterLink v-if="routing.link" :to="routing.link.to" :class="LINK" data-test="setup-routing-link">
+              {{ routing.link.text }}
+            </RouterLink>
+            <p :class="LINE" data-test="setup-routing-undo">{{ routing.undo }}</p>
+          </div>
         </section>
 
         <section

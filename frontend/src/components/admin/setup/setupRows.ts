@@ -40,6 +40,7 @@ export const SETUP_LINKS = {
   requestForm: '/admin/guest-access',
   portalSignIn: '/admin/requester-sign-in',
   imports: '/admin/data-import',
+  rules: '/admin/rules',
 } as const
 
 const DELIVERY_ORDER: SetupDelivery[] = ['push', 'email', 'in_app']
@@ -81,12 +82,99 @@ export function emailItems(s: SetupState, t: Translate): SetupItem[] {
       values: [s.email.sends_from ?? t('setup-email-no-sender')],
       wide: true,
     },
-    {
-      label: t('setup-email-new-mail'),
-      values: [t('setup-email-new-mail-triage')],
-      wide: true,
-    },
+    newMailItem(s, t),
   ]
+}
+
+/** Where a new request goes, from the live rules: Triage, or the rules that
+ *  route it. */
+function newMailItem(s: SetupState, t: Translate): SetupItem {
+  const goes = s.email.new_mail_goes_to
+  if (goes.kind === 'rules') {
+    return {
+      label: t('setup-email-new-requests'),
+      values: [t('setup-email-new-mail-rules', { count: goes.rules.length })],
+      wide: true,
+    }
+  }
+  return { label: t('setup-email-new-mail'), values: [t('setup-email-new-mail-triage')], wide: true }
+}
+
+/** A line of text with a way in. */
+export interface SetupLink {
+  text: string
+  to: string
+}
+
+/** One routing rule, named, and what went wrong with it lately. */
+export interface SetupRoutingRule extends SetupLink {
+  /** It couldn't assign some requests in the last week: why, with a way
+   *  into its failures in Rule activity. */
+  failure?: SetupLink
+}
+
+/** Under the Email card: the rules that route new requests (each a link),
+ *  rules being tried out, who is told when nothing routes, that turning a
+ *  rule off undoes it, and a way to start routing. Outside the card's own
+ *  link, since each of these links somewhere else. */
+export interface SetupRouting {
+  rules: SetupRoutingRule[]
+  trying: SetupLink[]
+  /** Who is told about a request nothing routes. */
+  told?: string
+  link?: SetupLink
+  /** Every routing choice is a rule, and turning it off undoes it. */
+  undo: string
+}
+
+export const ruleLink = (id: number) => `/admin/rules/${id}`
+export const ruleFailuresLink = (id: number) => `/admin/rules/activity?rule=${id}&status=failed`
+
+const FAILURE_REASON_KEYS = {
+  no_assignable_team_member: 'setup-email-rule-failed-no-team-member',
+  ineligible_assignee: 'setup-email-rule-failed-ineligible',
+  other: 'setup-email-rule-failed-other',
+} as const
+
+export function routingDetail(s: SetupState, t: Translate): SetupRouting {
+  const goes = s.email.new_mail_goes_to
+  const trying = goes.trying_out.map((r) => ({
+    text: t('setup-email-rule-trying-out', { rule: r.name }),
+    to: ruleLink(r.id),
+  }))
+  const undo = t('setup-email-routing-undo')
+  if (goes.kind === 'rules') {
+    return {
+      rules: goes.rules.map((r) => ({
+        text: r.name,
+        to: ruleLink(r.id),
+        failure: r.failed_recently
+          ? {
+              text: t('setup-email-rule-failed', {
+                rule: r.name,
+                count: r.failed_recently.count,
+                reason: t(FAILURE_REASON_KEYS[r.failed_recently.reason] ?? FAILURE_REASON_KEYS.other),
+              }),
+              to: ruleFailuresLink(r.id),
+            }
+          : undefined,
+      })),
+      trying,
+      undo,
+    }
+  }
+  // Who is told, unless nobody is: the Notifications card says so then.
+  const told =
+    s.notifications.new_request_delivery.length === 0
+      ? undefined
+      : t(s.team.staff_count <= 1 ? 'setup-email-new-mail-triage-solo' : 'setup-email-new-mail-triage-team')
+  return {
+    rules: [],
+    trying,
+    told,
+    link: { text: t('setup-email-route-link'), to: SETUP_LINKS.rules },
+    undo,
+  }
 }
 
 /** The Email section's state line: what was last seen, or that nothing has
