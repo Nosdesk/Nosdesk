@@ -138,7 +138,8 @@ const FAILURE_REASON_KEYS = {
 
 export function routingDetail(s: SetupState, t: Translate): SetupRouting {
   const goes = s.email.new_mail_goes_to
-  const trying = goes.trying_out.map((r) => ({
+  // An answer cached before the server listed dry runs has none.
+  const trying = (goes.trying_out ?? []).map((r) => ({
     text: t('setup-email-rule-trying-out', { rule: r.name }),
     to: ruleLink(r.id),
   }))
