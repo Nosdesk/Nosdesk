@@ -216,7 +216,7 @@ function refreshPermission() {
           <Button type="button" size="lg" :loading="saving" @click="next">
             {{ isLast && !single ? $t('setup-flow-start') : single ? $t('setup-flow-done') : $t('setup-flow-continue') }}
           </Button>
-          <Button v-if="step.id !== 'areas'" type="button" variant="ghost" @click="later">
+          <Button v-if="single || !isLast" type="button" variant="ghost" @click="later">
             {{ step.id === 'bring-data' ? $t('setup-flow-bring-data-fresh') : $t('setup-flow-later') }}
           </Button>
         </div>
