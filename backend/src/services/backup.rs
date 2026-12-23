@@ -517,22 +517,20 @@ fn export_table_data(
     Ok((payload, count))
 }
 
-/// Get the uploads directory path
+/// The local upload tree a backup archives and a restore fills: the same root
+/// the `local` storage backend writes to (see
+/// [`crate::utils::storage::upload_dir`]).
 pub(crate) fn get_uploads_dir() -> PathBuf {
-    std::env::var("UPLOAD_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/app/uploads"))
+    crate::utils::storage::upload_dir()
 }
 
-/// Get the backups directory path
+/// Get the backups directory path: `backups` under the upload root.
 fn get_backups_dir() -> PathBuf {
-    let base = std::env::var("UPLOAD_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/app/uploads"));
-    base.join("backups")
+    get_uploads_dir().join("backups")
 }
 
-/// Where an uploaded backup waits for its restore: `UPLOAD_DIR/backups/uploads`.
+/// Where an uploaded backup waits for its restore: `backups/uploads` under the
+/// upload root.
 /// A restore job names its file there by full path (`backup_jobs.file_path`),
 /// under the name the upload was kept as.
 pub fn restore_uploads_dir() -> PathBuf {

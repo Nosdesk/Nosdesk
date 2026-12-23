@@ -75,7 +75,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 const TOKEN_BYTES: usize = 32;
 
 pub fn token_file_path() -> PathBuf {
-    // Dedicated state directory, deliberately NOT under UPLOAD_DIR: the
+    // Dedicated state directory, deliberately NOT under the upload root: the
     // uploads tree is the user-content blast radius, so isolating the
     // token keeps an upload path-traversal bug from reaching it.
     let state_dir = std::env::var("NOSDESK_STATE_DIR").unwrap_or_else(|_| "/app/state".to_string());

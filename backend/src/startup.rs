@@ -1953,12 +1953,11 @@ pub async fn build_server(
         )));
     }
 
-    // Create uploads directory structure if it doesn't exist. The base path is
-    // `/app/uploads` in the container image; `NOSDESK_UPLOAD_DIR` overrides it
-    // so a host / test boot can point it somewhere writable.
-    let uploads_dir =
-        std::env::var("NOSDESK_UPLOAD_DIR").unwrap_or_else(|_| "/app/uploads".to_string());
-    let uploads_dir = uploads_dir.as_str();
+    // Create uploads directory structure if it doesn't exist, under the same
+    // root the local storage backend writes to (`upload_dir`:
+    // `NOSDESK_UPLOAD_DIR`, else the legacy `UPLOAD_DIR`, else `/app/uploads`,
+    // the container image's volume).
+    let uploads_dir = crate::utils::storage::upload_dir();
     let directories = [
         "",
         "temp",
@@ -1970,13 +1969,14 @@ pub async fn build_server(
         "plugins",
     ];
     for dir in directories.iter() {
-        let full_path = format!("{uploads_dir}/{dir}");
+        let full_path = uploads_dir.join(dir);
         match std::fs::create_dir_all(&full_path) {
             Ok(_) => {}
             Err(e) => {
-                error!(upload_dir = %full_path, error = %e, "Failed to create directory");
+                error!(upload_dir = %full_path.display(), error = %e, "Failed to create directory");
                 return Err(std::io::Error::other(format!(
-                    "Failed to create directory: {full_path}"
+                    "Failed to create directory: {}",
+                    full_path.display()
                 )));
             }
         }
