@@ -9350,7 +9350,7 @@ admin-rules-col-fire-count = Uitvoeringen
 admin-rules-last-fired-never = Nooit
 admin-rules-empty-title = Nog geen regels
 admin-rules-empty-archived = Geen gearchiveerde regels.
-admin-rules-empty-hint = Begin met een kant-en-klare regel of maak je eigen regel. Agents passen regels toe op tickets via de knop Acties.
+admin-rules-empty-hint = Regels kunnen verzoeken bij binnenkomst beantwoorden, taggen en verdelen, of met de hand worden toegepast via de knop Acties van een ticket. Begin met een kant-en-klare regel of maak je eigen regel.
 admin-rules-error-load = Kan de regelslijst niet laden.
 admin-rules-error-archive = Kan deze regel niet archiveren.
 admin-rules-error-restore = Kan deze regel niet herstellen.
@@ -9530,7 +9530,7 @@ admin-rule-editor-reply-placeholder = Hallo {"{{"}customer_name{"}}"}, ...
 admin-rule-editor-status-placeholder = Kies een status
 admin-rule-editor-assign-to = Toewijzen aan
 admin-rule-editor-assign-person = Een persoon
-admin-rule-editor-assign-team = Een team
+admin-rule-editor-assign-team = Een team: wie de minste open tickets heeft
 admin-rule-editor-person-placeholder = Kies een persoon
 admin-rule-editor-team-placeholder = Kies een team
 admin-rule-editor-team-hint = Het ticket gaat naar het teamlid met de minste open tickets.
@@ -13714,6 +13714,23 @@ setup-email-sent-from = Antwoorden worden verstuurd vanaf
 setup-email-no-sender = Nog geen verzendadres, dus antwoorden wachten
 setup-email-new-mail = Nieuwe verzoeken wachten in
 setup-email-new-mail-triage = Triage, niet toegewezen
+setup-email-new-mail-triage-team = Het hele team krijgt een melding. Wie er een oppakt, wijst die toe.
+setup-email-new-mail-triage-solo = U krijgt van elk verzoek een melding.
+setup-email-route-link = Verzoeken automatisch verdelen
+setup-email-new-requests = Nieuwe verzoeken
+setup-email-new-mail-rules = Verdeeld door { $count ->
+    [one] een regel
+   *[other] { $count } regels
+}. Wat ze niet toewijzen, wacht in Triage.
+setup-email-rule-failed = { $rule } kon { $count ->
+    [one] een verzoek
+   *[other] { $count } verzoeken
+} in de afgelopen week niet toewijzen: { $reason }
+setup-email-rule-failed-no-team-member = niemand in het team kan tickets behandelen.
+setup-email-rule-failed-ineligible = de genoemde persoon kan geen tickets toegewezen krijgen.
+setup-email-rule-failed-other = de regelactiviteit vermeldt waarom.
+setup-email-rule-trying-out = { $rule } wordt uitgeprobeerd: de regel legt vast wat hij zou doen en wijst niets toe.
+setup-email-routing-undo = Zet een regel uit en nieuwe verzoeken wachten weer in Triage.
 setup-email-nothing-yet = Er is nog niets binnengekomen.
 setup-email-not-set-up = Er kan nog geen e-mail binnenkomen.
 setup-email-last-message = Laatste bericht { $when }.

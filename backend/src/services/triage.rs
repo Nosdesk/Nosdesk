@@ -210,11 +210,54 @@ pub fn staff_to_page(
     Ok(staff)
 }
 
+/// Who among `staff` (every staff member, from [`staff_to_page`] with no
+/// actor) a new request pages: all of them but whoever opened it in the app
+/// (`actor`) and whoever sent it in (`requester`), who need no telling.
+/// Unless the requester is the workspace's only staff member and didn't open
+/// it themselves: a request never pages nobody because the one person there
+/// sent it. In a workspace of one, the owner's own test email to their
+/// address still tells them it arrived, as a customer's would.
+pub fn pages_among(
+    mut staff: Vec<Uuid>,
+    actor: Option<Uuid>,
+    requester: Option<Uuid>,
+) -> Vec<Uuid> {
+    let sole_sender = requester.is_some_and(|r| staff == [r]);
+    if !(sole_sender && actor != requester) {
+        staff.retain(|u| Some(*u) != actor && Some(*u) != requester);
+    }
+    staff
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use WorkflowStateCategory as Cat;
+
+    #[test]
+    fn a_request_pages_everyone_but_its_requester_unless_nobody_else_is_there() {
+        let (owner, agent) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let guest = Some(Uuid::from_u128(9));
+        assert_eq!(
+            pages_among(vec![owner, agent], None, Some(owner)),
+            vec![agent]
+        );
+        assert_eq!(
+            pages_among(vec![owner, agent], None, None),
+            vec![owner, agent]
+        );
+        assert_eq!(pages_among(vec![owner], None, guest), vec![owner]);
+        // The one staff member sent it: they are still told.
+        assert_eq!(pages_among(vec![owner], None, Some(owner)), vec![owner]);
+        // Whoever opened it in the app is never told, nor is the sender
+        // when someone else is there: an agent releasing the owner's held
+        // mail pages nobody.
+        assert!(pages_among(vec![owner], Some(owner), Some(owner)).is_empty());
+        assert!(pages_among(vec![owner], Some(owner), guest).is_empty());
+        assert!(pages_among(vec![owner, agent], Some(agent), Some(owner)).is_empty());
+        assert!(pages_among(Vec::new(), None, Some(owner)).is_empty());
+    }
 
     #[test]
     fn a_request_opens_untriaged() {

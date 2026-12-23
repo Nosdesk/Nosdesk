@@ -17,8 +17,8 @@ use crate::errors::ApiError;
 use crate::extractors::{AuthContext, TenantConn};
 use crate::models::{
     workspace_email_sending_mode, workspace_email_verification_status, Feature, FeatureKind,
-    FeatureState, WorkspaceRole, CHANNEL_PROVIDER_EMAIL_FORWARD, CHANNEL_PROVIDER_EMAIL_IMAP,
-    CHANNEL_PROVIDER_EMAIL_MANAGED,
+    FeatureState, RuleState, WorkspaceRole, CHANNEL_PROVIDER_EMAIL_FORWARD,
+    CHANNEL_PROVIDER_EMAIL_IMAP, CHANNEL_PROVIDER_EMAIL_MANAGED,
 };
 use crate::repository::workspace_setup as facts;
 use crate::services::notifications::preferences::PreferenceService;
@@ -55,13 +55,96 @@ pub struct AddressRow {
     pub last_received_at: Option<DateTime<Utc>>,
 }
 
-/// Who a new request goes to. One answer for the whole workspace until
-/// channels carry their own (O2).
+/// What happens to the next new request, read from the workspace's rules
+/// as they are now. Nothing is stored for it: turn a rule off and the next
+/// read says Triage again (`routing-defaults-1.2` section 4.3).
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NewMailGoesTo {
-    /// Unassigned, waiting in Triage for whoever is free.
-    Triage,
+    /// No live rule assigns a new request: it waits unassigned in Triage
+    /// for whoever picks it up.
+    Triage {
+        /// Routing rules in dry run: they record what they would do and
+        /// assign nothing.
+        trying_out: Vec<RuleRef>,
+    },
+    /// Live rules assign new requests as they arrive, in the order they
+    /// run. Whatever they don't assign waits in Triage.
+    Rules {
+        rules: Vec<RoutingRuleRow>,
+        trying_out: Vec<RuleRef>,
+    },
+}
+
+/// A rule, by name.
+#[derive(Debug, Serialize)]
+pub struct RuleRef {
+    pub id: i32,
+    pub name: String,
+}
+
+/// A live rule that routes new requests.
+#[derive(Debug, Serialize)]
+pub struct RoutingRuleRow {
+    pub id: i32,
+    pub name: String,
+    /// The rule couldn't assign some requests in the last 7 days.
+    pub failed_recently: Option<RuleFailure>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RuleFailure {
+    /// Requests it failed on, each counted once.
+    pub count: i64,
+    /// Why the newest of them failed: `no_assignable_team_member` (the team
+    /// has no one who can work tickets), `ineligible_assignee` (the person
+    /// named can't be assigned tickets) or `other` (Rule activity says).
+    pub reason: &'static str,
+}
+
+/// The reason code for a recorded failure, from how its text ends.
+fn failure_reason_code(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some(r) if r.ends_with(crate::repository::rules::NO_ASSIGNABLE_TEAM_MEMBER) => {
+            "no_assignable_team_member"
+        }
+        Some(r) if r.ends_with(crate::repository::tickets::INELIGIBLE_ASSIGNEE) => {
+            "ineligible_assignee"
+        }
+        _ => "other",
+    }
+}
+
+fn new_mail_goes_to(
+    conn: &mut DbConnection,
+    workspace_id: i32,
+) -> diesel::QueryResult<NewMailGoesTo> {
+    let since = Utc::now() - facts::ROUTING_FAILURE_WINDOW;
+    let (live, trying): (Vec<_>, Vec<_>) = facts::routing_rules(conn, workspace_id, since)?
+        .into_iter()
+        .partition(|r| r.state == RuleState::Live);
+    let trying_out = trying
+        .into_iter()
+        .map(|r| RuleRef {
+            id: r.id,
+            name: r.name,
+        })
+        .collect();
+    if live.is_empty() {
+        return Ok(NewMailGoesTo::Triage { trying_out });
+    }
+    let rules = live
+        .into_iter()
+        .map(|r| RoutingRuleRow {
+            failed_recently: (r.failed_tickets > 0).then(|| RuleFailure {
+                count: r.failed_tickets,
+                reason: failure_reason_code(r.last_failure_reason.as_deref()),
+            }),
+            id: r.id,
+            name: r.name,
+        })
+        .collect();
+    Ok(NewMailGoesTo::Rules { rules, trying_out })
 }
 
 #[derive(Debug, Serialize)]
@@ -270,7 +353,7 @@ fn email(conn: &mut DbConnection, workspace_id: i32) -> diesel::QueryResult<Emai
         domain_verified,
         last_received_at,
         last_sent_at: facts::last_outbound(conn, workspace_id)?,
-        new_mail_goes_to: NewMailGoesTo::Triage,
+        new_mail_goes_to: new_mail_goes_to(conn, workspace_id)?,
         can_forward: inbound_domain().is_some(),
         evidence: if last_received_at.is_some() {
             Evidence::Observed

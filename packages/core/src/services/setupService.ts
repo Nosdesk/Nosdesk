@@ -16,8 +16,29 @@ export interface SetupAddress {
   last_received_at: string | null
 }
 
-/** Who a new request goes to. Channels carry their own answer from O2. */
-export type SetupNewMailGoesTo = { kind: 'triage' }
+/** A rule, by name. */
+export interface SetupRuleRef {
+  id: number
+  name: string
+}
+
+/** Why a routing rule's newest failure happened: its team has no one who can
+ *  work tickets, the person it names can't be assigned tickets, or something
+ *  Rule activity explains. */
+export type SetupRuleFailureReason = 'no_assignable_team_member' | 'ineligible_assignee' | 'other'
+
+/** A live rule that routes new requests, and whether it couldn't assign some
+ *  in the last 7 days. */
+export interface SetupRoutingRule extends SetupRuleRef {
+  failed_recently: { count: number; reason: SetupRuleFailureReason } | null
+}
+
+/** What happens to the next new request, read from the live rules: it waits
+ *  in Triage, or rules route it (whatever they don't assign waits in Triage).
+ *  Rules in dry run are listed as trying out, never as routing. */
+export type SetupNewMailGoesTo =
+  | { kind: 'triage'; trying_out: SetupRuleRef[] }
+  | { kind: 'rules'; rules: SetupRoutingRule[]; trying_out: SetupRuleRef[] }
 
 export type SetupDelivery = 'in_app' | 'email' | 'push'
 

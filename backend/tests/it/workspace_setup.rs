@@ -3,7 +3,8 @@
 //! workspace reads as untouched with nothing seen yet; mail arriving on a
 //! channel, a ticket, a pending invite, the viewer's phone and the request
 //! form each show up where the page reads them, and another workspace's
-//! never do.
+//! never do. New requests wait in Triage until a live rule assigns them, and
+//! a routing rule that couldn't assign says so for a week.
 
 use actix_web::dev::Service;
 use actix_web::http::StatusCode;
@@ -16,9 +17,11 @@ use uuid::Uuid;
 use backend::extractors::WorkspaceContext;
 use backend::middleware::RequestContext;
 use backend::models::{
-    Claims, NewActiveSession, NewChannel, NewChannelMessage, NewTicket, CHANNEL_DIRECTION_INBOUND,
-    CHANNEL_DIRECTION_OUTBOUND, CHANNEL_PROVIDER_EMAIL_IMAP,
+    Claims, NewActiveSession, NewChannel, NewChannelMessage, NewRule, NewTicket, RuleState,
+    RuleTriggerKind, RuleUpdate, CHANNEL_DIRECTION_INBOUND, CHANNEL_DIRECTION_OUTBOUND,
+    CHANNEL_PROVIDER_EMAIL_IMAP,
 };
+use backend::repository::rules::{self, ApplyContext, ApplySource};
 use backend::repository::workflow_states;
 use backend::repository::workspaces::{add_membership, SeatWriteAuthority};
 use backend::repository::{active_sessions, channels as channels_repo, push_devices};
@@ -166,7 +169,10 @@ async fn a_new_workspace_reads_untouched_with_nothing_seen_yet() {
     assert_eq!(s["email"]["last_received_at"], Value::Null);
     assert_eq!(s["email"]["evidence"], json!("not_checked"));
     assert_eq!(s["email"]["sending_mode"], json!("fallback"));
-    assert_eq!(s["email"]["new_mail_goes_to"], json!({ "kind": "triage" }));
+    assert_eq!(
+        s["email"]["new_mail_goes_to"],
+        json!({ "kind": "triage", "trying_out": [] })
+    );
     assert_eq!(s["notifications"]["evidence"], json!("not_checked"));
     // A new request reaches staff in the app and on a phone by default.
     let delivery = s["notifications"]["new_request_delivery"]
@@ -366,4 +372,310 @@ async fn the_viewers_phone_and_the_request_form_show_where_the_page_reads_them()
     let (status, s) = call(&f.pool, &f.ws, second).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(s["mobile_app"]["devices"], json!([]));
+}
+
+/// A rule saved by `ws`'s admin straight through the repository.
+fn rule(
+    f: &Fixture,
+    ws: &WorkspaceSeed,
+    name: &str,
+    kind: RuleTriggerKind,
+    state: RuleState,
+    priority: i32,
+    actions: Value,
+) -> i32 {
+    run_in_workspace(&f.pool, REF, ws.workspace_id, |c| {
+        rules::create(
+            c,
+            NewRule {
+                workspace_id: ws.workspace_id,
+                name: name.to_string(),
+                description: None,
+                trigger_kind: kind,
+                trigger_config: json!({}),
+                conditions: json!([]),
+                actions,
+                reads_set: Vec::new(),
+                writes_set: Vec::new(),
+                state,
+                priority,
+                created_by: Some(ws.admin_uuid),
+            },
+        )
+    })
+    .expect("save a rule")
+    .id
+}
+
+fn set_state(f: &Fixture, ws: &WorkspaceSeed, id: i32, state: RuleState) {
+    run_in_workspace(&f.pool, REF, ws.workspace_id, |c| {
+        rules::update(
+            c,
+            id,
+            RuleUpdate {
+                state: Some(state),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| match e {
+            rules::WriteError::Db(e) => e,
+            _ => diesel::result::Error::NotFound,
+        })
+    })
+    .expect("change the rule's state");
+}
+
+fn assign_to_team(team: i32) -> Value {
+    json!([{ "kind": "assign", "config": { "method": "group", "group_id": team } }])
+}
+
+fn team(f: &Fixture, ws: &WorkspaceSeed, name: &str) -> i32 {
+    run_in_workspace(&f.pool, REF, ws.workspace_id, |c| {
+        diesel::insert_into(backend::schema::groups::table)
+            .values(backend::schema::groups::name.eq(name))
+            .returning(backend::schema::groups::id)
+            .get_result::<i32>(c)
+    })
+    .expect("team")
+}
+
+fn ticket(f: &Fixture, ws: &WorkspaceSeed, title: &str) -> i32 {
+    run_in_workspace(&f.pool, REF, ws.workspace_id, |c| {
+        let state = workflow_states::default_state(c)?.id;
+        diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: title.to_string(),
+                workflow_state_id: state,
+                ..Default::default()
+            })
+            .returning(backend::schema::tickets::id)
+            .get_result::<i32>(c)
+    })
+    .expect("ticket")
+}
+
+/// Run `rule_id` on `ticket` as the engine does when a request arrives.
+fn run_on_arrival(pool: &TestPool, ws: &WorkspaceSeed, rule_id: i32, ticket: i32) {
+    let mut actor =
+        ActorContext::system(format!("rules_engine:{rule_id}")).with_workspace(ws.workspace_id);
+    actor.correlation_id = Some(Uuid::now_v7());
+    let _ = rules::run_rule_on_ticket(
+        &mut pool.get().expect("conn"),
+        ApplyContext::new(&actor, rule_id, ticket, ApplySource::Event),
+    );
+}
+
+fn goes_to(s: &Value) -> &Value {
+    &s["email"]["new_mail_goes_to"]
+}
+
+#[actix_web::test]
+async fn new_requests_wait_in_triage_until_a_live_rule_assigns_them() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let facilities = team(&f, &f.ws, "Facilities");
+    let created = RuleTriggerKind::TicketCreated;
+
+    // None of these assigns the next new request.
+    rule(
+        &f,
+        &f.ws,
+        "Tag printers",
+        created,
+        RuleState::Live,
+        10,
+        json!([{ "kind": "set_priority", "config": { "priority": "high" } }]),
+    );
+    rule(
+        &f,
+        &f.ws,
+        "Draft",
+        created,
+        RuleState::Draft,
+        10,
+        assign_to_team(facilities),
+    );
+    rule(
+        &f,
+        &f.ws,
+        "Paused",
+        created,
+        RuleState::Paused,
+        10,
+        assign_to_team(facilities),
+    );
+    rule(
+        &f,
+        &f.ws,
+        "On update",
+        RuleTriggerKind::TicketUpdated,
+        RuleState::Live,
+        10,
+        assign_to_team(facilities),
+    );
+    let archived = rule(
+        &f,
+        &f.ws,
+        "Archived",
+        created,
+        RuleState::Live,
+        10,
+        assign_to_team(facilities),
+    );
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        rules::archive(c, archived, chrono::Utc::now()).map_err(|_| diesel::result::Error::NotFound)
+    })
+    .expect("archive");
+    let theirs = team(&f, &f.other, "Dispatch");
+    rule(
+        &f,
+        &f.other,
+        "Route to dispatch",
+        created,
+        RuleState::Live,
+        10,
+        assign_to_team(theirs),
+    );
+    // A rule in dry run is trying out, not routing.
+    let trying = rule(
+        &f,
+        &f.ws,
+        "Try routing",
+        created,
+        RuleState::DryRun,
+        10,
+        assign_to_team(facilities),
+    );
+
+    let s = setup(&f, &f.ws).await;
+    assert_eq!(
+        goes_to(&s),
+        &json!({ "kind": "triage", "trying_out": [{ "id": trying, "name": "Try routing" }] })
+    );
+
+    // Two live rules route, named in the order they run.
+    let rest = rule(
+        &f,
+        &f.ws,
+        "Route the rest",
+        created,
+        RuleState::Live,
+        20,
+        assign_to_team(facilities),
+    );
+    let printers = rule(
+        &f,
+        &f.ws,
+        "Route printers to Facilities",
+        created,
+        RuleState::Live,
+        5,
+        json!([
+            { "kind": "add_tags", "config": { "tag_ids": [] } },
+            { "kind": "assign", "config": { "method": "direct", "user_uuid": f.agent } }
+        ]),
+    );
+    let s = setup(&f, &f.ws).await;
+    assert_eq!(
+        goes_to(&s),
+        &json!({
+            "kind": "rules",
+            "rules": [
+                { "id": printers, "name": "Route printers to Facilities", "failed_recently": null },
+                { "id": rest, "name": "Route the rest", "failed_recently": null },
+            ],
+            "trying_out": [{ "id": trying, "name": "Try routing" }],
+        })
+    );
+    assert_eq!(
+        goes_to(&setup(&f, &f.other).await)["rules"][0]["name"],
+        json!("Route to dispatch")
+    );
+
+    // Turn them off and new requests wait in Triage again.
+    set_state(&f, &f.ws, printers, RuleState::Paused);
+    set_state(&f, &f.ws, rest, RuleState::Draft);
+    let s = setup(&f, &f.ws).await;
+    assert_eq!(goes_to(&s)["kind"], json!("triage"));
+}
+
+#[actix_web::test]
+async fn a_routing_rule_that_couldnt_assign_says_so_for_a_week() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    let runtime = db.runtime_pool(2);
+    let created = RuleTriggerKind::TicketCreated;
+    let empty = team(&f, &f.ws, "Facilities");
+    let printers = rule(
+        &f,
+        &f.ws,
+        "Route printers to Facilities",
+        created,
+        RuleState::Live,
+        10,
+        assign_to_team(empty),
+    );
+    // The plain member is a requester, who can't be assigned tickets.
+    let member = rule(
+        &f,
+        &f.ws,
+        "Give it to Sam",
+        created,
+        RuleState::Live,
+        20,
+        json!([{ "kind": "assign", "config": { "method": "direct", "user_uuid": f.ws.member_uuid } }]),
+    );
+    let quiet = rule(
+        &f,
+        &f.ws,
+        "Route to Ana",
+        created,
+        RuleState::Live,
+        30,
+        json!([
+            { "kind": "assign", "config": { "method": "direct", "user_uuid": f.agent } }
+        ]),
+    );
+
+    let (one, two, three) = (
+        ticket(&f, &f.ws, "Printer jammed"),
+        ticket(&f, &f.ws, "Toner low"),
+        ticket(&f, &f.ws, "Scanner offline"),
+    );
+    for t in [one, two, three] {
+        run_on_arrival(&runtime, &f.ws, printers, t);
+    }
+    // A second failure on the same request counts it once.
+    run_on_arrival(&runtime, &f.ws, printers, one);
+    run_on_arrival(&runtime, &f.ws, member, two);
+
+    let s = setup(&f, &f.ws).await;
+    let rules = goes_to(&s)["rules"].as_array().expect("rules").clone();
+    assert_eq!(rules.len(), 3, "{rules:?}");
+    assert_eq!(rules[0]["id"], json!(printers));
+    assert_eq!(
+        rules[0]["failed_recently"],
+        json!({ "count": 3, "reason": "no_assignable_team_member" })
+    );
+    assert_eq!(
+        rules[1]["failed_recently"],
+        json!({ "count": 1, "reason": "ineligible_assignee" })
+    );
+    assert_eq!(rules[2]["id"], json!(quiet));
+    assert_eq!(rules[2]["failed_recently"], Value::Null);
+
+    // A week on, the failures are history: Rule activity keeps them.
+    run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
+        diesel::sql_query(
+            "UPDATE rule_applications SET applied_at = now() - interval '8 days' \
+             WHERE workspace_id = $1",
+        )
+        .bind::<diesel::sql_types::Integer, _>(f.ws.workspace_id)
+        .execute(c)
+    })
+    .expect("age the failures");
+    let s = setup(&f, &f.ws).await;
+    for r in goes_to(&s)["rules"].as_array().expect("rules") {
+        assert_eq!(r["failed_recently"], Value::Null, "{r}");
+    }
 }

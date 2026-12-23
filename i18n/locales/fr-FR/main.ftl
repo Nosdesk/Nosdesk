@@ -9359,7 +9359,7 @@ admin-rules-col-fire-count = Exécutions
 admin-rules-last-fired-never = Jamais
 admin-rules-empty-title = Aucune règle pour le moment
 admin-rules-empty-archived = Aucune règle archivée.
-admin-rules-empty-hint = Partez d'une règle toute faite ou créez la vôtre. Les agents appliquent les règles aux tickets depuis le bouton Actions.
+admin-rules-empty-hint = Les règles peuvent répondre aux demandes, les étiqueter et les répartir dès leur arrivée, ou s'appliquer à la main depuis le bouton Actions d'un ticket. Partez d'une règle toute faite ou créez la vôtre.
 admin-rules-error-load = Impossible de charger la liste des règles.
 admin-rules-error-archive = Impossible d'archiver cette règle.
 admin-rules-error-restore = Impossible de restaurer cette règle.
@@ -9539,7 +9539,7 @@ admin-rule-editor-reply-placeholder = Bonjour {"{{"}customer_name{"}}"}, ...
 admin-rule-editor-status-placeholder = Choisir un statut
 admin-rule-editor-assign-to = Assigner à
 admin-rule-editor-assign-person = Une personne
-admin-rule-editor-assign-team = Une équipe
+admin-rule-editor-assign-team = Une équipe : le membre qui a le moins de tickets ouverts
 admin-rule-editor-person-placeholder = Choisir une personne
 admin-rule-editor-team-placeholder = Choisir une équipe
 admin-rule-editor-team-hint = Le ticket va au membre de l'équipe qui a le moins de tickets ouverts.
@@ -13723,6 +13723,23 @@ setup-email-sent-from = Les réponses partent de
 setup-email-no-sender = Pas encore d'adresse d'envoi, les réponses attendent donc
 setup-email-new-mail = Les nouvelles demandes attendent dans
 setup-email-new-mail-triage = Tri, sans responsable
+setup-email-new-mail-triage-team = Toute l'équipe est prévenue. La personne qui en prend une se l'attribue.
+setup-email-new-mail-triage-solo = Vous êtes prévenu de chacune.
+setup-email-route-link = Répartir les demandes automatiquement
+setup-email-new-requests = Nouvelles demandes
+setup-email-new-mail-rules = Réparties par { $count ->
+    [one] une règle
+   *[other] { $count } règles
+}. Ce qu'elles n'attribuent pas attend dans Tri.
+setup-email-rule-failed = { $rule } n'a pas pu attribuer { $count ->
+    [one] une demande
+   *[other] { $count } demandes
+} la semaine dernière : { $reason }
+setup-email-rule-failed-no-team-member = personne dans l'équipe ne peut traiter de tickets.
+setup-email-rule-failed-ineligible = la personne indiquée ne peut pas recevoir de tickets.
+setup-email-rule-failed-other = l'activité des règles en donne la raison.
+setup-email-rule-trying-out = { $rule } est à l'essai : elle note ce qu'elle ferait et n'attribue rien.
+setup-email-routing-undo = Désactivez une règle et les nouvelles demandes attendent de nouveau dans Tri.
 setup-email-nothing-yet = Rien n'est encore arrivé.
 setup-email-not-set-up = Aucun e-mail ne peut encore arriver.
 setup-email-last-message = Dernier message { $when }.

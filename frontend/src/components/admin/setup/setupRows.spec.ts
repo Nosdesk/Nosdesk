@@ -13,6 +13,7 @@ import {
   portalSignInValue,
   regionalValue,
   requestFormValue,
+  routingDetail,
   setupRows,
   teamValue,
 } from './setupRows'
@@ -40,7 +41,7 @@ function state(): SetupState {
       domain_verified: false,
       last_received_at: null,
       last_sent_at: null,
-      new_mail_goes_to: { kind: 'triage' },
+      new_mail_goes_to: { kind: 'triage', trying_out: [] },
       can_forward: false,
       evidence: 'not_checked',
     },
@@ -90,6 +91,121 @@ describe('Email', () => {
     expect(emailStatus(s, t)).toMatch(/^Last message .+\.$/)
     s.email.last_sent_at = new Date(Date.now() - 86_400_000).toISOString()
     expect(emailStatus(s, t)).toMatch(/^Last message .+\. Last reply sent .+\.$/)
+  })
+})
+
+describe('where new requests go', () => {
+  const routed = (s: SetupState) => s.email.new_mail_goes_to
+
+  it('says Triage when no live rule routes, who is told, a way to start routing and how to undo it', () => {
+    const s = state()
+    s.notifications.new_request_delivery = ['in_app']
+    expect(emailItems(s, t)[2]).toMatchObject({ label: 'New requests wait in', values: ['Triage, unassigned'] })
+    expect(routingDetail(s, t)).toEqual({
+      rules: [],
+      trying: [],
+      told: "You're told about each one.",
+      link: { text: 'Route requests automatically', to: '/admin/rules' },
+      undo: 'Turn a rule off and new requests wait in Triage again.',
+    })
+    s.team.staff_count = 3
+    expect(routingDetail(s, t).told).toBe('Everyone on the team is told. Whoever picks one up assigns it.')
+  })
+
+  it("doesn't say anyone is told when new requests tell nobody", () => {
+    const s = state()
+    s.team.staff_count = 3
+    expect(routingDetail(s, t).told).toBeUndefined()
+  })
+
+  it('names each routing rule with a link, and lists a dry run as trying out, never as routing', () => {
+    const s = state()
+    s.email.new_mail_goes_to = {
+      kind: 'rules',
+      rules: [{ id: 7, name: 'Route printers to Facilities', failed_recently: null }],
+      trying_out: [{ id: 9, name: 'Route by request type' }],
+    }
+    expect(emailItems(s, t)[2]).toMatchObject({
+      label: 'New requests',
+      values: ["Routed by a rule. Anything they don't assign waits in Triage."],
+    })
+    const r = routingDetail(s, t)
+    expect(r.rules).toEqual([{ text: 'Route printers to Facilities', to: '/admin/rules/7', failure: undefined }])
+    expect(r.trying).toEqual([
+      { text: 'Trying out Route by request type: it records what it would do and assigns nothing.', to: '/admin/rules/9' },
+    ])
+    expect(r.told).toBeUndefined()
+    expect(r.link).toBeUndefined()
+    expect(r.undo).toBe('Turn a rule off and new requests wait in Triage again.')
+
+    const triage = state()
+    triage.email.new_mail_goes_to = { kind: 'triage', trying_out: [{ id: 9, name: 'Route by request type' }] }
+    expect(emailItems(triage, t)[2].values).toEqual(['Triage, unassigned'])
+    expect(routingDetail(triage, t).trying).toHaveLength(1)
+  })
+
+  it("says which rule couldn't assign requests last week, why, and links to its failures", () => {
+    const s = state()
+    s.email.new_mail_goes_to = {
+      kind: 'rules',
+      rules: [
+        { id: 7, name: 'Route printers to Facilities', failed_recently: { count: 3, reason: 'no_assignable_team_member' } },
+        { id: 8, name: 'Give it to Sam', failed_recently: { count: 1, reason: 'ineligible_assignee' } },
+        { id: 11, name: 'Route the rest', failed_recently: { count: 2, reason: 'other' } },
+      ],
+      trying_out: [],
+    }
+    expect(emailItems(s, t)[2].values).toEqual(["Routed by 3 rules. Anything they don't assign waits in Triage."])
+    expect(routingDetail(s, t).rules.map((r) => r.failure)).toEqual([
+      {
+        text: "Route printers to Facilities couldn't assign 3 requests in the last week: the team has no one who can work tickets.",
+        to: '/admin/rules/activity?rule=7&status=failed',
+      },
+      {
+        text: "Give it to Sam couldn't assign a request in the last week: the person it names can't be assigned tickets.",
+        to: '/admin/rules/activity?rule=8&status=failed',
+      },
+      {
+        text: "Route the rest couldn't assign 2 requests in the last week: Rule activity says why.",
+        to: '/admin/rules/activity?rule=11&status=failed',
+      },
+    ])
+    expect(routed(s).kind).toBe('rules')
+  })
+
+  it('reads in French and Dutch', () => {
+    for (const [locale, words] of [
+      ['fr-FR', ['Réparties par 2 règles', 'Désactivez une règle']],
+      ['nl-NL', ['Verdeeld door 2 regels', 'Zet een regel uit']],
+    ] as const) {
+      const b = new FluentBundle(locale, { useIsolating: false })
+      b.addResource(
+        new FluentResource(readFileSync(resolve(__dirname, `../../../../../i18n/locales/${locale}/main.ftl`), 'utf8')),
+      )
+      const tr = (key: string, args?: Record<string, string | number>) => {
+        const message = b.getMessage(key)
+        if (!message?.value) throw new Error(`no ${locale} message ${key}`)
+        return b.formatPattern(message.value, args)
+      }
+      const s = state()
+      s.email.new_mail_goes_to = {
+        kind: 'rules',
+        rules: [
+          { id: 1, name: 'A', failed_recently: { count: 2, reason: 'no_assignable_team_member' } },
+          { id: 2, name: 'B', failed_recently: null },
+        ],
+        trying_out: [{ id: 3, name: 'C' }],
+      }
+      expect(emailItems(s, tr)[2].values[0]).toContain(words[0])
+      const r = routingDetail(s, tr)
+      expect(r.undo).toContain(words[1])
+      expect(r.rules[0].failure?.text).toMatch(/^A .+2/)
+      expect(r.trying[0].text).toContain('C')
+      s.email.new_mail_goes_to = { kind: 'triage', trying_out: [] }
+      s.notifications.new_request_delivery = ['email']
+      expect(routingDetail(s, tr).told).toBeTruthy()
+      expect(routingDetail(s, tr).link?.text).toBeTruthy()
+    }
   })
 })
 

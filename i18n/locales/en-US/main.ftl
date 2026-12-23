@@ -8577,7 +8577,7 @@ admin-rules-col-fire-count = Runs
 admin-rules-last-fired-never = Never
 admin-rules-empty-title = No rules yet
 admin-rules-empty-archived = No archived rules.
-admin-rules-empty-hint = Start from a ready-made rule or build your own. Agents apply rules to tickets from the Actions button.
+admin-rules-empty-hint = Rules can answer, tag and route requests as they arrive, or be applied by hand from a ticket's Actions button. Start from a ready-made rule or build your own.
 admin-rules-error-load = Couldn't load the rules list.
 admin-rules-error-archive = Couldn't archive that rule.
 admin-rules-error-restore = Couldn't restore that rule.
@@ -8761,7 +8761,7 @@ admin-rule-editor-reply-placeholder = Hi {"{{"}customer_name{"}}"}, ...
 admin-rule-editor-status-placeholder = Pick a status
 admin-rule-editor-assign-to = Assign to
 admin-rule-editor-assign-person = A person
-admin-rule-editor-assign-team = A team
+admin-rule-editor-assign-team = A team: whoever has the fewest open tickets
 admin-rule-editor-person-placeholder = Pick a person
 admin-rule-editor-team-placeholder = Pick a team
 admin-rule-editor-team-hint = The ticket goes to whoever on the team has the fewest open tickets.
@@ -11863,6 +11863,23 @@ setup-email-sent-from = Replies are sent from
 setup-email-no-sender = No sending address yet, so replies wait
 setup-email-new-mail = New requests wait in
 setup-email-new-mail-triage = Triage, unassigned
+setup-email-new-mail-triage-team = Everyone on the team is told. Whoever picks one up assigns it.
+setup-email-new-mail-triage-solo = You're told about each one.
+setup-email-route-link = Route requests automatically
+setup-email-new-requests = New requests
+setup-email-new-mail-rules = Routed by { $count ->
+    [one] a rule
+   *[other] { $count } rules
+}. Anything they don't assign waits in Triage.
+setup-email-rule-failed = { $rule } couldn't assign { $count ->
+    [one] a request
+   *[other] { $count } requests
+} in the last week: { $reason }
+setup-email-rule-failed-no-team-member = the team has no one who can work tickets.
+setup-email-rule-failed-ineligible = the person it names can't be assigned tickets.
+setup-email-rule-failed-other = Rule activity says why.
+setup-email-rule-trying-out = Trying out { $rule }: it records what it would do and assigns nothing.
+setup-email-routing-undo = Turn a rule off and new requests wait in Triage again.
 setup-email-nothing-yet = Nothing has arrived yet.
 setup-email-not-set-up = No mail can arrive yet.
 setup-email-last-message = Last message { $when }.
