@@ -117,7 +117,7 @@ psl = "2.1"
 querystring = "1.1.0"       # Query string parsing
 
 # Add yrs for Yjs/CRDT support in Rust
-yrs = { version = "0.26", features = ["sync"] }
+yrs = { version = "0.28", features = ["sync"] }
 bytes = "1.5.0"
 
 # Add base64 for encoding/decoding binary data
