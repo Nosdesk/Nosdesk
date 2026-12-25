@@ -1066,6 +1066,18 @@ async fn the_protocol_version_header_and_batches() {
     assert_eq!(answers[1]["id"], 2);
     assert!(answers[1]["result"].is_object());
     assert_eq!(answers[2]["error"]["code"], -32600);
+    // A batch past the cap runs none of its messages.
+    let long = serde_json::Value::Array((0..11).map(ping).collect())
+        .to_string()
+        .into_bytes();
+    let (status, body) = h.send(a, std::slice::from_ref(&auth), long).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], -32600);
+    // A body past the limit isn't read.
+    let (status, _) = h
+        .send(a, std::slice::from_ref(&auth), vec![b' '; 256 * 1024 + 1])
+        .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     // A client on 2025-06-18 or later may not batch.
     let (status, _) = h
         .send(

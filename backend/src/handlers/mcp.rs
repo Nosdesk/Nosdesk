@@ -41,8 +41,12 @@ pub fn config_limited(
     }
 }
 
+/// The largest POST body the endpoint reads.
+pub const MAX_BODY_BYTES: usize = 256 * 1024;
+
 fn resource() -> actix_web::Resource {
     web::resource("/mcp")
+        .app_data(web::PayloadConfig::new(MAX_BODY_BYTES))
         .route(web::post().to(mcp_post))
         // Streamable HTTP's GET opens a server-to-client stream and DELETE
         // ends a session; a stateless tools server offers neither.
