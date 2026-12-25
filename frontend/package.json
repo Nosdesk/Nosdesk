@@ -33,7 +33,7 @@
     "@twemoji/api": "^17.0.2",
     "@types/dompurify": "^3.0.5",
     "@types/qrcode": "^1.5.5",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "class-variance-authority": "^0.7.1",
     "dompurify": "^3.5.0",
     "extendable-media-recorder": "^9.2.40",
