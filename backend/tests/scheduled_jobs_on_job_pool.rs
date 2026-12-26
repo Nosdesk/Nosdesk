@@ -100,6 +100,10 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
         "needs ticket clusters and search history to find a gap",
     ),
     (
+        "location.address_pins",
+        "needs LOCATION_ENABLED and address packs; tests/address_pins.rs runs it",
+    ),
+    (
         "exchange_rates.refresh",
         "fetches over the network where wanted, and nothing here wants it; tests/it/exchange_rates.rs covers the fetch with a fixture",
     ),
@@ -665,6 +669,7 @@ async fn every_scheduled_job_runs_cleanly_on_the_job_pool() {
         job_pool,
         search,
         notifications,
+        Arc::new(backend::services::location::LocationService::disabled()),
         "http://desk.test".to_string(),
     );
 

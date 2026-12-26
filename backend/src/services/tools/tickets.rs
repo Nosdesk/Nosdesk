@@ -197,6 +197,11 @@ fn person(user: &Value) -> Value {
     if user.is_null() {
         return Value::Null;
     }
+    // An erased person's record has no name. Say so, or an empty name reads as
+    // a ticket with nobody on it.
+    if !user["erased_at"].is_null() {
+        return json!({ "uuid": user["uuid"], "name": "Erased person", "erased": true });
+    }
     json!({ "uuid": user["uuid"], "name": user["name"] })
 }
 

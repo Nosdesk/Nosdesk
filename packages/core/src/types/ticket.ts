@@ -42,6 +42,8 @@ export interface Ticket {
   requester_user?: UserInfo | null
   assignee_user?: UserInfo | null
   category_id?: number | null
+  /** Who the job is for (`Client.id`), staff only (location 1.2). */
+  client_id?: number | null
   closed_at?: string
   devices?: Asset[]
   comments?: Comment[]

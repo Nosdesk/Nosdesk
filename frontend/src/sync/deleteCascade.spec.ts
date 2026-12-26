@@ -2,7 +2,7 @@
  * A delete takes the rows the server's foreign keys cascade to, which arrive
  * with no event of their own: a project's links and cycles, a cycle's ticket
  * links, a ticket's comments (and their attachments), asset links, ticket
- * links in both directions, and project and cycle links. Deleting the row
+ * links in both directions, project and cycle links, and its place. Deleting the row
  * behind a group also takes that group off every row it owns and drops its
  * snapshot watermark. The cache loses every row the pool does.
  */
@@ -85,6 +85,8 @@ function seedTickets(): void {
   pool.upsert('project_ticket', '1:6', { project_id: 1, ticket_id: 6 }, owned)
   pool.upsert('cycle_ticket', '10:5', { cycle_id: 10, ticket_id: 5 }, owned)
   pool.upsert('cycle_ticket', '10:6', { cycle_id: 10, ticket_id: 6 }, owned)
+  pool.upsert('ticket_place', '5', { ticket_id: 5, site_id: 1 }, owned)
+  pool.upsert('ticket_place', '6', { ticket_id: 6, site_id: 1 }, owned)
 }
 
 /** Project 1 with cycle 10, project 2 with cycle 20, and their links. */
@@ -133,6 +135,12 @@ describe('applyActions on a delete', () => {
       expect(pool.has('cycle_ticket', '10:6')).toBe(true)
     })
 
+    it('removes its place', () => {
+      deleteTicket(5)
+      expect(pool.has('ticket_place', '5')).toBe(false)
+      expect(pool.has('ticket_place', '6')).toBe(true)
+    })
+
     it('removes its ticket links in both directions', () => {
       deleteTicket(5)
       expect(pool.has('linked_ticket', '5:7')).toBe(false)
@@ -155,6 +163,7 @@ describe('applyActions on a delete', () => {
           'linked_ticket:7:5',
           'project_ticket:1:5',
           'cycle_ticket:10:5',
+          'ticket_place:5',
         ].sort(),
       )
     })
@@ -284,6 +293,23 @@ describe('applyActions on a delete', () => {
     expect(pool.has('attachment', 510)).toBe(true)
     expect(pool.has('ticket', 5)).toBe(true)
     expect(deletedKeys()).toEqual(['attachment:500', 'comment:50'])
+  })
+
+  it('removes a deleted location with the ones inside it, and nothing of its site', () => {
+    pool.upsert('site', 1, { id: 1 }, owned)
+    pool.upsert('site_location', 10, { id: 10, site_id: 1, parent_id: null }, owned)
+    pool.upsert('site_location', 11, { id: 11, site_id: 1, parent_id: 10 }, owned)
+    pool.upsert('site_location', 12, { id: 12, site_id: 1, parent_id: 11 }, owned)
+    pool.upsert('site_location', 20, { id: 20, site_id: 1, parent_id: null }, owned)
+    pool.upsert('site_contact', 30, { id: 30, site_id: 1 }, owned)
+    applyActions([action('site_location', 10, { id: 10 })])
+    expect(pool.has('site_location', 10)).toBe(false)
+    expect(pool.has('site_location', 11)).toBe(false)
+    expect(pool.has('site_location', 12)).toBe(false)
+    expect(pool.has('site_location', 20)).toBe(true)
+    expect(pool.has('site', 1)).toBe(true)
+    expect(pool.has('site_contact', 30)).toBe(true)
+    expect(deletedKeys()).toEqual(['site_location:10', 'site_location:11', 'site_location:12'])
   })
 
   it('removes only the row for an aggregate with no cascade', () => {

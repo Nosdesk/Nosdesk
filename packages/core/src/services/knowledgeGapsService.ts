@@ -7,6 +7,7 @@
  * served by the same list/detail endpoints — only the signal
  * type and source_kind change.
  */
+import type { UserInfo } from '../types/user'
 import apiClient from '../apiClient'
 import { logger } from '../utils/logger'
 
@@ -50,12 +51,7 @@ export interface KnowledgeGap {
   primary_signal_type?: KnowledgeGapSignalType
 }
 
-export interface KnowledgeGapSignalUser {
-  uuid: string
-  name: string
-  avatar_url?: string | null
-  avatar_thumb?: string | null
-}
+export type KnowledgeGapSignalUser = UserInfo
 
 export interface KnowledgeGapSignal {
   id: number

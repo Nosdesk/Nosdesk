@@ -7,7 +7,7 @@ engine (`sync_actions` table). Single source of truth for:
   Rust `SyncAggregate` enum).
 - Current payload `schema_version` (stamped on every emitted row).
 - `audience`: who receives the records (`all`, `staff`, `admin`,
-  `ticket`, `docs`, `self`, `staff+self`). The code's answer is
+  `ticket`, `docs`, `self`, `staff+self`, `place`). The code's answer is
   `sync::audience::audience`; the manifest repeats it.
 - The set of `event_type` strings the aggregate emits, with their op
   (I / U / D / A).

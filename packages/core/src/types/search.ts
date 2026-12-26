@@ -10,7 +10,10 @@ export type SearchEntityType =
   | 'attachment'
   | 'device'
   | 'user'
-  | 'project';
+  | 'project'
+  | 'site'
+  | 'site_location'
+  | 'client';
 
 /**
  * A single search result
@@ -104,6 +107,13 @@ export interface GroupedSearchResults {
   devices: SearchResult[];
   users: SearchResult[];
   projects: SearchResult[];
+  /** Sites, and the locations inside them: returned only to a search that
+   *  asks for them by kind (`PLACE_SEARCH_TYPES`). */
+  sites: SearchResult[];
+  siteLocations: SearchResult[];
+  /** Clients, opted into with the places (`PLACE_SEARCH_TYPES`): staff
+   *  find every client, a requester only their own. */
+  clients: SearchResult[];
 }
 
 // A frontend icon-registry key (@/components/common/icons in the web app).
@@ -132,11 +142,25 @@ export const ENTITY_TYPE_CONFIG: Record<SearchEntityType, {
   device:        { key: 'devices',       labelKey: 'search-entity-type-devices',       labelFallback: 'Devices',       icon: 'device' },
   user:          { key: 'users',         labelKey: 'search-entity-type-users',         labelFallback: 'Users',         icon: 'user' },
   project:       { key: 'projects',      labelKey: 'search-entity-type-projects',      labelFallback: 'Projects',      icon: 'folder' },
+  site:          { key: 'sites',         labelKey: 'search-entity-type-sites',         labelFallback: 'Sites',         icon: 'mapPin' },
+  site_location: { key: 'siteLocations', labelKey: 'search-entity-type-site-locations', labelFallback: 'Locations',    icon: 'mapPin' },
+  client:        { key: 'clients',       labelKey: 'search-entity-type-clients',       labelFallback: 'Clients',       icon: 'building' },
 };
+
+/** The place kinds, and clients with them. The server returns a site, a
+ *  location or a client only to a search whose `types` names one, so an
+ *  app with no row for them never loses a result slot to one. */
+export const PLACE_SEARCH_TYPES: readonly SearchEntityType[] = ['site', 'site_location', 'client'];
+
+/** Every kind the palette has a row for, as a `types` value: what a search
+ *  across everything sends once it wants places too. */
+export function allSearchTypes(): string {
+  return (Object.keys(ENTITY_TYPE_CONFIG) as SearchEntityType[]).join(',');
+}
 
 /** Display order for search result groups */
 export const ENTITY_DISPLAY_ORDER: SearchEntityType[] = [
-  'ticket', 'project', 'documentation', 'device', 'user', 'comment', 'attachment',
+  'ticket', 'project', 'documentation', 'device', 'client', 'site', 'site_location', 'user', 'comment', 'attachment',
 ];
 
 /** Create an empty GroupedSearchResults object */
@@ -149,7 +173,20 @@ export function emptyGroupedResults(): GroupedSearchResults {
     devices: [],
     users: [],
     projects: [],
+    sites: [],
+    siteLocations: [],
+    clients: [],
   };
+}
+
+/**
+ * The results of a kind the palette has a row for (one in
+ * `ENTITY_TYPE_CONFIG`). Any other kind is left out, which keeps a kind
+ * the palette can't show or open out of its list and count if a newer
+ * server ever sends one.
+ */
+export function knownResults(results: SearchResult[]): SearchResult[] {
+  return results.filter((r) => Object.prototype.hasOwnProperty.call(ENTITY_TYPE_CONFIG, r.entity_type));
 }
 
 /** Group a flat list of results by entity type */

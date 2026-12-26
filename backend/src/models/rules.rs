@@ -442,8 +442,9 @@ pub enum ConditionField {
     Body,
     #[serde(rename = "ticket.source_channel_id")]
     SourceChannelId,
-    #[serde(rename = "ticket.organization_id")]
-    OrganizationId,
+    /// The ticket's client (location 1.2, P14), by id.
+    #[serde(rename = "ticket.client")]
+    Client,
     #[serde(rename = "ticket.workflow_state_id")]
     WorkflowStateId,
     #[serde(rename = "ticket.workflow_state.category")]
@@ -478,8 +479,9 @@ pub enum ConditionField {
     /// workspace names it.
     #[serde(rename = "ticket.requester.organization")]
     RequesterOrganization,
-    #[serde(rename = "ticket.requester.organization_id")]
-    RequesterOrganizationId,
+    /// The client the requester belongs to in this workspace, by id.
+    #[serde(rename = "ticket.requester.client")]
+    RequesterClient,
     #[serde(rename = "event.changed_fields")]
     EventChangedFields,
     #[serde(rename = "reply.kind")]
@@ -561,7 +563,7 @@ impl ConditionField {
             Self::Title => "ticket.title",
             Self::Body => "ticket.body",
             Self::SourceChannelId => "ticket.source_channel_id",
-            Self::OrganizationId => "ticket.organization_id",
+            Self::Client => "ticket.client",
             Self::WorkflowStateId => "ticket.workflow_state_id",
             Self::WorkflowStateCategory => "ticket.workflow_state.category",
             Self::CreatedAt => "ticket.created_at",
@@ -575,7 +577,7 @@ impl ConditionField {
             Self::EstimateMinutes => "ticket.estimate_minutes",
             Self::RequesterEmail => "ticket.requester.email",
             Self::RequesterOrganization => "ticket.requester.organization",
-            Self::RequesterOrganizationId => "ticket.requester.organization_id",
+            Self::RequesterClient => "ticket.requester.client",
             Self::EventChangedFields => "event.changed_fields",
             Self::ReplyKind => "reply.kind",
             Self::ReplyAuthorRole => "reply.author_role",
@@ -600,9 +602,9 @@ impl ConditionField {
             }
             Self::CategoryId
             | Self::SourceChannelId
-            | Self::OrganizationId
+            | Self::Client
             | Self::WorkflowStateId
-            | Self::RequesterOrganizationId => ConditionFieldKind::IntId,
+            | Self::RequesterClient => ConditionFieldKind::IntId,
             Self::RequesterUuid | Self::AssigneeUuid => ConditionFieldKind::Uuid,
             Self::TagIds => ConditionFieldKind::IntArray,
             Self::EventChangedFields => ConditionFieldKind::StringArray,
@@ -673,12 +675,6 @@ impl ConditionField {
             Self::Status => Some("ticket.status is gone; use ticket.workflow_state.category"),
             Self::Body => Some("conditions can't read the ticket body yet"),
             Self::SourceChannelId => Some("conditions can't read the ticket's channel yet"),
-            Self::OrganizationId => {
-                Some("tickets have no organization; use ticket.requester.organization")
-            }
-            Self::RequesterOrganizationId => {
-                Some("organizations have no id; use ticket.requester.organization")
-            }
             _ => None,
         }
     }
@@ -697,9 +693,9 @@ impl ConditionField {
             Self::RequesterOrganization => {
                 &["ticket.requester.organization", "ticket.requester_uuid"]
             }
-            Self::RequesterOrganizationId => {
-                &["ticket.requester.organization_id", "ticket.requester_uuid"]
-            }
+            // The requester's client changes on their profile, which no
+            // ticket event carries; a new requester changes it too.
+            Self::RequesterClient => &["ticket.requester.client", "ticket.requester_uuid"],
             Self::EventChangedFields
             | Self::ReplyKind
             | Self::ReplyAuthorRole
@@ -712,7 +708,8 @@ impl ConditionField {
             Self::Title => &["ticket.title"],
             Self::Body => &["ticket.body"],
             Self::SourceChannelId => &["ticket.source_channel_id"],
-            Self::OrganizationId => &["ticket.organization_id"],
+            // A ticket update names the column it changed.
+            Self::Client => &["ticket.client_id"],
             Self::CreatedAt => &["ticket.created_at"],
             Self::UpdatedAt => &["ticket.updated_at"],
             Self::FirstResponseAt => &["ticket.first_response_at"],

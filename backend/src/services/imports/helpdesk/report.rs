@@ -166,6 +166,7 @@ pub fn render_report(r: &LoadReport) -> String {
         missing_people(&mut s, r.gone_people.as_ref(), 40);
     }
     profile_lines(&mut s, &r.profile);
+    client_lines(&mut s, &r.clients, &r.profile);
     list(
         &mut s,
         "People not brought across as planned",
@@ -316,6 +317,28 @@ fn profile_lines(s: &mut String, p: &ProfileTally) {
         "Phones added: {} (already one here: {})",
         p.phones, p.phones_kept
     );
+}
+
+/// The organizations brought across as clients, and who was put in theirs.
+fn client_lines(s: &mut String, c: &super::loader::ClientsWritten, p: &ProfileTally) {
+    if *c == super::loader::ClientsWritten::default()
+        && p.clients_joined + p.clients_kept + p.clients_waiting == 0
+    {
+        return;
+    }
+    let _ = writeln!(
+        s,
+        "Clients: {} made, {} found here already; domains kept: {}",
+        c.created, c.matched, c.domains_added
+    );
+    let _ = writeln!(
+        s,
+        "  People put in their organization's client: {} (already in one here: {}; \
+         waiting until their address is trusted: {}; joined by a trusted domain: {})",
+        p.clients_joined, p.clients_kept, p.clients_waiting, c.joined_by_domain
+    );
+    list(s, "Domains not kept", &c.domains_refused);
+    list(s, "Organizations not brought across", &c.problems);
 }
 
 /// The people the tickets name and the bundle lacks, as a line of the

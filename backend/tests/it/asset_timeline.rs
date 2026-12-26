@@ -720,6 +720,7 @@ async fn requesters_get_the_public_projection_and_no_records() {
                 }),
                 record: None,
                 complete_record: None,
+                places: None,
             },
         )
         .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))

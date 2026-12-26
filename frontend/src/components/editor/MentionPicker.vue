@@ -12,6 +12,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import type { EditorView } from 'prosemirror-view';
+import Popover from '@/components/common/Popover.vue';
 import Spinner from '@/components/common/Spinner.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import StatusBadge from '@/components/StatusBadge.vue';
@@ -28,6 +29,7 @@ import { useTicketReferenceSearch } from '@/composables/useTicketReferenceSearch
 import { useWorkflowStatesStore } from '@nosdesk/core/stores/workflowStates';
 import { shareableTicketUrl } from '@/utils/shareUrl';
 import { ticketNumber } from '@/utils/ticketNumbers';
+import type { PopoverAnchor } from '@/composables/popoverAnchor';
 import type { SyncTicket } from '@/sync/stores/tickets';
 
 const props = defineProps<{
@@ -44,7 +46,6 @@ const mentionState = ref<MentionState>({
   query: '',
   from: 0,
   to: 0,
-  position: null,
 });
 const selectedIndex = ref(0);
 const pickingTickets = computed(() => mentionState.value.active && mentionState.value.trigger === '#');
@@ -64,30 +65,33 @@ watch([users, tickets], () => {
   selectedIndex.value = 0;
 });
 
-// Fixed positioning so the dropdown stays inside the viewport.
-const dropdownStyle = computed<Partial<Record<string, string>>>(() => {
-  if (!mentionState.value.active || !mentionState.value.position) {
-    return { display: 'none' };
-  }
-
-  const { top, left } = mentionState.value.position;
-  const dropdownHeight = 280;
-  const dropdownWidth = 300;
-  const viewportHeight = window.innerHeight;
-  const viewportWidth = window.innerWidth;
-  const padding = 8;
-
-  const wouldOverflowBottom = top + dropdownHeight + padding > viewportHeight;
-  const adjustedLeft = Math.min(left, viewportWidth - dropdownWidth - padding);
-
+// The trigger's own spot in the text, read from the editor whenever the list
+// is placed, so it follows scrolling and edits. The list hangs from the `@`
+// or `#` rather than the caret, so it stays put as the query grows.
+const anchor = computed<PopoverAnchor>(() => {
+  const { from } = mentionState.value;
   return {
-    display: 'block',
-    position: 'fixed',
-    top: wouldOverflowBottom ? 'auto' : `${top + padding}px`,
-    bottom: wouldOverflowBottom ? `${viewportHeight - top + padding}px` : 'auto',
-    left: `${Math.max(padding, adjustedLeft)}px`,
+    type: 'rect',
+    rect: () => triggerRect(props.view(), from),
+    contextElement: () => props.view()?.dom ?? null,
   };
 });
+
+function triggerRect(view: EditorView | null, pos: number): DOMRect | null {
+  if (!view) return null;
+  try {
+    const { left, right, top, bottom } = view.coordsAtPos(pos);
+    return new DOMRect(left, top, right - left, bottom - top);
+  } catch {
+    // The text it was in is gone; the plugin closes the picker next.
+    return null;
+  }
+}
+
+function close() {
+  const view = props.view();
+  if (view && mentionState.value.active) closeMention(view);
+}
 
 function onStateChange(state: MentionState) {
   mentionState.value = state;
@@ -159,111 +163,123 @@ defineExpose({ onStateChange, onKeyDown });
 </script>
 
 <template>
-  <!-- Teleported to body for positioning. Mousedown is held so a click on a
-       row doesn't blur the editor, which would close the picker first. -->
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition ease-out duration-100"
-      enter-from-class="transform opacity-0 scale-95"
-      enter-to-class="transform opacity-100 scale-100"
-      leave-active-class="transition ease-in duration-75"
-      leave-from-class="transform opacity-100 scale-100"
-      leave-to-class="transform opacity-0 scale-95"
-    >
-      <div
-        v-if="mentionState.active"
-        ref="dropdownRef"
-        class="mention-dropdown"
-        :style="dropdownStyle"
-        @mousedown.prevent
-      >
-        <div v-if="mentionState.query" class="px-3 py-2 text-xs text-tertiary border-b border-default bg-surface-alt">
-          {{ $t('editor-mention-searching', { query: mentionState.query }) }}
+  <!-- Focus stays in the editor, which also owns the keys. Mousedown is held
+       so a click on a row doesn't blur the editor, which would close the
+       picker first. No motion: it comes and goes as fast as the typing, and
+       a list fading out would show its emptied state. -->
+  <Popover
+    :open="mentionState.active"
+    :anchor="anchor"
+    :auto-focus="false"
+    no-transition
+    role="listbox"
+    popover-class="mention-dropdown"
+    @close="close"
+  >
+    <div ref="dropdownRef" class="mention-dropdown-body" @mousedown.prevent>
+      <div v-if="mentionState.query" class="px-3 py-2 text-xs text-tertiary border-b border-default bg-surface-alt">
+        {{ $t('editor-mention-searching', { query: mentionState.query }) }}
+      </div>
+
+      <!-- Tickets (`#`): from the workspace pool, so never loading -->
+      <template v-if="pickingTickets">
+        <div v-if="!mentionState.query" class="px-3 py-4 text-center text-sm text-tertiary">
+          {{ $t('editor-ticket-picker-prompt') }}
         </div>
-
-        <!-- Tickets (`#`): from the workspace pool, so never loading -->
-        <template v-if="pickingTickets">
-          <div v-if="!mentionState.query" class="px-3 py-4 text-center text-sm text-tertiary">
-            {{ $t('editor-ticket-picker-prompt') }}
-          </div>
-          <div v-else-if="tickets.length > 0" class="max-h-48 overflow-y-auto">
-            <button
-              v-for="(ticket, index) in tickets"
-              :key="ticket.id"
-              type="button"
-              class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
-              :class="{ 'bg-surface-alt selected': index === selectedIndex }"
-              @click="selectTicket(ticket)"
-              @mouseenter="selectedIndex = index"
-            >
-              <span class="text-xs text-tertiary tabular-nums shrink-0">#{{ ticketNumber(ticket) }}</span>
-              <span class="flex-1 min-w-0 text-sm font-medium text-primary truncate">{{ ticket.title }}</span>
-              <StatusBadge
-                type="status"
-                :workflow-state="workflowStates.findById(ticket.workflow_state_id) ?? null"
-                custom-classes="text-xs px-1.5 py-0.5 rounded border whitespace-nowrap"
-                :compact="true"
-              />
-            </button>
-          </div>
-          <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
-            {{ $t('editor-ticket-picker-empty') }}
-          </div>
-        </template>
-
-        <div v-else-if="isSearching" class="px-3 py-4 flex items-center justify-center text-accent">
-          <Spinner />
-        </div>
-
-        <!-- People (`@`) -->
-        <div v-else-if="users.length > 0" class="max-h-48 overflow-y-auto">
+        <div v-else-if="tickets.length > 0" class="min-h-0 max-h-48 overflow-y-auto">
           <button
-            v-for="(user, index) in users"
-            :key="user.uuid"
+            v-for="(ticket, index) in tickets"
+            :key="ticket.id"
             type="button"
+            role="option"
+            :aria-selected="index === selectedIndex"
             class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
             :class="{ 'bg-surface-alt selected': index === selectedIndex }"
-            @click="selectUser(user)"
+            @click="selectTicket(ticket)"
             @mouseenter="selectedIndex = index"
           >
-            <UserAvatar
-              :uuid="user.uuid"
-              :fallback-name="user.name"
-              :fallback-avatar="user.avatar_thumb || user.avatar_url"
-              size="sm"
-              :show-name="false"
+            <span class="text-xs text-tertiary tabular-nums shrink-0">#{{ ticketNumber(ticket) }}</span>
+            <span class="flex-1 min-w-0 text-sm font-medium text-primary truncate">{{ ticket.title }}</span>
+            <StatusBadge
+              type="status"
+              :workflow-state="workflowStates.findById(ticket.workflow_state_id) ?? null"
+              custom-classes="text-xs px-1.5 py-0.5 rounded border whitespace-nowrap"
+              :compact="true"
             />
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium text-primary truncate">{{ user.name }}</p>
-              <p v-if="user.email" class="text-xs text-tertiary truncate">{{ user.email }}</p>
-            </div>
           </button>
         </div>
-
         <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
-          {{ $t('editor-mention-no-results') }}
+          {{ $t('editor-ticket-picker-empty') }}
         </div>
+      </template>
 
-        <div class="px-3 py-2 text-xs text-tertiary border-t border-default bg-surface-alt flex items-center gap-4">
-          <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">↑↓</kbd> {{ $t('editor-mention-hint-navigate') }}</span>
-          <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Enter</kbd> {{ $t('editor-mention-hint-select') }}</span>
-          <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Esc</kbd> {{ $t('editor-mention-hint-close') }}</span>
-        </div>
+      <div v-else-if="isSearching" class="px-3 py-4 flex items-center justify-center text-accent">
+        <Spinner />
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- People (`@`) -->
+      <div v-else-if="users.length > 0" class="min-h-0 max-h-48 overflow-y-auto">
+        <button
+          v-for="(user, index) in users"
+          :key="user.uuid"
+          type="button"
+          role="option"
+          :aria-selected="index === selectedIndex"
+          class="w-full px-3 py-2 flex items-center gap-3 text-left hover:bg-surface-alt transition-colors"
+          :class="{ 'bg-surface-alt selected': index === selectedIndex }"
+          @click="selectUser(user)"
+          @mouseenter="selectedIndex = index"
+        >
+          <UserAvatar
+            :uuid="user.uuid"
+            :fallback-name="user.name"
+            :fallback-avatar="user.avatar_thumb || user.avatar_url"
+            size="sm"
+            :show-name="false"
+          />
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-medium text-primary truncate">{{ user.name }}</p>
+            <p v-if="user.email" class="text-xs text-tertiary truncate">{{ user.email }}</p>
+          </div>
+        </button>
+      </div>
+
+      <div v-else class="px-3 py-4 text-center text-sm text-tertiary">
+        {{ $t('editor-mention-no-results') }}
+      </div>
+
+      <div class="px-3 py-2 text-xs text-tertiary border-t border-default bg-surface-alt flex items-center gap-4">
+        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">↑↓</kbd> {{ $t('editor-mention-hint-navigate') }}</span>
+        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Enter</kbd> {{ $t('editor-mention-hint-select') }}</span>
+        <span><kbd class="px-1 py-0.5 bg-surface rounded text-xs">Esc</kbd> {{ $t('editor-mention-hint-close') }}</span>
+      </div>
+    </div>
+  </Popover>
 </template>
 
 <style>
-/* Global: the dropdown is teleported to body. Print hides it by this class. */
+/* Global: the list is portalled. Print hides it by this class. Placement,
+   shadow and motion are Popover's. */
 .mention-dropdown {
-  z-index: 300; /* z-overlay */
-  min-width: 250px;
-  max-width: 350px;
+  min-width: min(250px, var(--reka-popover-content-available-width));
+  max-width: min(350px, var(--reka-popover-content-available-width));
   background-color: var(--color-surface);
   border: 1px solid var(--color-default);
   border-radius: 0.5rem;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
   overflow: hidden;
+}
+/* In a window too short for all of it, the rows scroll and the rest stays.
+   The floor keeps two or three rows in view: with less room than that below
+   the line, the list goes above it. */
+.mention-dropdown-body {
+  display: flex;
+  flex-direction: column;
+  max-height: max(9rem, calc(var(--reka-popover-content-available-height) - 2px));
+}
+.mention-dropdown-body > * {
+  flex-shrink: 0;
+}
+.mention-dropdown-body > .overflow-y-auto {
+  flex-shrink: 1;
 }
 </style>

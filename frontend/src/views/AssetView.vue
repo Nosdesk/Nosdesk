@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import IconButton from '@/components/common/IconButton.vue'
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter, RouterLink } from 'vue-router';
@@ -28,6 +29,10 @@ import AssetLoanPanel from '@/components/assets/AssetLoanPanel.vue';
 import AssetStateHeader from '@/components/assets/AssetStateHeader.vue';
 import AssetUsageHistory from '@/components/assets/AssetUsageHistory.vue';
 import AssetModelField from '@/components/assets/AssetModelField.vue';
+import AssetPlaceRow from '@/components/assets/AssetPlaceRow.vue';
+import ClientPicker from '@/components/clients/ClientPicker.vue';
+import { useClients } from '@/composables/useClients';
+import { clientsService } from '@nosdesk/core/services/clientsService';
 import { kindIconName } from '@/components/assets/assetKindIcon';
 import {
   SYNC_OWNED_ATTRIBUTE_KEYS,
@@ -44,6 +49,7 @@ import { useSyncActions } from '@/composables/useSyncActions';
 import { useAssetRecordTypes, useAssetTimelineInvalidate } from '@/composables/useAssetTimeline';
 import { useAssetDetail } from '@/composables/useAssetDetail';
 import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures';
 import type { Asset } from '@nosdesk/core/types/asset';
 import DynamicAttributeForm from '@/components/assets/DynamicAttributeForm.vue';
 import { inFieldOrder } from '@/components/assetKindComponents/attributeSchema';
@@ -253,7 +259,15 @@ function propHasValue(key: PropKey): boolean {
 // Properties the user explicitly added this session.
 const revealed = ref<Set<PropKey>>(new Set());
 
+const auth = useAuthStore();
+const { isOff: featureOff } = useWorkspaceFeatures();
+// The Place row, in place of the free-text Location: staff only, and only
+// while the workspace has Places. A requester sees no place.
+const showsPlace = computed(() => auth.isTechnician && !featureOff('places'));
+
 function isPropVisible(key: PropKey): boolean {
+  // Staff always see where an asset is, or that it has no place yet.
+  if (key === 'location' && showsPlace.value) return true;
   return propHasValue(key) || isDefaultProp(key) || revealed.value.has(key);
 }
 
@@ -612,8 +626,32 @@ watch(() => route.params.id, () => {
   revealedAttrs.value = new Set();
 });
 
-const auth = useAuthStore();
 const invalidateTimeline = useAssetTimelineInvalidate();
+function onPlaceChanged() {
+  void invalidateAsset();
+  if (device.value) void invalidateTimeline(device.value.id);
+}
+
+// Client: whose equipment it is, set by hand and never from where it
+// stands (decision A13). Staff, once the workspace has a client; an asset
+// that names one keeps the row.
+const clients = useClients();
+const showsClient = computed(() => clients.fieldShown(device.value?.client_id != null));
+const clientError = ref<string | null>(null);
+async function setClient(id: number | null): Promise<void> {
+  const current = device.value;
+  if (!current || (current.client_id ?? null) === id) return;
+  clientError.value = null;
+  setAsset({ ...current, client_id: id });
+  try {
+    await clientsService.setAssetClient(current.id, id);
+  } catch (err) {
+    setAsset(current);
+    clientError.value = extractErrorMessage(err, t('asset-client-save-failed'));
+  } finally {
+    void invalidateAsset();
+  }
+}
 const canChangeLifecycle = computed(() => auth.isTechnician);
 // The currency a money attribute is first entered in: the one the server
 // would fill. Staff only, as the endpoint is.
@@ -682,6 +720,7 @@ useSyncActions(
           :asset-id="device.id"
           :status="device.status"
           :kind="device.kind"
+          :name="device.name"
           :can-edit="canChangeLifecycle"
           @loan-changed="() => invalidateAsset()"
           @transitioned="onAssetTransitioned"
@@ -765,14 +804,14 @@ useSyncActions(
                   >
                     <UserAvatar
                       :uuid="device.primary_user.uuid"
-                      :fallback-name="device.primary_user.name"
+                      :fallback-name="personName(device.primary_user)"
                       :fallback-avatar="device.primary_user.avatar_thumb || device.primary_user.avatar_url"
                       size="sm"
                       :clickable="false"
                       :show-name="false"
                     />
                     <div class="min-w-0">
-                      <span class="block text-sm font-medium text-primary truncate group-hover:text-accent transition-colors">{{ device.primary_user.name }}</span>
+                      <span class="block text-sm font-medium text-primary truncate group-hover:text-accent transition-colors">{{ personName(device.primary_user) }}</span>
                       <span class="block text-xs text-tertiary truncate">{{ device.primary_user.email }}</span>
                     </div>
                   </RouterLink>
@@ -873,6 +912,51 @@ useSyncActions(
                     />
                   </div>
 
+                  <!-- Place. For staff, where the asset is and usually
+                       lives; the text someone typed stays under it as a
+                       note. Anyone else keeps the plain Location row. -->
+                  <template v-else-if="key === 'location' && showsPlace">
+                  <AssetPlaceRow
+                    class="sm:col-span-2"
+                    :asset-id="device.id"
+                    :asset-name="device.name"
+                    :status="device.status"
+                    :location-text="device.location"
+                    :client-id="device.client_id ?? null"
+                    can-move
+                    @changed="onPlaceChanged"
+                  >
+                    <template #note>
+                      <InlineEdit
+                        v-model="editValues.location"
+                        :placeholder="$t('asset-detail-field-location-placeholder-edit')"
+                        text-size="sm"
+                        :can-edit="isEditable"
+                        @update:modelValue="() => saveField('location')"
+                      />
+                    </template>
+                  </AssetPlaceRow>
+
+                  <!-- Client, beside where it is: whose it is, which the
+                       place never decides. -->
+                  <div
+                    v-if="showsClient"
+                    class="flex flex-col gap-1 sm:col-span-2"
+                    data-testid="asset-client"
+                  >
+                    <h3 class="text-xs font-medium text-tertiary">{{ $t('asset-client-heading') }}</h3>
+                    <ClientPicker
+                      :model-value="device.client_id ?? null"
+                      :none-label="$t('asset-client-none')"
+                      size="sm"
+                      class="sm:max-w-xs"
+                      @update:model-value="setClient"
+                    />
+                    <p class="text-xs text-secondary max-md:text-sm">{{ $t('asset-client-hint') }}</p>
+                    <AlertMessage v-if="clientError" type="error" :message="clientError" />
+                  </div>
+                  </template>
+
                   <!-- Location -->
                   <div v-else-if="key === 'location'" class="flex flex-col gap-1 sm:col-span-2">
                     <h3 class="text-xs font-medium text-tertiary">{{ $t('asset-detail-field-location') }}</h3>
@@ -958,6 +1042,19 @@ useSyncActions(
                     </div>
                   </div>
                 </template>
+
+                <!-- Client, with Places off: no Place row to sit beside. -->
+                <div v-if="showsClient && !showsPlace" class="flex flex-col gap-1 sm:col-span-2" data-testid="asset-client">
+                  <h3 class="text-xs font-medium text-tertiary">{{ $t('asset-client-heading') }}</h3>
+                  <ClientPicker
+                    :model-value="device.client_id ?? null"
+                    :none-label="$t('asset-client-none')"
+                    size="sm"
+                    class="sm:max-w-xs"
+                    @update:model-value="setClient"
+                  />
+                  <AlertMessage v-if="clientError" type="error" :message="clientError" />
+                </div>
 
                 <!-- User-owned kind attributes (e.g. warranty), each its
                      own extend-on-demand field. Editable even on synced

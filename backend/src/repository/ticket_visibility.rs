@@ -75,8 +75,9 @@ pub enum TicketReader {
     /// Staff (agent tier and above): every comment and every asset field.
     Staff,
     /// Anyone else: public comments, and the ticket's assets as the asset
-    /// routes give them (`services::assets::projection::requester_rows`).
-    Requester,
+    /// routes give them to `user` (`services::assets::projection::requester_rows`),
+    /// with the places of the sites their client opens to them.
+    Requester { user: Uuid },
 }
 
 impl TicketReader {
@@ -85,7 +86,9 @@ impl TicketReader {
         if auth.can_handle_tickets() {
             Self::Staff
         } else {
-            Self::Requester
+            Self::Requester {
+                user: auth.user_uuid,
+            }
         }
     }
 
@@ -93,7 +96,16 @@ impl TicketReader {
     pub fn audience(self) -> CommentAudience {
         match self {
             Self::Staff => CommentAudience::All,
-            Self::Requester => CommentAudience::PublicOnly,
+            Self::Requester { .. } => CommentAudience::PublicOnly,
+        }
+    }
+
+    /// The places reader this reader is, for what a ticket embeds of
+    /// places (its assets' place keys).
+    pub fn places(self) -> crate::repository::places::PlaceReader {
+        match self {
+            Self::Staff => crate::repository::places::PlaceReader::Staff,
+            Self::Requester { user } => crate::repository::places::PlaceReader::Requester { user },
         }
     }
 }

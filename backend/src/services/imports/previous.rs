@@ -94,7 +94,7 @@ impl Layout {
         match job_type {
             ImportType::Assets => Some(Self::assets(key)),
             ImportType::AssetRecords => Some(Self::asset_records()),
-            ImportType::Users | ImportType::Tickets => None,
+            ImportType::Users | ImportType::Tickets | ImportType::Sites => None,
         }
     }
 }

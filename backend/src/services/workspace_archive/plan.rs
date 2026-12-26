@@ -3295,6 +3295,7 @@ mod tests {
         const NOT_PEOPLE: &[(&str, &str)] = &[
             // A CSV import job, cleared by `refs` (import history never
             // moves).
+            ("asset_moves", "import_job_id"),
             ("asset_records", "import_job_id"),
             ("comments", "client_id"),
             ("outbound_emails", "correlation_id"),
@@ -3302,6 +3303,10 @@ mod tests {
             ("rule_applications", "correlation_id"),
             ("rule_applications", "originating_event_id"),
             ("site_settings", "approval_skip_by"),
+            // A site's CSV import, cleared by `refs` as the records' is.
+            ("sites", "import_job_id"),
+            // A client's import, likewise.
+            ("clients", "import_job_id"),
             ("workspace_identity_providers", "teams_app_id"),
         ];
         run(|c| {
