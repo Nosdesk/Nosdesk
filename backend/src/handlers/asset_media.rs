@@ -132,7 +132,7 @@ pub async fn list_for_asset(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::list_for_asset(conn, asset_id)
     }) {
@@ -423,8 +423,8 @@ pub async fn serve_asset_media_file(
         &auth,
         |c| assets_repo::asset_workspace_id(c, asset_id),
         |c, _, _| {
-            // A requester shown no assets reads it as missing.
-            if crate::handlers::assets::assets_hidden_from(c, &auth) {
+            // A requester not shown this asset reads it as missing.
+            if !crate::handlers::assets::asset_sight_for(c, &auth).sees_asset(c, asset_id)? {
                 return Ok(None);
             }
             // Read again under the pin: the asset must be in this workspace.

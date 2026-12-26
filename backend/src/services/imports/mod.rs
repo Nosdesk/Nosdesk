@@ -31,6 +31,7 @@ pub mod restore;
 pub mod safe_cells;
 pub mod saved;
 pub mod sign_in;
+pub mod sites;
 pub mod template;
 pub mod tickets;
 pub mod types;
@@ -58,6 +59,7 @@ pub fn importer_for(t: ImportType) -> Box<dyn Importer> {
         ImportType::Users => Box::new(users::UserImporter),
         ImportType::Tickets => Box::new(tickets::TicketImporter),
         ImportType::AssetRecords => Box::new(asset_records::AssetRecordImporter),
+        ImportType::Sites => Box::new(sites::SiteImporter),
     }
 }
 

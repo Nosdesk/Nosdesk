@@ -2492,14 +2492,18 @@ fn transition_failed(
             asset,
             &format!("can't change to the unknown status #{id}"),
         ),
-        // A rule's move carries no disposal and opens or completes no record.
+        // A rule's move carries no disposal, opens or completes no record
+        // and moves the asset to no place.
         TransitionError::RecordOnRelabel
         | TransitionError::InvalidSanitizationMethod(_)
         | TransitionError::NoRecordType { .. }
         | TransitionError::NoOpenRecord
         | TransitionError::RecordChoiceRequired { .. }
         | TransitionError::RecordNotOpen(_)
-        | TransitionError::Record(_) => asset_refused(index, asset, "can't change status"),
+        | TransitionError::Record(_)
+        | TransitionError::Move(_)
+        | TransitionError::PlaceConflict
+        | TransitionError::Standin(_) => asset_refused(index, asset, "can't change status"),
     }
 }
 
@@ -2568,6 +2572,7 @@ fn move_asset(
             // A rule's move writes no record, whatever the status opens.
             record: None,
             complete_record: None,
+            places: None,
         },
     )
     .map(|_| ())
@@ -3414,6 +3419,7 @@ fn load_ticket_facts_with(
         Option<DateTime<Utc>>,
         Option<chrono::NaiveTime>,
         Option<i32>,
+        Option<i32>,
     );
     let rows: Vec<Row> = tickets::table
         .filter(tickets::id.eq_any(ticket_ids))
@@ -3434,6 +3440,7 @@ fn load_ticket_facts_with(
             tickets::start_date,
             tickets::start_time,
             tickets::estimate_minutes,
+            tickets::client_id,
         ))
         .load(conn)?;
     // A due or start date and time resolve in the workspace's timezone.
@@ -3455,6 +3462,13 @@ fn load_ticket_facts_with(
         .load::<(Uuid, String)>(conn)?
         .into_iter()
         .collect();
+    // The requester's client, read as the system: rules read places and
+    // clients with the system's reader (architecture 6.4).
+    let requester_clients = crate::repository::places::clients::clients_of_people(
+        conn,
+        &crate::repository::places::PlaceReader::System,
+        &requesters,
+    )?;
     let present = |s: Option<&String>| {
         s.map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -3480,6 +3494,8 @@ fn load_ticket_facts_with(
                 resolved_at: r.10,
                 requester_email: present(r.4.and_then(|u| emails.get(&u))),
                 requester_organization: present(r.4.and_then(|u| organizations.get(&u))),
+                client_id: r.16,
+                requester_client_id: r.4.and_then(|u| requester_clients.get(&u).copied()),
                 due_at: r
                     .11
                     .map(|d| crate::services::ticket_dates::due_instant(d, r.12, tz)),
@@ -3535,6 +3551,17 @@ pub fn unknown_condition_reference(
             .load(conn)?;
         if let Some(id) = missing(&refs.tag_ids, found) {
             return Ok(Some((ConditionField::TagIds, id)));
+        }
+    }
+    if !refs.client_ids.is_empty() {
+        let wanted: Vec<i32> = refs.client_ids.iter().copied().collect();
+        let found = crate::repository::places::clients::existing(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            &wanted,
+        )?;
+        if let Some(id) = missing(&refs.client_ids, found) {
+            return Ok(Some((ConditionField::Client, id)));
         }
     }
     Ok(None)

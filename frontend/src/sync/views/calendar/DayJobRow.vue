@@ -7,6 +7,9 @@
  * calendar's one color, a job past its deadline, while a finished job
  * steps back.
  *
+ * A job with a place says where beside its number: its town, or the
+ * site's name.
+ *
  * The gutter is the list's, not the row's: a list with no timed job has
  * no gutter at all.
  */
@@ -33,6 +36,8 @@ const props = defineProps<{
   lifted?: boolean
   /** Can be carried to another day, so a hold picks it up. */
   holdable?: boolean
+  /** Where the job is: a town, or a site's name. */
+  place?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -112,6 +117,12 @@ const due = computed(() => {
           ><span v-if="late" class="sr-only">{{ $t('calendar-job-overdue') }}: </span>{{ card.title }}</button>
           <span class="flex min-w-0 shrink grow-0 basis-56 items-baseline gap-3 text-xs leading-5 text-tertiary max-md:grow max-md:flex-wrap max-md:gap-y-0">
             <span class="min-w-11 shrink-0 font-mono text-2xs tabular-nums whitespace-nowrap max-md:font-medium max-md:text-secondary">#{{ card.number }}</span>
+            <span
+              v-if="place"
+              class="max-w-[50%] min-w-0 flex-[0_1_auto] max-md:max-w-none max-md:[overflow-wrap:anywhere] md:truncate"
+              :title="place"
+              data-row-place
+            >{{ place }}</span>
             <span class="min-w-0 flex-1 max-md:flex-[0_1_auto] max-md:[overflow-wrap:anywhere] md:truncate">{{ requester }}</span>
             <span
               v-if="due"

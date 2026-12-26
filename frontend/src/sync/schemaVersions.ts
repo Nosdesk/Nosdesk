@@ -29,6 +29,13 @@ export const SCHEMA_VERSIONS: Partial<Record<SyncAggregate, number>> = {
   cycle: 1,
   documentation_page: 1,
   documentation_collection: 2,
+  site: 1,
+  site_location: 1,
+  site_contact: 1,
+  ticket_place: 1,
+  client: 1,
+  // The live spans, for "Stand-ins here" and the counts.
+  asset_standin: 1,
 }
 
 /**

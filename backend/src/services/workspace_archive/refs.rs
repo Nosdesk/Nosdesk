@@ -51,8 +51,16 @@ pub enum Entity {
     AssetGroup,
     AssetLoan,
     AssetRecord,
+    /// A stand-in span, as a stand-in's status change names it.
+    AssetStandin,
     /// A named asset status.
     AssetStatus,
+    /// A site, for values such as a rule condition naming one.
+    Site,
+    /// A location inside a site.
+    SiteLocation,
+    /// A client, for a rule condition naming one.
+    Client,
     /// A documentation page by its `id`.
     Page,
     /// A documentation page by its `uuid`.
@@ -83,7 +91,11 @@ impl Entity {
             Entity::AssetGroup => ("asset_groups", "id"),
             Entity::AssetLoan => ("asset_loans", "id"),
             Entity::AssetRecord => ("asset_records", "id"),
+            Entity::AssetStandin => ("asset_standins", "id"),
             Entity::AssetStatus => ("asset_statuses", "id"),
+            Entity::Site => ("sites", "id"),
+            Entity::SiteLocation => ("site_locations", "id"),
+            Entity::Client => ("clients", "id"),
             Entity::Page => ("documentation_pages", "id"),
             Entity::PageUuid => ("documentation_pages", "uuid"),
             Entity::CollectionUuid => ("documentation_collections", "uuid"),
@@ -120,7 +132,11 @@ impl Entity {
         Entity::AssetGroup,
         Entity::AssetLoan,
         Entity::AssetRecord,
+        Entity::AssetStandin,
         Entity::AssetStatus,
+        Entity::Site,
+        Entity::SiteLocation,
+        Entity::Client,
         Entity::Page,
         Entity::PageUuid,
         Entity::CollectionUuid,
@@ -238,6 +254,8 @@ const RULE_CONDITIONS: Shape = Shape::Conditions(&[
     ("ticket.tag_ids", E::Tag),
     ("ticket.requester_uuid", E::User),
     ("ticket.assignee_uuid", E::User),
+    ("ticket.client", E::Client),
+    ("ticket.requester.client", E::Client),
 ]);
 
 /// A rule's trigger settings: a plugin event rule names its plugin. An
@@ -411,6 +429,7 @@ pub const REFERENCES: &[Reference] = &[
             ("import_job_id", Ref(E::ImportJob)),
             ("loan_id", Ref(E::AssetLoan)),
             ("record_id", Ref(E::AssetRecord)),
+            ("standin_id", Ref(E::AssetStandin)),
         ]),
         Missing::Clear,
     ),
@@ -424,6 +443,27 @@ pub const REFERENCES: &[Reference] = &[
     ),
     r(
         "asset_records",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
+    // An asset move's CSV import, which never moves.
+    r(
+        "asset_moves",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
+    // A site's CSV import, which never moves.
+    r(
+        "sites",
+        "import_job_id",
+        Shape::Text(Ref(E::ImportJob)),
+        Missing::Clear,
+    ),
+    // A client's import, which never moves.
+    r(
+        "clients",
         "import_job_id",
         Shape::Text(Ref(E::ImportJob)),
         Missing::Clear,
@@ -648,6 +688,16 @@ pub const NO_IDS: &[(&str, &str, &str)] = &[
         "asset_records",
         "source_ref",
         "the id the record had in the system it came from",
+    ),
+    (
+        "sites",
+        "external_ref",
+        "the id the site had in the system it came from",
+    ),
+    (
+        "clients",
+        "external_ref",
+        "the id the client had in the system it came from",
     ),
     (
         "asset_records",

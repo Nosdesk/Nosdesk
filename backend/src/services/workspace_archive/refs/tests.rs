@@ -122,6 +122,33 @@ fn a_rule_follows_its_states_people_groups_tags_and_categories() {
 }
 
 #[test]
+fn a_rule_follows_the_clients_its_conditions_name() {
+    let mut rule = row(json!({
+        "id": 1, "state": "live", "actions": [],
+        "conditions": [{"kind": "or", "children": [
+            {"kind": "leaf", "field": "ticket.client", "op": "eq", "value": 7},
+            {"kind": "leaf", "field": "ticket.requester.client", "op": "in", "value": [7, 9]}
+        ]}]
+    }));
+    let keys = Keys::default()
+        .with(Entity::Client, "7", "107")
+        .with(Entity::Client, "9", "109");
+    let mut tally = Tally::default();
+    let out = rewrite_row(
+        "rules",
+        &mut rule,
+        &Context::default(),
+        &keys,
+        Some(&mut tally),
+    );
+    assert_eq!(out, None);
+    let conditions = &rule["conditions"][0]["children"];
+    assert_eq!(conditions[0]["value"], json!(107));
+    assert_eq!(conditions[1]["value"], json!([107, 109]));
+    assert!(reports(tally).is_empty());
+}
+
+#[test]
 fn a_rule_trigger_config_names_fields_not_rows() {
     // Changed field names and a reply kind: the field names match condition
     // fields whose values are ids, but the names themselves stay as they are.

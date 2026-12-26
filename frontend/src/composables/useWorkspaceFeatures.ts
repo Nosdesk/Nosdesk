@@ -5,8 +5,13 @@
  * change reaches running clients within one poll.
  *
  * Two kinds of feature. An area (projects, assets, docs, sizes, recurrence,
- * costs) is `shown` or `tucked`; tucked changes chrome only. An engine (SLA)
- * is `shown`, meaning on, or `off`. Off stops the engine on the server.
+ * costs, places) is `shown` or `tucked`; tucked changes chrome only. An engine
+ * (SLA, maps) is `shown`, meaning on, or `off`. Off stops the engine on the
+ * server.
+ *
+ * `maps` comes only from a server whose operator turned location on
+ * (`LOCATION_ENABLED`); without it the map is off. `places` comes either way:
+ * places work with no map, and start shown.
  *
  * Lives beside `useWorkspaceCapabilities`, not inside it: capabilities say
  * whether a feature has anything to show (SLA needs a policy) or who may see
@@ -15,11 +20,21 @@
  */
 import { computed, readonly, ref, type ComputedRef, type Ref } from 'vue'
 
-export type FeatureKey = 'sla' | 'projects' | 'assets' | 'docs' | 'sizes' | 'recurrence' | 'costs'
+export type FeatureKey =
+  | 'sla'
+  | 'projects'
+  | 'assets'
+  | 'docs'
+  | 'sizes'
+  | 'recurrence'
+  | 'costs'
+  | 'maps'
+  | 'places'
 export type FeatureState = 'shown' | 'tucked' | 'off'
 export type FeatureMap = Record<FeatureKey, FeatureState>
 
-/** The server's defaults: what a workspace with no choices has. */
+/** The server's defaults: what a workspace with no choices has. `maps` also
+ * holds what a server that doesn't offer the map means: off. */
 export const FEATURE_DEFAULTS: Readonly<FeatureMap> = Object.freeze({
   sla: 'shown',
   projects: 'shown',
@@ -28,6 +43,8 @@ export const FEATURE_DEFAULTS: Readonly<FeatureMap> = Object.freeze({
   sizes: 'shown',
   recurrence: 'shown',
   costs: 'tucked',
+  maps: 'off',
+  places: 'shown',
 })
 
 const STATES: ReadonlySet<string> = new Set<FeatureState>(['shown', 'tucked', 'off'])

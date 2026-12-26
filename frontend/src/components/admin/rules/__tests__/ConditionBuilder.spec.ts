@@ -19,6 +19,11 @@ vi.mock('@nosdesk/core/services/categoryService', () => ({
 vi.mock('@/services/userService', () => ({
   default: { getUsersBatch: async () => [{ uuid: 'u-ana', name: 'Ana Silva' }] },
 }))
+vi.mock('@/composables/useClients', async () => {
+  const { computed } = await import('vue')
+  const all = [{ id: 3, name: 'Acme Freight', code: 'ACME', archived_at: null, updated_at: '2026-12-01T00:00:00Z' }]
+  return { useClients: () => ({ all: computed(() => all), shown: computed(() => true) }) }
+})
 // The pickers, reduced to what they were given and what they send back.
 vi.mock('@/components/common/BaseDropdown.vue', () => ({
   default: {

@@ -45,6 +45,21 @@ const ASSET_KEY = new Set([
   'sn',
 ])
 const ASSET_NAME = new Set(['name', 'assetname', 'devicename', 'itemname'])
+/** Columns that name a site, as a sites file heads them. */
+const SITE_NAME = new Set(['site', 'sitename', 'sitecode', 'placename'])
+/** Columns of a street address. */
+const ADDRESS = new Set([
+  'street',
+  'streetaddress',
+  'address',
+  'address1',
+  'addressline1',
+  'suburb',
+  'postcode',
+  'postalcode',
+  'zip',
+  'zipcode',
+])
 /** Columns of service history: when work was done, and what kind. */
 const HISTORY = new Set([
   'startdate',
@@ -68,8 +83,10 @@ const HISTORY = new Set([
  * Users: an email column and a first or last name column, and nothing
  * that keys an asset. Asset records: an asset tag or serial column and a
  * column of service history (a date of work, a type of work). Assets: an
- * asset tag or serial column and a name column, and no history. Tickets
- * are never guessed; their columns overlap the others.
+ * asset tag or serial column and a name column, and no history. Sites: a
+ * column that names a site and an address column, and nothing that keys an
+ * asset or a person. Tickets are never guessed; their columns overlap the
+ * others.
  */
 export function detectOtherType(current: ImportJobType, headers: string[]): TypeHint | null {
   const pick = (set: Set<string>) => headers.filter((h) => set.has(normalizeHeader(h)))
@@ -90,6 +107,18 @@ export function detectOtherType(current: ImportJobType, headers: string[]): Type
   if (current !== 'assets' && keys.length > 0 && assetNames.length > 0 && history.length === 0) {
     const used = new Set([...keys, assetNames[0]])
     return { type: 'assets', headers: headers.filter((h) => used.has(h)) }
+  }
+  const siteNames = pick(SITE_NAME)
+  const addresses = pick(ADDRESS)
+  if (
+    current !== 'sites' &&
+    siteNames.length > 0 &&
+    addresses.length > 0 &&
+    keys.length === 0 &&
+    emails.length === 0
+  ) {
+    const used = new Set([siteNames[0], ...addresses])
+    return { type: 'sites', headers: headers.filter((h) => used.has(h)) }
   }
   return null
 }

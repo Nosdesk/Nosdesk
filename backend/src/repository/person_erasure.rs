@@ -12,6 +12,8 @@
 //! Their copies go too (`repository::person_copies`): mail to and from
 //! their addresses, notifications to them or about what they did, their
 //! searches and searches for them, and the originals of their messages.
+//! So does their home (`repository::places::erasure`): the site that is one,
+//! and every copy of its address on a ticket, keep the suburb alone.
 //!
 //! One transaction writes all of it, a ledger row (the uuid and keyed hashes
 //! of their addresses, kept [`KEYS_KEPT_DAYS`] days) and the certificate,
@@ -44,8 +46,8 @@ use crate::schema::{
 /// The engine's version, recorded with each erasure, so a replay after a
 /// restore knows what the erasure did.
 /// Version 2 erases the person's copies (mail, notifications, searches and
-/// original messages) as well.
-pub const ENGINE_VERSION: i32 = 2;
+/// original messages) as well. Version 3 erases their home from places.
+pub const ENGINE_VERSION: i32 = 3;
 
 /// How long the ledger keeps the person's uuid and address hashes: long
 /// enough to replay an erasure after restoring a backup (35 days) and to
@@ -628,6 +630,15 @@ pub fn erase_in_place(
         // before any of their comments go with a ticket.
         let copies = crate::repository::person_copies::forget(conn, person, &addresses)?;
 
+        // Their home, before their tickets, addresses and profile go: those
+        // are what finds it.
+        let places = crate::repository::places::erasure::purge_person(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            person,
+        )
+        .map_err(crate::repository::places::PlaceError::into_db)?;
+
         // The tickets they requested, if the workspace deletes them.
         let mut deleted_tickets = Vec::new();
         let mut deleted_ticket_files = Vec::new();
@@ -682,7 +693,7 @@ pub fn erase_in_place(
             CertificateLine::erased("addresses", before.addresses),
             CertificateLine::erased(
                 "identity_records",
-                deleted.get("identity").copied().unwrap_or(0),
+                deleted.get("identity").copied().unwrap_or(0) + places.contacts as i64,
             ),
             CertificateLine::erased(
                 "activity_records",
@@ -694,6 +705,8 @@ pub fn erase_in_place(
             CertificateLine::erased("original_messages", copies.raw_mail.len() as i64),
             CertificateLine::erased("notifications", copies.notifications),
             CertificateLine::erased("searches", copies.searches),
+            CertificateLine::erased("homes", places.sites as i64),
+            CertificateLine::erased("home_addresses_on_tickets", places.ticket_places as i64),
         ];
         let mut kept = vec![
             CertificateLine::kept("comments", before.comments, "content_unlinked"),

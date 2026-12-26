@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!--
+  Development only: the LocationMap demo. Vite serves any page under the root,
+  but only index.html and portal.html are build inputs, so this never ships.
+  Run `pnpm --filter nosdesk-frontend exec vite --port 5391` and open
+  /dev/location-map.html (add ?theme=dark).
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>LocationMap demo</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="overlays"></div>
+    <script type="module" src="/src/dev/locationMapDemo.ts"></script>
+  </body>
+</html>

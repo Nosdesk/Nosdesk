@@ -1613,6 +1613,7 @@ admin-webhooks-category-assets = Assets
 admin-webhooks-category-projects = Projects
 admin-webhooks-category-documentation = Documentation
 admin-webhooks-category-users = Users
+admin-webhooks-category-places = Places
 admin-webhooks-event-ticket-created = Ticket created
 admin-webhooks-event-ticket-updated = Ticket updated
 admin-webhooks-event-ticket-deleted = Ticket deleted
@@ -1639,6 +1640,14 @@ admin-webhooks-event-documentation-created = Documentation created
 admin-webhooks-event-asset-record-created = Asset record created
 admin-webhooks-event-asset-record-updated = Asset record updated
 admin-webhooks-event-asset-record-deleted = Asset record deleted
+admin-webhooks-event-asset-moved = Asset moved
+admin-webhooks-event-asset-standin-started = Stand-in started
+admin-webhooks-event-asset-standin-ended = Stand-in ended
+admin-webhooks-event-site-created = Site created
+admin-webhooks-event-site-updated = Site updated
+admin-webhooks-event-site-archived = Site archived
+admin-webhooks-event-site-restored = Site restored
+admin-webhooks-event-ticket-place-changed = Ticket place changed
 
 # Users list (UsersListView): people directory with role filter,
 # bulk role change, and bulk delete.
@@ -4810,3 +4819,8 @@ editor-image-upload-anchor-lost-detail = { $name } uploaded, but the spot you pa
 editor-revision-view-aria = Viewing revision { $revision }, read only
 editor-revision-viewing-label = Viewing revision { $revision }
 editor-revision-back-to-current = Back to current version
+
+# Importing sites: address parts as they're written here.
+import-field-sites-city = Town or city
+import-field-sites-region = County or region
+import-field-sites-postal-code = Postcode

@@ -468,15 +468,16 @@ pub fn validate(
 }
 
 /// Whether every row of the file creates a record: tickets always, assets
-/// under Only create new. Users match by email and update a member, and
-/// assets under the other modes update the rows that match.
+/// under Only create new. Users match by email and update a member, sites
+/// match by external reference, code or name, and assets under the other
+/// modes update the rows that match.
 pub fn every_row_creates(import_type: ImportType, options: &ImportOptions) -> bool {
     match import_type {
         ImportType::Tickets => true,
         ImportType::Assets | ImportType::AssetRecords => {
             options.row_mode() == ImportMode::CreateOnly
         }
-        ImportType::Users => false,
+        ImportType::Users | ImportType::Sites => false,
     }
 }
 
@@ -488,6 +489,7 @@ fn key_fields(import_type: ImportType) -> &'static [&'static str] {
         ImportType::Users => &["email"],
         ImportType::Tickets => &[],
         ImportType::AssetRecords => &["asset_tag", "serial_number", "source_ref"],
+        ImportType::Sites => &["external_ref", "code", "name"],
     }
 }
 

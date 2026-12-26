@@ -538,6 +538,58 @@ async fn source(pool: &TestPool) -> Source {
         ws,
     );
 
+    // A loaner standing in for the projector in a studio, live: the span,
+    // the loaner's move there and its status change, each naming the span.
+    let site = id_in(
+        &mut conn,
+        "INSERT INTO sites (workspace_id, name) VALUES ($1, 'Head office') RETURNING id",
+        ws,
+    );
+    let studio = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, name) \
+             VALUES ($1, {site}, 'Studio B') RETURNING id"
+        ),
+        ws,
+    );
+    let loaner = id_in(
+        &mut conn,
+        "INSERT INTO assets (workspace_id, name, status) VALUES ($1, 'Loaner projector', \
+           'in_service') RETURNING id",
+        ws,
+    );
+    let span = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_standins (workspace_id, original_asset_id, standin_asset_id, \
+               standin_label, site_id, location_id, place_label, started_at, \
+               standin_status_before, record_id, ticket_id, started_by) VALUES ($1, {asset}, \
+               {loaner}, 'Loaner projector', {site}, {studio}, 'Head office › Studio B', \
+               '2023-05-03T09:00:00Z', 'in_stock', {record}, {t1}, '{ana_uuid}') RETURNING id"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_moves (workspace_id, asset_id, to_site_id, to_location_id, \
+               to_label, occurred_at, reason, standin_id, ticket_id, recorded_by) VALUES ($1, \
+               {loaner}, {site}, {studio}, 'Head office › Studio B', '2023-05-03T09:00:00Z', \
+               'standin_start', {span}, {t1}, '{ana_uuid}')"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO asset_lifecycle_events (workspace_id, asset_id, from_status, to_status, \
+               ticket_id, metadata, actor_uuid) VALUES ($1, {loaner}, 'in_stock', 'in_service', \
+               {t1}, jsonb_build_object('standin_id', {span}), '{ana_uuid}')"
+        ),
+        ws,
+    );
+
     // A rule, a view and a saved reply.
     exec(
         &mut conn,
@@ -1875,5 +1927,154 @@ async fn a_source_on_the_default_shape_turns_the_targets_seeded_sla_back_on() {
         ),
         0,
         "the target takes the source's shape: no choices, SLA on"
+    );
+}
+
+/// A site with a two-level tree of locations, its contact, someone who
+/// works there and a ticket's place at the desk ride the archive: each lands
+/// on the target's new ids, the tree keeps its shape and depths, the ticket's
+/// copy and its address hash carry across unchanged, and the CSV import the
+/// site named stays behind.
+#[actix_web::test]
+async fn places_ride_the_archive() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(6);
+    fresh_workspace_ids(&mut pool.get().expect("conn"));
+    let seed = import_workspaces(&pool).a;
+    let ws = seed.workspace_id;
+    let mut conn = pool.get().expect("conn");
+    let site = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO sites (workspace_id, name, code, street, notes, latitude, longitude, \
+               geocode_source, source, import_job_id, external_ref) \
+             VALUES ($1, 'Head office', 'HQ', '14 Church St', 'Ask Sam', -37.81, 144.96, \
+               'manual', 'import', '{}', 'crm-42') RETURNING id",
+            Uuid::now_v7()
+        ),
+        ws,
+    );
+    let floor = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, name) \
+             VALUES ($1, {site}, 'Level 2') RETURNING id"
+        ),
+        ws,
+    );
+    let desk = id_in(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_locations (workspace_id, site_id, parent_id, name) \
+             VALUES ($1, {site}, {floor}, 'Desk 4') RETURNING id"
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO site_contacts (workspace_id, site_id, user_uuid, role) \
+             VALUES ($1, {site}, '{}', 'keys')",
+            seed.admin_uuid
+        ),
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO user_profiles (workspace_id, user_uuid, site_id, location_id) \
+             VALUES ($1, '{}', {site}, {desk}) \
+             ON CONFLICT (workspace_id, user_uuid) \
+             DO UPDATE SET site_id = EXCLUDED.site_id, location_id = EXCLUDED.location_id",
+            seed.admin_uuid
+        ),
+        ws,
+    );
+    let job = id_in(
+        &mut conn,
+        "INSERT INTO tickets (workspace_id, title, workflow_state_id) VALUES ($1, 'At the desk', \
+           (SELECT id FROM workflow_states WHERE workspace_id = $1 ORDER BY id LIMIT 1)) \
+         RETURNING id",
+        ws,
+    );
+    exec(
+        &mut conn,
+        &format!(
+            "INSERT INTO ticket_places (workspace_id, ticket_id, site_id, location_id, label, \
+               street, latitude, longitude, geocode_source, address_hash, origin, \
+               origin_person_uuid, residential) \
+             VALUES ($1, {job}, {site}, {desk}, 'Head office › Level 2 › Desk 4', \
+               '14 Church St', -37.81, 144.96, 'manual', 'v1:abc', 'site', '{}', false)",
+            seed.admin_uuid
+        ),
+        ws,
+    );
+    drop(conn);
+
+    let archive = export(&pool, &seed, ws).await;
+    let contents = read_archive(&archive, Some(PASSWORD)).expect("read the archive");
+    let target = fresh_target(&pool);
+    let (applied, _) = import(&pool, &contents, &target).await;
+    assert!(
+        applied.report.refusals.is_empty(),
+        "{:?}",
+        applied.report.refusals
+    );
+    let t = target.id;
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', tk.title, s.name, l.name, p.label, p.street, p.address_hash, \
+               p.origin, p.origin_person_uuid IS NOT NULL) AS value \
+             FROM ticket_places p JOIN tickets tk ON tk.id = p.ticket_id \
+             JOIN sites s ON s.id = p.site_id JOIN site_locations l ON l.id = p.location_id \
+             WHERE p.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("At the desk Head office Desk 4 Head office › Level 2 › Desk 4 14 Church St v1:abc site t")
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', name, code, street, notes, latitude, external_ref, \
+               import_job_id IS NULL) AS value FROM sites WHERE workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Head office HQ 14 Church St Ask Sam -37.81 crm-42 t")
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT string_agg(concat_ws(' ', l.name, l.depth, p.name, l.site_id = s.id), ', ' \
+               ORDER BY l.depth) AS value \
+             FROM site_locations l JOIN sites s ON s.id = l.site_id \
+             LEFT JOIN site_locations p ON p.id = l.parent_id \
+             WHERE l.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Level 2 1 t, Desk 4 2 Level 2 t")
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) AS n FROM site_contacts c JOIN sites s ON s.id = c.site_id \
+             WHERE c.workspace_id = $1 AND c.role = 'keys'",
+            t
+        ),
+        1
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT concat_ws(' ', s.name, l.name) AS value FROM user_profiles p \
+             JOIN sites s ON s.id = p.site_id JOIN site_locations l ON l.id = p.location_id \
+             WHERE p.workspace_id = $1",
+            t
+        )
+        .as_deref(),
+        Some("Head office Desk 4")
     );
 }

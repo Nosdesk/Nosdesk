@@ -1,0 +1,4 @@
+name,code,external_ref,kind,status,street,city,region,postal_code,country,latitude,longitude,time_zone,residential,notes,parent,location,location_kind
+Harbour office,HBR,,office,active,8 Dock St,Port Melbourne,VIC,3207,Australia,,,Australia/Melbourne,no,Sign in at the front desk,,,
+Harbour office,,,,,,,,,,,,,,,,Level 3 > Server room,room
+Workshop van,,,vehicle,,,,,,,,,,,,,,

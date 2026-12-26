@@ -36,7 +36,8 @@
     "sla_untimed": { "rust": "bool", "ts": "boolean", "class": "content" },
     "recurrence_rule": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
     "recurrence_template_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
-    "last_activity_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" }
+    "last_activity_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
   },
   "event_fields": {
     "created_via": {
@@ -122,6 +123,7 @@
   ],
   "references": [
     { "field": "workflow_state_id", "aggregate": "workflow_state" },
-    { "field": "category_id", "aggregate": null, "note": "ticket_categories isn't a sync aggregate today" }
+    { "field": "category_id", "aggregate": null, "note": "ticket_categories isn't a sync aggregate today" },
+    { "field": "client_id", "aggregate": "client" }
   ]
 }

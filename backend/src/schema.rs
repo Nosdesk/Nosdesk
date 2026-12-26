@@ -341,6 +341,35 @@ diesel::table! {
 }
 
 diesel::table! {
+    asset_moves (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        asset_id -> Int4,
+        from_site_id -> Nullable<Int4>,
+        from_location_id -> Nullable<Int4>,
+        to_site_id -> Nullable<Int4>,
+        to_location_id -> Nullable<Int4>,
+        from_label -> Nullable<Text>,
+        to_label -> Nullable<Text>,
+        occurred_at -> Timestamptz,
+        sets_home -> Bool,
+        #[max_length = 16]
+        reason -> Varchar,
+        standin_id -> Nullable<Int4>,
+        ticket_id -> Nullable<Int4>,
+        record_id -> Nullable<Int4>,
+        loan_id -> Nullable<Int4>,
+        note -> Nullable<Text>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        rule_id -> Nullable<Int4>,
+        recorded_at -> Timestamptz,
+        recorded_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
     asset_record_types (id) {
         id -> Int4,
         workspace_id -> Int4,
@@ -414,6 +443,38 @@ diesel::table! {
         updated_at -> Timestamptz,
         updated_by -> Nullable<Uuid>,
         version -> Int4,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+    }
+}
+
+diesel::table! {
+    asset_standins (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        original_asset_id -> Int4,
+        standin_asset_id -> Nullable<Int4>,
+        #[max_length = 255]
+        standin_label -> Varchar,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        place_label -> Nullable<Text>,
+        started_at -> Timestamptz,
+        ended_at -> Nullable<Timestamptz>,
+        #[max_length = 24]
+        end_reason -> Nullable<Varchar>,
+        #[max_length = 32]
+        standin_status_before -> Nullable<Varchar>,
+        standin_status_id_before -> Nullable<Int4>,
+        record_id -> Nullable<Int4>,
+        ticket_id -> Nullable<Int4>,
+        loan_id -> Nullable<Int4>,
+        notes -> Nullable<Text>,
+        #[max_length = 16]
+        source -> Varchar,
+        started_by -> Nullable<Uuid>,
+        ended_by -> Nullable<Uuid>,
+        recorded_at -> Timestamptz,
     }
 }
 
@@ -496,6 +557,11 @@ diesel::table! {
         purchase_cost_minor -> Nullable<Int8>,
         #[max_length = 3]
         purchase_cost_currency -> Nullable<Bpchar>,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        home_site_id -> Nullable<Int4>,
+        home_location_id -> Nullable<Int4>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -689,6 +755,39 @@ diesel::table! {
         updated_at -> Timestamptz,
         last_polled_at -> Nullable<Timestamptz>,
         workspace_id -> Int4,
+    }
+}
+
+diesel::table! {
+    client_domains (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        client_id -> Int4,
+        #[max_length = 253]
+        domain -> Varchar,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
+    clients (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        #[max_length = 200]
+        name -> Varchar,
+        #[max_length = 32]
+        code -> Nullable<Varchar>,
+        notes -> Nullable<Text>,
+        #[max_length = 255]
+        external_ref -> Nullable<Varchar>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        archived_at -> Nullable<Timestamptz>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
     }
 }
 
@@ -1802,6 +1901,42 @@ diesel::table! {
 }
 
 diesel::table! {
+    site_contacts (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Int4,
+        user_uuid -> Uuid,
+        #[max_length = 32]
+        role -> Nullable<Varchar>,
+        priority -> Int2,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+    }
+}
+
+diesel::table! {
+    site_locations (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Int4,
+        parent_id -> Nullable<Int4>,
+        #[max_length = 120]
+        name -> Varchar,
+        #[max_length = 32]
+        kind -> Nullable<Varchar>,
+        depth -> Int2,
+        sort_order -> Int4,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        notes -> Nullable<Text>,
+        archived_at -> Nullable<Timestamptz>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     site_settings (id) {
         id -> Int4,
         #[max_length = 255]
@@ -1855,6 +1990,59 @@ diesel::table! {
         regional_confirmed_at -> Nullable<Timestamptz>,
         regional_confirmed_by -> Nullable<Uuid>,
         exchange_rates -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    sites (id) {
+        id -> Int4,
+        workspace_id -> Int4,
+        #[max_length = 200]
+        name -> Varchar,
+        #[max_length = 32]
+        code -> Nullable<Varchar>,
+        #[max_length = 32]
+        kind -> Nullable<Varchar>,
+        #[max_length = 16]
+        status -> Varchar,
+        #[max_length = 255]
+        street -> Nullable<Varchar>,
+        #[max_length = 128]
+        city -> Nullable<Varchar>,
+        #[max_length = 128]
+        region -> Nullable<Varchar>,
+        #[max_length = 32]
+        postal_code -> Nullable<Varchar>,
+        #[max_length = 128]
+        country -> Nullable<Varchar>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
+        #[max_length = 64]
+        time_zone -> Nullable<Varchar>,
+        notes -> Nullable<Text>,
+        residential -> Bool,
+        origin_person_uuid -> Nullable<Uuid>,
+        #[max_length = 255]
+        external_ref -> Nullable<Varchar>,
+        #[max_length = 16]
+        source -> Varchar,
+        import_job_id -> Nullable<Uuid>,
+        created_at -> Timestamptz,
+        created_by -> Nullable<Uuid>,
+        updated_at -> Timestamptz,
+        archived_at -> Nullable<Timestamptz>,
+        address_changed_at -> Nullable<Timestamptz>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -2106,6 +2294,49 @@ diesel::table! {
 }
 
 diesel::table! {
+    ticket_places (ticket_id) {
+        ticket_id -> Int4,
+        workspace_id -> Int4,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        #[max_length = 255]
+        label -> Nullable<Varchar>,
+        #[max_length = 255]
+        street -> Nullable<Varchar>,
+        #[max_length = 128]
+        city -> Nullable<Varchar>,
+        #[max_length = 128]
+        region -> Nullable<Varchar>,
+        #[max_length = 32]
+        postal_code -> Nullable<Varchar>,
+        #[max_length = 128]
+        country -> Nullable<Varchar>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
+        #[max_length = 16]
+        origin -> Varchar,
+        #[max_length = 16]
+        origin_type -> Nullable<Varchar>,
+        origin_person_uuid -> Nullable<Uuid>,
+        residential -> Bool,
+        created_by -> Nullable<Uuid>,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
+        site_move_kept_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
     ticket_ratings (ticket_id, rater_uuid) {
         ticket_id -> Int4,
         rater_uuid -> Uuid,
@@ -2204,6 +2435,7 @@ diesel::table! {
         rank -> Nullable<Text>,
         estimate_minutes -> Nullable<Int4>,
         sla_timed_from -> Nullable<Timestamptz>,
+        client_id -> Nullable<Int4>,
     }
 }
 
@@ -2232,6 +2464,18 @@ diesel::table! {
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
         created_by -> Nullable<Uuid>,
+        latitude -> Nullable<Float8>,
+        longitude -> Nullable<Float8>,
+        #[max_length = 16]
+        geocode_precision -> Nullable<Varchar>,
+        #[max_length = 64]
+        geocode_source -> Nullable<Varchar>,
+        geocode_place_confirmed -> Nullable<Bool>,
+        geocoded_at -> Nullable<Timestamptz>,
+        #[max_length = 80]
+        geocoded_hash -> Nullable<Varchar>,
+        #[max_length = 80]
+        address_hash -> Nullable<Varchar>,
     }
 }
 
@@ -2351,6 +2595,11 @@ diesel::table! {
         #[max_length = 2048]
         avatar_url -> Nullable<Varchar>,
         manager_uuid -> Nullable<Uuid>,
+        site_id -> Nullable<Int4>,
+        location_id -> Nullable<Int4>,
+        client_id -> Nullable<Int4>,
+        #[max_length = 16]
+        client_source -> Nullable<Varchar>,
     }
 }
 
@@ -2832,9 +3081,12 @@ diesel::joinable!(asset_media -> users (uploaded_by));
 diesel::joinable!(asset_media -> workspaces (workspace_id));
 diesel::joinable!(asset_models -> users (created_by));
 diesel::joinable!(asset_models -> workspaces (workspace_id));
+diesel::joinable!(asset_moves -> users (recorded_by));
+diesel::joinable!(asset_moves -> workspaces (workspace_id));
 diesel::joinable!(asset_record_types -> users (created_by));
 diesel::joinable!(asset_record_types -> workspaces (workspace_id));
 diesel::joinable!(asset_records -> workspaces (workspace_id));
+diesel::joinable!(asset_standins -> workspaces (workspace_id));
 diesel::joinable!(asset_statuses -> users (created_by));
 diesel::joinable!(asset_statuses -> workspaces (workspace_id));
 diesel::joinable!(asset_usage_log -> users (recorded_by));
@@ -2860,6 +3112,10 @@ diesel::joinable!(channel_credentials -> workspaces (workspace_id));
 diesel::joinable!(channel_messages -> users (author_user_uuid));
 diesel::joinable!(channel_messages -> workspaces (workspace_id));
 diesel::joinable!(channels -> workspaces (workspace_id));
+diesel::joinable!(client_domains -> users (created_by));
+diesel::joinable!(client_domains -> workspaces (workspace_id));
+diesel::joinable!(clients -> users (created_by));
+diesel::joinable!(clients -> workspaces (workspace_id));
 diesel::joinable!(comment_ticket_references -> workspaces (workspace_id));
 diesel::joinable!(comments -> users (user_uuid));
 diesel::joinable!(comments -> workspaces (workspace_id));
@@ -2940,7 +3196,11 @@ diesel::joinable!(saved_views -> workspaces (workspace_id));
 diesel::joinable!(search_query_log -> users (user_uuid));
 diesel::joinable!(search_query_log -> workspaces (workspace_id));
 diesel::joinable!(security_events -> users (user_uuid));
+diesel::joinable!(site_contacts -> workspaces (workspace_id));
+diesel::joinable!(site_locations -> users (created_by));
+diesel::joinable!(site_locations -> workspaces (workspace_id));
 diesel::joinable!(site_settings -> workspaces (workspace_id));
+diesel::joinable!(sites -> workspaces (workspace_id));
 diesel::joinable!(sla_policies -> users (created_by));
 diesel::joinable!(sla_policies -> workspaces (workspace_id));
 diesel::joinable!(support_access_log -> workspaces (workspace_id));
@@ -2957,6 +3217,7 @@ diesel::joinable!(ticket_categories -> users (created_by));
 diesel::joinable!(ticket_categories -> workspaces (workspace_id));
 diesel::joinable!(ticket_elapsed_queue -> workspaces (workspace_id));
 diesel::joinable!(ticket_merges -> workspaces (workspace_id));
+diesel::joinable!(ticket_places -> workspaces (workspace_id));
 diesel::joinable!(ticket_ratings -> users (rater_uuid));
 diesel::joinable!(ticket_ratings -> workspaces (workspace_id));
 diesel::joinable!(ticket_rule_runs -> workspaces (workspace_id));
@@ -3024,8 +3285,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     asset_loans,
     asset_media,
     asset_models,
+    asset_moves,
     asset_record_types,
     asset_records,
+    asset_standins,
     asset_statuses,
     asset_usage_log,
     assets,
@@ -3041,6 +3304,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     channel_credentials,
     channel_messages,
     channels,
+    client_domains,
+    clients,
     comment_ticket_references,
     comments,
     credential_epochs,
@@ -3106,7 +3371,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     search_index_state,
     search_query_log,
     security_events,
+    site_contacts,
+    site_locations,
     site_settings,
+    sites,
     sla_policies,
     support_access_log,
     sync_actions,
@@ -3120,6 +3388,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     ticket_categories,
     ticket_elapsed_queue,
     ticket_merges,
+    ticket_places,
     ticket_ratings,
     ticket_rule_runs,
     ticket_tags,

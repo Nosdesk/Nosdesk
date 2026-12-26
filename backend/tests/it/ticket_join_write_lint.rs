@@ -23,6 +23,7 @@ const OWNERS: &[(&str, &str)] = &[
     ("project_tickets", "repository/projects.rs"),
     ("cycle_tickets", "repository/cycles.rs"),
     ("ticket_assets", "repository/tickets.rs"),
+    ("ticket_places", "repository/places/ticket_places.rs"),
     ("ticket_tags", "repository/tags.rs"),
     ("ticket_watchers", "repository/ticket_watchers.rs"),
     ("linked_tickets", "repository/linked_tickets.rs"),

@@ -93,6 +93,11 @@ pub fn sync_rows(
             .into_iter()
             .filter_map(|p| p.dashboard_layout.map(|dl| (p.user_uuid, dl)))
             .collect();
+    // Their client and where they work in the pinned workspace. The projection
+    // keeps both for staff and the person themselves.
+    let reader = crate::repository::places::PlaceReader::System;
+    let clients = crate::repository::places::clients::clients_of_people(conn, &reader, people)?;
+    let work = crate::repository::places::work_sites::of_people(conn, &reader, people)?;
     Ok(rows
         .into_iter()
         .map(|user| {
@@ -108,6 +113,9 @@ pub fn sync_rows(
                 "deleted_at": user.deleted_at,
                 "erased_at": user.erased_at,
                 "dashboard_layout": layouts.get(&user.uuid),
+                "client_id": clients.get(&user.uuid),
+                "work_site_id": work.get(&user.uuid).and_then(|w| w.site_id),
+                "work_location_id": work.get(&user.uuid).and_then(|w| w.location_id),
             });
             (user.uuid, row)
         })
@@ -861,6 +869,17 @@ pub fn purge_user_with_mail(
         // person one of a workspace's people.
         let workspaces = workspaces_holding_user(conn, *user_uuid)?;
 
+        // === Phase 0: Their home ===
+        // Residential places tied to the person keep only the suburb and
+        // postcode (decision A15). First: the ticket's requester, their home
+        // addresses and the places' `origin_person_uuid` are the only handles,
+        // and the steps below clear them.
+        crate::repository::places::erasure::purge_person(
+            conn,
+            &crate::repository::places::PlaceReader::System,
+            *user_uuid,
+        )
+        .map_err(crate::repository::places::PlaceError::into_db)?;
         // Their copies (mail, notifications, searches, originals), found by
         // their addresses before those go.
         let addresses = crate::repository::addresses::every_address_of(conn, *user_uuid)?;

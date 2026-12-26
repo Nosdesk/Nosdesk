@@ -43,7 +43,7 @@ const router = useRouter()
 const toast = useToastStore()
 const queryCache = useQueryCache()
 
-const TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records']
+const TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records', 'sites']
 
 function useAnswers(type: ImportJobType) {
   return useQuery({
@@ -56,6 +56,7 @@ const queries = {
   users: useAnswers('users'),
   tickets: useAnswers('tickets'),
   asset_records: useAnswers('asset_records'),
+  sites: useAnswers('sites'),
 }
 const countOf = (type: ImportJobType) => queries[type].data.value?.entries.length ?? 0
 
@@ -71,7 +72,10 @@ watch(type, (value) => {
 
 const typeOptions = computed(() =>
   TYPES.filter(
-    (ty) => (ty !== 'tickets' && ty !== 'asset_records') || countOf(ty) > 0 || type.value === ty,
+    (ty) =>
+      (ty !== 'tickets' && ty !== 'asset_records' && ty !== 'sites') ||
+      countOf(ty) > 0 ||
+      type.value === ty,
   ).map(
     (ty) => ({ value: ty, label: t('import-matches-type-option', { type: ty, count: countOf(ty) }) }),
   ),

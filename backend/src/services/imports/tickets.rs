@@ -228,6 +228,7 @@ impl Importer for TicketImporter {
                 start_time: None,
                 estimate_minutes: None,
                 acknowledge: None,
+                client_id: None,
             };
             // create_ticket emits the ticket.created sync event in the
             // transaction, so imported tickets reach the sync pool, the

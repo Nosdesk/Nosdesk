@@ -1233,8 +1233,10 @@ asset-access-title = Requester access
 asset-access-description = What people with the requester role see of this workspace's assets. Staff always see every asset.
 asset-access-all = All assets
 asset-access-none = None
+asset-access-client = Their client's
 asset-access-all-hint = Requesters see every asset, including ones they don't hold, in their app and on the asset pages.
 asset-access-none-hint = Requesters see no assets at all: not the asset list, not assets linked to their tickets, and not the devices or loans on their own profile.
+asset-access-client-hint = Requesters see only the assets their client owns: in the asset list, on their tickets and on their own profile. Someone in no client sees none.
 asset-access-saved = Requester access saved
 asset-access-save-failed = Couldn't save requester access
 asset-currency-title = Currency
@@ -2079,7 +2081,7 @@ admin-data-import-docs-description = Markdown files, or an export from BookStack
 admin-data-import-microsoft-title = Microsoft Entra ID
 admin-data-import-microsoft-description = Users, groups and devices from Microsoft Entra ID and Intune.
 admin-data-import-csv-title = Spreadsheet
-admin-data-import-csv-description = Assets, users and tickets from a .csv or .xlsx file.
+admin-data-import-csv-description = Assets, users, tickets and sites from a .csv or .xlsx file.
 admin-data-import-ad-title = LDAP / Active Directory
 admin-data-import-ad-description = Users and groups from Active Directory or another LDAP directory.
 
@@ -2169,6 +2171,7 @@ admin-api-tokens-scope-domain-docs = Documentation
 admin-api-tokens-scope-domain-projects = Projects
 admin-api-tokens-scope-domain-users = Users
 admin-api-tokens-scope-domain-notifications = Notifications
+admin-api-tokens-scope-domain-places = Places
 admin-api-tokens-scope-domain-analytics = Analytics
 admin-api-tokens-scope-domain-admin = Admin settings
 admin-api-tokens-scope-domain-audit = Audit log
@@ -2936,6 +2939,7 @@ admin-webhooks-category-assets = Assets
 admin-webhooks-category-projects = Projects
 admin-webhooks-category-documentation = Documentation
 admin-webhooks-category-users = Users
+admin-webhooks-category-places = Places
 admin-webhooks-event-ticket-created = Ticket Created
 admin-webhooks-event-ticket-updated = Ticket Updated
 admin-webhooks-event-ticket-deleted = Ticket Deleted
@@ -3936,7 +3940,7 @@ csv-import-type-tickets = Tickets
 # (import-field-<type>-<id>) name the targets a column maps to; the
 # backend sends the key with each field.
 import-title = Import data
-import-subtitle = Bring assets, users or tickets in from a spreadsheet.
+import-subtitle = Bring assets, users, tickets or sites in from a spreadsheet.
 import-stepper-label = Import steps
 import-step-start = Start
 import-step-map = Map columns
@@ -4148,6 +4152,7 @@ import-options-heading = How to import
 import-options-match-label = { $type ->
     [users] Match existing users by
     [tickets] Existing tickets
+    [sites] Find each row's site by
     [asset_records] Find each row's asset by
    *[other] Match existing assets by
    }
@@ -4296,6 +4301,7 @@ import-values-footer-link = Saved matches
 import-matches-noun = { $type ->
     [users] user
     [tickets] ticket
+    [sites] site
     [asset_records] service history
    *[assets] asset
 }
@@ -4303,6 +4309,7 @@ import-matches-nouns = { $type ->
     [users] users
     [tickets] tickets
     [documentation] documentation
+    [sites] sites
     [asset_records] service history
    *[assets] assets
 }
@@ -4314,6 +4321,7 @@ import-matches-type-label = Import type
 import-matches-type-option = { $type ->
     [users] Users
     [tickets] Tickets
+    [sites] Sites
     [asset_records] Service history
    *[assets] Assets
 } · { $count }
@@ -4515,6 +4523,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 place
+       *[other] { $count } places
+       }
     [asset_records] { $count ->
         [one] 1 record
        *[other] { $count } records
@@ -4535,6 +4547,7 @@ import-review-empty-skipped = No skipped rows. Every row checks out.
 import-review-empty-new = { $type ->
     [users] No new users. Every row matched an existing user.
     [tickets] No new tickets.
+    [sites] No new sites or locations.
     [asset_records] No new records.
    *[other] No new assets. Every row matched an existing asset.
    }
@@ -4550,6 +4563,10 @@ import-review-confirm-both = { $type ->
     [users] { $created ->
         [one] 1 person will be added and { $updated } updated.
        *[other] { $created } people will be added and { $updated } updated.
+       }
+    [sites] { $created ->
+        [one] 1 place will be created and { $updated } updated.
+       *[other] { $created } places will be created and { $updated } updated.
        }
     [asset_records] { $created ->
         [one] 1 record will be created and { $updated } updated.
@@ -4569,6 +4586,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket will be created.
        *[other] { $count } tickets will be created.
        }
+    [sites] { $count ->
+        [one] 1 place will be created.
+       *[other] { $count } places will be created.
+       }
     [asset_records] { $count ->
         [one] 1 record will be created.
        *[other] { $count } records will be created.
@@ -4583,6 +4604,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 person will be updated.
        *[other] { $count } people will be updated.
        }
+    [sites] { $count ->
+        [one] 1 place will be updated.
+       *[other] { $count } places will be updated.
+       }
     [asset_records] { $count ->
         [one] 1 record will be updated.
        *[other] { $count } records will be updated.
@@ -4596,6 +4621,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 row matches an existing user and is unchanged.
        *[other] { $count } rows match existing users and are unchanged.
+       }
+    [sites] { $count ->
+        [one] 1 row matches a place already there and is unchanged.
+       *[other] { $count } rows match places already there and are unchanged.
        }
     [asset_records] { $count ->
         [one] 1 row matches a record already there and is unchanged.
@@ -4645,6 +4674,10 @@ import-done-created = { $type ->
         [one] 1 ticket created
        *[other] { $count } tickets created
        }
+    [sites] { $count ->
+        [one] 1 place created
+       *[other] { $count } places created
+       }
     [asset_records] { $count ->
         [one] 1 record created
        *[other] { $count } records created
@@ -4662,6 +4695,7 @@ import-done-created-title = Created in your workspace
 import-done-view = { $type ->
     [users] View these users
     [tickets] View these tickets
+    [sites] View Places
     [asset_records] View assets
    *[other] View these assets
    }
@@ -4854,6 +4888,10 @@ import-field-assets-low-stock-threshold = Low stock threshold
 import-field-assets-purchase-date = Purchase date
 import-field-assets-purchase-cost = Purchase cost
 import-field-assets-purchase-currency = Purchase currency
+import-field-assets-site = Site
+import-field-assets-site-location = Location in site
+import-field-assets-usual-site = Usual site
+import-field-assets-usual-site-location = Usual location in site
 import-field-assets-primary-user = Primary user
 import-field-assets-manufacturer = Manufacturer
 import-field-assets-model = Model
@@ -6177,6 +6215,10 @@ ticket-activity-phrase-merged = merged { $count ->
   } into this one
 ticket-activity-phrase-merged-into = merged this ticket into #{ $target_id }
 ticket-activity-phrase-merge-notice-sent = sent a merge notice
+# A ticket's place: what a person chose, never the address.
+ticket-activity-phrase-place-set = set the place
+ticket-activity-phrase-place-changed = changed the place
+ticket-activity-phrase-place-removed = removed the place
 ticket-activity-phrase-generic = made a change
 
 # Ticket: tag picker sidebar surface (TicketTagsField).
@@ -9082,6 +9124,14 @@ portal-new-description-label = Description
 portal-new-description-placeholder = Tell us what's going on and how we can help.
 portal-new-submit = Send request
 portal-new-failed = Your request didn't send. Try again.
+portal-new-place-gone = That place can't be chosen any more. Pick another, or choose None of these.
+# Where on a new request (location 1.2). A name path reads "Head office › Boardroom".
+portal-where-label = Where
+portal-where-at = At { $place }
+portal-where-change = Change
+portal-where-none = None of these
+portal-where-find = Find a place
+portal-where-no-match = No place matches that
 portal-attachments = Attachments
 portal-attach-files = Attach files
 portal-attach-hint = Images, PDF or text, up to 10 MB each, 5 files at most.
@@ -9425,6 +9475,7 @@ portal-details-number = Request
 portal-details-opened = Opened
 portal-details-updated = Updated
 portal-details-requester = Requested by
+portal-details-where = Where
 portal-resolve-open-title = Sorted already?
 portal-people-cancel = Cancel
 portal-new-intro = Tell the team what you need. You'll hear back here and by email.
@@ -11379,6 +11430,10 @@ asset-timeline-loan-returned = Returned by { $name }
 asset-timeline-marker-added = Added to Nosdesk
 asset-timeline-marker-purchased = Purchased
 asset-timeline-more = More
+asset-timeline-move-from-fact = from { $place }
+asset-timeline-move-nowhere = Place cleared
+asset-timeline-move-to = Moved to { $place }
+asset-timeline-move-usual-fact = now its usual place
 asset-timeline-moved-to = moved to { $status }
 asset-timeline-nothing-matches = Nothing here for this filter.
 asset-timeline-record-fallback = Record
@@ -11397,6 +11452,13 @@ asset-timeline-sentence-cost-last = { $records }, { $costs } in all. Last work {
 asset-timeline-sentence-last = { $records }. Last work { $date }.
 asset-timeline-show-older-than = Show entries before { $date }
 asset-timeline-someone = someone
+asset-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
+asset-timeline-standin-ended = Stand-in ended
+asset-timeline-standin-for = Standing in for { $original }
+asset-timeline-standin-started = { $standin } standing in
 asset-timeline-status-moved = Moved to { $status }
 asset-timeline-ticket-closed = Closed { $date }
 asset-timeline-ticket-untitled = Ticket
@@ -11492,6 +11554,14 @@ admin-rules-starters-when-automatic = Runs on its own once you turn it on.
 admin-webhooks-event-asset-record-created = Asset Record Created
 admin-webhooks-event-asset-record-updated = Asset Record Updated
 admin-webhooks-event-asset-record-deleted = Asset Record Deleted
+admin-webhooks-event-asset-moved = Asset Moved
+admin-webhooks-event-asset-standin-started = Stand-in Started
+admin-webhooks-event-asset-standin-ended = Stand-in Ended
+admin-webhooks-event-site-created = Site Created
+admin-webhooks-event-site-updated = Site Updated
+admin-webhooks-event-site-archived = Site Archived
+admin-webhooks-event-site-restored = Site Restored
+admin-webhooks-event-ticket-place-changed = Ticket Place Changed
 admin-rule-editor-action-open-asset-record = Open a record on the linked assets
 admin-rule-editor-action-complete-asset-records = Complete the ticket's asset records
 admin-rule-editor-records-type-label = Record type
@@ -11660,6 +11730,859 @@ asset-records-no-match-title = No records match
 asset-records-no-match-description = Nothing fits this search and these filters.
 asset-records-clear-filters = Clear filters
 
+## Location map: the map under an address, on a ticket or on an asset.
+location-map-label = Map
+location-map-zoom-in = Zoom in
+location-map-zoom-out = Zoom out
+location-map-keyboard-hint = Use the arrow keys to move the map, and plus or minus to zoom.
+location-map-center-pin-hint = The pin stays in the middle. Move the map under it to choose the spot.
+location-map-wheel-hint = Hold { $key } and scroll to zoom the map
+location-map-touch-hint = Use two fingers to move the map
+location-map-approximate-street = Approximate: matched the street, not the house
+location-map-approximate-locality = Approximate: somewhere in { $place }
+location-map-approximate-town = Approximate: matched the town, not the address
+location-map-approximate-place = Approximate: check the suburb
+location-map-approximate-unknown = Approximate: the address wasn't matched exactly
+location-map-pin-approximate = { $label }, approximate
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Drag the pin, or use the arrow keys, to move it.
+location-map-cluster = { $count } places close together. Zoom in to see each one.
+location-map-unavailable = The map background can't load right now.
+location-map-open-in-maps = Open in Maps
+location-map-credits = Map credits
+
+## Location search: address packs on this server
+location-search-text-required = Enter an address to search for.
+location-search-text-too-long = An address can be at most { $max } characters.
+location-search-postal-address = A PO box is where mail is collected, not a place on a map. Search for the street address instead.
+location-search-not-found = No address matches. Check the street, town and postcode.
+location-search-unreadable = That doesn't read as an address. Try a street, a town and a postcode.
+location-search-country-not-covered = This server can't search addresses in that country.
+location-search-country-needed = Choose which country to search.
+location-search-unknown-country = That isn't a country this server recognises. Use a two-letter code, such as AU.
+location-search-off = Address search isn't turned on here.
+
+# Importing sites: sites and the locations inside them from a spreadsheet
+# (location 1.2).
+csv-import-type-sites = Sites and locations
+import-field-sites-name = Name
+import-field-sites-code = Code
+import-field-sites-client = Client
+import-field-sites-external-ref = External reference
+import-field-sites-kind = Kind
+import-field-sites-status = Status
+import-field-sites-street = Street
+import-field-sites-city = City
+import-field-sites-region = State or region
+import-field-sites-postal-code = Postal code
+import-field-sites-country = Country
+import-field-sites-latitude = Latitude
+import-field-sites-longitude = Longitude
+import-field-sites-time-zone = Time zone
+import-field-sites-residential = Residential
+import-field-sites-resident = Resident
+import-field-sites-notes = Notes
+import-field-sites-parent = Parent location
+import-field-sites-location = Location
+import-field-sites-location-kind = Location kind
+import-sites-status-planned = Planned
+import-sites-status-active = Active
+import-sites-status-closed = Closed
+import-options-match-sites = Each row finds its site by external reference, then code, then name. A row that finds none makes a new site.
+import-map-summary-match-sites = Matching sites by external reference, code or name
+import-map-create-heading-sites = New sites need { $fields }
+import-map-create-sites = Nothing gives { $count ->
+    [one] it
+   *[other] them
+   }, so rows that find a site update it, and rows for new sites will be reported on Review.
+import-map-detect-sites = This file has { $headers } columns. Importing sites?
+import-map-switch-sites = Switch to sites
+import-map-switch-sites-help = Columns are matched again for sites.
+import-template-sites-help = Put each location inside a site on its own row with the site's name, as a path from the top of the site, such as Level 2 > Comms room. Rows can repeat a site's details or leave them blank.
+
+# Places: the tree of sites beside the map, a site's page and the locations inside it (location 1.2, P11).
+nav-places = Places
+nav-group-more = More
+route-title-places = Places
+route-title-place-view = Place
+search-entity-type-sites = Sites
+search-entity-type-site-locations = Locations
+search-global-filter-places = Places
+places-title = Places
+places-add = Add
+places-add-place = Add a place
+places-find = Find a place
+places-find-none = No place called “{ $query }”.
+places-segment-label = Show
+places-segment-sites = Sites
+places-segment-jobs = Jobs
+places-empty = Nothing here yet. Places appear as jobs and assets get an address.
+places-choose = Choose a place to see where it is and what is there.
+places-archived = Archived
+places-archived-note = Archived. It stays in history and is left out of pickers.
+places-show-archived = { $count ->
+        [one] Show 1 archived site
+       *[other] Show { $count } archived sites
+    }
+places-hide-archived = Hide archived sites
+places-only-on-map = Show only what’s on the map
+places-no-fixed-address = No fixed address
+places-site-home = A home
+places-job-address = An address
+places-count-assets = { $count ->
+        [one] 1 asset
+       *[other] { $count } assets
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 open ticket
+       *[other] { $count } open tickets
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 other job here
+       *[other] { $count } other jobs here
+    }
+places-count-standins = { $count ->
+        [one] 1 stand-in
+       *[other] { $count } stand-ins
+    }
+places-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+places-count-jobs = { $count ->
+        [one] 1 job
+       *[other] { $count } jobs
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 job today
+       *[other] { $count } jobs today
+    }
+places-jobs-earlier = Earlier
+places-jobs-today = Today
+places-jobs-tomorrow = Tomorrow
+places-jobs-later = Later
+places-jobs-none = No day
+places-jobs-here = Other jobs here
+places-map-sites = Map of sites
+places-map-jobs = Map of open jobs
+places-map-of = Map of { $name }
+places-tree-expand = Show what is inside { $name }
+places-tree-collapse = Hide what is inside { $name }
+places-sheet-resize = Resize the list
+places-back-to-list = Back to the list
+places-open-page = Open page
+places-open-ticket = Open ticket
+places-move-pin = Move pin
+places-set-pin = Set pin
+places-pin-title = Pin for { $name }
+places-pin-use = Use this spot
+places-pin-remove = Remove pin
+places-here-now = Here now
+places-inside = Inside
+places-inside-empty = No locations inside yet.
+places-inside-add-short = Add
+places-save-failed = That couldn’t be saved. Try again.
+places-off-title = Places is turned off
+places-off-body = This workspace has Places turned off. Its sites and locations are kept, and show again when a workspace admin turns Places back on.
+places-off-back = Back to the dashboard
+places-missing-title = This place isn’t here
+places-missing-body = It may have been deleted, or the link is wrong.
+places-section-where = Where it is
+places-section-getting-in = How to get in
+places-notes-label = Getting in
+places-notes-hint = Parking, reception, keys, who to ask. Staff only.
+places-notes-add = Add notes about getting in
+places-standins = Stand-ins here
+places-standin-since = since { $date }
+places-standin-for = for { $original }
+places-open-tickets = Open tickets
+places-assets = Assets
+places-assets-all = All
+places-assets-by-location = Assets by location
+places-assets-empty = Nothing is recorded here.
+places-assets-no-location = Not in a location
+places-assets-show-all = Show all { $count }
+places-fact-client = Client
+places-fact-time-zone = Time zone
+places-fact-contact = Contact
+places-menu = Place actions
+places-menu-edit-site = Edit site
+places-menu-arrange = Arrange what is inside
+places-menu-archive = Archive site
+places-menu-restore = Restore site
+places-menu-delete-location = Delete location
+places-archive-title = Archive { $name }?
+places-archive-body = It leaves the tree and the pickers. Its history stays, and it can be restored.
+places-site-add-title = Add a place
+places-site-edit-title = Edit site
+places-site-name = Name
+places-site-name-placeholder = Head office
+places-site-name-required = Give the place a name.
+places-site-address = Address
+places-site-street = Street address
+places-site-address-hint = Leave the address empty for a place that moves, like a van.
+places-site-city = Town or suburb
+places-site-region = State or region
+places-site-postal-code = Postcode
+places-site-country = Country
+places-site-residential = This is someone’s home
+places-site-residential-hint = A home’s address stays with staff, and is reduced to its suburb if that person’s data is erased.
+places-site-resident = Who lives here
+places-site-resident-placeholder = Search people
+places-site-resident-hint = Erasing this person’s data then finds this home, whatever its address says.
+places-homes-foot = { $count ->
+        [one] { $count } home doesn’t say who lives there
+       *[other] { $count } homes don’t say who lives there
+    }
+places-homes-all = Show all sites
+places-inside-title = Inside { $name }
+places-inside-tabs = What to do
+places-inside-tab-arrange = Arrange
+places-inside-tab-type = Type
+places-inside-tab-catalogue = Catalogue
+places-inside-tab-assets = From assets
+places-inside-none = Nothing inside yet. Add locations by typing them, from the catalogue, or from what assets already say.
+places-inside-type-label = Locations inside { $name }
+places-inside-type-hint = One per line. Indent a line to put it inside the one above. A pasted list works too.
+places-inside-type-placeholder = Level 1
+      Reception
+      Studio A
+    Level 2
+places-inside-add = Add locations
+places-inside-add-count = { $count ->
+        [one] Add 1 location
+       *[other] Add { $count } locations
+    }
+places-inside-added = { $count ->
+        [one] Added 1 location.
+       *[other] Added { $count } locations.
+    }
+places-inside-added-reused = Added { $count }. { $reused } were already there.
+places-inside-moved-assets = { $count ->
+        [one] Moved 1 asset in.
+       *[other] Moved { $count } assets in.
+    }
+places-inside-catalogue-hint = Pick a layout, tick what this place has, and rename anything. Only what you tick is added.
+places-inside-catalogue-name = Name for { $name }
+places-inside-assets-hint = Locations typed on assets that aren’t at a site yet. Tick the ones inside { $name }.
+places-inside-assets-none = Every asset with a typed location is at a site already.
+places-inside-assets-move = Move those assets here too
+places-inside-assets-move-hint = Only assets that aren’t at a site yet. The text stays on each asset as a note.
+places-inside-move-up = Move { $name } up
+places-inside-move-down = Move { $name } down
+places-inside-move-in = Put { $name } inside the one above
+places-inside-move-out = Move { $name } out a level
+places-inside-rename = Rename { $name }
+places-inside-done = Done
+places-inside-delete-title = Delete { $name }?
+places-inside-delete-body = Assets and tickets placed here stay at the site. This can’t be undone.
+places-inside-delete-body-inside = { $count ->
+        [one] The 1 location inside it is deleted too. Assets and tickets placed there stay at the site. This can’t be undone.
+       *[other] The { $count } locations inside it are deleted too. Assets and tickets placed there stay at the site. This can’t be undone.
+    }
+places-timeline = Timeline
+places-timeline-filter = Show in the timeline
+places-timeline-filter-all = All
+places-timeline-filter-moves = Moves
+places-timeline-filter-standins = Stand-ins
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Work
+places-timeline-filter-changes = Changes
+places-timeline-empty = Nothing has happened here yet.
+places-timeline-older = Show older
+places-timeline-an-asset = An asset
+places-timeline-a-ticket = A ticket
+places-timeline-arrived = { $asset } arrived
+places-timeline-arrived-from = { $asset } arrived from { $from }
+places-timeline-left = { $asset } left
+places-timeline-left-for = { $asset } left for { $to }
+places-timeline-moved = { $asset } moved
+places-timeline-moved-to = { $asset } moved to { $to }
+places-timeline-from = from { $from }
+places-timeline-work = Work on { $asset }
+places-timeline-added = Added to Nosdesk
+places-timeline-location-added = { $name } added
+places-timeline-archived = Archived
+places-timeline-restored = Restored
+places-timeline-standin-started = { $standin } standing in for { $original }
+places-timeline-standin-ended = { $standin } no longer standing in for { $original }
+places-timeline-standin-days = { $count ->
+    [one] { $count } day
+   *[other] { $count } days
+}
+places-timeline-edited = Details changed
+places-timeline-changed = Changed: { $what }
+places-change-name = name
+places-change-address = address
+places-change-pin = pin
+places-change-notes = notes
+places-change-code = code
+places-change-kind = kind
+places-change-status = status
+places-change-time-zone = time zone
+places-change-residential = home marker
+places-change-external-ref = reference
+places-change-parent = position
+places-catalogue-office = Office
+places-catalogue-office-reception = Reception
+places-catalogue-office-meeting-room = Meeting room
+places-catalogue-office-comms-room = Comms room
+places-catalogue-office-store-room = Store room
+places-catalogue-office-kitchen = Kitchen
+places-catalogue-levels = Building levels
+places-catalogue-levels-ground-floor = Ground floor
+places-catalogue-levels-level-1 = Level 1
+places-catalogue-levels-level-2 = Level 2
+places-catalogue-levels-basement = Basement
+places-catalogue-school = School
+places-catalogue-school-front-office = Front office
+places-catalogue-school-block-a = Block A
+places-catalogue-school-room-1 = Room 1
+places-catalogue-school-room-2 = Room 2
+places-catalogue-school-library = Library
+places-catalogue-school-hall = Hall
+places-catalogue-broadcast = Broadcast
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Control room
+places-catalogue-broadcast-rack-room = Rack room
+places-catalogue-broadcast-edit-suite = Edit suite
+places-catalogue-workshop = Workshop
+places-catalogue-workshop-bench = Bench
+places-catalogue-workshop-loan-shelf = Loan shelf
+places-catalogue-workshop-quarantine = Quarantine
+places-catalogue-workshop-parts-store = Parts store
+
+# Location 1.2, P10: the place picker, a ticket's place, an asset's place and moves, stand-ins, and the town on My day.
+place-picker-aria = Choose a place
+place-picker-title = Place
+place-picker-back = Back
+place-picker-find = Find a place or address
+place-picker-find-names = Find a place
+place-picker-for = For { $name }
+place-picker-address-home = Home
+place-picker-address-work = Work
+place-picker-address-other = Other address
+place-picker-works-at = Works at
+place-picker-sites = Sites
+place-picker-more-sites = { $count ->
+    [one] 1 more site. Type to find it.
+   *[other] { $count } more sites. Type to find one.
+}
+place-picker-more-matches = { $count ->
+    [one] 1 more match. Keep typing to narrow it down.
+   *[other] { $count } more matches. Keep typing to narrow them down.
+}
+place-picker-recent = Recent
+place-picker-drop-pin = Drop a pin on the map
+place-picker-name-this = Name this place
+place-picker-search-addresses = Search addresses for “{ $query }”
+place-picker-no-match-search = No place called “{ $query }”. Search addresses instead
+place-picker-no-match = No place called “{ $query }”.
+place-picker-use-typed = Use “{ $query }” as typed
+place-picker-addresses = Addresses
+place-picker-searching = Searching addresses
+place-picker-search-failed = The address search didn’t answer. Try again.
+place-picker-search-in = Search in { $country }
+place-picker-precision-house = House
+place-picker-precision-house-unconfirmed = House, approximate: check the suburb
+place-picker-precision-street = Street only, approximate
+place-picker-precision-town = Town only, approximate
+place-picker-declined-po-box = PO boxes can’t be placed on a map.
+place-picker-declined-not-found-pin = No address matches. Check the street, town and postcode, or drop a pin.
+place-picker-declined-not-found-plain = No address matches. Check the street, town and postcode.
+place-picker-declined-unreadable = That doesn’t read as an address. Try a street, a town and a postcode.
+place-picker-declined-country-pin = Address search isn’t available for { $country } yet. Drop a pin instead.
+place-picker-declined-country-plain = Address search isn’t available for { $country } yet.
+place-picker-declined-country-unnamed-pin = Address search isn’t available for that country yet. Drop a pin instead.
+place-picker-declined-country-unnamed-plain = Address search isn’t available for that country yet.
+place-picker-declined-country-needed = Which country is it in?
+place-picker-declined-off = Address search isn’t turned on here.
+place-picker-empty = No places yet. Find a site by name, or add one in Places.
+place-picker-empty-sites = No sites yet. Add one in Places, then choose it here.
+place-picker-where-at = Where at { $site }?
+place-picker-anywhere = Anywhere at { $site }
+place-picker-use-place = Use this place
+place-picker-pin-title = Drop a pin
+place-picker-pin-hint = Move the map to set the spot
+place-picker-pin-exact = A pin you set is exact.
+place-picker-use-where-i-am = Use where I am
+place-picker-locate-failed = Couldn’t find where you are. Move the map instead.
+place-picker-dropped-pin = Dropped pin
+place-picker-name-title = Name this place
+place-picker-name-label = Name
+place-picker-name-placeholder = Head office
+place-picker-name-why = A name lets you pick it again.
+place-picker-name-why-site = An asset’s place needs a name, so it can be found and picked again.
+place-picker-name-save = Save
+place-picker-name-failed = That place couldn’t be saved. Try again.
+ticket-place-heading = Place
+ticket-place-add = Add place
+ticket-place-change = Change
+ticket-place-remove = Remove the place
+ticket-place-use = Use for this job
+ticket-place-update = Update
+ticket-place-keep = Keep
+ticket-place-site-moved = { $site } moved on { $date }. Update this job?
+ticket-place-the-site = The site
+ticket-place-the-requester = the requester
+ticket-place-suggested = Suggested: { $name }’s { $kind } address
+ticket-place-suggested-plain = Suggested: the requester’s { $kind } address
+ticket-place-pin-only = A pin on the map
+ticket-place-open-place = Open this place
+ticket-place-call = Call { $name }
+ticket-place-call-plain = Call
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 other job here
+   *[other] { $count } other jobs here
+}
+ticket-place-save-failed = The place couldn’t be saved. Try again.
+ticket-place-remove-failed = The place couldn’t be removed. Try again.
+asset-place-heading = Place
+asset-place-move = Move
+asset-place-set = Set place
+asset-place-none = No place yet
+asset-place-away = Away from its usual place
+asset-place-away-since = Away from its usual place since { $date }
+asset-place-now-at = Now at
+asset-place-usually = Usually
+asset-place-note = Location as typed
+asset-place-standing-in-for = Standing in for
+asset-place-is-standing-in = is standing in
+asset-move-title = Move { $name }
+asset-move-title-many = { $count ->
+    [one] Move { $count } asset
+   *[other] Move { $count } assets
+}
+asset-move-bulk-action = { $count ->
+    [one] Move { $count } asset
+   *[other] Move { $count } assets
+}
+asset-move-back-many = Move
+asset-move-to = To
+asset-move-to-placeholder = Choose a place
+asset-move-when = When
+asset-move-note = Note
+asset-move-note-placeholder = Optional
+asset-move-usual = This is its usual place from now on
+asset-move-usual-many = This is their usual place from now on
+asset-move-usual-on = The place becomes where it lives.
+asset-move-usual-off = A trip: its usual place stays as it is.
+asset-move-usual-on-many = The place becomes where they live.
+asset-move-usual-off-many = A trip: their usual places stay as they are.
+asset-move-submit = Move
+asset-move-failed = That move couldn’t be saved. Try again.
+asset-move-already-there = { $name } is already at { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } asset moved
+   *[other] { $count } assets moved
+}
+asset-move-done-many-some = { $moved } moved, { $there } already there
+asset-standin-something = Something
+asset-standin-this-asset = this asset
+asset-standin-end = End stand-in
+asset-standin-end-title = End the stand-in
+asset-standin-end-return-original = Return { $asset } to its usual place
+asset-standin-end-return-standin = Send { $standin } back to its usual place
+asset-standin-end-hint = Untick a line to leave that one where it is.
+asset-standin-end-nothing-to-return = Both stay where they are, as neither has a usual place to go back to.
+asset-standin-end-failed = The stand-in couldn’t be ended. Try again.
+asset-standin-where-going = Where is it going?
+asset-standin-where-going-placeholder = Choose a place, or leave it where it is
+asset-standin-where-going-clear = Clear the place
+asset-standin-while-away = Stand-in while it’s away
+asset-standin-find = Find an asset
+asset-standin-none-found = No spare asset matches.
+asset-standin-change = Change
+asset-standin-describe-instead = Not in Nosdesk? Describe it instead
+asset-standin-choose-instead = Choose an asset instead
+asset-standin-describe-label = Describe the stand-in
+asset-standin-describe-placeholder = Rental from Videocraft, serial 88214
+asset-standin-described-hint = One line. It shows on { $asset } and on the place, and has no page of its own.
+asset-standin-goes-to = Goes to { $place }, where { $asset } is now.
+asset-standin-goes-nowhere = { $asset } has no place yet, so the stand-in stays where it is.
+asset-standin-set-status = Mark { $standin } as In service
+asset-standin-copy-assignment = Also give it { $asset }’s primary user and groups
+asset-standin-return-usual = Return { $asset } to { $place }
+asset-standin-return-end = End the stand-in: send { $standin } back to { $place }
+asset-standin-return-end-came-from = End the stand-in: send { $standin } back to where it came from
+asset-standin-return-end-described = End the stand-in: { $standin }
+asset-standin-return-hint = Leave the stand-in unticked to keep { $standin } in place until someone collects it.
+asset-standin-timeline-left-for-repair = Left for repair. { $standin } standing in
+asset-standin-timeline-returned-ended = Returned to { $place }. Stand-in ended
+asset-standin-timeline-ended-returned = Stand-in ended. Returned to { $place }
+asset-standin-timeline-became-replacement = Became the replacement for { $original }
+asset-standin-timeline-replaced-by-standin = Stand-in ended. { $standin } became the replacement
+asset-standin-timeline-cancelled = Stand-in cancelled
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } left for repair. { $standin } standing in
+places-timeline-standin-became-replacement = { $standin } became the replacement for { $original }
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.
+
+# Location 1.2: the ticket card's suggestions (where the requester works, their
+# client's only site) and the home marker on an address or a pin.
+ticket-place-suggested-work = Suggested: where { $name } works
+ticket-place-suggested-work-plain = Suggested: where the requester works
+ticket-place-suggested-client-site = Suggested: { $client }’s only site
+ticket-place-suggested-client-site-plain = Suggested: their client’s only site
+ticket-place-home = This is someone’s home
+ticket-place-home-hint = Only staff see this address. If the requester’s data is erased, a home is reduced to its suburb. A business is kept, unless it is also their home address.
+ticket-place-marker-failed = The place couldn’t be marked. Try again.
+# End of location 1.2, card suggestions and home marker.
+
+# Location 1.2: where someone works, on a person's page, in the people list
+# and in the people import.
+user-work-title = Work
+user-work-site-title = Works at
+user-work-site-placeholder = Choose a site
+user-work-site-clear = Clear where they work
+user-work-site-none = Not set
+user-work-site-hint = Their tickets suggest this place first.
+user-work-site-archived = This site is archived. It stays here, and their tickets no longer suggest it.
+user-work-site-save-failed = Where they work couldn't be saved. Try again.
+user-mgmt-column-works-at = Works at
+import-field-users-works-at = Works at
+# End of location 1.2, where someone works.
+
+# Clients: the organisations a workspace serves, their page and their domains, and the client on a person, a site, an asset and a ticket (location 1.2, P15).
+nav-clients = Clients
+route-title-clients = Clients
+route-title-client-view = Client
+search-entity-type-clients = Clients
+clients-title = Clients
+clients-add = Add client
+clients-find = Find a client
+clients-find-none = No client called “{ $query }”.
+clients-empty-title = No clients yet
+clients-empty-body = A client is an organisation you do the work for. Its name goes on its sites, its people, its assets and its tickets, so you can see everything of theirs in one place and tell two clients’ “Head office” apart.
+clients-first-note = Once you add a client, requesters see only their own client’s sites. Sites that belong to no client are then seen by staff only.
+clients-col-name = Name
+clients-col-sites = Sites
+clients-col-people = People
+clients-col-assets = Assets
+clients-col-open-tickets = Open tickets
+clients-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+clients-count-people = { $count ->
+        [one] 1 person
+       *[other] { $count } people
+    }
+clients-holds-nothing = Nothing yet
+clients-holds-nothing-long = Nothing carries this client’s name yet. Give it a site, people, assets or tickets.
+clients-show-archived = { $count ->
+        [one] Show 1 archived client
+       *[other] Show { $count } archived clients
+    }
+clients-hide-archived = Hide archived clients
+clients-show-all = Show all { $count }
+clients-save-failed = That change couldn’t be saved. Try again.
+clients-form-add-title = Add a client
+clients-form-edit-title = Edit client
+clients-form-name = Name
+clients-form-name-placeholder = Acme Freight
+clients-form-name-required = Give the client a name.
+clients-form-name-taken = Another client already has that name.
+clients-form-code = Code
+clients-form-code-hint = A short name for lists, such as ACME. Optional.
+clients-form-code-taken = Another client already has that code.
+clients-form-notes = Notes
+clients-form-notes-hint = For staff only: contracts, who to call, anything worth knowing.
+clients-notes-add = Add notes about this client
+clients-archived-note = Archived. Its sites, people, assets and tickets keep its name, but it’s left out of pickers and its domains bring no one new in.
+clients-menu = Client actions
+clients-menu-edit = Edit details
+clients-menu-domains = Edit domains
+clients-menu-archive = Archive
+clients-menu-restore = Restore
+clients-archive-title = Archive { $name }?
+clients-archive-body = It leaves pickers and search. Everything that carries its name keeps it, and its domains bring no one new in. You can restore it later.
+clients-missing-title = This client isn’t here
+clients-missing-body = It may have been removed, or you may not have access to it.
+clients-sites = Sites
+clients-sites-empty = No sites yet.
+clients-add-site = Add a site
+clients-people = People
+clients-people-source-domain = { $count ->
+        [one] 1 joined by their email domain
+       *[other] { $count } joined by their email domain
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 added by staff
+       *[other] { $count } added by staff
+    }
+clients-people-source-import = { $count ->
+        [one] 1 from an import
+       *[other] { $count } from an import
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 from the directory
+       *[other] { $count } from the directory
+    }
+clients-fact-code = Code
+clients-fact-external-ref = External reference
+clients-fact-source = Came from
+clients-fact-source-import = An import
+clients-fact-added = Added
+clients-picker-none = No client
+clients-picker-archived = { $name } (archived)
+clients-picker-find = Find a client
+clients-picker-no-match = No client matches.
+clients-domains-heading = Domains
+clients-domains-add-short = Add
+clients-domains-rule = People with a verified address at these domains join automatically.
+clients-domains-empty = Add the client’s email domains, and people with a verified address at them join the client automatically.
+clients-domains-title = Domains for { $client }
+clients-domains-explain = People whose email address is at one of these domains join { $client }, once that address is verified here: they signed in with it, answered an email sent to it, or your sign-in provider or directory vouches for it. Until then they wait, and join as soon as it is. Nobody already in another client is moved.
+clients-domains-archived = { $client } is archived, so its domains bring no one in until it’s restored.
+clients-domains-add-label = Add a domain
+clients-domains-add-placeholder = example.com
+clients-domains-add = Add
+clients-domains-remove = Remove { $domain }
+clients-domains-none = No domains. People join this client only when staff add them.
+clients-domains-not-a-domain = “{ $domain }” isn’t a domain.
+clients-domains-check-failed = Couldn’t check that change. Try again.
+clients-domains-joining = { $count ->
+        [one] 1 person joins { $client } now
+       *[other] { $count } people join { $client } now
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 joins once their address is verified
+       *[other] { $count } join once their address is verified
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 stays in another client
+       *[other] { $count } stay in another client
+    }
+clients-domains-nobody-yet = Nobody here has an address at it yet.
+clients-domains-leaving = { $count ->
+        [one] 1 person who joined by { $domains } leaves { $client }.
+       *[other] { $count } people who joined by { $domains } leave { $client }.
+    }
+clients-domains-removed-nobody = Nobody joined by { $domains }, so nobody leaves.
+clients-domains-joined = { $count ->
+        [one] 1 person joined { $client }.
+       *[other] { $count } people joined { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 person left { $client }.
+       *[other] { $count } people left { $client }.
+    }
+places-our-places = Our places
+places-client-label = Client
+places-client-no-sites = No sites yet
+places-add-client = Add a client
+places-site-client = Client
+places-site-client-hint = Whose site it is. A requester sees the sites of their own client.
+user-client-title = Client
+user-client-hint = Which client this person belongs to here. They can also join by their verified email domain.
+user-client-set-by-hand = Set by hand: they stay in { $client } whatever their email domain.
+asset-client-heading = Client
+asset-client-none = Our own
+asset-client-hint = Whose equipment it is, wherever it stands.
+asset-client-save-failed = The client couldn’t be saved. Try again.
+asset-move-client-hint = Filled in from the site the first time it gets a place. Later moves leave it alone.
+ticket-detail-prop-client = Client
+admin-rule-conditions-field-ticket-client = Client
+admin-rule-conditions-field-ticket-requester-client = Requester’s client
+admin-rule-conditions-field-ticket-client-id = Client
+# End of location 1.2, P15.
+
+# Location 1.2, P12: the map surfaces. The map under a person's address, and My day beside its map.
+user-addresses-show-map = Show map
+user-addresses-hide-map = Hide map
+user-addresses-not-placed = Couldn’t place this address on the map.
+user-addresses-drop-pin = Drop a pin
+user-addresses-pin-failed = That pin couldn’t be saved. Try again.
+plan-day-show-map = Show the day on a map
+plan-day-show-list = Show the day as a list only
+plan-day-map-label = The day’s jobs, numbered in the day’s order
+plan-row-pin = Pin { $order } on the map
+job-place-suggested = Suggested: { $place }
+location-map-pin-suggested = { $name }, suggested
+places-job-suggested = Suggested. Open the ticket to use it.
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 job has no pin on the map.
+       *[other] { $count } jobs have no pin on the map.
+    }
+# End of location 1.2, P12.
+# Location 1.2, P21: the map credits page and Admin > Places. The credits
+# themselves are legal wording and stay in English in the code (M8).
+location-map-credits-link = Credits
+route-title-place-credits = Map credits
+route-title-admin-places = Places
+admin-nav-places-title = Places
+admin-nav-places-description = The map, address search and their credits
+place-credits-map-heading = The map
+place-credits-map-data = Map data
+place-credits-basemap = Base map
+place-credits-landcover = Land cover
+place-credits-renderer = Drawn by
+place-credits-tiles-from = Tiles from
+place-credits-map-tiles = Map tiles
+place-credits-maps-off = Maps are off on this server.
+place-credits-tiles-off = Not set up on this server.
+place-credits-archive = Archive { $version }
+place-credits-packs-heading = Address search
+place-credits-no-packs = This server has no address packs.
+place-credits-pack-no-notice = No notice came with this pack.
+place-credits-pack-sources = All sources
+place-credits-privacy-heading = Privacy
+place-credits-privacy-tiles = Each map loads its tiles from { $host }, which sees your IP address and the area on screen. No address, name or ticket is sent.
+place-credits-privacy-tile-logs = Its logs keep no tile paths.
+place-credits-privacy-policy = Nosdesk privacy policy
+place-credits-privacy-search = Runs on this server. Addresses aren't sent anywhere.
+place-credits-privacy-open-in-maps = Sends the address to Apple Maps or Google Maps only when you choose it.
+admin-places-title = Places
+admin-places-description = The map, address search and their credits.
+admin-places-workspace-heading = This workspace
+admin-places-map = Map
+admin-places-map-on-desc = On. Maps load tiles from { $host }, and this server places addresses, sites and open jobs.
+admin-places-map-on-no-tiles-desc = On. This server places addresses, sites and open jobs.
+admin-places-map-off-desc = Off. No maps, no address search and no tile requests.
+admin-places-map-not-offered = Not available: maps are off on this server.
+admin-places-area = Places in the sidebar
+admin-places-area-desc = Tucked away moves it under More. Places work either way.
+admin-places-area-shown = Shown
+admin-places-area-tucked = Tucked away
+admin-places-country = Default country
+admin-places-country-from-regional = From the workspace's regional settings
+admin-places-country-change = Change in regional settings
+admin-places-country-from-locale = From the workspace's language
+admin-places-country-from-only = The only country with an address pack
+admin-places-country-not-covered = This server has no address pack for it
+admin-places-country-none = None
+admin-places-country-none-desc = An address with no country asks which country to search.
+admin-places-feature-error = That change couldn't be saved. Try again.
+admin-places-server-heading = This server
+admin-places-server-maps = Maps
+admin-places-on = On
+admin-places-off = Off
+admin-places-not-read = Not read while maps are off
+admin-places-server-tiles = Map tiles
+admin-places-tiles-off = Not set up: no maps are drawn
+admin-places-server-archive = Tile archive
+admin-places-server-packs = Address packs
+admin-places-packs-folder-unset = No packs folder set
+admin-places-packs-folder-unreadable = The packs folder can't be read
+admin-places-packs-none = No packs in the folder
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 pack
+       *[other] { $packs } packs
+    } for { $countries ->
+        [one] 1 country
+       *[other] { $countries } countries
+    }
+admin-places-hint-enabled = Set it to true to draw maps and search addresses.
+admin-places-hint-tile-base = Unset means https://maps.nosdesk.com. Blank turns tiles off.
+admin-places-hint-archive = Set it only to move to a newer archive on the tile host.
+admin-places-hint-packs = A folder of .pack files, each with its .NOTICE.txt beside it.
+admin-places-server-privacy = Privacy
+admin-places-privacy-tiles = Tile requests go to { $host }, which sees each viewer's IP address and the area on screen.
+admin-places-restart = These are set in the server's environment and read when it starts. Restart it after a change.
+admin-places-packs-heading = Address packs
+admin-places-credits-link = Credits and notices
+admin-places-pack-licence-in-notice = Licence in its notice
+admin-places-pack-no-notice = No notice. Add { $file } beside the pack.
+admin-places-packs-empty = No packs, so addresses aren't searched.
+admin-places-skipped-unreviewed = Not searched: its sources haven't been cleared for use.
+admin-places-skipped-unreadable = Not searched: this version of Nosdesk can't read it.
+admin-places-backfill-heading = Placed on the map
+admin-places-backfill-addresses = People's addresses
+admin-places-backfill-sites = Sites
+admin-places-backfill-jobs = Open jobs
+admin-places-backfill-status = Background search
+admin-places-backfill-none = None to place
+admin-places-backfill-placed = { $count } placed
+admin-places-backfill-waiting = { $count } waiting
+admin-places-backfill-not-found = { $count } not found
+admin-places-backfill-walking = Searching now
+admin-places-backfill-walked = Last searched { $at }
+admin-places-backfill-not-walked = Not searched yet
+admin-places-retry = Search again
+admin-places-retry-desc =
+    { $count ->
+        [one] Searches the packs again for the 1 place not found, as after adding a pack.
+       *[other] Searches the packs again for the { $count } places not found, as after adding a pack.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 place will be searched again within a minute.
+       *[other] { $count } places will be searched again within a minute.
+    }
+admin-places-retry-error = The search couldn't be started. Try again.
+admin-places-map-on-title = Turn the map on?
+admin-places-map-on-message = This server places the workspace's addresses, sites and open jobs on the map. Maps load tiles from { $host }, which sees each viewer's IP address and the area on screen.
+admin-places-map-on-message-no-tiles = This server places the workspace's addresses, sites and open jobs on the map.
+admin-places-map-on-confirm = Turn on
+admin-places-map-off-title = Turn the map off?
+admin-places-map-off-message = Maps and address search stop for this workspace. Pins already placed are kept, and hidden.
+admin-places-map-off-confirm = Turn off
+# End of location 1.2, P21.
+
+# Location 1.2: the typed locations assets carried before places, sorted into
+# sites and locations from Places, and the sites export beside the import.
+places-empty-typed = Your assets already say where they are, in words: { $names ->
+        [one] 1 location
+       *[other] { $names } locations
+    } across { $assets ->
+        [one] 1 asset
+       *[other] { $assets } assets
+    }. Sort them into sites and locations, and they show here.
+places-typed-sort = Sort typed locations
+places-typed-foot = { $count ->
+        [one] 1 typed location to sort
+       *[other] { $count } typed locations to sort
+    }
+places-typed-title = Typed locations
+places-typed-hint = Assets that aren’t at a site yet, by the location typed on them. Put names inside a site, or make one a site of its own. The assets move there, and the typed text stays on each asset as a note.
+places-typed-none = Everything is sorted. Each asset with a typed location is at a site.
+places-typed-put-inside = Put inside a site
+places-typed-put-inside-count = { $count ->
+        [one] Put 1 inside a site
+       *[other] Put { $count } inside a site
+    }
+places-typed-make-site = Make it a site
+places-typed-leave-hint = Tick one name to make it a site. Anything you leave keeps its typed text and stays on this list.
+places-typed-site-title = Make “{ $text }” a site
+places-typed-site-hint = { $count ->
+        [one] 1 asset says “{ $text }”. It moves to the new site, which becomes its usual place.
+       *[other] { $count } assets say “{ $text }”. They move to the new site, which becomes their usual place.
+    }
+places-typed-address-add = Add an address (optional)
+places-typed-address-clear = Remove the address
+places-typed-address-hint = Leave it empty for a place with no fixed address. You can add one later.
+places-typed-name-taken = Another site already has that name. Give this one another, or go back and move its assets to that site.
+places-typed-back = Back
+places-typed-make-site-save = Make site
+places-typed-done-inside = { $count ->
+        [0] Added to { $place }. No asset needed moving.
+        [one] Added to { $place }, and moved 1 asset there.
+       *[other] Added to { $place }, and moved { $count } assets there.
+    }
+places-typed-done-site = { $count ->
+        [0] Made { $site } a site. No asset needed moving.
+        [one] Made { $site } a site, and moved 1 asset there.
+       *[other] Made { $site } a site, and moved { $count } assets there.
+    }
+places-typed-move-to = Move to { $site }
+places-typed-done-move = { $count ->
+        [0] No asset needed moving to { $site }.
+        [one] Moved 1 asset to { $site }.
+       *[other] Moved { $count } assets to { $site }.
+    }
+place-picker-find-address = Search for an address
+place-picker-type-address = Type the address
+place-picker-empty-address = Type the address to keep it as written.
+import-export-sites = Export sites
+import-export-sites-help = Or start from the sites you have: Export sites saves them in these columns, to edit and import back.
+import-export-sites-failed = The sites couldn’t be exported. Try again.
+# End of location 1.2, typed locations and the sites export.
+
 ## Erasing a person: a workspace's contact, erased by its admins. Copy says
 ## "unlinked", never "anonymised": what they wrote stays, with no name on it.
 person-erased = Erased person
@@ -11756,6 +12679,8 @@ erasures-item-mail-records = Mail records ({ $count })
 erasures-item-original-messages = Original messages ({ $count })
 erasures-item-notifications = Notifications ({ $count })
 erasures-item-searches = Searches ({ $count })
+erasures-item-homes = Homes, cut to their suburb ({ $count })
+erasures-item-home-addresses-on-tickets = Home addresses on tickets, cut to their suburb ({ $count })
 erasures-item-mail-suppressions = Mail suppressions ({ $count })
 erasures-reason-content-unlinked = what they wrote stays, unlinked
 erasures-reason-workspace-setting = kept, as the workspace's setting says

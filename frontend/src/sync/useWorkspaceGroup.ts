@@ -41,6 +41,8 @@ function subscribeShared(group: string): Promise<void> {
  */
 export function useWorkspaceGroupSubscription(
   alongside?: (workspaceId: number) => unknown,
+  /** Subscribe only while this holds (the app frame: staff only). */
+  enabled: () => boolean = () => true,
 ): {
   ready: Ref<boolean>
   populated: Readonly<Ref<boolean>>
@@ -49,8 +51,9 @@ export function useWorkspaceGroupSubscription(
 } {
   const { activeWorkspaceId } = storeToRefs(useMyWorkspacesStore())
   const ready = ref(false)
+  const workspaceId = computed(() => (enabled() ? activeWorkspaceId.value : null))
   const group = computed(() =>
-    activeWorkspaceId.value == null ? null : `workspace:${activeWorkspaceId.value}`,
+    workspaceId.value == null ? null : `workspace:${workspaceId.value}`,
   )
   const load = useSyncLoadState(group)
   // True only while the pool reflects the server: `ready` clears loading
@@ -66,7 +69,7 @@ export function useWorkspaceGroupSubscription(
   const failed = computed(() => load.value === 'failed')
 
   watch(
-    activeWorkspaceId,
+    workspaceId,
     async (id) => {
       if (id == null) return
       ready.value = false

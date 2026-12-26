@@ -1138,9 +1138,13 @@ asset-access-all = Alle activa
 # MT: pending native review (nl-NL)
 asset-access-none = Geen
 # MT: pending native review (nl-NL)
+asset-access-client = Die van hun klant
+# MT: pending native review (nl-NL)
 asset-access-all-hint = Aanvragers zien alle activa, ook die ze niet in bezit hebben, in hun app en op de activapagina's.
 # MT: pending native review (nl-NL)
 asset-access-none-hint = Aanvragers zien helemaal geen activa: niet de lijst met activa, niet de activa die aan hun tickets gekoppeld zijn, en niet de apparaten of uitleningen op hun eigen profiel.
+# MT: pending native review (nl-NL)
+asset-access-client-hint = Aanvragers zien alleen de activa van hun klant: in de lijst met activa, bij hun tickets en op hun eigen profiel. Iemand zonder klant ziet er geen.
 # MT: pending native review (nl-NL)
 asset-access-saved = Toegang voor aanvragers opgeslagen
 # MT: pending native review (nl-NL)
@@ -2103,7 +2107,7 @@ admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit M
 # MT: pending native review (nl-NL)
 admin-data-import-csv-title = Spreadsheet
 # MT: pending native review (nl-NL)
-admin-data-import-csv-description = Activa, gebruikers en tickets uit een .csv- of .xlsx-bestand.
+admin-data-import-csv-description = Activa, gebruikers, tickets en locaties uit een .csv- of .xlsx-bestand.
 admin-data-import-ad-title = LDAP / Active Directory
 # MT: pending native review (nl-NL)
 admin-data-import-ad-description = Gebruikers en groepen uit Active Directory of een andere LDAP-directory.
@@ -2196,6 +2200,8 @@ admin-api-tokens-scope-domain-docs = Documentatie
 admin-api-tokens-scope-domain-projects = Projecten
 admin-api-tokens-scope-domain-users = Gebruikers
 admin-api-tokens-scope-domain-notifications = Meldingen
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Locaties
 admin-api-tokens-scope-domain-analytics = Analyse
 admin-api-tokens-scope-domain-admin = Beheerinstellingen
 admin-api-tokens-scope-domain-audit = Auditlogboek
@@ -2966,6 +2972,8 @@ admin-webhooks-category-assets = Apparaten
 admin-webhooks-category-projects = Projecten
 admin-webhooks-category-documentation = Documentatie
 admin-webhooks-category-users = Gebruikers
+# MT: pending native review (nl-NL)
+admin-webhooks-category-places = Plaatsen
 admin-webhooks-event-ticket-created = Ticket aangemaakt
 admin-webhooks-event-ticket-updated = Ticket bijgewerkt
 admin-webhooks-event-ticket-deleted = Ticket verwijderd
@@ -3998,7 +4006,7 @@ csv-import-type-tickets = Tickets
 # MT: pending native review (nl-NL)
 import-title = Gegevens importeren
 # MT: pending native review (nl-NL)
-import-subtitle = Haal activa, gebruikers of tickets binnen vanuit een spreadsheet.
+import-subtitle = Haal activa, gebruikers, tickets of locaties binnen vanuit een spreadsheet.
 # MT: pending native review (nl-NL)
 import-stepper-label = Importstappen
 # MT: pending native review (nl-NL)
@@ -4372,6 +4380,7 @@ import-options-heading = Importinstellingen
 import-options-match-label = { $type ->
     [users] Bestaande gebruikers zoeken op
     [tickets] Bestaande tickets
+    [sites] De locatie van elke rij zoeken op
     [asset_records] De asset van elke rij zoeken op
    *[other] Bestaande activa zoeken op
    }
@@ -4633,6 +4642,7 @@ import-values-footer-link = Opgeslagen koppelingen
 import-matches-noun = { $type ->
     [users] gebruikers
     [tickets] ticket
+    [sites] locatie
     [asset_records] onderhoudshistorie
    *[assets] asset
 }
@@ -4641,6 +4651,7 @@ import-matches-nouns = { $type ->
     [users] gebruikers
     [tickets] tickets
     [documentation] documentatie
+    [sites] locaties
     [asset_records] onderhoudshistorie
    *[assets] assets
 }
@@ -4658,6 +4669,7 @@ import-matches-type-label = Importtype
 import-matches-type-option = { $type ->
     [users] Gebruikers
     [tickets] Tickets
+    [sites] Locaties
     [asset_records] Onderhoudshistorie
    *[assets] Assets
 } · { $count }
@@ -4982,6 +4994,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 plaats
+       *[other] { $count } plaatsen
+       }
     [asset_records] { $count ->
         [one] 1 registratie
        *[other] { $count } registraties
@@ -5008,6 +5024,7 @@ import-review-empty-skipped = Geen overgeslagen rijen. Elke rij is in orde.
 import-review-empty-new = { $type ->
     [users] Geen nieuwe gebruikers. Elke rij kwam overeen met een bestaande gebruiker.
     [tickets] Geen nieuwe tickets.
+    [sites] Geen nieuwe locaties of plekken.
     [asset_records] Geen nieuwe registraties.
    *[other] Geen nieuwe assets. Elke rij kwam overeen met een bestaande asset.
    }
@@ -5033,6 +5050,10 @@ import-review-confirm-both = { $type ->
         [one] 1 persoon wordt toegevoegd en { $updated } bijgewerkt.
        *[other] { $created } personen worden toegevoegd en { $updated } bijgewerkt.
        }
+    [sites] { $created ->
+        [one] 1 plaats wordt aangemaakt en { $updated } bijgewerkt.
+       *[other] { $created } plaatsen worden aangemaakt en { $updated } bijgewerkt.
+       }
     [asset_records] { $created ->
         [one] 1 registratie wordt aangemaakt en { $updated } bijgewerkt.
        *[other] { $created } registraties worden aangemaakt en { $updated } bijgewerkt.
@@ -5052,6 +5073,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket wordt aangemaakt.
        *[other] { $count } tickets worden aangemaakt.
        }
+    [sites] { $count ->
+        [one] 1 plaats wordt aangemaakt.
+       *[other] { $count } plaatsen worden aangemaakt.
+       }
     [asset_records] { $count ->
         [one] 1 registratie wordt aangemaakt.
        *[other] { $count } registraties worden aangemaakt.
@@ -5067,6 +5092,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 persoon wordt bijgewerkt.
        *[other] { $count } personen worden bijgewerkt.
        }
+    [sites] { $count ->
+        [one] 1 plaats wordt bijgewerkt.
+       *[other] { $count } plaatsen worden bijgewerkt.
+       }
     [asset_records] { $count ->
         [one] 1 registratie wordt bijgewerkt.
        *[other] { $count } registraties worden bijgewerkt.
@@ -5081,6 +5110,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 rij komt overeen met een bestaande gebruiker en blijft ongewijzigd.
        *[other] { $count } rijen komen overeen met bestaande gebruikers en blijven ongewijzigd.
+       }
+    [sites] { $count ->
+        [one] 1 rij komt overeen met een bestaande plaats en blijft ongewijzigd.
+       *[other] { $count } rijen komen overeen met bestaande plaatsen en blijven ongewijzigd.
        }
     [asset_records] { $count ->
         [one] 1 rij komt overeen met een bestaande registratie en blijft ongewijzigd.
@@ -5140,6 +5173,10 @@ import-done-created = { $type ->
         [one] 1 ticket aangemaakt
        *[other] { $count } tickets aangemaakt
        }
+    [sites] { $count ->
+        [one] 1 plaats aangemaakt
+       *[other] { $count } plaatsen aangemaakt
+       }
     [asset_records] { $count ->
         [one] 1 registratie aangemaakt
        *[other] { $count } registraties aangemaakt
@@ -5163,6 +5200,7 @@ import-done-created-title = Aangemaakt in uw werkruimte
 import-done-view = { $type ->
     [users] Deze gebruikers bekijken
     [tickets] Deze tickets bekijken
+    [sites] Plaatsen bekijken
     [asset_records] Assets bekijken
    *[other] Deze assets bekijken
    }
@@ -5477,6 +5515,14 @@ import-field-assets-purchase-date = Aankoopdatum
 import-field-assets-purchase-cost = Aankoopprijs
 # MT: pending native review (nl-NL)
 import-field-assets-purchase-currency = Valuta van aankoop
+# MT: pending native review (nl-NL)
+import-field-assets-site = Locatie
+# MT: pending native review (nl-NL)
+import-field-assets-site-location = Plek op de locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site = Vaste locatie
+# MT: pending native review (nl-NL)
+import-field-assets-usual-site-location = Vaste plek op de locatie
 # MT: pending native review (nl-NL)
 import-field-assets-primary-user = Primaire gebruiker
 # MT: pending native review (nl-NL)
@@ -6869,6 +6915,12 @@ ticket-activity-phrase-loan-issued-plain = heeft een apparaat uitgeleend
 ticket-activity-phrase-loan-returned = heeft een geleend apparaat teruggenomen
 ticket-activity-phrase-referenced = heeft dit ticket vermeld in
 ticket-activity-phrase-referenced-internal = heeft dit ticket vermeld in een interne notitie op
+# MT: pending native review
+ticket-activity-phrase-place-set = heeft de plaats ingesteld
+# MT: pending native review
+ticket-activity-phrase-place-changed = heeft de plaats gewijzigd
+# MT: pending native review
+ticket-activity-phrase-place-removed = heeft de plaats verwijderd
 ticket-activity-phrase-generic = heeft een wijziging aangebracht
 
 # Ticket: labelkiezer (TicketTagsField).
@@ -9945,6 +9997,20 @@ portal-new-description-label = Beschrijving
 portal-new-description-placeholder = Vertel ons wat er aan de hand is en hoe we kunnen helpen.
 portal-new-submit = Verzoek sturen
 portal-new-failed = Je verzoek is niet verstuurd. Probeer het opnieuw.
+# MT: pending native review (nl-NL)
+portal-new-place-gone = Die plek kan niet meer gekozen worden. Kies een andere, of Geen van deze.
+# MT: pending native review (nl-NL)
+portal-where-label = Waar
+# MT: pending native review (nl-NL)
+portal-where-at = In { $place }
+# MT: pending native review (nl-NL)
+portal-where-change = Wijzigen
+# MT: pending native review (nl-NL)
+portal-where-none = Geen van deze
+# MT: pending native review (nl-NL)
+portal-where-find = Plek zoeken
+# MT: pending native review (nl-NL)
+portal-where-no-match = Geen plek gevonden
 portal-attachments = Bijlagen
 portal-attach-files = Bestanden bijvoegen
 portal-attach-hint = Afbeeldingen, pdf of tekst, max. 10 MB per bestand, hooguit 5 bestanden.
@@ -10302,6 +10368,8 @@ portal-details-number = Verzoek
 portal-details-opened = Geopend
 portal-details-updated = Bijgewerkt
 portal-details-requester = Aangevraagd door
+# MT: pending native review (nl-NL)
+portal-details-where = Waar
 portal-resolve-open-title = Al opgelost?
 portal-people-cancel = Annuleren
 portal-new-intro = Vertel het team wat u nodig hebt. U krijgt antwoord hier en per e-mail.
@@ -12842,6 +12910,14 @@ asset-timeline-marker-purchased = Aangeschaft
 # MT: pending native review (nl-NL)
 asset-timeline-more = Meer
 # MT: pending native review (nl-NL)
+asset-timeline-move-from-fact = vanaf { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-nowhere = Plaats gewist
+# MT: pending native review (nl-NL)
+asset-timeline-move-to = Verplaatst naar { $place }
+# MT: pending native review (nl-NL)
+asset-timeline-move-usual-fact = nu de vaste plaats
+# MT: pending native review (nl-NL)
 asset-timeline-moved-to = naar { $status }
 # MT: pending native review (nl-NL)
 asset-timeline-nothing-matches = Niets voor dit filter.
@@ -12874,6 +12950,17 @@ asset-timeline-sentence-last = { $records }. Laatste werk { $date }.
 asset-timeline-show-older-than = Items vóór { $date } tonen
 # MT: pending native review (nl-NL)
 asset-timeline-someone = iemand
+# MT: pending native review (nl-NL)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } dag
+   *[other] { $count } dagen
+}
+# MT: pending native review (nl-NL)
+asset-timeline-standin-ended = Vervanging beëindigd
+# MT: pending native review (nl-NL)
+asset-timeline-standin-for = Vervangt tijdelijk { $original }
+# MT: pending native review (nl-NL)
+asset-timeline-standin-started = { $standin } vervangt tijdelijk
 # MT: pending native review (nl-NL)
 asset-timeline-status-moved = Naar { $status }
 # MT: pending native review (nl-NL)
@@ -13045,6 +13132,22 @@ admin-webhooks-event-asset-record-created = Registratie aangemaakt
 admin-webhooks-event-asset-record-updated = Registratie bijgewerkt
 # MT: pending native review (nl-NL)
 admin-webhooks-event-asset-record-deleted = Registratie verwijderd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-moved = Apparaat verplaatst
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-standin-started = Vervanging gestart
+# MT: pending native review (nl-NL)
+admin-webhooks-event-asset-standin-ended = Vervanging beëindigd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-created = Vestiging aangemaakt
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-updated = Vestiging bijgewerkt
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-archived = Vestiging gearchiveerd
+# MT: pending native review (nl-NL)
+admin-webhooks-event-site-restored = Vestiging hersteld
+# MT: pending native review (nl-NL)
+admin-webhooks-event-ticket-place-changed = Plaats van ticket gewijzigd
 # MT: pending native review (nl-NL)
 admin-rule-editor-action-open-asset-record = Een registratie openen op de gekoppelde activa
 # MT: pending native review (nl-NL)
@@ -13416,6 +13519,895 @@ asset-attribute-money-below-minimum = Voer minstens { $min } in
 # MT: pending native review (nl-NL)
 asset-attribute-money-above-maximum = Voer hoogstens { $max } in
 
+# Locatiekaart: de kaart onder een adres, op een ticket of bij een asset (machine, nog na te kijken door moedertaalspreker).
+location-map-label = Kaart
+location-map-zoom-in = Inzoomen
+location-map-zoom-out = Uitzoomen
+location-map-keyboard-hint = Gebruik de pijltjestoetsen om de kaart te verplaatsen, en plus of min om te zoomen.
+location-map-center-pin-hint = De speld blijft in het midden. Verplaats de kaart eronder om de plek te kiezen.
+location-map-wheel-hint = Houd { $key } ingedrukt en scrol om op de kaart te zoomen
+location-map-touch-hint = Gebruik twee vingers om de kaart te verplaatsen
+location-map-approximate-street = Bij benadering: de straat is gevonden, niet het huisnummer
+location-map-approximate-locality = Bij benadering: ergens in { $place }
+location-map-approximate-town = Bij benadering: de plaats is gevonden, niet het adres
+location-map-approximate-place = Bij benadering: controleer de wijk
+location-map-approximate-unknown = Bij benadering: het adres is niet precies gevonden
+location-map-pin-approximate = { $label }, bij benadering
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Sleep de speld, of gebruik de pijltjestoetsen, om hem te verplaatsen.
+location-map-cluster = { $count } plaatsen dicht bij elkaar. Zoom in om ze afzonderlijk te zien.
+location-map-unavailable = De kaartachtergrond kan nu niet worden geladen.
+location-map-open-in-maps = Openen in Maps
+location-map-credits = Kaartbronnen
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Voer een adres in om te zoeken.
+location-search-text-too-long = Een adres mag hoogstens { $max } tekens lang zijn.
+location-search-postal-address = Een postbus is een plek waar post wordt opgehaald, geen plek op de kaart. Zoek in plaats daarvan op het straatadres.
+location-search-not-found = Geen adres gevonden. Controleer de straat, de plaats en de postcode.
+location-search-unreadable = Dit lijkt geen adres. Probeer een straat, een plaats en een postcode.
+location-search-country-not-covered = Deze server kan geen adressen in dat land zoeken.
+location-search-country-needed = Kies in welk land u wilt zoeken.
+location-search-unknown-country = Dit land herkent deze server niet. Gebruik een code van twee letters, zoals AU.
+location-search-off = Zoeken op adres staat hier niet aan.
+
+# Locaties importeren: locaties en de plekken erin, uit een spreadsheet
+# (location 1.2).
+# MT: pending native review (nl-NL)
+csv-import-type-sites = Locaties en plekken
+# MT: pending native review (nl-NL)
+import-field-sites-name = Naam
+# MT: pending native review (nl-NL)
+import-field-sites-code = Code
+# MACHINE TRANSLATION, pending native review
+import-field-sites-client = Klant
+# MT: pending native review (nl-NL)
+import-field-sites-external-ref = Externe referentie
+# MT: pending native review (nl-NL)
+import-field-sites-kind = Soort
+# MT: pending native review (nl-NL)
+import-field-sites-status = Status
+# MT: pending native review (nl-NL)
+import-field-sites-street = Straat
+# MT: pending native review (nl-NL)
+import-field-sites-city = Plaats
+# MT: pending native review (nl-NL)
+import-field-sites-region = Provincie of regio
+# MT: pending native review (nl-NL)
+import-field-sites-postal-code = Postcode
+# MT: pending native review (nl-NL)
+import-field-sites-country = Land
+# MT: pending native review (nl-NL)
+import-field-sites-latitude = Breedtegraad
+# MT: pending native review (nl-NL)
+import-field-sites-longitude = Lengtegraad
+# MT: pending native review (nl-NL)
+import-field-sites-time-zone = Tijdzone
+# MT: pending native review (nl-NL)
+import-field-sites-residential = Woning
+# MT: pending native review (nl-NL)
+import-field-sites-resident = Bewoner
+# MT: pending native review (nl-NL)
+import-field-sites-notes = Notities
+# MT: pending native review (nl-NL)
+import-field-sites-parent = Bovenliggende plek
+# MT: pending native review (nl-NL)
+import-field-sites-location = Plek
+# MT: pending native review (nl-NL)
+import-field-sites-location-kind = Soort plek
+# MT: pending native review (nl-NL)
+import-sites-status-planned = Gepland
+# MT: pending native review (nl-NL)
+import-sites-status-active = Actief
+# MT: pending native review (nl-NL)
+import-sites-status-closed = Gesloten
+# MT: pending native review (nl-NL)
+import-options-match-sites = Elke rij zoekt zijn locatie op externe referentie, dan op code, dan op naam. Een rij die er geen vindt, maakt een nieuwe locatie.
+# MT: pending native review (nl-NL)
+import-map-summary-match-sites = Locaties zoeken op externe referentie, code of naam
+# MT: pending native review (nl-NL)
+import-map-create-heading-sites = Nieuwe locaties hebben { $fields } nodig
+# MT: pending native review (nl-NL)
+import-map-create-sites = Niets levert { $count ->
+    [one] dit
+   *[other] deze
+   }, dus rijen die een locatie vinden werken die bij, en rijen voor nieuwe locaties worden gemeld bij Controleren.
+# MT: pending native review (nl-NL)
+import-map-detect-sites = Dit bestand heeft de kolommen { $headers }. Importeert u locaties?
+# MT: pending native review (nl-NL)
+import-map-switch-sites = Overschakelen naar locaties
+# MT: pending native review (nl-NL)
+import-map-switch-sites-help = Kolommen worden opnieuw gekoppeld voor locaties.
+# MT: pending native review (nl-NL)
+import-template-sites-help = Zet elke plek op een locatie op een eigen rij met de naam van de locatie, als pad vanaf het hoogste niveau, zoals Verdieping 2 > Serverruimte. Rijen mogen de gegevens van de locatie herhalen of leeg laten.
+
+# Plaatsen: boom van vestigingen, pagina van een vestiging en locaties (location 1.2, P11) (machine, nog na te lezen door een moedertaalspreker).
+nav-places = Plaatsen
+nav-group-more = Meer
+route-title-places = Plaatsen
+route-title-place-view = Plaats
+search-entity-type-sites = Vestigingen
+search-entity-type-site-locations = Locaties
+search-global-filter-places = Plaatsen
+places-title = Plaatsen
+places-add = Toevoegen
+places-add-place = Een plaats toevoegen
+places-find = Een plaats zoeken
+places-find-none = Geen plaats met de naam “{ $query }”.
+places-segment-label = Tonen
+places-segment-sites = Vestigingen
+places-segment-jobs = Klussen
+places-empty = Hier staat nog niets. Plaatsen verschijnen zodra klussen en assets een adres krijgen.
+places-choose = Kies een plaats om te zien waar die is en wat er staat.
+places-archived = Gearchiveerd
+places-archived-note = Gearchiveerd. Blijft in de geschiedenis en wordt niet meer aangeboden in keuzelijsten.
+places-show-archived = { $count ->
+        [one] 1 gearchiveerde vestiging tonen
+       *[other] { $count } gearchiveerde vestigingen tonen
+    }
+places-hide-archived = Gearchiveerde vestigingen verbergen
+places-only-on-map = Alleen tonen wat op de kaart staat
+places-no-fixed-address = Geen vast adres
+places-site-home = Een woning
+places-job-address = Een adres
+places-count-assets = { $count ->
+        [one] 1 asset
+       *[other] { $count } assets
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 open ticket
+       *[other] { $count } open tickets
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 andere klus hier
+       *[other] { $count } andere klussen hier
+    }
+places-count-standins = { $count ->
+        [one] 1 vervanger
+       *[other] { $count } vervangers
+    }
+places-count-sites = { $count ->
+        [one] 1 vestiging
+       *[other] { $count } vestigingen
+    }
+places-count-jobs = { $count ->
+        [one] 1 klus
+       *[other] { $count } klussen
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 klus vandaag
+       *[other] { $count } klussen vandaag
+    }
+places-jobs-earlier = Eerder
+places-jobs-today = Vandaag
+places-jobs-tomorrow = Morgen
+places-jobs-later = Later
+places-jobs-none = Geen dag
+places-jobs-here = Andere klussen hier
+places-map-sites = Kaart van vestigingen
+places-map-jobs = Kaart van open klussen
+places-map-of = Kaart van { $name }
+places-tree-expand = Tonen wat er in { $name } zit
+places-tree-collapse = Verbergen wat er in { $name } zit
+places-sheet-resize = Lijst groter of kleiner maken
+places-back-to-list = Terug naar de lijst
+places-open-page = Pagina openen
+places-open-ticket = Ticket openen
+places-move-pin = Speld verplaatsen
+places-set-pin = Speld plaatsen
+places-pin-title = Speld voor { $name }
+places-pin-use = Deze plek gebruiken
+places-pin-remove = Speld verwijderen
+places-here-now = Hier nu
+places-inside = Binnen
+places-inside-empty = Nog geen locaties binnen.
+places-inside-add-short = Toevoegen
+places-save-failed = Dat kon niet worden opgeslagen. Probeer het opnieuw.
+places-off-title = Plaatsen staat uit
+places-off-body = Plaatsen staat uit in deze werkruimte. De vestigingen en locaties blijven bewaard en komen terug zodra een beheerder Plaatsen weer aanzet.
+places-off-back = Terug naar het dashboard
+places-missing-title = Deze plaats is er niet
+places-missing-body = Mogelijk is de plaats verwijderd, of klopt de link niet.
+places-section-where = Waar het is
+places-section-getting-in = Hoe je binnenkomt
+places-notes-label = Toegang
+places-notes-hint = Parkeren, receptie, sleutels, wie je moet vragen. Alleen voor medewerkers.
+places-notes-add = Notities over de toegang toevoegen
+places-standins = Vervangers hier
+places-standin-since = sinds { $date }
+# MT: pending native review (nl-NL)
+places-standin-for = voor { $original }
+places-open-tickets = Open tickets
+places-assets = Assets
+places-assets-all = Alle
+places-assets-by-location = Assets per locatie
+places-assets-empty = Hier is niets vastgelegd.
+places-assets-no-location = Niet in een locatie
+places-assets-show-all = Alle { $count } tonen
+places-fact-client = Klant
+places-fact-time-zone = Tijdzone
+places-fact-contact = Contact
+places-menu = Acties voor deze plaats
+places-menu-edit-site = Vestiging bewerken
+places-menu-arrange = Indelen wat binnen is
+places-menu-archive = Vestiging archiveren
+places-menu-restore = Vestiging herstellen
+places-menu-delete-location = Locatie verwijderen
+places-archive-title = { $name } archiveren?
+places-archive-body = De vestiging verdwijnt uit de boom en de keuzelijsten. De geschiedenis blijft en herstellen kan altijd.
+places-site-add-title = Een plaats toevoegen
+places-site-edit-title = Vestiging bewerken
+places-site-name = Naam
+places-site-name-placeholder = Hoofdkantoor
+places-site-name-required = Geef de plaats een naam.
+places-site-address = Adres
+places-site-street = Straat en huisnummer
+places-site-address-hint = Laat het adres leeg voor een plaats die beweegt, zoals een bestelbus.
+places-site-city = Plaats
+places-site-region = Provincie of regio
+places-site-postal-code = Postcode
+places-site-country = Land
+places-site-residential = Dit is iemands woning
+places-site-residential-hint = Het adres van een woning blijft bij medewerkers en wordt teruggebracht tot de plaats als de gegevens van die persoon worden gewist.
+places-site-resident = Wie hier woont
+places-site-resident-placeholder = Zoek personen
+places-site-resident-hint = Als de gegevens van deze persoon worden gewist, wordt deze woning dan gevonden, wat het adres ook zegt.
+places-homes-foot = { $count ->
+        [one] { $count } woning vermeldt niet wie er woont
+       *[other] { $count } woningen vermelden niet wie er woont
+    }
+places-homes-all = Alle vestigingen tonen
+places-inside-title = Binnen { $name }
+places-inside-tabs = Wat wil je doen
+places-inside-tab-arrange = Indelen
+places-inside-tab-type = Typen
+places-inside-tab-catalogue = Catalogus
+places-inside-tab-assets = Uit assets
+places-inside-none = Nog niets binnen. Voeg locaties toe door ze te typen, uit de catalogus, of uit wat assets al vermelden.
+places-inside-type-label = Locaties binnen { $name }
+places-inside-type-hint = Eén per regel. Spring een regel in om die in de regel erboven te plaatsen. Een geplakte lijst werkt ook.
+places-inside-type-placeholder = Verdieping 1
+      Receptie
+      Studio A
+    Verdieping 2
+places-inside-add = Locaties toevoegen
+places-inside-add-count = { $count ->
+        [one] 1 locatie toevoegen
+       *[other] { $count } locaties toevoegen
+    }
+places-inside-added = { $count ->
+        [one] 1 locatie toegevoegd.
+       *[other] { $count } locaties toegevoegd.
+    }
+places-inside-added-reused = { $count } toegevoegd. { $reused } bestonden al.
+places-inside-moved-assets = { $count ->
+        [one] 1 asset verplaatst.
+       *[other] { $count } assets verplaatst.
+    }
+places-inside-catalogue-hint = Kies een indeling, vink aan wat deze plaats heeft en hernoem wat je wilt. Alleen wat je aanvinkt wordt toegevoegd.
+places-inside-catalogue-name = Naam voor { $name }
+places-inside-assets-hint = Locaties die getypt staan op assets die nog niet bij een vestiging staan. Vink aan wat binnen { $name } ligt.
+places-inside-assets-none = Elke asset met een getypte locatie staat al bij een vestiging.
+places-inside-assets-move = Die assets ook hierheen verplaatsen
+places-inside-assets-move-hint = Alleen assets die nog niet bij een vestiging staan. De tekst blijft als notitie op elke asset.
+places-inside-move-up = { $name } omhoog
+places-inside-move-down = { $name } omlaag
+places-inside-move-in = { $name } in de regel erboven plaatsen
+places-inside-move-out = { $name } een niveau naar buiten
+places-inside-rename = { $name } hernoemen
+places-inside-done = Klaar
+places-inside-delete-title = { $name } verwijderen?
+places-inside-delete-body = Assets en tickets die hier staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+places-inside-delete-body-inside = { $count ->
+        [one] De locatie die erin zit wordt ook verwijderd. Assets en tickets die daar staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+       *[other] De { $count } locaties die erin zitten worden ook verwijderd. Assets en tickets die daar staan blijven bij de vestiging. Dit kan niet ongedaan worden gemaakt.
+    }
+places-timeline = Tijdlijn
+places-timeline-filter = Tonen in de tijdlijn
+places-timeline-filter-all = Alles
+places-timeline-filter-moves = Verplaatsingen
+# MT: pending native review (nl-NL)
+places-timeline-filter-standins = Vervangers
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Werk
+places-timeline-filter-changes = Wijzigingen
+places-timeline-empty = Hier is nog niets gebeurd.
+places-timeline-older = Oudere tonen
+places-timeline-an-asset = Een asset
+places-timeline-a-ticket = Een ticket
+places-timeline-arrived = { $asset } is aangekomen
+places-timeline-arrived-from = { $asset } is aangekomen van { $from }
+places-timeline-left = { $asset } is vertrokken
+places-timeline-left-for = { $asset } is vertrokken naar { $to }
+places-timeline-moved = { $asset } is verplaatst
+places-timeline-moved-to = { $asset } is verplaatst naar { $to }
+places-timeline-from = van { $from }
+places-timeline-work = Werk aan { $asset }
+places-timeline-added = Toegevoegd aan Nosdesk
+places-timeline-location-added = { $name } toegevoegd
+places-timeline-archived = Gearchiveerd
+places-timeline-restored = Hersteld
+# MT: pending native review (nl-NL)
+places-timeline-standin-started = { $standin } vervangt { $original }
+# MT: pending native review (nl-NL)
+places-timeline-standin-ended = { $standin } vervangt { $original } niet meer
+# MT: pending native review (nl-NL)
+places-timeline-standin-days = { $count ->
+    [one] { $count } dag
+   *[other] { $count } dagen
+}
+places-timeline-edited = Gegevens gewijzigd
+places-timeline-changed = Gewijzigd: { $what }
+places-change-name = naam
+places-change-address = adres
+places-change-pin = speld
+places-change-notes = notities
+places-change-code = code
+places-change-kind = soort
+places-change-status = status
+places-change-time-zone = tijdzone
+places-change-residential = woningmarkering
+places-change-external-ref = referentie
+places-change-parent = positie
+places-catalogue-office = Kantoor
+places-catalogue-office-reception = Receptie
+places-catalogue-office-meeting-room = Vergaderruimte
+places-catalogue-office-comms-room = Serverruimte
+places-catalogue-office-store-room = Magazijn
+places-catalogue-office-kitchen = Keuken
+places-catalogue-levels = Verdiepingen
+places-catalogue-levels-ground-floor = Begane grond
+places-catalogue-levels-level-1 = Verdieping 1
+places-catalogue-levels-level-2 = Verdieping 2
+places-catalogue-levels-basement = Kelder
+places-catalogue-school = School
+places-catalogue-school-front-office = Administratie
+places-catalogue-school-block-a = Gebouw A
+places-catalogue-school-room-1 = Lokaal 1
+places-catalogue-school-room-2 = Lokaal 2
+places-catalogue-school-library = Bibliotheek
+places-catalogue-school-hall = Aula
+places-catalogue-broadcast = Omroep
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Regiekamer
+places-catalogue-broadcast-rack-room = Rackruimte
+places-catalogue-broadcast-edit-suite = Montageruimte
+places-catalogue-workshop = Werkplaats
+places-catalogue-workshop-bench = Werkbank
+places-catalogue-workshop-loan-shelf = Uitleenplank
+places-catalogue-workshop-quarantine = Quarantaine
+places-catalogue-workshop-parts-store = Onderdelenmagazijn
+
+# Plaatsen: de plaatskiezer, de plaats van een ticket en van een asset, verplaatsingen, vervangers en de plaats in Mijn dag (location 1.2, P10) (machine, nog na te kijken door moedertaalspreker).
+place-picker-aria = Een plaats kiezen
+place-picker-title = Plaats
+place-picker-back = Terug
+place-picker-find = Zoek een plaats of adres
+place-picker-find-names = Zoek een plaats
+place-picker-for = Voor { $name }
+place-picker-address-home = Thuis
+place-picker-address-work = Werk
+place-picker-address-other = Ander adres
+place-picker-works-at = Werkt bij
+place-picker-sites = Vestigingen
+place-picker-more-sites = { $count ->
+    [one] Nog 1 vestiging. Typ om die te vinden.
+   *[other] Nog { $count } vestigingen. Typ om er een te vinden.
+}
+place-picker-more-matches = { $count ->
+    [one] Nog 1 resultaat. Typ verder om te verfijnen.
+   *[other] Nog { $count } resultaten. Typ verder om te verfijnen.
+}
+place-picker-recent = Recent
+place-picker-drop-pin = Zet een speld op de kaart
+place-picker-name-this = Deze plaats een naam geven
+place-picker-search-addresses = Adressen zoeken voor “{ $query }”
+place-picker-no-match-search = Geen plaats met de naam “{ $query }”. Zoek in adressen
+place-picker-no-match = Geen plaats met de naam “{ $query }”.
+place-picker-use-typed = “{ $query }” gebruiken zoals getypt
+place-picker-addresses = Adressen
+place-picker-searching = Adressen zoeken
+place-picker-search-failed = De adreszoeker gaf geen antwoord. Probeer het opnieuw.
+place-picker-search-in = Zoeken in { $country }
+place-picker-precision-house = Huisnummer
+place-picker-precision-house-unconfirmed = Huisnummer, bij benadering: controleer de wijk
+place-picker-precision-street = Alleen de straat, bij benadering
+place-picker-precision-town = Alleen de plaats, bij benadering
+place-picker-declined-po-box = Een postbus kan niet op een kaart worden gezet.
+place-picker-declined-not-found-pin = Geen adres gevonden. Controleer de straat, plaats en postcode, of zet een speld.
+place-picker-declined-not-found-plain = Geen adres gevonden. Controleer de straat, plaats en postcode.
+place-picker-declined-unreadable = Dat lijkt geen adres. Probeer een straat, een plaats en een postcode.
+place-picker-declined-country-pin = Adressen zoeken is nog niet beschikbaar voor { $country }. Zet in plaats daarvan een speld.
+place-picker-declined-country-plain = Adressen zoeken is nog niet beschikbaar voor { $country }.
+place-picker-declined-country-unnamed-pin = Adressen zoeken is nog niet beschikbaar voor dat land. Zet in plaats daarvan een speld.
+place-picker-declined-country-unnamed-plain = Adressen zoeken is nog niet beschikbaar voor dat land.
+place-picker-declined-country-needed = In welk land ligt het?
+place-picker-declined-off = Adressen zoeken staat hier niet aan.
+place-picker-empty = Nog geen plaatsen. Zoek een vestiging op naam, of voeg er een toe in Plaatsen.
+place-picker-empty-sites = Nog geen vestigingen. Voeg er een toe in Plaatsen en kies die dan hier.
+place-picker-where-at = Waar bij { $site }?
+place-picker-anywhere = Ergens bij { $site }
+place-picker-use-place = Deze plaats gebruiken
+place-picker-pin-title = Een speld zetten
+place-picker-pin-hint = Verschuif de kaart om de plek te kiezen
+place-picker-pin-exact = Een speld die je zelf zet is exact.
+place-picker-use-where-i-am = Gebruik waar ik ben
+place-picker-locate-failed = Je positie is niet gevonden. Verschuif de kaart.
+place-picker-dropped-pin = Gezette speld
+place-picker-name-title = Deze plaats een naam geven
+place-picker-name-label = Naam
+place-picker-name-placeholder = Hoofdkantoor
+place-picker-name-why = Met een naam kun je de plaats opnieuw kiezen.
+place-picker-name-why-site = De plaats van een asset heeft een naam nodig, zodat die terug te vinden en opnieuw te kiezen is.
+place-picker-name-save = Opslaan
+place-picker-name-failed = Die plaats kon niet worden opgeslagen. Probeer het opnieuw.
+ticket-place-heading = Plaats
+ticket-place-add = Plaats toevoegen
+ticket-place-change = Wijzigen
+ticket-place-remove = De plaats verwijderen
+ticket-place-use = Gebruiken voor deze klus
+ticket-place-update = Bijwerken
+ticket-place-keep = Behouden
+ticket-place-site-moved = { $site } is verhuisd op { $date }. Deze klus bijwerken?
+ticket-place-the-site = De vestiging
+ticket-place-the-requester = de aanvrager
+ticket-place-suggested = Suggestie: adres van { $name } ({ $kind })
+ticket-place-suggested-plain = Suggestie: adres van de aanvrager ({ $kind })
+ticket-place-pin-only = Een speld op de kaart
+ticket-place-open-place = Deze plaats openen
+ticket-place-call = { $name } bellen
+ticket-place-call-plain = Bellen
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 andere klus hier
+   *[other] { $count } andere klussen hier
+}
+ticket-place-save-failed = De plaats kon niet worden opgeslagen. Probeer het opnieuw.
+ticket-place-remove-failed = De plaats kon niet worden verwijderd. Probeer het opnieuw.
+asset-place-heading = Plaats
+asset-place-move = Verplaatsen
+asset-place-set = Plaats instellen
+asset-place-none = Nog geen plaats
+asset-place-away = Niet op de gebruikelijke plaats
+asset-place-away-since = Niet op de gebruikelijke plaats sinds { $date }
+asset-place-now-at = Nu bij
+asset-place-usually = Gewoonlijk
+asset-place-note = Locatie zoals getypt
+asset-place-standing-in-for = Vervangt tijdelijk
+asset-place-is-standing-in = vervangt het tijdelijk
+asset-move-title = { $name } verplaatsen
+asset-move-title-many = { $count ->
+    [one] { $count } asset verplaatsen
+   *[other] { $count } assets verplaatsen
+}
+asset-move-bulk-action = { $count ->
+    [one] { $count } asset verplaatsen
+   *[other] { $count } assets verplaatsen
+}
+asset-move-back-many = Verplaatsen
+asset-move-to = Naar
+asset-move-to-placeholder = Kies een plaats
+asset-move-when = Wanneer
+asset-move-note = Notitie
+asset-move-note-placeholder = Optioneel
+asset-move-usual = Dit is vanaf nu de gebruikelijke plaats
+asset-move-usual-many = Dit is vanaf nu hun gebruikelijke plaats
+asset-move-usual-on = Deze plaats wordt waar het thuishoort.
+asset-move-usual-off = Een uitstap: de gebruikelijke plaats blijft zoals die is.
+# MACHINE TRANSLATION, pending native review
+asset-move-usual-on-many = Deze plaats wordt waar ze thuishoren.
+asset-move-usual-off-many = Een uitstap: hun gebruikelijke plaatsen blijven zoals ze zijn.
+asset-move-submit = Verplaatsen
+asset-move-failed = Die verplaatsing kon niet worden opgeslagen. Probeer het opnieuw.
+asset-move-already-there = { $name } staat al bij { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } asset verplaatst
+   *[other] { $count } assets verplaatst
+}
+asset-move-done-many-some = { $moved } verplaatst, { $there } stonden er al
+asset-standin-something = Iets
+asset-standin-this-asset = dit asset
+asset-standin-end = Vervanging beëindigen
+asset-standin-end-title = De tijdelijke vervanging beëindigen
+asset-standin-end-return-original = { $asset } terugzetten op de gebruikelijke plaats
+asset-standin-end-return-standin = { $standin } terugsturen naar de gebruikelijke plaats
+asset-standin-end-hint = Vink een regel uit om dat item te laten staan waar het is.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Beide blijven waar ze zijn, want geen van beide heeft een gebruikelijke plaats om naar terug te gaan.
+asset-standin-end-failed = De vervanging kon niet worden beëindigd. Probeer het opnieuw.
+asset-standin-where-going = Waar gaat het heen?
+asset-standin-where-going-placeholder = Kies een plaats, of laat het staan waar het is
+asset-standin-where-going-clear = Plaats wissen
+asset-standin-while-away = Vervanger zolang het weg is
+asset-standin-find = Zoek een asset
+asset-standin-none-found = Geen beschikbaar asset gevonden.
+asset-standin-change = Wijzigen
+asset-standin-describe-instead = Niet in Nosdesk? Beschrijf het dan
+asset-standin-choose-instead = Toch een asset kiezen
+asset-standin-describe-label = Beschrijf de vervanger
+asset-standin-describe-placeholder = Huur van Videocraft, serienummer 88214
+asset-standin-described-hint = Eén regel. Die staat bij { $asset } en bij de plaats, zonder eigen pagina.
+asset-standin-goes-to = Gaat naar { $place }, waar { $asset } nu staat.
+asset-standin-goes-nowhere = { $asset } heeft nog geen plaats, dus de vervanger blijft waar die is.
+asset-standin-set-status = { $standin } op In gebruik zetten
+asset-standin-copy-assignment = Ook de hoofdgebruiker en groepen van { $asset } geven
+asset-standin-return-usual = { $asset } terugzetten bij { $place }
+asset-standin-return-end = Vervanging beëindigen: { $standin } terugsturen naar { $place }
+asset-standin-return-end-came-from = Vervanging beëindigen: { $standin } terugsturen naar waar het vandaan kwam
+asset-standin-return-end-described = Vervanging beëindigen: { $standin }
+asset-standin-return-hint = Laat de vervanging uitgevinkt om { $standin } te laten staan tot iemand het ophaalt.
+asset-standin-timeline-left-for-repair = Weg voor reparatie. { $standin } vervangt het
+asset-standin-timeline-returned-ended = Terug bij { $place }. Vervanging beëindigd
+asset-standin-timeline-ended-returned = Vervanging beëindigd. Terug bij { $place }
+asset-standin-timeline-became-replacement = Is de definitieve vervanger van { $original } geworden
+asset-standin-timeline-replaced-by-standin = Vervanging beëindigd. { $standin } is de definitieve vervanger geworden
+asset-standin-timeline-cancelled = Vervanging geannuleerd
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } is weg voor reparatie. { $standin } vervangt het
+places-timeline-standin-became-replacement = { $standin } is de definitieve vervanger van { $original } geworden
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.
+
+# Plaatsen 1.2: de suggesties op de kaart van een ticket en de woningmarkering op een adres of speld (machine, nog na te kijken door moedertaalspreker).
+ticket-place-suggested-work = Suggestie: waar { $name } werkt
+ticket-place-suggested-work-plain = Suggestie: waar de aanvrager werkt
+ticket-place-suggested-client-site = Suggestie: de enige vestiging van { $client }
+ticket-place-suggested-client-site-plain = Suggestie: de enige vestiging van hun klant
+ticket-place-home = Dit is iemands woning
+ticket-place-home-hint = Alleen medewerkers zien dit adres. Als de gegevens van de aanvrager worden gewist, wordt een woning teruggebracht tot de plaats. Een bedrijf blijft staan, tenzij het ook het thuisadres is.
+ticket-place-marker-failed = De plaats kon niet worden gemarkeerd. Probeer het opnieuw.
+# End of location 1.2, card suggestions and home marker.
+
+# Plaatsen 1.2: waar iemand werkt, op de pagina van een persoon, in de lijst met personen en bij het importeren van personen (machine, nog na te kijken door moedertaalspreker).
+user-work-title = Werk
+user-work-site-title = Werkt bij
+user-work-site-placeholder = Kies een vestiging
+user-work-site-clear = Wissen waar deze persoon werkt
+user-work-site-none = Niet ingesteld
+user-work-site-hint = Hun tickets stellen deze plaats als eerste voor.
+user-work-site-archived = Deze vestiging is gearchiveerd. Ze blijft hier staan, en hun tickets stellen haar niet meer voor.
+user-work-site-save-failed = Waar deze persoon werkt kon niet worden opgeslagen. Probeer het opnieuw.
+user-mgmt-column-works-at = Werkt bij
+import-field-users-works-at = Werkt bij
+# End of location 1.2, where someone works.
+
+# Klanten: de organisaties die een werkruimte bedient, hun pagina en domeinen, en de klant van een persoon, vestiging, asset en ticket (location 1.2, P15) (machine, nog na te kijken door moedertaalspreker).
+nav-clients = Klanten
+route-title-clients = Klanten
+route-title-client-view = Klant
+search-entity-type-clients = Klanten
+clients-title = Klanten
+clients-add = Klant toevoegen
+clients-find = Klant zoeken
+clients-find-none = Geen klant met de naam “{ $query }”.
+clients-empty-title = Nog geen klanten
+clients-empty-body = Een klant is een organisatie waarvoor u het werk doet. De naam staat op de vestigingen, personen, assets en tickets van de klant, zodat u alles van die klant op één plek ziet en het “Hoofdkantoor” van twee klanten uit elkaar houdt.
+clients-first-note = Zodra u een klant toevoegt, zien aanvragers alleen de vestigingen van hun eigen klant. Vestigingen die bij geen enkele klant horen, zijn dan alleen zichtbaar voor medewerkers.
+clients-col-name = Naam
+clients-col-sites = Vestigingen
+clients-col-people = Personen
+clients-col-assets = Assets
+clients-col-open-tickets = Open tickets
+clients-count-sites = { $count ->
+        [one] 1 vestiging
+       *[other] { $count } vestigingen
+    }
+clients-count-people = { $count ->
+        [one] 1 persoon
+       *[other] { $count } personen
+    }
+clients-holds-nothing = Nog niets
+clients-holds-nothing-long = Nog niets draagt de naam van deze klant. Geef de klant een vestiging, personen, assets of tickets.
+clients-show-archived = { $count ->
+        [one] 1 gearchiveerde klant tonen
+       *[other] { $count } gearchiveerde klanten tonen
+    }
+clients-hide-archived = Gearchiveerde klanten verbergen
+clients-show-all = Alle { $count } tonen
+clients-save-failed = Die wijziging kon niet worden opgeslagen. Probeer het opnieuw.
+clients-form-add-title = Klant toevoegen
+clients-form-edit-title = Klant bewerken
+clients-form-name = Naam
+clients-form-name-placeholder = Acme Vracht
+clients-form-name-required = Geef de klant een naam.
+clients-form-name-taken = Een andere klant heeft die naam al.
+clients-form-code = Code
+clients-form-code-hint = Een korte naam voor lijsten, zoals ACME. Optioneel.
+clients-form-code-taken = Een andere klant heeft die code al.
+clients-form-notes = Notities
+clients-form-notes-hint = Alleen voor medewerkers: contracten, wie te bellen, alles wat het weten waard is.
+clients-notes-add = Notities over deze klant toevoegen
+clients-archived-note = Gearchiveerd. De vestigingen, personen, assets en tickets houden de naam, maar de klant staat niet meer in keuzelijsten en de domeinen brengen niemand nieuw binnen.
+clients-menu = Acties voor klant
+clients-menu-edit = Gegevens bewerken
+clients-menu-domains = Domeinen bewerken
+clients-menu-archive = Archiveren
+clients-menu-restore = Herstellen
+clients-archive-title = { $name } archiveren?
+clients-archive-body = De klant verdwijnt uit keuzelijsten en zoekresultaten. Alles wat de naam draagt, houdt die, en de domeinen brengen niemand nieuw binnen. U kunt de klant later herstellen.
+clients-missing-title = Deze klant is er niet
+clients-missing-body = De klant is misschien verwijderd, of u hebt er geen toegang toe.
+clients-sites = Vestigingen
+clients-sites-empty = Nog geen vestigingen.
+clients-add-site = Vestiging toevoegen
+clients-people = Personen
+clients-people-source-domain = { $count ->
+        [one] 1 via het e-maildomein
+       *[other] { $count } via het e-maildomein
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 toegevoegd door medewerkers
+       *[other] { $count } toegevoegd door medewerkers
+    }
+clients-people-source-import = { $count ->
+        [one] 1 uit een import
+       *[other] { $count } uit een import
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 uit de directory
+       *[other] { $count } uit de directory
+    }
+clients-fact-code = Code
+clients-fact-external-ref = Externe referentie
+clients-fact-source = Afkomstig van
+clients-fact-source-import = Een import
+clients-fact-added = Toegevoegd
+clients-picker-none = Geen klant
+clients-picker-archived = { $name } (gearchiveerd)
+clients-picker-find = Klant zoeken
+clients-picker-no-match = Geen klant gevonden.
+clients-domains-heading = Domeinen
+clients-domains-add-short = Toevoegen
+clients-domains-rule = Personen met een geverifieerd adres op deze domeinen worden automatisch lid.
+clients-domains-empty = Voeg de e-maildomeinen van de klant toe; personen met een geverifieerd adres daarop worden automatisch lid van de klant.
+clients-domains-title = Domeinen van { $client }
+clients-domains-explain = Personen met een e-mailadres op een van deze domeinen worden lid van { $client } zodra dat adres hier is geverifieerd: ze zijn ermee ingelogd, hebben gereageerd op een e-mail naar dat adres, of uw inlogprovider of directory staat ervoor in. Tot die tijd wachten ze, en ze worden lid zodra het zover is. Niemand wordt uit een andere klant gehaald.
+clients-domains-archived = { $client } is gearchiveerd, dus de domeinen brengen niemand binnen tot de klant is hersteld.
+clients-domains-add-label = Domein toevoegen
+clients-domains-add-placeholder = example.com
+clients-domains-add = Toevoegen
+clients-domains-remove = { $domain } verwijderen
+clients-domains-none = Geen domeinen. Personen worden alleen lid van deze klant als medewerkers ze toevoegen.
+clients-domains-not-a-domain = “{ $domain }” is geen domein.
+clients-domains-check-failed = Die wijziging kon niet worden gecontroleerd. Probeer het opnieuw.
+clients-domains-joining = { $count ->
+        [one] 1 persoon wordt nu lid van { $client }
+       *[other] { $count } personen worden nu lid van { $client }
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 wordt lid zodra het adres is geverifieerd
+       *[other] { $count } worden lid zodra hun adres is geverifieerd
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 blijft bij een andere klant
+       *[other] { $count } blijven bij een andere klant
+    }
+clients-domains-nobody-yet = Nog niemand hier heeft een adres op dit domein.
+clients-domains-leaving = { $count ->
+        [one] 1 persoon die via { $domains } lid werd, verlaat { $client }.
+       *[other] { $count } personen die via { $domains } lid werden, verlaten { $client }.
+    }
+clients-domains-removed-nobody = Niemand werd lid via { $domains }, dus niemand vertrekt.
+clients-domains-joined = { $count ->
+        [one] 1 persoon is lid geworden van { $client }.
+       *[other] { $count } personen zijn lid geworden van { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 persoon heeft { $client } verlaten.
+       *[other] { $count } personen hebben { $client } verlaten.
+    }
+places-our-places = Onze plaatsen
+places-client-label = Klant
+places-client-no-sites = Nog geen vestigingen
+places-add-client = Klant toevoegen
+places-site-client = Klant
+places-site-client-hint = Van wie de vestiging is. Een aanvrager ziet de vestigingen van de eigen klant.
+user-client-title = Klant
+user-client-hint = Bij welke klant deze persoon hier hoort. Iemand kan ook lid worden via een geverifieerd e-maildomein.
+user-client-set-by-hand = Handmatig ingesteld: blijft bij { $client }, wat het e-maildomein ook is.
+asset-client-heading = Klant
+asset-client-none = Van ons
+asset-client-hint = Van wie de asset is, waar die ook staat.
+asset-client-save-failed = De klant kon niet worden opgeslagen. Probeer het opnieuw.
+asset-move-client-hint = Overgenomen van de vestiging de eerste keer dat het een plaats krijgt. Latere verplaatsingen laten het ongemoeid.
+ticket-detail-prop-client = Klant
+admin-rule-conditions-field-ticket-client = Klant
+admin-rule-conditions-field-ticket-requester-client = Klant van de aanvrager
+admin-rule-conditions-field-ticket-client-id = Klant
+# End of location 1.2, P15.
+
+# Plaatsen: de kaarten. De kaart onder iemands adres, en Mijn dag naast de kaart (location 1.2, P12) (machine, na te lezen door een moedertaalspreker).
+user-addresses-show-map = Kaart tonen
+user-addresses-hide-map = Kaart verbergen
+user-addresses-not-placed = Dit adres kon niet op de kaart worden gezet.
+user-addresses-drop-pin = Een speld zetten
+user-addresses-pin-failed = Die speld kon niet worden opgeslagen. Probeer het opnieuw.
+plan-day-show-map = De dag op een kaart tonen
+plan-day-show-list = De dag alleen als lijst tonen
+plan-day-map-label = De taken van de dag, genummerd in de volgorde van de dag
+plan-row-pin = Speld { $order } op de kaart
+job-place-suggested = Suggestie: { $place }
+location-map-pin-suggested = { $name }, suggestie
+places-job-suggested = Suggestie. Open het ticket om deze te gebruiken.
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 taak heeft geen speld op de kaart.
+       *[other] { $count } taken hebben geen speld op de kaart.
+    }
+# End of location 1.2, P12.
+# Plaatsen 1.2, P21: de bronnenpagina van de kaart en Beheer > Plaatsen (machine, nog na te kijken door moedertaalspreker).
+location-map-credits-link = Bronnen
+route-title-place-credits = Kaartbronnen
+route-title-admin-places = Plaatsen
+admin-nav-places-title = Plaatsen
+admin-nav-places-description = De kaart, zoeken op adres en hun bronnen
+place-credits-map-heading = De kaart
+place-credits-map-data = Kaartgegevens
+place-credits-basemap = Basiskaart
+place-credits-landcover = Bodembedekking
+place-credits-renderer = Getekend door
+place-credits-tiles-from = Tegels van
+place-credits-map-tiles = Kaarttegels
+place-credits-maps-off = Kaarten staan uit op deze server.
+place-credits-tiles-off = Niet ingesteld op deze server.
+place-credits-archive = Archief { $version }
+place-credits-packs-heading = Zoeken op adres
+place-credits-no-packs = Deze server heeft geen adrespakketten.
+place-credits-pack-no-notice = Bij dit pakket zat geen vermelding.
+place-credits-pack-sources = Alle bronnen
+place-credits-privacy-heading = Privacy
+place-credits-privacy-tiles = Elke kaart laadt zijn tegels van { $host }, dat uw IP-adres en het getoonde gebied ziet. Er wordt geen adres, naam of ticket verstuurd.
+place-credits-privacy-tile-logs = De logs bewaren geen tegelpaden.
+place-credits-privacy-policy = Privacybeleid van Nosdesk
+place-credits-privacy-search = Draait op deze server. Adressen worden nergens heen gestuurd.
+place-credits-privacy-open-in-maps = Stuurt het adres alleen naar Apple Kaarten of Google Maps als u daarvoor kiest.
+admin-places-title = Plaatsen
+admin-places-description = De kaart, zoeken op adres en hun bronnen.
+admin-places-workspace-heading = Deze werkruimte
+admin-places-map = Kaart
+admin-places-map-on-desc = Aan. Kaarten laden tegels van { $host }, en deze server zet adressen, locaties en open klussen op de kaart.
+admin-places-map-on-no-tiles-desc = Aan. Deze server zet adressen, locaties en open klussen op de kaart.
+admin-places-map-off-desc = Uit. Geen kaarten, geen zoeken op adres en geen tegelverzoeken.
+admin-places-map-not-offered = Niet beschikbaar: kaarten staan uit op deze server.
+admin-places-area = Plaatsen in de zijbalk
+admin-places-area-desc = Weggestopt zet het onder Meer. Plaatsen werken hoe dan ook.
+admin-places-area-shown = Zichtbaar
+admin-places-area-tucked = Weggestopt
+admin-places-country = Standaardland
+admin-places-country-from-regional = Uit de regionale instellingen van de werkruimte
+admin-places-country-change = Wijzigen in de regionale instellingen
+admin-places-country-from-locale = Uit de taal van de werkruimte
+admin-places-country-from-only = Het enige land met een adrespakket
+admin-places-country-not-covered = Deze server heeft er geen adrespakket voor
+admin-places-country-none = Geen
+admin-places-country-none-desc = Bij een adres zonder land wordt gevraagd in welk land te zoeken.
+admin-places-feature-error = Deze wijziging kon niet worden opgeslagen. Probeer het opnieuw.
+admin-places-server-heading = Deze server
+admin-places-server-maps = Kaarten
+admin-places-on = Aan
+admin-places-off = Uit
+admin-places-not-read = Niet gelezen zolang kaarten uit staan
+admin-places-server-tiles = Kaarttegels
+admin-places-tiles-off = Niet ingesteld: er worden geen kaarten getekend
+admin-places-server-archive = Tegelarchief
+admin-places-server-packs = Adrespakketten
+admin-places-packs-folder-unset = Geen pakkettenmap ingesteld
+admin-places-packs-folder-unreadable = De pakkettenmap kan niet worden gelezen
+admin-places-packs-none = Geen pakketten in de map
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 pakket
+       *[other] { $packs } pakketten
+    } voor { $countries ->
+        [one] 1 land
+       *[other] { $countries } landen
+    }
+admin-places-hint-enabled = Zet het op true om kaarten te tekenen en op adres te zoeken.
+admin-places-hint-tile-base = Niet ingesteld betekent https://maps.nosdesk.com. Leeg zet tegels uit.
+admin-places-hint-archive = Stel het alleen in om over te stappen op een nieuwer archief op de tegelserver.
+admin-places-hint-packs = Een map met .pack-bestanden, elk met zijn .NOTICE.txt ernaast.
+admin-places-server-privacy = Privacy
+admin-places-privacy-tiles = Tegelverzoeken gaan naar { $host }, dat het IP-adres van elke kijker en het getoonde gebied ziet.
+admin-places-restart = Deze staan in de omgeving van de server en worden bij het starten gelezen. Herstart hem na een wijziging.
+admin-places-packs-heading = Adrespakketten
+admin-places-credits-link = Bronnen en vermeldingen
+admin-places-pack-licence-in-notice = Licentie in de vermelding
+admin-places-pack-no-notice = Geen vermelding. Zet { $file } naast het pakket.
+admin-places-packs-empty = Geen pakketten, dus er wordt niet op adres gezocht.
+admin-places-skipped-unreviewed = Niet doorzocht: de bronnen zijn niet vrijgegeven voor gebruik.
+admin-places-skipped-unreadable = Niet doorzocht: deze versie van Nosdesk kan het niet lezen.
+admin-places-backfill-heading = Op de kaart gezet
+admin-places-backfill-addresses = Adressen van personen
+admin-places-backfill-sites = Locaties
+admin-places-backfill-jobs = Open klussen
+admin-places-backfill-status = Zoeken op de achtergrond
+admin-places-backfill-none = Niets op de kaart te zetten
+admin-places-backfill-placed = { $count } op de kaart
+admin-places-backfill-waiting = { $count } wachtend
+admin-places-backfill-not-found = { $count } niet gevonden
+admin-places-backfill-walking = Wordt nu doorzocht
+admin-places-backfill-walked = Laatst gezocht { $at }
+admin-places-backfill-not-walked = Nog niet gezocht
+admin-places-retry = Opnieuw zoeken
+admin-places-retry-desc =
+    { $count ->
+        [one] Doorzoekt de pakketten opnieuw naar de plaats die niet is gevonden, zoals na het toevoegen van een pakket.
+       *[other] Doorzoekt de pakketten opnieuw naar de { $count } plaatsen die niet zijn gevonden, zoals na het toevoegen van een pakket.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 plaats wordt binnen een minuut opnieuw gezocht.
+       *[other] { $count } plaatsen worden binnen een minuut opnieuw gezocht.
+    }
+admin-places-retry-error = Het zoeken kon niet worden gestart. Probeer het opnieuw.
+admin-places-map-on-title = De kaart aanzetten?
+admin-places-map-on-message = Deze server zet de adressen, locaties en open klussen van de werkruimte op de kaart. Kaarten laden tegels van { $host }, dat het IP-adres van elke kijker en het getoonde gebied ziet.
+admin-places-map-on-message-no-tiles = Deze server zet de adressen, locaties en open klussen van de werkruimte op de kaart.
+admin-places-map-on-confirm = Aanzetten
+admin-places-map-off-title = De kaart uitzetten?
+admin-places-map-off-message = Kaarten en zoeken op adres stoppen voor deze werkruimte. Al geplaatste spelden blijven bewaard, en verborgen.
+admin-places-map-off-confirm = Uitzetten
+# End of location 1.2, P21.
+
+# Plaatsen 1.2: de locaties die op assets getypt stonden voor er plaatsen waren, ingedeeld bij vestigingen en locaties vanuit Plaatsen, en de export van vestigingen naast de import (machine, nog na te kijken door moedertaalspreker).
+places-empty-typed = Je assets zeggen al waar ze staan, in tekst: { $names ->
+        [one] 1 locatie
+       *[other] { $names } locaties
+    } bij { $assets ->
+        [one] 1 asset
+       *[other] { $assets } assets
+    }. Deel ze in bij vestigingen en locaties, dan verschijnen ze hier.
+places-typed-sort = Getypte locaties indelen
+places-typed-foot = { $count ->
+        [one] 1 getypte locatie om in te delen
+       *[other] { $count } getypte locaties om in te delen
+    }
+places-typed-title = Getypte locaties
+places-typed-hint = Assets die nog niet bij een vestiging staan, op de locatie die erop getypt is. Zet namen binnen een vestiging, of maak er een eigen vestiging van. De assets gaan daarheen, en de getypte tekst blijft als notitie op elke asset.
+places-typed-none = Alles is ingedeeld. Elke asset met een getypte locatie staat bij een vestiging.
+places-typed-put-inside = Binnen een vestiging zetten
+places-typed-put-inside-count = { $count ->
+        [one] 1 binnen een vestiging zetten
+       *[other] { $count } binnen een vestiging zetten
+    }
+places-typed-make-site = Er een vestiging van maken
+places-typed-leave-hint = Vink één naam aan om er een vestiging van te maken. Wat je laat staan houdt zijn getypte tekst en blijft op deze lijst.
+places-typed-site-title = Van “{ $text }” een vestiging maken
+places-typed-site-hint = { $count ->
+        [one] 1 asset zegt “{ $text }”. Die gaat naar de nieuwe vestiging, die zijn vaste plaats wordt.
+       *[other] { $count } assets zeggen “{ $text }”. Ze gaan naar de nieuwe vestiging, die hun vaste plaats wordt.
+    }
+places-typed-address-add = Een adres toevoegen (optioneel)
+places-typed-address-clear = Het adres weghalen
+places-typed-address-hint = Laat het leeg voor een plaats zonder vast adres. Je kunt er later een toevoegen.
+places-typed-name-taken = Een andere vestiging heeft die naam al. Geef deze een andere naam, of ga terug en verplaats de assets naar die vestiging.
+places-typed-back = Terug
+places-typed-make-site-save = Vestiging maken
+places-typed-done-inside = { $count ->
+        [0] Toegevoegd aan { $place }. Geen asset hoefde te verhuizen.
+        [one] Toegevoegd aan { $place }, en 1 asset daarheen verplaatst.
+       *[other] Toegevoegd aan { $place }, en { $count } assets daarheen verplaatst.
+    }
+places-typed-done-site = { $count ->
+        [0] { $site } is nu een vestiging. Geen asset hoefde te verhuizen.
+        [one] { $site } is nu een vestiging, en 1 asset is daarheen verplaatst.
+       *[other] { $site } is nu een vestiging, en { $count } assets zijn daarheen verplaatst.
+    }
+places-typed-move-to = Verplaatsen naar { $site }
+places-typed-done-move = { $count ->
+        [0] Geen asset hoefde naar { $site } te verhuizen.
+        [one] 1 asset naar { $site } verplaatst.
+       *[other] { $count } assets naar { $site } verplaatst.
+    }
+place-picker-find-address = Een adres zoeken
+place-picker-type-address = Het adres typen
+place-picker-empty-address = Typ het adres om het te bewaren zoals geschreven.
+import-export-sites = Vestigingen exporteren
+import-export-sites-help = Of begin bij de vestigingen die je hebt: Vestigingen exporteren bewaart ze in deze kolommen, om te bewerken en weer te importeren.
+import-export-sites-failed = De vestigingen konden niet worden geëxporteerd. Probeer het opnieuw.
+# End of location 1.2, typed locations and the sites export.
+
 # MACHINE TRANSLATION, pending native review
 ## Een persoon wissen: een contact van de werkruimte, gewist door de beheerders.
 person-erased = Gewiste persoon
@@ -13512,6 +14504,8 @@ erasures-item-mail-records = E-mailrecords ({ $count })
 erasures-item-original-messages = Originele berichten ({ $count })
 erasures-item-notifications = Meldingen ({ $count })
 erasures-item-searches = Zoekopdrachten ({ $count })
+erasures-item-homes = Woningen, teruggebracht tot hun plaats ({ $count })
+erasures-item-home-addresses-on-tickets = Thuisadressen op tickets, teruggebracht tot hun plaats ({ $count })
 erasures-item-mail-suppressions = E-mailblokkades ({ $count })
 erasures-reason-content-unlinked = wat de persoon schreef blijft, ontkoppeld
 erasures-reason-workspace-setting = behouden, volgens de instelling van de werkruimte

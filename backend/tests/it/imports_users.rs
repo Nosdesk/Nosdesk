@@ -628,3 +628,136 @@ fn the_only_owner_cannot_be_demoted() {
         Some("owner")
     );
 }
+
+/// The Works at column names a site by its code or name, or a whole path to
+/// a location inside it, for a new person and a member alike. A site the
+/// workspace doesn't have skips the row in plain words, as a home does and,
+/// for a member with a client, another client's site. A row whose only
+/// change is where someone works is an update, and a blank cell leaves it.
+#[test]
+fn works_at_names_a_site_by_code_name_or_path() {
+    use backend::models::ClientSource;
+    use backend::repository::places::clients::{self, ClientInput};
+    use backend::repository::places::locations::{self, LocationInput};
+    use backend::repository::places::sites::{self, SiteInput};
+    use backend::repository::places::work_sites::{self, WorkSite};
+    use backend::repository::places::{PlaceError, PlaceReader};
+
+    let db = TestDb::new();
+    let mut conn = db.conn();
+    let a = common::seed_two_workspaces(&mut conn).a;
+    add_primary_email(&mut conn, a.member_uuid, "member@example.com");
+    let other = new_member(&mut conn, a.workspace_id, "member");
+    add_primary_email(&mut conn, other, "other@example.com");
+    let pin = ActorContext::user(a.admin_uuid, None).with_workspace(a.workspace_id);
+    let staff = PlaceReader::Staff;
+    let site = |name: &str, code: Option<&str>, client: Option<i32>, residential: bool| SiteInput {
+        name: name.into(),
+        code: code.map(str::to_string),
+        client_id: client,
+        residential,
+        ..Default::default()
+    };
+    let (office, level, yard) = with_actor_context::<_, PlaceError>(&mut conn, &pin, |c| {
+        let acme = clients::create(
+            c,
+            &staff,
+            ClientInput {
+                name: "Acme Freight".into(),
+                ..Default::default()
+            },
+        )?
+        .id;
+        let bolt = clients::create(
+            c,
+            &staff,
+            ClientInput {
+                name: "Bolt Electrical".into(),
+                ..Default::default()
+            },
+        )?
+        .id;
+        let office = sites::create(
+            c,
+            &staff,
+            site("Head office", Some("HQ"), Some(acme), false),
+        )?
+        .id;
+        let level = locations::create(
+            c,
+            &staff,
+            office,
+            LocationInput {
+                name: "Level 2".into(),
+                ..Default::default()
+            },
+        )?
+        .id;
+        let yard = sites::create(c, &staff, site("Bolt yard", None, Some(bolt), false))?.id;
+        sites::create(c, &staff, site("Sam's home", None, None, true))?;
+        clients::set_person_client(c, &staff, a.member_uuid, Some(acme), ClientSource::Manual)?;
+        Ok((office, level, yard))
+    })
+    .expect("places");
+    let work_of = |conn: &mut TestPooledConn, person: Uuid| -> WorkSite {
+        with_actor_context::<_, diesel::result::Error>(conn, &pin, |c| {
+            work_sites::of(c, &PlaceReader::System, person)
+        })
+        .expect("read where they work")
+    };
+
+    let parsed = parse(
+        "email,name,role,pronouns,works_at\n\
+         new@example.com,New Person,user,,hq\n\
+         member@example.com,,,,Head office > Level 2\n\
+         other@example.com,,,,Bolt yard\n\
+         nowhere@example.com,Nowhere Person,user,,Atlantis\n\
+         home@example.com,Home Person,user,,Sam's home\n",
+    );
+    let (summary, committed) = import_into(&mut conn, &a, a.admin_uuid, &parsed);
+    let errors = errors_of(&summary);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!((errors[0].0, errors[0].1), (5, Some("works_at")));
+    assert!(
+        errors[0]
+            .2
+            .contains("no site has the code or name 'Atlantis'; add it in Places first"),
+        "{errors:?}"
+    );
+    assert_eq!((errors[1].0, errors[1].1), (6, Some("works_at")));
+    assert!(errors[1].2.contains("is a home"), "{errors:?}");
+    assert_eq!((summary.would_create, summary.would_update), (1, 2));
+    assert_eq!(committed, 3);
+
+    let new_person = common::person_for(&mut conn, a.workspace_id, "new@example.com");
+    assert_eq!(work_of(&mut conn, new_person), WorkSite::at(office, None));
+    assert_eq!(
+        work_of(&mut conn, a.member_uuid),
+        WorkSite::at(office, Some(level))
+    );
+    assert_eq!(work_of(&mut conn, other), WorkSite::at(yard, None));
+
+    // Another client's site, for a member with a client.
+    let parsed = parse("email,name,role,pronouns,works_at\nmember@example.com,,,,Bolt yard\n");
+    let (summary, committed) = import_into(&mut conn, &a, a.admin_uuid, &parsed);
+    let errors = errors_of(&summary);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!((errors[0].0, errors[0].1), (2, Some("works_at")));
+    assert!(errors[0].2.contains("another client's site"), "{errors:?}");
+    assert_eq!(committed, 0);
+    assert_eq!(
+        work_of(&mut conn, a.member_uuid),
+        WorkSite::at(office, Some(level))
+    );
+
+    // A blank cell, and the place they already work at, change nothing.
+    let parsed = parse(
+        "email,name,role,pronouns,works_at\n\
+         member@example.com,,,,\n\
+         other@example.com,,,,BOLT YARD\n",
+    );
+    let (summary, committed) = import_into(&mut conn, &a, a.admin_uuid, &parsed);
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    assert_eq!(summary.unchanged, 2);
+    assert_eq!(committed, 0);
+}

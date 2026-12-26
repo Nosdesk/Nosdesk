@@ -1,0 +1,9 @@
+US National Address Database, from the U.S. Department of Transportation: "The NAD is a work of the federal government and as such is not subject to copyright protection in accordance with 17 U.S.C. § 105. It is available for re-use without limitation or restriction." It is made available "as is", with no warranty, and "is not intended for use as a mailing list and is subject to individual state statutes that prohibit it's use as a mailing list."
+
+Michigan: Copyright (c) 2024 SEMCOG. All Rights Reserved. Reproduction or Use Without Permission is Prohibited.
+Oakland County data and City of Detroit data, from OpenAddresses.
+New York City: Address data from the NYC Department of City Planning, Overture release 2026-10-21.0, modified.
+
+All sources are listed in credits.md.
+
+Coverage gap: Kent, Muskegon and Allegan counties, Michigan are excluded because their licences are revocable. Addresses there resolve to the street or town at best.

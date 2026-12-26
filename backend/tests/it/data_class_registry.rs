@@ -207,6 +207,7 @@ fn the_person_store_is_the_identity_tables() {
         "notification_preferences",
         "passkey_credentials",
         "person_addresses",
+        "site_contacts",
         "user_addresses",
         "user_auth_identities",
         "user_emails",

@@ -54,6 +54,44 @@ pub fn for_ticket(conn: &mut DbConnection, ticket: &Ticket) -> QueryResult<Vec<S
     Ok(out)
 }
 
+/// [`for_ticket`] for many tickets at once, with one read of their projects:
+/// for a write that reaches every open ticket at a place. Keyed by ticket id.
+pub fn for_tickets(
+    conn: &mut DbConnection,
+    tickets: &[Ticket],
+) -> QueryResult<std::collections::HashMap<i32, Vec<String>>> {
+    let ids: Vec<i32> = tickets.iter().map(|t| t.id).collect();
+    let mut projects: std::collections::HashMap<i32, Vec<i32>> = std::collections::HashMap::new();
+    if !ids.is_empty() {
+        for (ticket_id, project_id) in project_tickets::table
+            .filter(project_tickets::ticket_id.eq_any(&ids))
+            .select((project_tickets::ticket_id, project_tickets::project_id))
+            .load::<(i32, i32)>(conn)?
+        {
+            projects.entry(ticket_id).or_default().push(project_id);
+        }
+    }
+    Ok(tickets
+        .iter()
+        .map(|ticket| {
+            let groups = if ticket.verification_state.as_deref() == Some(PENDING_VERIFICATION) {
+                vec![format!("ticket:{}", ticket.id)]
+            } else {
+                let mut out = vec![WORKSPACE_GROUP.to_string(), format!("ticket:{}", ticket.id)];
+                out.extend(
+                    projects
+                        .get(&ticket.id)
+                        .into_iter()
+                        .flatten()
+                        .map(|id| format!("project:{id}")),
+                );
+                out
+            };
+            (ticket.id, groups)
+        })
+        .collect())
+}
+
 /// `tickets.verification_state` of a guest ticket awaiting email confirmation.
 pub const PENDING_VERIFICATION: &str = "pending";
 

@@ -72,6 +72,8 @@ interface SyncTicketDetail {
   requester_uuid: string | null
   assignee_uuid: string | null
   category_id: number | null
+  /** Who the job is for (`ClientRow.id`), staff only. */
+  client_id?: number | null
   due_date: string | null
   /** Optional planning start for the gantt. Null means unplanned. */
   start_date?: string | null
@@ -329,6 +331,7 @@ export function useTicketDetail(
       assignee_user: assigneeUser.value,
       category_id: r.category_id,
       category: categoryObject.value,
+      client_id: r.client_id ?? null,
       origin_channel_id: r.origin_channel_id ?? null,
       submitted_via: r.submitted_via ?? null,
       due_date: r.due_date,
@@ -471,6 +474,15 @@ export function useTicketDetail(
     const categoryId = categoryStr ? parseInt(categoryStr, 10) : null
     if (r.category_id === categoryId) return
     await patchTicket({ category_id: categoryId }, { category_id: r.category_id })
+  }
+
+  /** Who the job is for: a live client, or none. */
+  async function updateClient(clientId: number | null): Promise<void> {
+    const r = row.value
+    if (!r) return
+    const before = r.client_id ?? null
+    if (before === clientId) return
+    await patchTicket({ client_id: clientId }, { client_id: before })
   }
 
   async function updateRequester(uuid: string): Promise<void> {
@@ -1037,6 +1049,7 @@ export function useTicketDetail(
     updatePriority,
     updateSlaOverride,
     updateCategory,
+    updateClient,
     updateRequester,
     updateAssignee,
     updateTitle,

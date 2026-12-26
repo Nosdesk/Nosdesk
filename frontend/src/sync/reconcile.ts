@@ -87,6 +87,40 @@ function assetsHiddenKey(): string | null {
   return `nosdesk:sync:assets-hidden:${state.openArgs.userUuid}:${state.openArgs.workspaceSlug ?? ''}`
 }
 
+/** Where this browser remembers which assets the viewer got last
+ * (`assets_scope`). */
+function assetsScopeKey(): string | null {
+  if (!state.openArgs) return null
+  return `nosdesk:sync:assets-scope:${state.openArgs.userUuid}:${state.openArgs.workspaceSlug ?? ''}`
+}
+
+/** The scope seen last when this browser can't remember it (no session yet,
+ * or storage blocked). */
+let lastScope: string | null = null
+
+/**
+ * Note `scope`, the assets the viewer gets now (`all`, `none`, or `client:`
+ * and their client's ids), and say whether it differs from the one seen
+ * last. A browser that has seen none had every asset: that was the only
+ * shown scope before clients.
+ */
+function assetScopeChanged(scope: string): boolean {
+  const key = assetsScopeKey()
+  let previous = lastScope
+  try {
+    if (key) previous = localStorage.getItem(key) ?? previous
+  } catch {
+    // Storage blocked: the memory below still holds for this page.
+  }
+  lastScope = scope
+  try {
+    if (key) localStorage.setItem(key, scope)
+  } catch {
+    // Storage blocked.
+  }
+  return (previous ?? 'all') !== scope
+}
+
 function readAssetsHidden(key: string): boolean {
   try {
     return localStorage.getItem(key) === '1'
@@ -113,14 +147,20 @@ function writeAssetsHidden(key: string, hidden: boolean): void {
  * reload because a warm launch catches up with a delta. `source`: where the
  * flag came from; a workspace snapshot carries the assets itself, and one for
  * other groups leaves bringing them back to the next delta.
+ *
+ * `scope` (`assets_scope`) says which assets: when it changes while they stay
+ * shown (every asset to their client's, or another client's), the pool drops
+ * them as if hidden and reads back the ones the viewer gets now.
  */
 export async function followAssetVisibility(
   visible: boolean | undefined,
   source: 'delta' | 'workspace-snapshot' | 'other-snapshot',
+  scope?: string,
 ): Promise<void> {
   if (visible === undefined) return
   const key = assetsHiddenKey()
-  if (!visible) {
+  const rescoped = scope !== undefined && assetScopeChanged(scope) && visible
+  if (!visible || rescoped) {
     const dropped: Array<[SyncAggregate, string]> = []
     for (const aggregate of ASSET_AGGREGATES) {
       const ids = Array.from(pool.entries(aggregate), ([id]) => id)
@@ -132,9 +172,14 @@ export async function followAssetVisibility(
     if (state.handle && dropped.length > 0) await idb.deleteModels(state.handle, dropped)
     if (key) writeAssetsHidden(key, true)
     if (dropped.length > 0) {
-      logger.info('sync: assets hidden from this viewer; dropped them', { dropped: dropped.length })
+      logger.info(
+        rescoped
+          ? 'sync: the assets this viewer gets changed; dropped them to read them again'
+          : 'sync: assets hidden from this viewer; dropped them',
+        { dropped: dropped.length },
+      )
     }
-    return
+    if (!visible) return
   }
   if (!key || !readAssetsHidden(key)) return
   if (source === 'workspace-snapshot') {

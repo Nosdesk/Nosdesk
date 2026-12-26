@@ -88,6 +88,7 @@ fn admin_view(
     let rows = repo::rows(conn, workspace_id)?;
     let features = Feature::ALL
         .into_iter()
+        .filter(|feature| map.offers(*feature))
         .map(|feature| {
             let row = rows.iter().find(|r| r.feature == feature.key());
             AdminFeature {
@@ -145,7 +146,10 @@ pub async fn set_feature(
 ) -> Result<HttpResponse, ApiError> {
     require_workspace_role(&req, WorkspaceRole::Admin)?;
     let workspace_id = workspace_of(&tc)?;
+    // A feature this server doesn't offer (the map, with location off) is
+    // as unknown as one that doesn't exist.
     let feature = Feature::parse(body.feature.trim())
+        .filter(|f| f.offered())
         .ok_or_else(|| ApiError::BadRequest(format!("Unknown feature: {}", body.feature)))?;
     let state = FeatureState::parse(body.state.trim())
         .ok_or_else(|| ApiError::BadRequest(format!("Unknown state: {}", body.state)))?;

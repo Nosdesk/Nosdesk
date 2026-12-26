@@ -61,6 +61,9 @@ declare module 'vue-router' {
      * cross-tenant workspace lifecycle, backups, search index, auth providers.
      * Further restricts an `adminRequired` subtree (see ./access). */
     platformAdminRequired?: boolean;
+    /** Gate to staff (agents and admins). A requester signed in to the
+     * agent app is sent home, as the API would refuse them anyway. */
+    staffRequired?: boolean;
     /** Within an adminRequired subtree, also allow the standalone
      * audit_reviewer role to reach this route (Item C/D4). */
     auditReviewerAllowed?: boolean;
@@ -505,6 +508,76 @@ const router = createRouter({
         requiresAuth: true,
         titleKey: 'route-title-asset-view',
         parent: '/assets'
+      }
+    },
+    // Places: the tree of sites beside the map, and a site's page. Staff
+    // only: a requester sees no place (`access.ts`, and the API refuses).
+    // One record serves a site and a location inside it, so narrowing to a
+    // location keeps the page mounted.
+    {
+      path: '/places',
+      name: 'places',
+      component: () => import('../views/PlacesView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-places',
+        createButtonTextKey: 'places-add',
+        createButtonIcon: 'plus',
+      }
+    },
+    // Who made the map: OpenStreetMap's licence, the tiles and every address
+    // pack's notice. Every map's credit links here. Staff only, as maps are:
+    // the portal draws none.
+    {
+      path: '/places/credits',
+      name: 'place-credits',
+      component: () => import('../views/PlaceCreditsView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-place-credits',
+        parent: '/places'
+      }
+    },
+    {
+      path: '/places/:id(\\d+)/:locationId(\\d+)?',
+      name: 'place-view',
+      component: () => import('../views/PlaceView.vue'),
+      props: true,
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-place-view',
+        parent: '/places'
+      }
+    },
+    // Clients: the organisations the workspace serves, and a client's
+    // page (location 1.2, P15). Staff only, as Places: a requester's own
+    // client is never a page of theirs, and the API answers them with
+    // name and code alone.
+    {
+      path: '/clients',
+      name: 'clients',
+      component: () => import('../views/ClientsView.vue'),
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-clients',
+        createButtonTextKey: 'clients-add',
+        createButtonIcon: 'plus',
+      }
+    },
+    {
+      path: '/clients/:id(\\d+)',
+      name: 'client-view',
+      component: () => import('../views/ClientView.vue'),
+      props: true,
+      meta: {
+        requiresAuth: true,
+        staffRequired: true,
+        titleKey: 'route-title-client-view',
+        parent: '/clients'
       }
     },
     // Legacy redirects. Anyone landing on the old /devices paths
@@ -1004,6 +1077,12 @@ const router = createRouter({
           name: 'admin-bug-reports',
           component: () => import('../views/admin/BugReportsView.vue'),
           meta: { titleKey: 'route-title-admin-bug-reports', requiresAuth: true, adminRequired: true, platformAdminRequired: true }
+        },
+        {
+          path: 'places',
+          name: 'admin-places',
+          component: () => import('../views/admin/PlacesAdminView.vue'),
+          meta: { titleKey: 'route-title-admin-places' }
         },
         {
           path: 'data-import',
