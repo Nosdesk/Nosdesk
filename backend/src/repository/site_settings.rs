@@ -1,6 +1,7 @@
 use crate::db::DbConnection;
 use crate::models::{SiteSettings, UpdateSiteSettings};
 use crate::schema::site_settings;
+use crate::services::location::WorkspaceCountry;
 use diesel::prelude::*;
 use uuid::Uuid;
 
@@ -23,12 +24,11 @@ pub(crate) fn ensure_row(conn: &mut DbConnection) -> QueryResult<()> {
 }
 
 /// The currency an amount written without one is in: the workspace
-/// currency, else the one its default locale suggests.
+/// currency, else the one its country uses
+/// ([`crate::services::regional::workspace_currency`]).
 pub fn workspace_currency(conn: &mut DbConnection) -> QueryResult<Option<String>> {
     let settings = get_site_settings(conn)?;
-    Ok(settings.currency_code.or_else(|| {
-        crate::utils::money::suggested_currency(&settings.default_locale).map(str::to_string)
-    }))
+    Ok(crate::services::regional::workspace_currency(&settings))
 }
 
 /// Get the current workspace's site settings, creating the default row on
@@ -41,6 +41,13 @@ pub fn get_site_settings(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
     }
     ensure_row(conn)?;
     site_settings::table.first(conn)
+}
+
+/// [`get_site_settings`], the row locked until the transaction ends, for a
+/// read that decides what a write in the same transaction does.
+pub fn get_site_settings_for_update(conn: &mut DbConnection) -> QueryResult<SiteSettings> {
+    ensure_row(conn)?;
+    site_settings::table.for_update().first(conn)
 }
 
 /// The current workspace's site settings, if it has a row, without creating
@@ -63,6 +70,15 @@ pub fn workspace_timezone(conn: &mut DbConnection) -> QueryResult<chrono_tz::Tz>
         None,
         zone.as_deref().unwrap_or("UTC"),
     ))
+}
+
+/// The pinned workspace's country and what gave it
+/// ([`crate::services::regional::resolve`]), the last hint for an address
+/// search. `None` when its regional settings say nothing, or it has no
+/// settings row. Reads without creating one.
+pub fn workspace_country(conn: &mut DbConnection) -> QueryResult<Option<WorkspaceCountry>> {
+    Ok(find_site_settings(conn)?
+        .and_then(|settings| crate::services::regional::resolve(&settings).country))
 }
 
 /// The domains the pinned workspace knows as its organisation's: those an

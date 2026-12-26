@@ -23,6 +23,7 @@ const OWNERS: &[(&str, &str)] = &[
     ("project_tickets", "repository/projects.rs"),
     ("cycle_tickets", "repository/cycles.rs"),
     ("ticket_assets", "repository/tickets.rs"),
+    ("ticket_places", "repository/places/ticket_places.rs"),
     ("ticket_tags", "repository/tags.rs"),
     ("ticket_watchers", "repository/ticket_watchers.rs"),
     ("linked_tickets", "repository/linked_tickets.rs"),
@@ -44,6 +45,9 @@ const ALLOWLIST: &[(&str, &str)] = &[
     ("bin/seed_demo.rs", "cycle_tickets"),
     // Workspace import writes every exported table's rows back as they were.
     ("services/workspace_import.rs", "*"),
+    // Key rewrap re-encrypts the registered secret columns in place; it names
+    // no ticket join table.
+    ("repository/encrypted_columns.rs", "*"),
 ];
 
 #[test]

@@ -3,13 +3,13 @@
   "schema_version": 1,
   "audience": "all",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "name": { "rust": "String", "ts": "string" },
-    "category": { "rust": "WorkflowStateCategory", "ts": "WorkflowStateCategory" },
-    "color": { "rust": "String", "ts": "string" },
-    "position": { "rust": "i32", "ts": "number" },
-    "is_default": { "rust": "bool", "ts": "boolean" },
-    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "category": { "rust": "WorkflowStateCategory", "ts": "WorkflowStateCategory", "class": "content" },
+    "color": { "rust": "String", "ts": "string", "class": "content" },
+    "position": { "rust": "i32", "ts": "number", "class": "content" },
+    "is_default": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "archived_at": { "rust": "Option<DateTime<Utc>>", "ts": "string | null", "class": "content" }
   },
   "events": [
     { "type": "workflow_state.created", "op": "I" },

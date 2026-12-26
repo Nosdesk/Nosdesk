@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useMutation, useQuery, useQueryCache } from '@pinia/colada'
 import { extractErrorMessage } from '@/utils/errors'
 import { useToastStore } from '@nosdesk/core/stores/toast'
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures'
 
 import DataTable from '@/components/common/DataTable.vue'
 import Icon from '@/components/common/Icon.vue'
@@ -28,6 +30,7 @@ import { TextCell, StatusBadgeCell } from '@/components/common/cells'
 import AssetViewTabs from '@/components/assets/AssetViewTabs.vue'
 import AssetStatusBadge from '@/components/assets/AssetStatusBadge.vue'
 import CreateRolloutModal from '@/components/assets/CreateRolloutModal.vue'
+import AssetMoveModal from '@/components/assets/AssetMoveModal.vue'
 import AssetMobileRow from '@/components/assets/AssetMobileRow.vue'
 import AssetPlanningMobile from '@/components/assets/AssetPlanningMobile.vue'
 import AssetAttributeCell from '@/components/assets/AssetAttributeCell.vue'
@@ -290,7 +293,7 @@ const groupAxes: GroupAxisDef<Asset>[] = [
       const uuid = asset.primary_user?.uuid ?? '__unassigned'
       return {
         key: `user:${uuid}`,
-        label: asset.primary_user?.name ?? t('assets-list-unassigned'),
+        label: personName(asset.primary_user, t('assets-list-unassigned')),
       }
     },
   },
@@ -543,6 +546,23 @@ function openRolloutFromSelection() {
   rolloutAssetIds.value = selectedAssetIds.value
   rolloutName.value = rolloutDefaultName.value
   showRollout.value = true
+}
+
+// Bulk move: the selected assets go to one place together, or none does.
+// Staff only; a requester sees no place.
+const { isOff: featureOff } = useWorkspaceFeatures()
+const canMoveAssets = computed(() => auth.isTechnician && !featureOff('places'))
+const showMove = ref(false)
+const moveAssetIds = ref<number[]>([])
+
+function openMoveFromSelection() {
+  moveAssetIds.value = selectedAssetIds.value
+  showMove.value = true
+}
+
+function onAssetsMoved() {
+  listView.selection.clear()
+  void queryCache.invalidateQueries({ key: assetsKeys.root })
 }
 
 function openRolloutForBucket(bucket: GroupBucket<Asset>) {
@@ -875,6 +895,17 @@ async function exportAssetsCsv(scope?: 'history') {
           {{ $t('asset-rollout-bulk-action', { count: selectedCount }) }}
         </button>
       </ToolbarButton>
+      <ToolbarButton v-if="canMoveAssets" as-child>
+        <button
+          type="button"
+          class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-full text-accent-on-tint hover:bg-accent/10 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          data-testid="assets-bulk-move"
+          @click="openMoveFromSelection"
+        >
+          <Icon name="mapPin" size="sm" />
+          {{ $t('asset-move-bulk-action', { count: selectedCount }) }}
+        </button>
+      </ToolbarButton>
       <ToolbarButton as-child :disabled="bulkDelete.asyncStatus.value === 'loading'">
         <button
           type="button"
@@ -918,6 +949,14 @@ async function exportAssetsCsv(scope?: 'history') {
     :default-name="rolloutName"
     @close="showRollout = false"
     @created="onRolloutCreated"
+  />
+
+  <AssetMoveModal
+    v-if="canMoveAssets"
+    :show="showMove"
+    :asset-ids="moveAssetIds"
+    @close="showMove = false"
+    @moved="onAssetsMoved"
   />
 
   <ContextMenu

@@ -3,16 +3,16 @@
   "schema_version": 1,
   "audience": "admin",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "uuid": { "rust": "Uuid", "ts": "string" },
-    "name": { "rust": "String", "ts": "string" },
-    "url": { "rust": "String", "ts": "string" },
-    "events": { "rust": "Vec<Option<String>>", "ts": "string[]" },
-    "enabled": { "rust": "bool", "ts": "boolean" },
-    "headers": { "rust": "Option<Vec<String>>", "ts": "string[] | null" },
-    "disabled_reason": { "rust": "Option<String>", "ts": "string | null" },
-    "created_at": { "rust": "NaiveDateTime", "ts": "string" },
-    "updated_at": { "rust": "NaiveDateTime", "ts": "string" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "uuid": { "rust": "Uuid", "ts": "string", "class": "content" },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "url": { "rust": "String", "ts": "string", "class": "content" },
+    "events": { "rust": "Vec<Option<String>>", "ts": "string[]", "class": "content" },
+    "enabled": { "rust": "bool", "ts": "boolean", "class": "content" },
+    "headers": { "rust": "Option<Vec<String>>", "ts": "string[] | null", "class": "content" },
+    "disabled_reason": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "created_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" },
+    "updated_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" }
   },
   "redacted_fields": ["secret"],
   "events": [

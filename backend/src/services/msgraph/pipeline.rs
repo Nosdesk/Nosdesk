@@ -130,7 +130,7 @@ mod tests {
             "graph-user-123",
             MsGraphSyncError::HttpPermanent {
                 status: 404,
-                source: Box::new(std::io::Error::new(std::io::ErrorKind::Other, "gone")),
+                source: Box::new(std::io::Error::other("gone")),
             },
             2,
         );

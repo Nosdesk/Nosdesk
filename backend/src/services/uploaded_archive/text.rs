@@ -47,7 +47,7 @@ fn utf8(bytes: &[u8]) -> Text {
 }
 
 fn utf16(bytes: &[u8], encoding: TextEncoding) -> Text {
-    let units = bytes.chunks_exact(2).map(|pair| {
+    let units = bytes.as_chunks::<2>().0.iter().map(|pair| {
         let pair = [pair[0], pair[1]];
         match encoding {
             TextEncoding::Utf16Be => u16::from_be_bytes(pair),

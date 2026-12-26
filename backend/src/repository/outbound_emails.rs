@@ -484,7 +484,8 @@ pub fn sweep_expired_leases(conn: &mut DbConnection) -> Result<usize, DieselErro
 
 // sync-audit-only: admin-triggered retry on the outbound queue
 /// Operator action: bump `next_attempt_at` to now and reset attempts on
-/// dead rows so the worker re-tries immediately.
+/// dead rows so the worker re-tries immediately. A row whose body the
+/// retention job let go of is never sent again.
 pub fn retry_now(conn: &mut DbConnection, id: i64) -> Result<usize, DieselError> {
     diesel::sql_query(
         r#"
@@ -495,7 +496,7 @@ pub fn retry_now(conn: &mut DbConnection, id: i64) -> Result<usize, DieselError>
             failed_at = NULL,
             last_error = NULL,
             last_smtp_code = NULL
-        WHERE id = $1 AND status IN ('failed', 'dead', 'suppressed')
+        WHERE id = $1 AND status IN ('failed', 'dead', 'suppressed') AND body_pruned_at IS NULL
         "#,
     )
     .bind::<BigInt, _>(id)

@@ -81,6 +81,49 @@ pub fn ensure_test_keyring() {
     });
 }
 
+/// Call before capturing events with `tracing::subscriber::set_default`, so
+/// the capture sees every event its thread emits.
+///
+/// tracing caches, per callsite, whether any subscriber wants its events, and
+/// works it out when the callsite is first hit. While only one subscriber is
+/// registered, it asks the subscriber of the thread that hit the callsite. So
+/// when another test's thread, with no subscriber, hits a callsite first while
+/// a capture is the only one registered, "never" is cached and the capture
+/// misses the event. A global subscriber that records nothing and answers
+/// "sometimes" for every callsite keeps each cached answer at "sometimes" or
+/// "always", and every event then reaches its own thread's subscriber.
+/// Registering it recomputes any "never" already cached.
+pub fn tracing_capture_ready() {
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::Interest;
+    use tracing::{Event, Metadata};
+
+    struct Undecided;
+    impl tracing::Subscriber for Undecided {
+        fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+            Interest::sometimes()
+        }
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            false
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, _: &Event<'_>) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        // Err only if this process already has a global subscriber, which
+        // then answers for itself.
+        let _ = tracing::subscriber::set_global_default(Undecided);
+    });
+}
+
 /// Resolve the base test database URL from env. Same precedence
 /// as `backend::test_helpers`: dedicated test DB preferred.
 fn base_url() -> String {
@@ -312,6 +355,12 @@ pub struct TestDb {
 impl TestDb {
     pub fn new() -> Self {
         ensure_template_ready();
+        // JWT_SECRET keys the erasure ledger, which a test of any
+        // repository may reach. Only the variable: a test that boots the
+        // server inits the keyring itself.
+        if std::env::var("JWT_SECRET").is_err() {
+            std::env::set_var("JWT_SECRET", "test-jwt-secret-32-characters-min-for-tests");
+        }
 
         // 24 hex chars from a v4 UUID. v7's first 48 bits are a
         // timestamp, so tests starting in the same millisecond
@@ -877,7 +926,7 @@ pub fn insert_contact(
 
 /// Seed one workspace end-to-end and return its handle. `label` is
 /// woven into the slug/name/plugin so A and B never collide.
-fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
+pub fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
     use backend::models::{NewPlugin, NewWorkspace, PluginState};
     use backend::repository::webhooks::create_webhook;
     use backend::repository::workspaces::{add_membership, create_workspace, SeatWriteAuthority};
@@ -1021,6 +1070,23 @@ pub fn seed_two_workspaces(conn: &mut TestPooledConn) -> TwoWorkspaces {
         a: seed_one_workspace(conn, "a"),
         b: seed_one_workspace(conn, "b"),
     }
+}
+
+/// Give the pinned workspace a client that no one belongs to, so its sites
+/// with no client are staff's alone (location 1.2, decision A8: they reach
+/// requesters only while a workspace has no clients). For a test of what a
+/// requester outside every client is given, which is no place.
+pub fn serve_a_client(conn: &mut backend::db::DbConnection) {
+    use backend::repository::places::{clients, PlaceReader};
+    clients::create(
+        conn,
+        &PlaceReader::Staff,
+        clients::ClientInput {
+            name: "Unrelated client".into(),
+            ..Default::default()
+        },
+    )
+    .expect("a client");
 }
 
 /// Put `workspace_id`'s SLA back on its default, on, as a workspace upgraded

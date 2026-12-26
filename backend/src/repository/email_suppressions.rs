@@ -27,6 +27,22 @@ use crate::db::DbConnection;
 use crate::models::{EmailSuppression, NewEmailSuppression};
 use crate::schema::email_suppressions;
 
+/// How a suppression an erased person asked for keeps their address: a
+/// keyed hash (`person_erasure::address_hash`), so the address is still
+/// refused and no longer readable. `None` without the hash key.
+pub fn hashed_address(email: &str) -> Option<String> {
+    crate::repository::person_erasure::address_hash(email).map(|h| format!("hash:{h}"))
+}
+
+/// The forms a suppression of `email` may be stored under: the address,
+/// and its hash once its person was erased.
+fn stored_forms(email: &str) -> Vec<String> {
+    let normalized = email.trim().to_ascii_lowercase();
+    let mut forms = vec![normalized.clone()];
+    forms.extend(hashed_address(&normalized));
+    forms
+}
+
 // sync-audit-only: suppression list mutation; operational table for email deliverability
 /// Insert a suppression for `email` (case-folded). If a row already
 /// exists, bump `bounce_count` and refresh `last_seen_at` /
@@ -84,11 +100,10 @@ pub fn is_suppressed_for(
 ) -> Result<bool, diesel::result::Error> {
     use diesel::dsl::exists;
     use diesel::select;
-    let normalized = email.trim().to_ascii_lowercase();
     select(exists(
         email_suppressions::table
             .filter(email_suppressions::workspace_id.eq(workspace_id))
-            .filter(email_suppressions::email.eq(&normalized))
+            .filter(email_suppressions::email.eq_any(stored_forms(email)))
             .filter(email_suppressions::reason.eq_any(reasons)),
     ))
     .get_result(conn)
@@ -105,11 +120,10 @@ pub fn is_suppressed(
 ) -> Result<bool, diesel::result::Error> {
     use diesel::dsl::exists;
     use diesel::select;
-    let normalized = email.trim().to_ascii_lowercase();
     select(exists(
         email_suppressions::table
             .filter(email_suppressions::workspace_id.eq(workspace_id))
-            .filter(email_suppressions::email.eq(&normalized)),
+            .filter(email_suppressions::email.eq_any(stored_forms(email))),
     ))
     .get_result(conn)
 }
@@ -149,11 +163,10 @@ pub fn remove(
     workspace_id: i32,
     email: &str,
 ) -> Result<usize, diesel::result::Error> {
-    let normalized = email.trim().to_ascii_lowercase();
     diesel::delete(
         email_suppressions::table
             .filter(email_suppressions::workspace_id.eq(workspace_id))
-            .filter(email_suppressions::email.eq(&normalized)),
+            .filter(email_suppressions::email.eq_any(stored_forms(email))),
     )
     .execute(conn)
 }

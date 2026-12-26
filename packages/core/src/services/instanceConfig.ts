@@ -37,6 +37,14 @@ interface InstanceConfig {
   blocked_file_extensions?: string[];
   /** `POST /files/token` mints a file token the file routes take in `?token=`. */
   file_tokens?: boolean;
+  /** The operator turned maps and geocoding on. Absent when off. */
+  location_enabled?: boolean;
+  /** Where map tiles come from; null when tiles are off. Sent only with
+   *  `location_enabled`. */
+  tile_base?: string | null;
+  /** The tile archive version tile URLs carry. Sent only with
+   *  `location_enabled`. */
+  tile_archive_version?: string;
 }
 
 // Default 'host': the subdomain / self-hosted model every current deployment
@@ -83,6 +91,13 @@ let blockedExtensions: ReadonlySet<string> = new Set();
 // straight from it. False until the config says so: an older server doesn't,
 // and the app keeps loading through its own proxy there.
 let fileTokens = false;
+
+// Maps and geocoding, which the operator turns on for the whole server. Off
+// until the config says so: an older server, or one with location off, sends
+// neither key.
+let locationEnabled = false;
+let tileBase: string | null = null;
+let tileArchiveVersion: string | null = null;
 
 // Memoised so bootstrap and the router guard share one fetch. The guard awaits
 // this before reading the routing mode, so a cold load (hard refresh, deep link)
@@ -174,6 +189,17 @@ export function fetchInstanceConfig(): Promise<void> {
           );
         }
         fileTokens = data?.file_tokens === true;
+        locationEnabled = data?.location_enabled === true;
+        tileBase =
+          locationEnabled && typeof data?.tile_base === 'string' && data.tile_base !== ''
+            ? data.tile_base
+            : null;
+        tileArchiveVersion =
+          locationEnabled &&
+          typeof data?.tile_archive_version === 'string' &&
+          data.tile_archive_version !== ''
+            ? data.tile_archive_version
+            : null;
         configResolved.value = true;
       } catch (e) {
         logger.error('Failed to fetch instance config; will retry on next call', e);
@@ -210,6 +236,9 @@ export function resetInstanceConfig(): void {
   blockedExtensions = new Set();
   portalDomain = '';
   fileTokens = false;
+  locationEnabled = false;
+  tileBase = null;
+  tileArchiveVersion = null;
 }
 
 /** Reactive: `true` once {@link fetchInstanceConfig} has settled (success or
@@ -252,6 +281,24 @@ export function getServerBlockedExtensions(): ReadonlySet<string> {
  *  the config resolves, and from a server that predates them. */
 export function serverMintsFileTokens(): boolean {
   return fileTokens;
+}
+
+/** Whether the operator turned maps and geocoding on for this server; false
+ *  until the config resolves. A workspace's own `maps` engine decides the rest. */
+export function isLocationEnabled(): boolean {
+  return locationEnabled;
+}
+
+/** Where map tiles come from, without a trailing slash; null while location is
+ *  off, tiles are off, or the config hasn't resolved. */
+export function getTileBase(): string | null {
+  return tileBase;
+}
+
+/** The tile archive version tile URLs carry; null while location is off or the
+ *  config hasn't resolved. Tile URLs need it with {@link getTileBase}. */
+export function getTileArchiveVersion(): string | null {
+  return tileArchiveVersion;
 }
 
 /** The instance's deployment mode. 'self_hosted' until the config resolves. */

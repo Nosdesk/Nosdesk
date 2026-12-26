@@ -1,0 +1,3 @@
+# Handler helpers return `Result<_, HttpResponse>`, the response that refuses
+# the request; HttpResponse alone is 128 bytes, clippy's default limit.
+large-error-threshold = 256

@@ -33,9 +33,10 @@ use crate::models::{AssetDisposal, AssetLifecycleEvent, AssetStatus, SANITIZATIO
 use crate::repository::{
     asset_lifecycle::{
         self as repo, CompleteRecordInput, DisposalInput, RecordInput, TransitionError,
-        TransitionInput,
+        TransitionInput, TransitionPlaces,
     },
     asset_statuses as named_repo, assets as assets_repo,
+    places::PlaceReader,
 };
 use crate::services::assets::status_rules::{self, MoveRefused, RefusalCode};
 
@@ -68,6 +69,25 @@ pub struct TransitionBody {
     /// Complete the open record of the type the current status opens with.
     #[serde(default)]
     pub complete_record: Option<CompleteRecordBody>,
+    /// Move the asset here too ("Where is it going?"): a site (required;
+    /// `null` for no recorded place) and a location inside it, at the moment
+    /// of the move. A move into `in_repair` is a repair trip and leaves the
+    /// usual place as it is.
+    #[serde(default)]
+    pub move_to: Option<crate::handlers::asset_places::PlaceBody>,
+    /// Start a stand-in while the asset is away (`asset_id` or
+    /// `description`, `set_status`, `copy_assignment`, `lend_to_holder`,
+    /// `notes`): it goes to the place the asset lives, read before the
+    /// asset moves.
+    #[serde(default)]
+    pub standin: Option<crate::handlers::asset_standins::StandinBody>,
+    /// Move the asset back to its usual place. Refused beside `move_to`.
+    #[serde(default)]
+    pub return_to_usual: bool,
+    /// End the asset's live stand-in (`return_standin`, `restore_status`,
+    /// both true when left out).
+    #[serde(default)]
+    pub end_standin: Option<crate::handlers::asset_standins::EndStandinBody>,
 }
 
 /// The record a transition opens: the work starts with the move and links
@@ -188,7 +208,7 @@ pub async fn list_for_asset(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::list_for_asset(conn, asset_id)
     }) {
@@ -241,6 +261,31 @@ pub async fn create_transition(
         body.metadata
     };
     let actor_uuid = Some(auth.user_uuid);
+    let move_to = match &body.move_to {
+        Some(to) => match to.place() {
+            Some(place) => Some(place),
+            None => return crate::handlers::asset_places::site_required(),
+        },
+        None => None,
+    };
+    if move_to.is_some() && body.return_to_usual {
+        return errors::bad_request("move_to and return_to_usual can't both be set");
+    }
+    let standin = match body.standin.as_ref().map(|s| s.transition_part()) {
+        Some(Ok(part)) => Some(part),
+        Some(Err(message)) => return errors::bad_request(message),
+        None => None,
+    };
+    let end_standin = body.end_standin.as_ref().map(|e| e.transition_part());
+    let places =
+        (move_to.is_some() || standin.is_some() || body.return_to_usual || end_standin.is_some())
+            .then(|| TransitionPlaces {
+                move_to,
+                standin,
+                return_to_usual: body.return_to_usual,
+                end_standin,
+                ..TransitionPlaces::new(PlaceReader::from_auth(&auth))
+            });
 
     // The status rules (terminal `disposed`, loan-owned `on_loan`, the
     // disposal record) and the record rules are checked by the repository
@@ -316,6 +361,7 @@ pub async fn create_transition(
                 }),
                 record,
                 complete_record,
+                places,
             },
         )?)
     });
@@ -384,6 +430,11 @@ pub(crate) fn map_transition_err(asset_id: i32, e: TransitionError) -> HttpRespo
             json!({ "record_id": id }),
         ),
         TransitionError::Record(e) => records_api::record_error(e),
+        TransitionError::Move(e) => crate::handlers::asset_places::move_error(e),
+        TransitionError::PlaceConflict => {
+            errors::bad_request("move_to and return_to_usual can't both be set")
+        }
+        TransitionError::Standin(e) => crate::handlers::asset_standins::standin_error(e),
         TransitionError::Db(err) => {
             error!(asset_id, error = ?err, "failed to record asset lifecycle transition");
             errors::internal("Failed to change asset status")
@@ -481,7 +532,7 @@ impl NamedView {
 pub async fn list_statuses(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let staff = auth.can_handle_tickets();
     let named = match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_any_asset_visible(conn, &auth)?;
         let named = named_repo::list(conn, true)?;
         if staff {
             return Ok(named);
@@ -525,7 +576,7 @@ pub async fn get_disposal(
 ) -> impl Responder {
     let asset_id = path.into_inner();
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         assets_repo::get_device_by_id(conn, asset_id)?;
         repo::disposal_for_asset(conn, asset_id)
     }) {

@@ -14,7 +14,12 @@
 //! - `ticket`: tickets linked to the asset that the viewer can see;
 //! - `marker`: the purchase date and when the asset was added;
 //! - `field`: changes to the asset's own fields, read from `audit_log`
-//!   (workspace admins only, as far back as the audit log keeps rows).
+//!   (workspace admins only, as far back as the audit log keeps rows);
+//! - `move`: moves between places (`asset_moves`), each only to a viewer
+//!   who sees every site it names ([`Viewer::places`]);
+//! - `standin`: a stand-in span's start and its end, on both assets: "Loaner
+//!   camera 4 standing in" on the original, "Standing in for Camera 2" on
+//!   the stand-in (staff only, and only when the viewer sees its site).
 //!
 //! The order is total: the day (a timestamp's day in the workspace's
 //! timezone), timed entries before date-only ones of the same day, the time,
@@ -34,13 +39,16 @@ use diesel::QueryResult;
 
 use crate::db::DbConnection;
 use crate::models::{
-    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetRecord, AuditLogRow, WorkflowStateCategory,
+    AssetDisposal, AssetLifecycleEvent, AssetLoan, AssetMove, AssetRecord, AssetStandin,
+    AuditLogRow, WorkflowStateCategory,
 };
 use crate::repository::asset_records::workspace_timezone;
+use crate::repository::places::SiteSight;
 use crate::repository::ticket_visibility::{visible_tickets_query, VisibilityContext};
+use crate::repository::{asset_places, asset_standins as standins_repo};
 use crate::schema::{
-    asset_disposals, asset_lifecycle_events, asset_loans, asset_records, assets, audit_log,
-    ticket_assets, tickets, workflow_states,
+    asset_disposals, asset_lifecycle_events, asset_loans, asset_moves, asset_records,
+    asset_standins, assets, audit_log, ticket_assets, tickets, workflow_states,
 };
 use crate::services::assets::field_history::{self, AssetName, FieldEntry, KindSchemas};
 use crate::utils::locale::day_start;
@@ -75,10 +83,14 @@ pub enum Source {
     Marker,
     /// Changes to the asset's own fields, from the audit log.
     Field,
+    /// Moves between places, from the move ledger.
+    Move,
+    /// A stand-in span's start and end, from `asset_standins`.
+    Standin,
 }
 
 impl Source {
-    pub const ALL: [Source; 7] = [
+    pub const ALL: [Source; 9] = [
         Source::Status,
         Source::Record,
         Source::Replacement,
@@ -86,6 +98,8 @@ impl Source {
         Source::Ticket,
         Source::Marker,
         Source::Field,
+        Source::Move,
+        Source::Standin,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -97,6 +111,8 @@ impl Source {
             Source::Ticket => "ticket",
             Source::Marker => "marker",
             Source::Field => "field",
+            Source::Move => "move",
+            Source::Standin => "standin",
         }
     }
 
@@ -106,7 +122,7 @@ impl Source {
 
     /// Sources only staff see.
     pub fn staff_only(self) -> bool {
-        matches!(self, Source::Record | Source::Replacement)
+        matches!(self, Source::Record | Source::Replacement | Source::Standin)
     }
 
     /// Sources only a viewer who reads the audit log sees: workspace admins
@@ -131,9 +147,16 @@ pub enum Rank {
     Replaces = 5,
     Record = 6,
     Status = 7,
-    /// A change to the asset's fields. Appended, so cursors written before
-    /// it read the same.
+    /// A change to the asset's fields (or, on a place's timeline, to the
+    /// place's own). Appended, so cursors written before it read the same.
     Field = 8,
+    /// A move between places. Appended, as `Field`.
+    Move = 9,
+    /// A stand-in span started. Appended, as `Move`.
+    StandinStarted = 10,
+    /// A stand-in span ended: the same span as its start, so it ranks apart
+    /// to keep their keys distinct when both fall at one moment.
+    StandinEnded = 11,
 }
 
 impl Rank {
@@ -148,6 +171,9 @@ impl Rank {
             6 => Rank::Record,
             7 => Rank::Status,
             8 => Rank::Field,
+            9 => Rank::Move,
+            10 => Rank::StandinStarted,
+            11 => Rank::StandinEnded,
             _ => return None,
         })
     }
@@ -291,6 +317,25 @@ pub enum EntryData {
     Marker(Marker),
     /// One write to the asset's fields: what it changed, field by field.
     Field(FieldEntry),
+    /// A move between places.
+    Move(AssetMove),
+    /// A stand-in span's start, or its end.
+    Standin(StandinEntry),
+}
+
+/// A stand-in span as one asset's timeline holds it.
+#[derive(Debug, Clone)]
+pub struct StandinEntry {
+    pub span: AssetStandin,
+    /// The span's end; else its start.
+    pub ended: bool,
+    /// The timeline's asset stood in ("Standing in for Camera 2"); else it
+    /// is the original ("Loaner camera 4 standing in").
+    pub stands_in: bool,
+    /// The original; `None` once it is gone.
+    pub original: Option<AssetRef>,
+    /// The stand-in asset; `None` for a described item, or once it is gone.
+    pub standin: Option<AssetRef>,
 }
 
 impl EntryData {
@@ -303,6 +348,8 @@ impl EntryData {
             EntryData::Ticket(_) => Source::Ticket,
             EntryData::Marker(_) => Source::Marker,
             EntryData::Field(_) => Source::Field,
+            EntryData::Move(_) => Source::Move,
+            EntryData::Standin(_) => Source::Standin,
         }
     }
 }
@@ -314,7 +361,7 @@ pub struct Entry {
 }
 
 /// Who reads the timeline.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Viewer {
     /// Staff see records and replacements, and every field of the rest.
     pub staff: bool,
@@ -323,6 +370,9 @@ pub struct Viewer {
     pub fields: bool,
     /// Which tickets they can see.
     pub tickets: VisibilityContext,
+    /// Which sites they see: a move reaches them only when they see every
+    /// site it names (`repository::places::access::site_sight`).
+    pub places: SiteSight,
 }
 
 /// Which entries a timeline lists.
@@ -440,6 +490,15 @@ pub fn page(
     if wants(Source::Field) {
         add(read.fields(conn)?);
     }
+    // A move always names a site on one side or the other, so a viewer who
+    // sees none is spared the read.
+    if wants(Source::Move) && viewer.places != SiteSight::none() {
+        add(read.moves(conn, &viewer.places)?);
+    }
+    if wants(Source::Standin) {
+        add(read.standins(conn, &viewer.places, false)?);
+        add(read.standins(conn, &viewer.places, true)?);
+    }
 
     // A source's query admits the cursor's own ties; drop them here.
     if let Some(after) = after {
@@ -460,6 +519,7 @@ pub fn page(
 
     attach_status_details(conn, &mut entries, viewer)?;
     attach_field_names(conn, &mut entries)?;
+    attach_standin_assets(conn, &mut entries)?;
     Ok(Page { entries, next })
 }
 
@@ -514,8 +574,9 @@ pub fn ticket_numbers(conn: &mut DbConnection, ids: &[i32]) -> QueryResult<HashM
     Ok(rows.into_iter().collect())
 }
 
-/// A filter condition usable on any of the timeline's queries.
-type Cond<QS> = Box<dyn BoxableExpression<QS, Pg, SqlType = Bool>>;
+/// A filter condition usable on any of the timeline's queries, and on a
+/// place's (`repository::place_timeline`), which pages the same way.
+pub(crate) type Cond<QS> = Box<dyn BoxableExpression<QS, Pg, SqlType = Bool>>;
 
 /// A value a condition compares a column with.
 #[derive(Debug, Clone, Copy)]
@@ -535,7 +596,7 @@ fn cmp<QS: 'static>(column: &'static str, op: &'static str, value: Val) -> Cond<
     }
 }
 
-fn literal<QS: 'static>(value: bool) -> Cond<QS> {
+pub(crate) fn literal<QS: 'static>(value: bool) -> Cond<QS> {
     Box::new(sql::<Bool>(if value { "TRUE" } else { "FALSE" }))
 }
 
@@ -576,7 +637,7 @@ fn below_cursor<QS: 'static>(
 
 /// The condition for a timestamped source (its day is the timestamp's day
 /// in `tz`) to come after cursor `c`.
-fn timed_after<QS: 'static>(
+pub(crate) fn timed_after<QS: 'static>(
     at: &'static str,
     recorded_at: &'static str,
     id: &'static str,
@@ -614,7 +675,7 @@ fn timed_after<QS: 'static>(
 
 /// The condition for a record-shaped source (its day is `occurred_on`, its
 /// time `occurred_at` when known) to come after cursor `c`.
-fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
+pub(crate) fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
     const ON: &str = "asset_records.occurred_on";
     const AT: &str = "asset_records.occurred_at";
     const REC: &str = "asset_records.recorded_at";
@@ -644,6 +705,24 @@ fn dated_after<QS: 'static>(rank: Rank, c: &EntryKey) -> Cond<QS> {
     Box::new(earlier_day.or(cmp(ON, "=", Val::Day(c.day)).and(same_day)))
 }
 
+/// The days `from` to `to` (each optional) of timestamp column `at`, read in
+/// `tz`.
+pub(crate) fn window<QS: 'static>(
+    at: &'static str,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    tz: Tz,
+) -> Cond<QS> {
+    let mut cond = literal(true);
+    if let Some(from) = from {
+        cond = Box::new(cond.and(cmp(at, ">=", Val::At(day_start(from, tz)))));
+    }
+    if let Some(next) = to.and_then(|to| to.succ_opt()) {
+        cond = Box::new(cond.and(cmp(at, "<", Val::At(day_start(next, tz)))));
+    }
+    cond
+}
+
 /// One read of the timeline: the assets, the filter, the cursor and how many
 /// rows each source fetches.
 struct Read<'a> {
@@ -666,14 +745,7 @@ impl Read<'_> {
 
     /// The from/to window on a timestamp column.
     fn window<QS: 'static>(&self, at: &'static str) -> Cond<QS> {
-        let mut cond = literal(true);
-        if let Some(from) = self.filter.from {
-            cond = Box::new(cond.and(cmp(at, ">=", Val::At(day_start(from, self.tz)))));
-        }
-        if let Some(next) = self.filter.to.and_then(|to| to.succ_opt()) {
-            cond = Box::new(cond.and(cmp(at, "<", Val::At(day_start(next, self.tz)))));
-        }
-        cond
+        window(at, self.filter.from, self.filter.to, self.tz)
     }
 
     fn status(&self, conn: &mut DbConnection) -> QueryResult<(Vec<Entry>, bool)> {
@@ -877,6 +949,135 @@ impl Read<'_> {
                 data: EntryData::LoanOut(loan),
             })
             .collect();
+        Ok((entries, more))
+    }
+
+    /// Moves of the assets, each only when `sight` sees every site it names.
+    /// Whether the source has more is read before any move is held back.
+    fn moves(&self, conn: &mut DbConnection, sight: &SiteSight) -> QueryResult<(Vec<Entry>, bool)> {
+        const AT: &str = "asset_moves.occurred_at";
+        const REC: &str = "asset_moves.recorded_at";
+        const ID: &str = "asset_moves.id";
+        let mut query = asset_moves::table
+            .filter(asset_moves::asset_id.eq_any(self.asset_ids))
+            .filter(self.window(AT))
+            .into_boxed();
+        if let Some(c) = self.after {
+            query = query.filter(timed_after(AT, REC, ID, Rank::Move, c, self.tz, false));
+        }
+        query = query.order((
+            asset_moves::occurred_at.desc(),
+            asset_moves::recorded_at.desc(),
+            asset_moves::id.desc(),
+        ));
+        if let Some(fetch) = self.fetch {
+            query = query.limit(fetch);
+        }
+        let rows: Vec<AssetMove> = query.select(AssetMove::as_select()).load(conn)?;
+        let more = self.more(rows.len());
+        let entries = rows
+            .into_iter()
+            .filter_map(|mv| asset_places::move_for(sight, mv))
+            .map(|mv| Entry {
+                key: EntryKey {
+                    day: self.day_of(mv.occurred_at),
+                    at: Some(mv.occurred_at),
+                    recorded_at: mv.recorded_at,
+                    rank: Rank::Move,
+                    id: i64::from(mv.id),
+                    asset_id: mv.asset_id,
+                },
+                data: EntryData::Move(mv),
+            })
+            .collect();
+        Ok((entries, more))
+    }
+
+    /// Stand-in spans with one of the assets on either side: their starts,
+    /// or (`ended`) their ends, each only when `sight` sees the span's site.
+    /// A span with both of the assets on it (an original and the stand-in
+    /// that replaced it, read together) is an entry on each, so the cursor
+    /// leaves ties on the asset to the merge.
+    fn standins(
+        &self,
+        conn: &mut DbConnection,
+        sight: &SiteSight,
+        ended: bool,
+    ) -> QueryResult<(Vec<Entry>, bool)> {
+        const STARTED: &str = "asset_standins.started_at";
+        const ENDED: &str = "asset_standins.ended_at";
+        const REC: &str = "asset_standins.recorded_at";
+        const ID: &str = "asset_standins.id";
+        let (at, rec, rank) = if ended {
+            (ENDED, ENDED, Rank::StandinEnded)
+        } else {
+            (STARTED, REC, Rank::StandinStarted)
+        };
+        let mut query = asset_standins::table
+            .filter(
+                asset_standins::original_asset_id
+                    .eq_any(self.asset_ids)
+                    .or(asset_standins::standin_asset_id.eq_any(self.asset_ids)),
+            )
+            .filter(self.window(at))
+            .into_boxed();
+        if ended {
+            query = query.filter(asset_standins::ended_at.is_not_null());
+        }
+        if let Some(c) = self.after {
+            query = query.filter(timed_after(at, rec, ID, rank, c, self.tz, true));
+        }
+        query = if ended {
+            query.order((asset_standins::ended_at.desc(), asset_standins::id.desc()))
+        } else {
+            query.order((
+                asset_standins::started_at.desc(),
+                asset_standins::recorded_at.desc(),
+                asset_standins::id.desc(),
+            ))
+        };
+        if let Some(fetch) = self.fetch {
+            query = query.limit(fetch);
+        }
+        let rows: Vec<AssetStandin> = query.select(AssetStandin::as_select()).load(conn)?;
+        let more = self.more(rows.len());
+        let mut entries = Vec::new();
+        for span in rows
+            .into_iter()
+            .filter(|s| standins_repo::sees_span(sight, s))
+        {
+            let (moment, recorded_at) = match (ended, span.ended_at) {
+                (true, Some(end)) => (end, end),
+                (true, None) => continue,
+                (false, _) => (span.started_at, span.recorded_at),
+            };
+            let sides = [
+                (Some(span.original_asset_id), false),
+                (span.standin_asset_id, true),
+            ];
+            for (asset_id, stands_in) in sides {
+                let Some(asset_id) = asset_id.filter(|id| self.asset_ids.contains(id)) else {
+                    continue;
+                };
+                entries.push(Entry {
+                    key: EntryKey {
+                        day: self.day_of(moment),
+                        at: Some(moment),
+                        recorded_at,
+                        rank,
+                        id: i64::from(span.id),
+                        asset_id,
+                    },
+                    data: EntryData::Standin(StandinEntry {
+                        span: span.clone(),
+                        ended,
+                        stands_in,
+                        original: None,
+                        standin: None,
+                    }),
+                });
+            }
+        }
         Ok((entries, more))
     }
 
@@ -1261,6 +1462,31 @@ fn disposes(event: &AssetLifecycleEvent) -> bool {
     event.to_status == "disposed" && event.from_status.as_deref() != Some("disposed")
 }
 
+/// Name both assets of each stand-in entry, with one read.
+fn attach_standin_assets(conn: &mut DbConnection, entries: &mut [Entry]) -> QueryResult<()> {
+    let spans: Vec<AssetStandin> = entries
+        .iter()
+        .filter_map(|e| match &e.data {
+            EntryData::Standin(s) => Some(s.span.clone()),
+            _ => None,
+        })
+        .collect();
+    if spans.is_empty() {
+        return Ok(());
+    }
+    let named = standins_repo::named_assets(conn, &spans)?;
+    for entry in entries.iter_mut() {
+        if let EntryData::Standin(s) = &mut entry.data {
+            s.original = named.get(&s.span.original_asset_id).cloned();
+            s.standin = s
+                .span
+                .standin_asset_id
+                .and_then(|id| named.get(&id).cloned());
+        }
+    }
+    Ok(())
+}
+
 /// Fold each disposal into the status entry that disposed of its asset and,
 /// for staff, name the records each transition opened.
 fn attach_status_details(
@@ -1355,11 +1581,25 @@ mod tests {
                 1,
             ),
             key("1900-01-01", None, Rank::Marker, 0),
+            key("2026-12-02", Some("2026-12-02T01:00:00Z"), Rank::Move, 4),
+            key(
+                "2026-12-02",
+                Some("2026-12-02T01:00:00Z"),
+                Rank::StandinStarted,
+                5,
+            ),
+            key(
+                "2026-12-17",
+                Some("2026-12-17T01:00:00Z"),
+                Rank::StandinEnded,
+                5,
+            ),
         ] {
             assert_eq!(EntryKey::decode(&k.encode()), Some(k));
         }
         assert_eq!(EntryKey::decode("nonsense"), None);
-        assert_eq!(EntryKey::decode("2023-05-03~~1~9~1~1"), None);
+        // A rank past the last one.
+        assert_eq!(EntryKey::decode("2023-05-03~~1~12~1~1"), None);
         assert_eq!(EntryKey::decode("2023-05-03~~1~5~1~1~1"), None);
         // Days and moments the database can't hold.
         assert_eq!(

@@ -25,7 +25,7 @@ Done, which Reka's dismiss layers don't see), and when the edit ends the
 heading takes focus back without reopening the editor.
 -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { EditableArea, EditableInput, EditablePreview, EditableRoot } from 'reka-ui';
 import { useFluent } from 'fluent-vue';
 
@@ -139,6 +139,11 @@ function returnFocus() {
 function onFocusinCapture(event: FocusEvent) {
   if (returningFocus) event.stopPropagation();
 }
+// Added natively, not as `@focusin.capture`: a Vue listener stamps the event,
+// and Vue then skips any handler attached in that same millisecond, so a
+// focus right after mounting never reached the preview and never opened it.
+onMounted(() => wrapper.value?.addEventListener('focusin', onFocusinCapture, true));
+onBeforeUnmount(() => wrapper.value?.removeEventListener('focusin', onFocusinCapture, true));
 
 // A tap on the heading that already has focus (handed back above) fires no
 // focus, so the tap itself opens the editor.
@@ -241,7 +246,7 @@ const accessibleName = computed(() => props.label ?? resolvedPlaceholder.value);
 </script>
 
 <template>
-  <div ref="wrapper" class="flex items-center gap-3 group flex-1 min-w-0" @focusin.capture="onFocusinCapture">
+  <div ref="wrapper" class="flex items-center gap-3 group flex-1 min-w-0">
     <span
       v-if="prefix"
       class="text-tertiary font-medium flex items-center select-none flex-shrink-0"

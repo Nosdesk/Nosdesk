@@ -70,6 +70,7 @@ async fn a_token_cannot_reach_account_routes() {
         auth: limiter(&redis, "auth"),
         frontend_logs: limiter(&redis, "felogs"),
         client_errors: limiter(&redis, "clienterr"),
+        mcp: limiter(&redis, "mcp"),
     };
     let (state, _background) =
         build_state(&config, pool.clone(), limiters).expect("build_state succeeds");

@@ -27,9 +27,13 @@ import Popover from "@/components/common/Popover.vue";
 import { getSlotRegistrations } from "@/plugins/loader";
 import { pluginPagePath } from "@/plugins/pluginPage";
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
+import { useWorkspaceFeatures } from "@/composables/useWorkspaceFeatures";
+import { useClients } from "@/composables/useClients";
+import { useAuthStore } from "@/stores/auth";
 import { TICKET_LIST_PATH } from "@/utils/ticketListLink";
 import { useTriageCount } from "@/composables/useTriageCount";
 import TriageNavBadge from "@/components/TriageNavBadge.vue";
+import { HELP_PATH, helpLocation } from "@/router/helpRoute";
 
 // Global search
 const { openSearch } = useGlobalSearch();
@@ -206,14 +210,41 @@ const pluginNavGroup = computed<NavGroup | null>(() => {
 // A requester in a workspace that shows requesters no assets has no Assets
 // page to go to.
 const { assetsVisible } = useWorkspaceCapabilities();
-const coreNavGroups = computed<NavGroup[]>(() =>
-    assetsVisible.value
-        ? staticNavGroups
-        : staticNavGroups.map((g) => ({
-              ...g,
-              links: g.links.filter((l) => l.to !== "/assets"),
-          })),
-);
+
+// Places, for staff, as the workspace's `places` area says: Shown puts it
+// between Assets and People; Tucked away moves it to a labelled More group
+// at the end of the sidebar (and the phone's More sheet, where it can still
+// be pinned); Off draws no link. A requester sees no place, so no link.
+const PLACES_LINK: NavLink = { to: "/places", icon: "mapPin", text: "nav-places" };
+// Clients, for staff, once the workspace has one: after People, whose
+// contacts belong to them. Before the first, Places offers the way in.
+const CLIENTS_LINK: NavLink = { to: "/clients", icon: "building", text: "nav-clients" };
+const clients = useClients();
+const { stateOf } = useWorkspaceFeatures();
+const authStore = useAuthStore();
+const placesNav = computed<"shown" | "tucked" | null>(() => {
+    if (!authStore.isTechnician) return null;
+    const state = stateOf("places");
+    return state === "off" ? null : state;
+});
+
+const coreNavGroups = computed<NavGroup[]>(() => {
+    const groups = staticNavGroups.map((g) => {
+        let links = assetsVisible.value ? g.links : g.links.filter((l) => l.to !== "/assets");
+        if (placesNav.value === "shown" && g.label === "nav-group-resources") {
+            const people = links.findIndex((l) => l.to === "/users");
+            links = [...links.slice(0, people), PLACES_LINK, ...links.slice(people)];
+        }
+        if (clients.shown.value && g.label === "nav-group-resources") {
+            const people = links.findIndex((l) => l.to === "/users");
+            links = [...links.slice(0, people + 1), CLIENTS_LINK, ...links.slice(people + 1)];
+        }
+        return links === g.links ? g : { ...g, links };
+    });
+    return placesNav.value === "tucked"
+        ? [...groups, { label: "nav-group-more", links: [PLACES_LINK] }]
+        : groups;
+});
 
 // Plugin `nav.assets.item` contributions nest under the Assets link, linking
 // to the same full-page surface as `nav.item`.
@@ -383,8 +414,10 @@ const isRouteActive = (path: string, exact = false) => {
  *  so the More button gets the same accent treatment as a direct
  *  primary link would. Without this the bar appears "nothing
  *  selected" while the user sits on a Devices / Users / Docs page. */
-const isOverflowRouteActive = computed(() =>
-    overflowMobileLinks.value.some((l) => isRouteActive(l.to, l.exact)),
+const isOverflowRouteActive = computed(
+    () =>
+        overflowMobileLinks.value.some((l) => isRouteActive(l.to, l.exact)) ||
+        isRouteActive(HELP_PATH),
 );
 </script>
 
@@ -644,6 +677,28 @@ const isOverflowRouteActive = computed(() =>
             </div>
         </div>
 
+        <!-- Help, fixed at the foot of the sidebar in every mode: the one
+             place for help, problem reports and feature requests. -->
+        <div class="flex-shrink-0 border-t border-default p-2 flex flex-col" v-if="!isMobile">
+            <Tooltip :text="$t('nav-help')" side="right" :disabled="!isCollapsed">
+                <RouterLink
+                    :to="helpLocation()"
+                    class="rounded-md transition-colors duration-200 flex items-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                    :class="[
+                        isCollapsed ? 'px-2 py-1.5 justify-center' : 'px-2.5 py-1 gap-2.5',
+                        isRouteActive(HELP_PATH)
+                            ? 'bg-surface-alt/80 text-primary font-medium'
+                            : 'text-secondary hover:bg-surface-hover hover:text-primary',
+                    ]"
+                    :aria-label="isCollapsed ? $t('nav-help') : undefined"
+                    data-testid="nav-help"
+                >
+                    <Icon name="help" />
+                    <span v-if="!isCollapsed" class="text-sm whitespace-nowrap">{{ $t('nav-help') }}</span>
+                </RouterLink>
+            </Tooltip>
+        </div>
+
         <!-- Toggle button at the bottom of sidebar (hidden on mobile) -->
         <div class="flex-shrink-0 border-t border-default" v-if="!isMobile">
             <Tooltip :text="$t('nav-expand-sidebar')" side="right" :disabled="!isCollapsed">
@@ -840,6 +895,23 @@ const isOverflowRouteActive = computed(() =>
                         >
                             <Icon :name="isPinned(link.to) ? 'starFilled' : 'star'" size="md" />
                         </button>
+                    </li>
+                    <!-- Help: always here, never pinned to the bar. -->
+                    <li v-if="!isPinEditMode" class="flex items-center gap-1">
+                        <RouterLink
+                            :to="helpLocation()"
+                            class="flex flex-1 items-center gap-3 px-3 py-3 rounded-lg min-h-[44px] transition-colors motion-safe:active:scale-[0.98]"
+                            :class="
+                                isRouteActive(HELP_PATH)
+                                    ? 'bg-accent/10 text-accent-on-tint'
+                                    : 'text-primary hover:bg-surface-hover'
+                            "
+                            data-testid="nav-more-help"
+                            @click="closeMobileMore"
+                        >
+                            <Icon name="help" size="md" class="flex-shrink-0" />
+                            <span class="min-w-0 text-sm font-medium break-words">{{ $t('nav-help') }}</span>
+                        </RouterLink>
                     </li>
                 </ul>
             </nav>

@@ -1789,6 +1789,7 @@ async fn the_fallback_never_makes_a_second_account_for_an_address() {
     // An account outside the workspace holds the address in another case.
     let holder = account(&pool, "Holder", None, "Dup@Acme.test", &[], None);
     let map = HashMap::new();
+    let no_clients = HashMap::new();
     let opts = PeopleOptions {
         scope: Scope {
             workspace_id: ws.workspace_id,
@@ -1798,6 +1799,7 @@ async fn the_fallback_never_makes_a_second_account_for_an_address() {
         job_id: Uuid::now_v7(),
         agent_map: &map,
         create_agents: false,
+        clients: &no_clients,
     };
     let placeholder = Uuid::now_v7();
     let staff = person("9", "dup@acme.test", PersonRole::Agent, true);
@@ -2353,7 +2355,7 @@ async fn deleted_person_keeps_name_not_address() {
     assert_eq!(plan.refused, None);
     assert_eq!(plan.people_detail.deleted, 3);
     assert_eq!(
-        plan.people.get("deleted at the source (placeholder)"),
+        plan.people.get("deleted at the source (a contact here)"),
         Some(&2),
         "{:?}",
         plan.people
@@ -2367,20 +2369,19 @@ async fn deleted_person_keeps_name_not_address() {
     let report = run(&pool, &bundle, &opts).await;
     assert_eq!(report.tickets_written, 3);
     quiet(&pool, job);
-    // No account, address or profile for the deleted person.
+    // No account, address or profile for the deleted person: a contact
+    // under their name, on the id map so a rerun finds them.
     assert_eq!(addresses(&pool, "dee@customer.test"), 0);
-    assert!(mapped(&pool, ws.workspace_id, "person", "d1").is_empty());
+    assert_eq!(mapped(&pool, ws.workspace_id, "person", "d1").len(), 1);
     assert!(mapped(&pool, ws.workspace_id, "profile", "d1").is_empty());
-    // Their history: the placeholder, with their name, not their address.
+    // Their history: that contact, by name, not their address.
     let reqs = requesters(&pool, &ws);
     assert_ne!(reqs[&501], member);
     let thread = comments_of(&pool, &ws, ticket_id(&pool, &ws, 501));
-    assert_eq!(thread[1].author, "Unknown (Zendesk)");
+    assert_eq!(thread[1].author, "Dee Deleted");
     let note = &thread[0].content;
     assert!(
-        note.contains(
-            "Requested there by Dee Deleted (deleted at Zendesk); credited to the placeholder author."
-        ),
+        note.contains("Requested there by Dee Deleted (deleted at Zendesk); a contact here."),
         "{note}"
     );
     assert!(
@@ -2388,8 +2389,9 @@ async fn deleted_person_keeps_name_not_address() {
         "{note}"
     );
     assert!(!note.contains("dee@customer.test"), "{note}");
+    // The reply's record keeps their source id, never their name or address.
     let meta = reply_metadata(&pool, &ws, 501);
-    assert_eq!(meta[0]["author_name"], "Dee Deleted");
+    assert!(meta[0]["author_name"].is_null(), "{}", meta[0]);
     assert!(meta[0]["author_email"].is_null(), "{}", meta[0]);
     // The member here keeps the deleted person's history; their profile is
     // left alone.
@@ -2398,6 +2400,22 @@ async fn deleted_person_keeps_name_not_address() {
     // An account from elsewhere is never reached on a deleted person's word.
     assert_ne!(reqs[&503], elsewhere);
     assert_eq!(seat_of(&pool, ws.workspace_id, elsewhere), None);
+
+    // A second run finds the contact again: no one new.
+    let contact = mapped(&pool, ws.workspace_id, "person", "d1");
+    let mut again = opts.clone();
+    again.job_id = Uuid::now_v7();
+    run(&pool, &bundle, &again).await;
+    assert_eq!(mapped(&pool, ws.workspace_id, "person", "d1"), contact);
+    #[derive(QueryableByName)]
+    struct N {
+        #[diesel(sql_type = diesel::sql_types::BigInt)]
+        n: i64,
+    }
+    let named: N = diesel::sql_query("SELECT count(*) AS n FROM users WHERE name = 'Dee Deleted'")
+        .get_result(&mut pool.get().expect("conn"))
+        .expect("count");
+    assert_eq!(named.n, 1, "one contact for Dee across both runs");
 }
 
 #[actix_web::test]
@@ -2483,7 +2501,7 @@ async fn shared_address_is_one_account_in_any_batch_size() {
         }
         assert_eq!(requesters(&pool, &ws)[&601], account);
         let meta = reply_metadata(&pool, &ws, 601);
-        assert_eq!(meta[1]["author_name"], "Gone Name");
+        assert!(meta[1]["author_name"].is_null(), "batch {batch}");
     }
 }
 
@@ -3163,7 +3181,7 @@ async fn the_plan_reads_as_the_operator_sees_it() {
 }
 
 #[actix_web::test]
-async fn the_portal_shows_the_source_name_on_placeholder_replies_never_the_address() {
+async fn the_portal_shows_the_source_name_on_unattached_replies_never_the_address() {
     use actix_web::dev::Service;
     use actix_web::{test as http_test, web, App, HttpMessage};
     use backend::extractors::WorkspaceContext;
@@ -3655,7 +3673,7 @@ async fn a_requester_at_an_address_mapped_to_staff_is_withheld_not_credited_to_t
     let plan = loader::plan(&pool, &bundle, &again).await.expect("plan");
     assert_eq!(
         plan.people
-            .get("address brought across as someone else (placeholder)"),
+            .get("address brought across as someone else (a contact here)"),
         Some(&1),
         "{:?}",
         plan.people
@@ -3674,7 +3692,11 @@ async fn a_requester_at_an_address_mapped_to_staff_is_withheld_not_credited_to_t
         reqs[&2102], stella,
         "a requester's ticket is never Stella's"
     );
-    assert!(mapped(&pool, ws.workspace_id, "person", "y1").is_empty());
+    // Yan is a contact of their own, never Stella.
+    let yan = mapped(&pool, ws.workspace_id, "person", "y1");
+    assert_eq!(yan.len(), 1);
+    assert_ne!(yan[0], stella.to_string());
+    assert_eq!(reqs[&2102].to_string(), yan[0]);
     assert_eq!(
         mapped(&pool, ws.workspace_id, "person", "x1"),
         vec![stella.to_string()]
@@ -3739,7 +3761,7 @@ async fn a_deleted_person_is_named_by_id_and_never_addressed() {
         assert!(!text.contains(address), "{address} in\n{text}");
     }
     let meta = reply_metadata(&pool, &ws, 2201);
-    assert_eq!(meta[0]["author_name"], "Zendesk user d1");
+    assert!(meta[0]["author_name"].is_null());
     assert!(meta[0]["author_email"].is_null());
     let note = &comments_of(&pool, &ws, ticket_id(&pool, &ws, 2201))[0].content;
     assert!(
@@ -3955,4 +3977,254 @@ async fn create_agents_refuses_when_the_people_came_only_from_the_fill() {
     let report = run(&pool, &bundle, &opts).await;
     assert_eq!(report.tickets_written, 1);
     assert_eq!(report.people.get("former staff, no seat"), Some(&1));
+}
+
+// ---------------------------------------------------------------- clients
+// (location 1.2, P14)
+
+/// The client `user` belongs to in `ws`, and how, as the system reads it.
+fn client_of(pool: &TestPool, ws: i32, user: Uuid) -> Option<(i32, backend::models::ClientSource)> {
+    use backend::repository::places::{clients, PlaceReader};
+    run_in_workspace(pool, REF, ws, |c| {
+        clients::client_of(c, &PlaceReader::System, user)
+    })
+    .expect("client of")
+}
+
+/// The client of the imported ticket numbered `number` in `ws`.
+fn ticket_client(pool: &TestPool, ws: &WorkspaceSeed, number: i32) -> Option<i32> {
+    use backend::schema::tickets;
+    run_in_workspace(pool, REF, ws.workspace_id, |c| {
+        tickets::table
+            .filter(tickets::number.eq(number))
+            .select(tickets::client_id)
+            .first::<Option<i32>>(c)
+    })
+    .expect("ticket client")
+}
+
+/// Each live organization of the bundle becomes a client, kept under the
+/// source's reference so a rerun finds it again, with its domains, a
+/// free-mail one refused and listed. A deleted one becomes nothing. Someone
+/// whose default organization it is joins it as the source had them, unless
+/// their address is at one of its domains and the workspace doesn't trust it
+/// yet: the source may have joined them on an unverified sender, so they wait
+/// for trust. A ticket takes the client its organization became, else the
+/// one its requester's address is at, which tags it and opens nothing.
+#[actix_web::test]
+async fn organizations_become_clients_that_people_and_tickets_join() {
+    use backend::models::ClientSource;
+    use backend::repository::places::{clients, PlaceReader};
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    crate::common::ensure_test_keyring();
+    let ws = crate::common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
+    let member = |id: &str, email: &str| Person {
+        organization: Some("Kestrel Freight".into()),
+        organization_id: Some("zorg-1".into()),
+        ..person(id, email, PersonRole::Requester, true)
+    };
+    let cast = vec![
+        member("k1", "kim@kestrel.test"),
+        member("k2", "lee@contractor.test"),
+    ];
+    let tickets = vec![
+        Ticket {
+            organization_id: Some("zorg-1".into()),
+            ..raised_by("801", "k2", &[])
+        },
+        raised_by("802", "k1", &[]),
+    ];
+    let orgs = [
+        Organization {
+            source_id: "zorg-1".into(),
+            name: "Kestrel Freight".into(),
+            domain_names: vec!["kestrel.test".into(), "gmail.com".into()],
+            ..Default::default()
+        },
+        Organization {
+            source_id: "zorg-2".into(),
+            name: "Plover Labs".into(),
+            domain_names: vec!["plover.test".into()],
+            deleted: true,
+            ..Default::default()
+        },
+    ];
+    let dir = tempfile::tempdir().expect("dir");
+    let bundle = write_bundle_with(dir.path(), &cast, &tickets, &orgs, |_| {});
+    let job = Uuid::now_v7();
+    let report = run(&pool, &bundle, &options(&ws, job)).await;
+    assert_eq!(report.tickets_written, 2);
+    assert_eq!(report.clients.created, 1);
+    assert_eq!(report.clients.matched, 0);
+    assert_eq!(report.clients.domains_added, 1);
+    assert_eq!(report.clients.domains_refused.len(), 1, "{report:?}");
+    assert!(
+        report.clients.domains_refused[0].starts_with("gmail.com"),
+        "{:?}",
+        report.clients.domains_refused
+    );
+    assert_eq!(report.clients.problems, Vec::<String>::new());
+    assert_eq!(report.profile.clients_joined, 1);
+    assert_eq!(report.profile.clients_waiting, 1);
+    assert_eq!(report.profile.clients_kept, 0);
+    let text = backend::services::imports::helpdesk::report::render_report(&report);
+    assert!(
+        text.contains("Clients: 1 made, 0 found here already"),
+        "{text}"
+    );
+
+    let made = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        clients::list(c, &PlaceReader::System, true)
+    })
+    .expect("clients");
+    assert_eq!(made.len(), 1, "the deleted organization makes nothing");
+    let kestrel = &made[0];
+    assert_eq!(kestrel.name, "Kestrel Freight");
+    assert_eq!(
+        kestrel.external_ref.as_deref(),
+        Some(clients::import_ref("zendesk", "acme", "zorg-1").as_str())
+    );
+    assert_eq!(kestrel.external_ref.as_deref(), Some("zendesk:acme:zorg-1"));
+    assert_eq!(kestrel.source, "import");
+    assert_eq!(kestrel.import_job_id, Some(job));
+    let domains = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        clients::domains(c, &PlaceReader::System, kestrel.id)
+            .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("domains");
+    let domains: Vec<&str> = domains.iter().map(|d| d.domain.as_str()).collect();
+    assert_eq!(domains, vec!["kestrel.test"]);
+
+    let kim = account_of(&pool, "kim@kestrel.test");
+    let lee = account_of(&pool, "lee@contractor.test");
+    assert_eq!(
+        client_of(&pool, ws.workspace_id, kim),
+        None,
+        "an untrusted address at the domain waits"
+    );
+    assert_eq!(
+        client_of(&pool, ws.workspace_id, lee),
+        Some((kestrel.id, ClientSource::Import))
+    );
+    assert_eq!(ticket_client(&pool, &ws, 801), Some(kestrel.id));
+    assert_eq!(
+        ticket_client(&pool, &ws, 802),
+        Some(kestrel.id),
+        "tagged by the requester's domain"
+    );
+
+    // Proving the address here brings the waiting one in.
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        backend::repository::addresses::raise_trust(
+            c,
+            ws.workspace_id,
+            "kim@kestrel.test",
+            backend::repository::addresses::Trust::ProvenHere,
+        )
+    })
+    .expect("prove");
+    assert_eq!(
+        client_of(&pool, ws.workspace_id, kim),
+        Some((kestrel.id, ClientSource::Domain))
+    );
+
+    // A second run finds the client again and makes none.
+    let again = run(&pool, &bundle, &options(&ws, Uuid::now_v7())).await;
+    assert_eq!(again.clients.created, 0);
+    assert_eq!(again.clients.matched, 1);
+    assert_eq!(again.clients.domains_added, 0);
+    let after = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        clients::list(c, &PlaceReader::System, true)
+    })
+    .expect("clients");
+    assert_eq!(after.len(), 1);
+}
+
+/// An organization named as a client the workspace has already is that
+/// client: the import keeps it, its reference and its people, and puts
+/// nobody already in a client into another.
+#[actix_web::test]
+async fn an_organization_named_like_a_client_here_is_that_client() {
+    use backend::models::ClientSource;
+    use backend::repository::places::{clients, PlaceReader};
+    let db = TestDb::new();
+    let pool = db.pool_with_size(4);
+    crate::common::ensure_test_keyring();
+    let ws = crate::common::seed_two_workspaces(&mut pool.get().expect("conn")).a;
+    let (here, other) = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        let made = (|| {
+            let here = clients::create(
+                c,
+                &PlaceReader::Staff,
+                clients::ClientInput {
+                    name: "Kestrel Freight".into(),
+                    external_ref: Some("crm-7".into()),
+                    ..Default::default()
+                },
+            )?;
+            let other = clients::create(
+                c,
+                &PlaceReader::Staff,
+                clients::ClientInput {
+                    name: "Plover Labs".into(),
+                    ..Default::default()
+                },
+            )?;
+            Ok::<_, backend::repository::places::PlaceError>((here.id, other.id))
+        })();
+        made.map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("clients here");
+    let placed = account(
+        &pool,
+        "Pat Placed",
+        None,
+        "pat@contractor.test",
+        &[],
+        Some((ws.workspace_id, "member")),
+    );
+    run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        clients::set_person_client(
+            c,
+            &PlaceReader::Staff,
+            placed,
+            Some(other),
+            ClientSource::Manual,
+        )
+        .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("placed");
+
+    let cast = vec![Person {
+        organization: Some("Kestrel Freight".into()),
+        organization_id: Some("zorg-9".into()),
+        ..person("p1", "pat@contractor.test", PersonRole::Requester, true)
+    }];
+    let tickets = vec![Ticket {
+        organization_id: Some("zorg-9".into()),
+        ..raised_by("901", "p1", &[])
+    }];
+    let orgs = [Organization {
+        source_id: "zorg-9".into(),
+        name: "kestrel freight".into(),
+        ..Default::default()
+    }];
+    let dir = tempfile::tempdir().expect("dir");
+    let bundle = write_bundle_with(dir.path(), &cast, &tickets, &orgs, |_| {});
+    let report = run(&pool, &bundle, &options(&ws, Uuid::now_v7())).await;
+    assert_eq!(report.clients.created, 0);
+    assert_eq!(report.clients.matched, 1);
+    let kept = run_in_workspace(&pool, REF, ws.workspace_id, |c| {
+        clients::get(c, &PlaceReader::System, here)
+    })
+    .expect("client")
+    .expect("still there");
+    assert_eq!(kept.external_ref.as_deref(), Some("crm-7"));
+    assert_eq!(
+        client_of(&pool, ws.workspace_id, placed),
+        Some((other, ClientSource::Manual)),
+        "an import never moves someone between clients"
+    );
+    assert_eq!(ticket_client(&pool, &ws, 901), Some(here));
 }

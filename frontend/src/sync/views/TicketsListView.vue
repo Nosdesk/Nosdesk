@@ -260,6 +260,27 @@ const agendaDay = ref<Day>(today.value)
 watch(today, (next, prev) => {
   if (agendaDay.value === prev) agendaDay.value = next
 })
+/** My day beside its map: the person's choice, kept on this device. */
+const AGENDA_MAP_KEY = 'nosdesk.my-day.map'
+function readAgendaMap(): boolean {
+  try {
+    return localStorage.getItem(AGENDA_MAP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const agendaMap = ref(readAgendaMap())
+watch(agendaMap, (on) => {
+  try {
+    if (on) localStorage.setItem(AGENDA_MAP_KEY, '1')
+    else localStorage.removeItem(AGENDA_MAP_KEY)
+  } catch {
+    // Storage is full or refused: the choice lasts for this visit.
+  }
+})
+/** The map is on screen (asked for, the workspace draws maps, and a job of
+ *  the day has a pin): the day takes the width a map needs. */
+const agendaMapShown = ref(false)
 const agendaPlan = computed(() => agendaFor(afterChipFilter.value, agendaDay.value, today.value))
 
 /** The agenda's jobs on screen, in their order. */
@@ -1242,7 +1263,10 @@ function startPaneResize(event: PointerEvent): void {
     >
       <AgendaView
         v-model:day="agendaDay"
-        class="min-w-0 flex-[1_1_45rem] border-subtle xl:max-w-[45rem] xl:border-r"
+        v-model:map="agendaMap"
+        class="min-w-0"
+        :class="agendaMapShown ? 'flex-1' : 'flex-[1_1_45rem] border-subtle xl:max-w-[45rem] xl:border-r'"
+        @map-shown="agendaMapShown = $event"
         :plan="agendaPlan"
         :today="today"
         :selected-id="agendaPreviewShowing ? agendaPickId : null"

@@ -3,15 +3,15 @@
   "schema_version": 1,
   "audience": "staff",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "asset_id": { "rust": "i32", "ts": "number" },
-    "asset_name": { "rust": "String", "ts": "string" },
-    "counted_quantity": { "rust": "String", "ts": "string", "note": "decimal serialized as string" },
-    "previous_quantity": { "rust": "String", "ts": "string", "note": "decimal serialized as string" },
-    "delta": { "rust": "String", "ts": "string", "note": "decimal serialized as string" },
-    "unit": { "rust": "String", "ts": "string" },
-    "notes": { "rust": "Option<String>", "ts": "string | null" },
-    "recorded_at": { "rust": "NaiveDateTime", "ts": "string" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "asset_id": { "rust": "i32", "ts": "number", "class": "content" },
+    "asset_name": { "rust": "String", "ts": "string", "class": "content" },
+    "counted_quantity": { "rust": "String", "ts": "string", "class": "content", "note": "decimal serialized as string" },
+    "previous_quantity": { "rust": "String", "ts": "string", "class": "content", "note": "decimal serialized as string" },
+    "delta": { "rust": "String", "ts": "string", "class": "content", "note": "decimal serialized as string" },
+    "unit": { "rust": "String", "ts": "string", "class": "content" },
+    "notes": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "recorded_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" }
   },
   "events": [
     { "type": "asset_audit.recorded", "op": "I", "note": "append-only physical-count event; not pool-materialised, consumed via useSyncActions by the usage-history panels" }

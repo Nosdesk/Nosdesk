@@ -166,6 +166,44 @@ pub enum SyncAggregate {
     /// event.
     #[serde(rename = "asset_record")]
     AssetRecord,
+    /// An asset moving between places (`asset_moves`), ids only. Op Insert.
+    /// Not pool-materialised: views read moves over REST and refetch on the
+    /// event; the asset's own row carries where it is now.
+    #[serde(rename = "asset_move")]
+    AssetMove,
+    /// An asset, or a described item, standing in for another asset while
+    /// it is away (`asset_standins`): ids, the place's ids and the dates,
+    /// no free text. Op Insert (started) and Update
+    /// (ended). Pool-materialised for the live spans ("Stand-ins here").
+    #[serde(rename = "asset_standin")]
+    AssetStandin,
+    /// A named place (`sites`): an address and a pin, or neither. Op Insert
+    /// and Update (archiving is an update). Pool-materialised. The payload
+    /// carries no notes, and no address or coordinates for a residential
+    /// site (`repository::places::sites::sync_payload`).
+    #[serde(rename = "site")]
+    Site,
+    /// A named spot inside a site (`site_locations`), nested. Op Insert,
+    /// Update and Delete. Pool-materialised, without notes.
+    #[serde(rename = "site_location")]
+    SiteLocation,
+    /// Someone to contact at a site (`site_contacts`). Op Insert, Update and
+    /// Delete. Pool-materialised, for staff.
+    #[serde(rename = "site_contact")]
+    SiteContact,
+    /// A ticket's place (`ticket_places`), keyed by `ticket_id`. Op Insert,
+    /// Update and Delete. Pool-materialised, for staff in 1.2.0. The payload
+    /// names ids and flags only: never the copied address, its pin or the
+    /// name path, which staff read over REST, because purge can't reach
+    /// `sync_actions` (`repository::places::ticket_places::sync_payload`).
+    #[serde(rename = "ticket_place")]
+    TicketPlace,
+    /// An organisation the workspace serves (`clients`). Op Insert and
+    /// Update (archiving is an update). Pool-materialised: staff get every
+    /// client, a requester their own. The payload carries its name and code,
+    /// never its notes (`repository::places::clients::sync_payload`).
+    #[serde(rename = "client")]
+    Client,
 }
 
 impl SyncAggregate {
@@ -200,6 +238,13 @@ impl SyncAggregate {
             Self::AssetAudit => "asset_audit",
             Self::AssetLoan => "asset_loan",
             Self::AssetRecord => "asset_record",
+            Self::AssetMove => "asset_move",
+            Self::AssetStandin => "asset_standin",
+            Self::Site => "site",
+            Self::SiteLocation => "site_location",
+            Self::SiteContact => "site_contact",
+            Self::TicketPlace => "ticket_place",
+            Self::Client => "client",
         }
     }
 }
@@ -243,6 +288,13 @@ impl FromSql<crate::schema::sql_types::SyncAggregate, Pg> for SyncAggregate {
             b"asset_audit" => Ok(Self::AssetAudit),
             b"asset_loan" => Ok(Self::AssetLoan),
             b"asset_record" => Ok(Self::AssetRecord),
+            b"asset_move" => Ok(Self::AssetMove),
+            b"asset_standin" => Ok(Self::AssetStandin),
+            b"site" => Ok(Self::Site),
+            b"site_location" => Ok(Self::SiteLocation),
+            b"site_contact" => Ok(Self::SiteContact),
+            b"ticket_place" => Ok(Self::TicketPlace),
+            b"client" => Ok(Self::Client),
             other => {
                 Err(format!("unknown sync_aggregate: {}", String::from_utf8_lossy(other)).into())
             }

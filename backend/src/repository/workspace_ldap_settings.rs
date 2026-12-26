@@ -24,7 +24,7 @@ use crate::utils::encryption;
 /// so a blob can't be swapped across credential slots.
 const WS_LDAP_AAD_TAG: &[u8] = b".nosdesk.workspace.ldap.v1";
 
-fn ws_ldap_aad(workspace_id: i32) -> Vec<u8> {
+pub(crate) fn ws_ldap_aad(workspace_id: i32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(4 + WS_LDAP_AAD_TAG.len());
     buf.extend_from_slice(&workspace_id.to_be_bytes());
     buf.extend_from_slice(WS_LDAP_AAD_TAG);
@@ -109,6 +109,7 @@ pub fn set_bind_password(
     use crate::schema::workspace_ldap_settings::dsl as w;
 
     let kr = encryption::keyring();
+    // encrypted-column: workspace_ldap_settings.encrypted_bind_password
     let aad = ws_ldap_aad(workspace_id);
     let encrypted = kr
         .encrypt(plaintext.as_bytes(), &aad)

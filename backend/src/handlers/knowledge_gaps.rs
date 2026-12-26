@@ -75,12 +75,7 @@ fn hydrate_signal(
     let detected_by_user = signal.detected_by.and_then(|uuid| {
         repository::get_user_by_uuid(&uuid, conn)
             .ok()
-            .map(|u| UserInfoWithAvatar {
-                uuid: u.uuid,
-                name: u.name,
-                avatar_url: u.avatar_url,
-                avatar_thumb: u.avatar_thumb,
-            })
+            .map(UserInfoWithAvatar::from)
     });
 
     if signal.source_kind == knowledge_gaps::SOURCE_TICKET {

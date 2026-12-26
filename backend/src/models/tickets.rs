@@ -373,10 +373,13 @@ pub struct Ticket {
     pub estimate_minutes: Option<i32>,
     /// When someone last turned this ticket's SLA on after it was untimed
     /// (removed by hand, imported, or created before SLA was turned back on in
-    /// its workspace): it is timed from then (`services::sla::timing`). Must
-    /// stay the LAST field to match `schema.rs` column order (positional
-    /// Queryable).
+    /// its workspace): it is timed from then (`services::sla::timing`).
     pub sla_timed_from: Option<NaiveDateTime>,
+    /// Who the job is for: a client, set once when the ticket opens
+    /// (`repository::places::clients::for_new_ticket`) and staff's to change
+    /// after. Must stay the LAST field to match `schema.rs` column order
+    /// (positional Queryable).
+    pub client_id: Option<i32>,
 }
 
 /// `submitted_via` of a ticket an API token created. The server sets it; a
@@ -492,6 +495,9 @@ pub struct NewImportedTicket {
     pub first_response_at: Option<NaiveDateTime>,
     /// [`initial_sla_override`]: `none`.
     pub sla_override: String,
+    /// The client the source named for the ticket (a Zendesk organization
+    /// mapped to a client), else none.
+    pub client_id: Option<i32>,
 }
 
 impl Ticket {
@@ -598,6 +604,11 @@ pub struct NewTicket {
     #[serde(default, skip_serializing)]
     #[diesel(skip_insertion)]
     pub acknowledge: Option<bool>,
+    /// Who the job is for. The server sets it when the ticket opens
+    /// (`repository::places::clients::for_new_ticket`) unless the writer
+    /// named one; staff change it after with an update.
+    #[serde(skip_deserializing)]
+    pub client_id: Option<i32>,
 }
 
 /// The columns of a ticket a client sets, split from a `NewTicket` by
@@ -650,6 +661,7 @@ impl NewTicket {
             start_time,
             estimate_minutes,
             acknowledge: _,
+            client_id: _,
         } = self;
         ClientTicketColumns {
             title,
@@ -845,6 +857,10 @@ pub struct TicketUpdate {
     pub rank: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
     pub estimate_minutes: Option<Option<i32>>,
+    /// Who the job is for: a live client of the workspace, or `null` for
+    /// none. Staff only, as every column but the title.
+    #[serde(default, deserialize_with = "crate::utils::double_option::deserialize")]
+    pub client_id: Option<Option<i32>>,
 }
 
 /// A ticket update sets a column only the server sets.
@@ -892,6 +908,7 @@ impl TicketUpdate {
             start_time,
             rank,
             estimate_minutes,
+            client_id,
         } = self;
         if closed_at.is_some()
             || verification_state.is_some()
@@ -922,6 +939,7 @@ impl TicketUpdate {
             start_time,
             rank,
             estimate_minutes,
+            client_id,
             ..Self::default()
         })
     }
@@ -952,6 +970,7 @@ impl TicketUpdate {
             start_time,
             rank,
             estimate_minutes,
+            client_id,
         } = self;
         [
             ("title", title.is_some()),
@@ -975,6 +994,7 @@ impl TicketUpdate {
             ("start_time", start_time.is_some()),
             ("rank", rank.is_some()),
             ("estimate_minutes", estimate_minutes.is_some()),
+            ("client_id", client_id.is_some()),
         ]
         .into_iter()
         .filter_map(|(column, set)| set.then_some(column))
@@ -1017,6 +1037,7 @@ impl TicketUpdate {
             // change a rule reacts to (`sets_only_rank`).
             rank: _,
             estimate_minutes,
+            client_id,
         } = self;
         let mut fields: Vec<String> = [
             ("title", title.is_some() && before.title != after.title),
@@ -1098,6 +1119,10 @@ impl TicketUpdate {
                 "estimate_minutes",
                 estimate_minutes.is_some() && before.estimate_minutes != after.estimate_minutes,
             ),
+            (
+                "client_id",
+                client_id.is_some() && before.client_id != after.client_id,
+            ),
         ]
         .into_iter()
         .filter(|(_, changed)| *changed)
@@ -1159,6 +1184,7 @@ impl TicketUpdate {
             start_time,
             rank,
             estimate_minutes,
+            client_id,
         } = self;
         rank.is_some()
             && keeps(title, &before.title)
@@ -1181,6 +1207,7 @@ impl TicketUpdate {
             && keeps(due_time, &before.due_time)
             && keeps(start_time, &before.start_time)
             && keeps(estimate_minutes, &before.estimate_minutes)
+            && keeps(client_id, &before.client_id)
     }
 }
 
@@ -1468,6 +1495,7 @@ mod new_ticket_write_tests {
             sla_clock_started_at: None,
             sla_paused_at: None,
             sla_timed_from: None,
+            client_id: Some(7),
             sla_override: "none".into(),
             approval_state: None,
             number: 1,
@@ -1506,6 +1534,7 @@ mod new_ticket_write_tests {
             start_time: None,
             estimate_minutes: None,
             acknowledge: Some(false),
+            client_id: Some(993),
         }
     }
 
@@ -1532,6 +1561,7 @@ mod new_ticket_write_tests {
             start_time: existing.start_time,
             estimate_minutes: existing.estimate_minutes,
             acknowledge: None,
+            client_id: existing.client_id,
         }
     }
 

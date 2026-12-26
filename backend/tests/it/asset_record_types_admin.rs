@@ -470,7 +470,8 @@ async fn the_record_form_list_carries_the_workspace_currency_for_staff_only() {
     let (status, picker) = call(&f, f.agent, Method::GET, "/api/assets/record-types", None).await;
     assert_eq!(status, StatusCode::OK, "{picker}");
     assert_eq!(picker["currency"], Value::Null);
-    assert_eq!(picker["suggested_currency"], "USD");
+    // Nobody has set a region, so nothing is suggested.
+    assert_eq!(picker["suggested_currency"], Value::Null);
 
     run_in_workspace(&f.pool, REF, f.ws.workspace_id, |c| {
         site_settings::update_site_settings(

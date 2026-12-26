@@ -31,12 +31,37 @@ export interface PopoverAnchorPoint {
   y: number
 }
 
-export type PopoverAnchor = PopoverAnchorElement | PopoverAnchorPoint
+/** A rect read again each time the surface is placed: a caret or a text
+ * range, which has no element of its own. It keeps its height, so a surface
+ * that flips above it clears the line. */
+export interface PopoverAnchorRect {
+  type: 'rect'
+  /** Null when there is nothing to point at (the text is gone). */
+  rect: () => DOMRect | null
+  /** The element the rect is in, for scroll and resize tracking. */
+  contextElement: () => Element | null
+}
+
+export type PopoverAnchor = PopoverAnchorElement | PopoverAnchorPoint | PopoverAnchorRect
+
+/** What floating-ui measures: a virtual element, positioned by its rect. */
+export interface FloatingReference {
+  getBoundingClientRect: () => DOMRect
+  /** The real element behind it, for scroll and resize tracking. */
+  contextElement?: Element
+}
 
 /**
  * Turn an anchor + placement into what Reka's popper wants: a floating
- * reference (the element, or a virtual element at a viewport point) and
- * a side/align pair. Shared by `Popover` and `ResponsiveMenu`.
+ * reference and a side/align pair. Shared by `Popover` and `ResponsiveMenu`.
+ *
+ * The reference is never undefined. Reka's DropdownMenuContent passes it on
+ * through MenuContent, which fixes the props it forwards when it first
+ * renders and leaves out undefined ones. A trigger that mounts after its
+ * menu (the ticket header's does while the sync pool fills) would never
+ * reach the popper, which then stays parked off-screen. So an element
+ * anchor becomes a virtual element that looks the element up each time
+ * floating-ui measures it.
  */
 export function floatingFrom(anchor: PopoverAnchor, placement: PopoverPlacement) {
   const side: 'top' | 'bottom' | 'right' = placement.startsWith('top') ? 'top' : placement.startsWith('right') ? 'right' : 'bottom'
@@ -45,12 +70,28 @@ export function floatingFrom(anchor: PopoverAnchor, placement: PopoverPlacement)
     : placement.endsWith('-end')
       ? 'end'
       : 'center'
-  const element = anchor.type === 'element' ? anchor.element() : null
-  const reference =
-    anchor.type === 'element'
-      ? (element ?? undefined)
-      : { getBoundingClientRect: () => new DOMRect(anchor.x, anchor.y, 0, 0) }
-  return { side, align, element, reference }
+  return { side, align, reference: referenceFor(anchor) }
+}
+
+function referenceFor(anchor: PopoverAnchor): FloatingReference {
+  switch (anchor.type) {
+    case 'element':
+      return {
+        getBoundingClientRect: () => anchor.element()?.getBoundingClientRect() ?? new DOMRect(),
+        get contextElement() {
+          return anchor.element() ?? undefined
+        },
+      }
+    case 'rect':
+      return {
+        getBoundingClientRect: () => anchor.rect() ?? new DOMRect(),
+        get contextElement() {
+          return anchor.contextElement() ?? undefined
+        },
+      }
+    case 'point':
+      return { getBoundingClientRect: () => new DOMRect(anchor.x, anchor.y, 0, 0) }
+  }
 }
 
 /** Anchor element for outside-dismiss filtering and focus restore. */

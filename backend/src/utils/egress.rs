@@ -198,10 +198,7 @@ pub fn ipv6_is_routable(ip: &Ipv6Addr) -> bool {
         return ipv4_is_routable(&mapped);
     }
     // Documentation (2001:db8::/32).
-    if segments[0] == 0x2001 && segments[1] == 0xdb8 {
-        return false;
-    }
-    true
+    !(segments[0] == 0x2001 && segments[1] == 0xdb8)
 }
 
 #[cfg(test)]

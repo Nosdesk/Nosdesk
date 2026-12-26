@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
@@ -6,9 +6,6 @@ import InlineEdit from '@/components/common/InlineEdit.vue'
 
 let wrapper: VueWrapper | null = null
 afterEach(() => {
-  // A heading unmounted while it has focus leaves jsdom's focus state behind,
-  // and the next test's first focus() then never reaches its handlers.
-  ;(document.activeElement as HTMLElement | null)?.blur()
   wrapper?.unmount()
   wrapper = null
 })
@@ -104,6 +101,17 @@ describe('InlineEdit', () => {
     await wrapper.setProps({ modelValue: 'Someone else typed' })
     await settle()
     expect(el.value).toBe('Printer jammed again')
+  })
+
+  it('opens on a focus in the same millisecond it mounted', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
+    try {
+      wrapper = mountWithProviders(InlineEdit, { modelValue: 'Printer jam' })
+      await nextTick()
+      await open()
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('is inert when editing is off', async () => {

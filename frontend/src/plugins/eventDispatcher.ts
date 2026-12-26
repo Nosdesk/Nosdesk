@@ -54,9 +54,27 @@ export function pluginEventsFor(eventType: string): PluginEvent[] {
     case 'documentation_page.metadata_changed':
     case 'documentation_page.verified':
       return ['document:updated'];
+    case 'user.erased':
+      return ['person:erased'];
     default:
       return [];
   }
+}
+
+/**
+ * What a plugin gets for `person:erased`: the event and the person's uuid,
+ * nothing of the tombstone row, as the `person.erased` webhook sends it.
+ */
+export function personErasedPayload(action: SyncAction): {
+  event_type: string;
+  aggregate_id: string;
+  data: { uuid: string };
+} {
+  return {
+    event_type: action.event_type,
+    aggregate_id: String(action.aggregate_id),
+    data: { uuid: String(action.aggregate_id) },
+  };
 }
 
 /**
@@ -97,7 +115,10 @@ export function initializeEventDispatcher(): () => void {
   const unsubscribe = onSyncActions((actions: SyncAction[]) => {
     for (const { prior: _prior, ...action } of actions) {
       for (const pluginEvent of pluginEventsFor(action.event_type)) {
-        dispatchToPlugins(pluginEvent, action);
+        dispatchToPlugins(
+          pluginEvent,
+          pluginEvent === 'person:erased' ? personErasedPayload(action) : action,
+        );
       }
     }
   });
@@ -124,10 +145,12 @@ export function initializeEventDispatcher(): () => void {
  * projection in `data`, so subscribing must be gated on the matching read grant
  * (else a zero-permission plugin could observe ticket/asset data). `document:*`
  * has no read permission yet, so it fails closed (returns null -> denied).
+ * `person:erased` carries only the person's uuid ({@link personErasedPayload}).
  */
 function requiredReadPermission(event: PluginEvent): string | null {
   if (event.startsWith('ticket:')) return 'ticket:read';
   if (event.startsWith('asset:')) return 'asset:read';
+  if (event.startsWith('person:')) return 'user:read';
   return null;
 }
 

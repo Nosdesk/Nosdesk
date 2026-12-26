@@ -103,7 +103,7 @@ fn normalise_money(
     let code = given
         .or_else(|| pinned.map(str::to_string))
         .or_else(|| default_currency.map(str::to_string))
-        .ok_or_else(|| bad("needs a currency while the workspace has none".into()))?;
+        .ok_or_else(|| bad("needs a currency while the workspace has none; an admin sets one under Admin, Regional settings".into()))?;
     let text = match value.get("amount") {
         Some(Value::String(s)) => s.clone(),
         // A number reaches us through a float, which can't hold every

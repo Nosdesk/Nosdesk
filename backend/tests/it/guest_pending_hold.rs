@@ -47,8 +47,6 @@ fn guest_ticket(
         },
         TicketCreationAnnotation {
             source: Some("guest_portal".into()),
-            from_email: Some("guest@example.com".into()),
-            from_name: Some("Guest".into()),
             subject: Some("Printer on fire".into()),
         },
         None,

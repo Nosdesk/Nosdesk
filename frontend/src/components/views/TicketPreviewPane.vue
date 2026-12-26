@@ -27,7 +27,7 @@ import SizeField from '@/components/planning/SizeField.vue'
 import CustomDropdown from '@/components/ticketComponents/CustomDropdown.vue'
 import UserPicker from '@/components/ticketComponents/UserPicker.vue'
 import UserCell from '@/components/views/UserCell.vue'
-import { useReference } from '@nosdesk/core/sync/composables'
+import { usePerson } from '@nosdesk/core/sync/people'
 import { useSyncTicketsStore } from '@/sync/stores/tickets'
 import { useWorkflowStatesStore } from '@nosdesk/core/stores/workflowStates'
 import {
@@ -75,13 +75,7 @@ watch(
   { immediate: true },
 )
 
-const assigneeUser = useReference<{
-  uuid: string
-  name: string
-  email?: string
-  avatar_thumb?: string | null
-  avatar_url?: string | null
-}>('user', () => props.card?.assignee_uuid ?? null)
+const assigneeUser = usePerson(() => props.card?.assignee_uuid)
 
 const workflowDropdownOptions = computed(() =>
   buildWorkflowDropdownOptions(

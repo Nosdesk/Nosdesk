@@ -38,6 +38,9 @@ pub struct Config {
     /// workspace the per-workspace limit is the one that bites.
     pub global_rate_limit_per_minute: u64,
     pub auth_rate_limit_per_minute: u64,
+    /// MCP tool calls per API token per minute (`MCP_RATE_LIMIT_PER_MINUTE`,
+    /// default 120, clamped 10..2000).
+    pub mcp_rate_limit_per_minute: u64,
     /// Absolute ceiling on a session's life, in days
     /// (`NOSDESK_SESSION_MAX_LIFETIME_DAYS`, default 30, clamped 1..90).
     /// Resolved here so a bad value is reported at boot; the sessions code
@@ -119,6 +122,7 @@ impl Config {
         info!("Environment: {}", environment);
 
         validate_jwt_secret(get, is_production)?;
+        validate_erasure_ledger_key(get)?;
         validate_default_credentials(get, is_production)?;
         warn_insecure_production_urls(get, is_production);
 
@@ -138,6 +142,11 @@ impl Config {
             .parse::<u64>()
             .unwrap_or(600)
             .clamp(120, 5000); // Higher limits for authenticated users: 120-5000 requests per minute
+
+        let mcp_rate_limit_per_minute = get("MCP_RATE_LIMIT_PER_MINUTE")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(120)
+            .clamp(10, 2000);
 
         // Absolute session ceiling. Parsed through session_policy so this and
         // the runtime lookup share one clamp; warn when the operator's value
@@ -277,6 +286,7 @@ impl Config {
             rate_limit_per_minute,
             global_rate_limit_per_minute,
             auth_rate_limit_per_minute,
+            mcp_rate_limit_per_minute,
             session_max_lifetime_days,
             redis_url,
             max_file_size_mb,
@@ -320,6 +330,19 @@ fn validate_jwt_secret(get: EnvGet, is_production: bool) -> Result<(), std::io::
         }
     }
     info!("JWT_SECRET validated");
+    Ok(())
+}
+
+/// `ERASURE_LEDGER_KEY`, when set, must be 64 hex characters. Unset, the
+/// ledger key is derived from `JWT_SECRET`
+/// (`repository::person_erasure::ledger_key_bytes`).
+fn validate_erasure_ledger_key(get: EnvGet) -> Result<(), std::io::Error> {
+    use crate::repository::person_erasure::{ledger_key_bytes, LEDGER_KEY_ENV};
+    if let Err(reason) = ledger_key_bytes(get(LEDGER_KEY_ENV).as_deref(), None) {
+        error!("{reason}");
+        error!("Print the key in use with: nosdesk-cli secrets ledger-key");
+        return Err(fatal(&format!("{LEDGER_KEY_ENV} is malformed")));
+    }
     Ok(())
 }
 
@@ -405,6 +428,16 @@ mod tests {
 
     // A valid, non-placeholder, >=32 char secret for the happy paths.
     const GOOD_JWT: &str = "0123456789abcdef0123456789abcdef01";
+
+    #[test]
+    fn a_malformed_erasure_ledger_key_is_fatal() {
+        let err =
+            build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", "not-hex")]).unwrap_err();
+        assert_eq!(err.to_string(), "ERASURE_LEDGER_KEY is malformed");
+        let good = "a88e52d3c06e2d4d7acf10f67e4112001a8bed784c8eea5965bdb43c9a456ea9";
+        assert!(build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", good)]).is_ok());
+        assert!(build(&[("JWT_SECRET", GOOD_JWT), ("ERASURE_LEDGER_KEY", "")]).is_ok());
+    }
 
     #[test]
     fn dev_defaults_are_accepted() {

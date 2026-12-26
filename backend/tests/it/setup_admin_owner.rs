@@ -27,6 +27,7 @@ async fn the_setup_administrator_owns_the_workspace_and_may_import_into_it() {
             name: "Ada Admin",
             email: "ada@example.com",
             password_hash: "$2b$12$abcdefghijklmnopqrstuuv0123456789abcdefghijklmnopqrstu",
+            regional: None,
         },
     )
     .expect("create the first administrator");
@@ -91,5 +92,59 @@ async fn the_setup_administrator_owns_the_workspace_and_may_import_into_it() {
         StatusCode::OK,
         "the workspace's imports: {}",
         String::from_utf8_lossy(&body)
+    );
+}
+
+/// The setup form carries the region it showed, read from the admin's
+/// browser; setup saves it with the admin and confirms it as theirs, so it
+/// holds whatever follows sign-in (a required second factor included).
+#[actix_web::test]
+async fn the_region_on_the_setup_form_is_saved_and_confirmed_by_the_administrator() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(2);
+
+    let regional = backend::handlers::regional::validate(backend::models::RegionalUpdate {
+        language: Some("en-us".into()),
+        time_zone: Some("Pacific/Auckland".into()),
+        country: Some(Some("nz".into())),
+        currency: Some(None),
+    })
+    .expect("a region the form may send");
+    let (admin, _) = create_initial_admin(
+        &mut pool.get().expect("conn"),
+        InitialAdminInput {
+            name: "Ada Admin",
+            email: "ada@example.com",
+            password_hash: "$2b$12$abcdefghijklmnopqrstuuv0123456789abcdefghijklmnopqrstu",
+            regional: Some(regional),
+        },
+    )
+    .expect("create the first administrator");
+
+    let settings = backend::sync::session::run_in_workspace(
+        &pool,
+        "test:setup_admin_owner",
+        BOOTSTRAP_WORKSPACE_ID,
+        backend::repository::site_settings::get_site_settings,
+    )
+    .expect("read the settings");
+    assert_eq!(settings.default_locale, "en-US");
+    assert_eq!(settings.default_timezone, "Pacific/Auckland");
+    assert_eq!(settings.country_code.as_deref(), Some("NZ"));
+    assert_eq!(settings.currency_code, None);
+    assert!(settings.regional_confirmed_at.is_some());
+    assert_eq!(settings.regional_confirmed_by, Some(admin.uuid));
+    assert_eq!(
+        backend::services::regional::workspace_currency(&settings).as_deref(),
+        Some("NZD")
+    );
+
+    // A region the server doesn't take is refused before anyone is created.
+    assert!(
+        backend::handlers::regional::validate(backend::models::RegionalUpdate {
+            time_zone: Some("Mars/Olympus".into()),
+            ..Default::default()
+        })
+        .is_err()
     );
 }

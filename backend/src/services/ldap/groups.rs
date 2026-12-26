@@ -77,7 +77,7 @@ pub async fn discover_groups(
     let filter = format!("(objectClass={object_class})");
 
     let mut svc = connect_and_bind(settings, bind_password).await?;
-    let page = settings.page_size.max(1) as i32;
+    let page = settings.page_size.max(1);
     let adapters: Vec<Box<dyn Adapter<_, _>>> = vec![
         Box::new(EntriesOnly::new()),
         Box::new(PagedResults::new(page)),
@@ -108,7 +108,7 @@ pub async fn discover_groups(
         }
     }
     let _ = stream.finish().await;
-    groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    groups.sort_by_key(|a| a.name.to_lowercase());
     Ok(groups)
 }
 
@@ -147,7 +147,7 @@ pub async fn preview_roles(
     // User count: search the user base with no attributes ("1.1") for a light
     // count, capped so a huge directory can't stall the preview.
     let user_filter = settings.user_filter.replace("{username}", "*");
-    let page = settings.page_size.max(1) as i32;
+    let page = settings.page_size.max(1);
     let adapters: Vec<Box<dyn Adapter<_, _>>> = vec![
         Box::new(EntriesOnly::new()),
         Box::new(PagedResults::new(page)),
@@ -242,7 +242,7 @@ pub async fn sync_groups(
     }
 
     let mut svc = connect_and_bind(settings, bind_password).await?;
-    let page = settings.page_size.max(1) as i32;
+    let page = settings.page_size.max(1);
     let attrs: Vec<&str> = vec![
         ext_id_attr.as_str(),
         name_attr,

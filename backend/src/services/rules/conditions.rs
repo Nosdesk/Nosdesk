@@ -92,6 +92,8 @@ pub struct ConditionRefs {
     pub category_ids: BTreeSet<i32>,
     pub workflow_state_ids: BTreeSet<i32>,
     pub tag_ids: BTreeSet<i32>,
+    /// Clients `ticket.client` and `ticket.requester.client` name.
+    pub client_ids: BTreeSet<i32>,
 }
 
 /// What a condition reads from one ticket. Text a ticket doesn't have
@@ -113,6 +115,9 @@ pub struct TicketFacts {
     pub resolved_at: Option<DateTime<Utc>>,
     pub requester_email: Option<String>,
     pub requester_organization: Option<String>,
+    /// The ticket's client, and the client its requester belongs to here.
+    pub client_id: Option<i32>,
+    pub requester_client_id: Option<i32>,
     /// When it is due and when it starts, resolved in the workspace's
     /// timezone (`services::ticket_dates`).
     pub due_at: Option<DateTime<Utc>>,
@@ -683,16 +688,14 @@ fn fact<'a>(
         F::EstimateMinutes => Fact::Number(ticket.estimate_minutes.map(i64::from)),
         F::RequesterEmail => Fact::Scalar(lower(&ticket.requester_email)),
         F::RequesterOrganization => Fact::Scalar(lower(&ticket.requester_organization)),
+        F::Client => Fact::Scalar(ticket.client_id.map(|id| id.to_string())),
+        F::RequesterClient => Fact::Scalar(ticket.requester_client_id.map(|id| id.to_string())),
         F::EventChangedFields => Fact::Strings(&event?.changed_fields),
         F::ReplyKind => Fact::Scalar(event?.reply_kind.clone()),
         F::ReplyAuthorRole => Fact::Scalar(lower(&event?.reply_author_role)),
         F::ClockMinutesSince => Fact::Number(event?.minutes_since),
         // Refused at save, so never evaluated.
-        F::Status
-        | F::Body
-        | F::SourceChannelId
-        | F::OrganizationId
-        | F::RequesterOrganizationId => Fact::Scalar(None),
+        F::Status | F::Body | F::SourceChannelId => Fact::Scalar(None),
     })
 }
 
@@ -709,6 +712,7 @@ fn collect_refs(node: &Condition, refs: &mut ConditionRefs) {
                 ConditionField::CategoryId => &mut refs.category_ids,
                 ConditionField::WorkflowStateId => &mut refs.workflow_state_ids,
                 ConditionField::TagIds => &mut refs.tag_ids,
+                ConditionField::Client | ConditionField::RequesterClient => &mut refs.client_ids,
                 _ => return,
             };
             let ids = match value {
@@ -761,6 +765,8 @@ mod tests {
             resolved_at: None,
             requester_email: Some("Pat@Example.com".into()),
             requester_organization: None,
+            client_id: Some(3),
+            requester_client_id: None,
             due_at: Some(at("2026-11-21T13:00:00Z")),
             due_time: None,
             start_at: None,
@@ -801,7 +807,7 @@ mod tests {
         })
     }
 
-    const FIELDS: [&str; 23] = [
+    const FIELDS: [&str; 25] = [
         "ticket.priority",
         "ticket.category_id",
         "ticket.requester_uuid",
@@ -821,6 +827,8 @@ mod tests {
         "ticket.estimate_minutes",
         "ticket.requester.email",
         "ticket.requester.organization",
+        "ticket.client",
+        "ticket.requester.client",
         "event.changed_fields",
         "reply.kind",
         "reply.author_role",
@@ -1052,13 +1060,7 @@ mod tests {
 
     #[test]
     fn fields_with_no_data_yet_are_refused() {
-        for name in [
-            "ticket.status",
-            "ticket.body",
-            "ticket.source_channel_id",
-            "ticket.organization_id",
-            "ticket.requester.organization_id",
-        ] {
+        for name in ["ticket.status", "ticket.body", "ticket.source_channel_id"] {
             let field = ConditionField::parse(name).unwrap();
             let value = match field.kind() {
                 ConditionFieldKind::IntId => json!(1),
@@ -1582,6 +1584,7 @@ mod tests {
                 category_ids: [3, 4].into(),
                 workflow_state_ids: [9].into(),
                 tag_ids: [5, 6].into(),
+                client_ids: Default::default(),
             }
         );
     }

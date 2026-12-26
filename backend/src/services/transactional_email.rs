@@ -287,8 +287,13 @@ pub fn prepare_bug_report_alert(
         .unwrap_or_else(|| "nosdesk.local".to_string());
     let message_id = make_message_id("bug-report", &from_domain);
 
+    let what = match report.kind.as_str() {
+        crate::models::feedback_kind::FEATURE => "Feature request",
+        crate::models::feedback_kind::HELP => "Help request",
+        _ => "Bug report",
+    };
     let subject = format!(
-        "[Nosdesk] Bug report #{} (workspace {})",
+        "[Nosdesk] {what} #{} (workspace {})",
         report.id, report.workspace_id
     );
 
@@ -306,7 +311,7 @@ pub fn prepare_bug_report_alert(
         .unwrap_or_else(|| "-".to_string());
 
     let body_text = format!(
-        "A user submitted a bug report.\n\n\
+        "{lead}\n\n\
          Report:      #{id}\n\
          Workspace:   {ws}\n\
          Reporter:    {reporter}\n\
@@ -316,6 +321,7 @@ pub fn prepare_bug_report_alert(
          Received:    {received}\n\
          User-Agent:  {ua}\n\
          Viewport:    {viewport}\n\n\
+         Searched:    {query}\n\n\
          Description:\n{desc}\n\n\
          Breadcrumbs:\n{breadcrumbs}\n\n\
          --- log pointer ---\n\
@@ -323,7 +329,13 @@ pub fn prepare_bug_report_alert(
         id = report.id,
         ws = report.workspace_id,
         build = report.build_sha,
-        url = report.url,
+        lead = match report.kind.as_str() {
+            crate::models::feedback_kind::FEATURE => "Someone requested a feature.",
+            crate::models::feedback_kind::HELP => "Someone asked for help.",
+            _ => "Someone reported a problem.",
+        },
+        url = report.url.as_deref().unwrap_or("-"),
+        query = report.query.as_deref().unwrap_or("-"),
         occurred = report.occurred_at.to_rfc3339(),
         received = report.received_at.to_rfc3339(),
         ua = report.user_agent.as_deref().unwrap_or("-"),
@@ -364,6 +376,105 @@ pub fn enqueue_bug_report_alert(
 ) -> Result<OutboundEmail, DieselError> {
     let row = prepare_bug_report_alert(ops_recipient, report, correlation_id);
     outbound_emails::enqueue_idempotent(conn, row)
+}
+
+/// Build the email that tells a person their request was answered: the
+/// answer, the release it shipped in when it did, what they asked, and a link
+/// to Your requests. From the PLATFORM identity (Nosdesk on Cloud, the
+/// server's own identity self-hosted), TRANSACTIONAL: it answers something the
+/// person sent, so notification preferences don't withhold it. The key
+/// collapses a retried write; a new answer or state is a new key.
+pub fn prepare_feedback_answer(
+    recipient: &str,
+    report: &BugReport,
+    locale: &unic_langid::LanguageIdentifier,
+    requests_url: &str,
+    hosted: bool,
+    security_note: Option<&str>,
+) -> NewOutboundEmail {
+    use crate::utils::i18n::tr_with;
+
+    let from_domain = std::env::var("SMTP_FROM_EMAIL")
+        .ok()
+        .and_then(|e| e.rsplit_once('@').map(|(_, d)| d.to_string()))
+        .unwrap_or_else(|| "nosdesk.local".to_string());
+    let message_id = make_message_id("feedback-answer", &from_domain);
+
+    let who = if hosted { "hosted" } else { "self-hosted" };
+    let kind_args = [("kind", report.kind.clone().into()), ("from", who.into())];
+    let subject = tr_with(locale, "feedback-answer-subject", &kind_args);
+    let mut parts: Vec<String> = Vec::new();
+    if let (crate::models::feedback_state::SHIPPED, Some(release)) =
+        (report.state.as_str(), report.release_version.as_deref())
+    {
+        parts.push(tr_with(
+            locale,
+            "feedback-answer-shipped-in",
+            &[("release", release.to_string().into())],
+        ));
+    } else if report.state == crate::models::feedback_state::SHIPPED {
+        parts.push(tr_with(locale, "feedback-answer-shipped", &[]));
+    }
+    if let Some(answer) = report.answer.as_deref() {
+        parts.push(answer.to_string());
+    }
+    if let Some(link) = report.link.as_deref() {
+        parts.push(link.to_string());
+    }
+    let quoted = report
+        .description
+        .lines()
+        .map(|l| format!("> {l}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    parts.push(format!(
+        "{}\n{quoted}",
+        tr_with(locale, "feedback-answer-you-asked", &kind_args)
+    ));
+    parts.push(tr_with(
+        locale,
+        "feedback-answer-view",
+        &[("url", requests_url.to_string().into())],
+    ));
+    if let Some(note) = security_note {
+        parts.push(note.to_string());
+    }
+    let body_text = parts.join("\n\n");
+
+    // The change's own times are in it, so going back to an earlier state
+    // and answer is a new change that mails again.
+    let fingerprint = hash16(&format!(
+        "{}|{}|{}|{}|{}",
+        report.state,
+        report.answer.as_deref().unwrap_or_default(),
+        report.release_version.as_deref().unwrap_or_default(),
+        report
+            .state_changed_at
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default(),
+        report
+            .answered_at
+            .map(|t| t.to_rfc3339())
+            .unwrap_or_default()
+    ));
+
+    NewOutboundEmail {
+        channel_id: None,
+        ticket_id: None,
+        comment_id: None,
+        recipient: recipient.to_string(),
+        subject,
+        body_text,
+        body_html: None,
+        message_id,
+        in_reply_to: None,
+        references_list: vec![],
+        headers_json: serde_json::json!({ "Auto-Submitted": "auto-generated" }),
+        correlation_id: None,
+        idempotency_key: Some(format!("feedback_answer:{}:{fingerprint}", report.id)),
+        sender_identity: outbound_email_sender_identity::PLATFORM.to_string(),
+        mail_class: outbound_email_mail_class::TRANSACTIONAL.to_string(),
+    }
 }
 
 /// Build the notification-DIGEST email: a plain summary of one workspace's
@@ -1094,7 +1205,7 @@ mod tests {
             user_uuid: Some(uuid::Uuid::from_u128(0x1234)),
             session_id: uuid::Uuid::from_u128(0x9999),
             description: "Save button does nothing on the ticket page".to_string(),
-            url: "/tickets/100".to_string(),
+            url: Some("/tickets/100".to_string()),
             breadcrumbs: serde_json::json!([
                 {"category": "route", "ts": 1, "summary": "/tickets"},
                 {"category": "api", "ts": 2, "summary": "GET /api/tickets/100"}
@@ -1108,6 +1219,14 @@ mod tests {
             received_at: chrono::DateTime::parse_from_rfc3339("2026-07-04T00:00:05Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
+            kind: "problem".to_string(),
+            query: None,
+            state: "received".to_string(),
+            state_changed_at: None,
+            answer: None,
+            answered_at: None,
+            link: None,
+            release_version: None,
         };
         let correlation = uuid::Uuid::from_u128(0xABCD);
         let row = prepare_bug_report_alert("ops@nosdesk.com", &report, Some(correlation));
@@ -1139,5 +1258,122 @@ mod tests {
         assert!(row.body_text.contains(&correlation.to_string()));
         assert!(row.body_text.contains(&report.session_id.to_string()));
         assert!(row.body_text.contains("[api] GET /api/tickets/100"));
+    }
+
+    fn answered_feature() -> BugReport {
+        BugReport {
+            id: 9,
+            workspace_id: 3,
+            user_uuid: Some(uuid::Uuid::from_u128(0x77)),
+            session_id: uuid::Uuid::from_u128(0x88),
+            description: "A customer satisfaction survey\nafter each ticket".to_string(),
+            url: None,
+            breadcrumbs: serde_json::json!([]),
+            build_sha: "1.2.0".to_string(),
+            user_agent: None,
+            viewport: None,
+            occurred_at: chrono::Utc::now(),
+            received_at: chrono::Utc::now(),
+            kind: "feature".to_string(),
+            query: Some("csat".to_string()),
+            state: "shipped".to_string(),
+            state_changed_at: Some(chrono::Utc::now()),
+            answer: Some("It is in Settings, Surveys.".to_string()),
+            answered_at: Some(chrono::Utc::now()),
+            link: None,
+            release_version: Some("1.2.1".to_string()),
+        }
+    }
+
+    #[test]
+    fn feedback_answer_row_shape() {
+        let report = answered_feature();
+        let row = prepare_feedback_answer(
+            "dana@example.com",
+            &report,
+            &en_us(),
+            "https://desk.example.com/help",
+            true,
+            Some("Note"),
+        );
+        assert_eq!(row.recipient, "dana@example.com");
+        assert_eq!(
+            row.sender_identity,
+            outbound_email_sender_identity::PLATFORM
+        );
+        assert_eq!(row.mail_class, outbound_email_mail_class::TRANSACTIONAL);
+        assert!(row.body_text.contains("It is in Settings, Surveys."));
+        assert!(row.body_text.contains("1.2.1"), "{}", row.body_text);
+        assert!(row.body_text.contains("> A customer satisfaction survey"));
+        assert!(row.body_text.contains("https://desk.example.com/help"));
+        assert!(row.body_text.contains("Note"));
+        assert!(!row.subject.contains('{'), "subject: {}", row.subject);
+
+        // A retry of the same answer is the same key; a new answer is not.
+        let again = prepare_feedback_answer(
+            "dana@example.com",
+            &report,
+            &en_us(),
+            "https://desk.example.com/help",
+            true,
+            None,
+        );
+        assert_eq!(row.idempotency_key, again.idempotency_key);
+        let mut edited = report.clone();
+        edited.answer = Some("It is in Settings, Surveys, on the Pro plan.".to_string());
+        let changed = prepare_feedback_answer(
+            "dana@example.com",
+            &edited,
+            &en_us(),
+            "https://desk.example.com/help",
+            true,
+            None,
+        );
+        assert_ne!(row.idempotency_key, changed.idempotency_key);
+    }
+
+    #[test]
+    fn feedback_answer_mail_renders_in_every_shipped_locale() {
+        for tag in ["en-US", "fr-FR", "nl-NL"] {
+            let locale = LanguageIdentifier::from_str(tag).unwrap();
+            for kind in ["problem", "feature", "help"] {
+                for hosted in [true, false] {
+                    let mut report = answered_feature();
+                    report.kind = kind.to_string();
+                    let row = prepare_feedback_answer(
+                        "dana@example.com",
+                        &report,
+                        &locale,
+                        "https://desk.example.com/help",
+                        hosted,
+                        None,
+                    );
+                    let at = format!("{tag} {kind} hosted={hosted}");
+                    if tag != "en-US" {
+                        let english = prepare_feedback_answer(
+                            "dana@example.com",
+                            &report,
+                            &en_us(),
+                            "https://desk.example.com/help",
+                            hosted,
+                            None,
+                        );
+                        assert_ne!(row.subject, english.subject, "{at} is translated");
+                    }
+                    assert!(
+                        !row.subject.is_empty()
+                            && !row.subject.contains('{')
+                            && !row.subject.starts_with("feedback-answer"),
+                        "{at} subject: {}",
+                        row.subject
+                    );
+                    assert!(
+                        !row.body_text.contains("feedback-answer-"),
+                        "{at} body: {}",
+                        row.body_text
+                    );
+                }
+            }
+        }
     }
 }

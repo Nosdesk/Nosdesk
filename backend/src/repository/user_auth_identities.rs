@@ -685,7 +685,7 @@ mod tests {
         let map: std::collections::HashMap<_, _> =
             ldap_dn_map(&mut conn, 1).unwrap().into_iter().collect();
         assert_eq!(map.get("cn=jane doe,ou=eng,dc=corp"), Some(&user.uuid));
-        assert!(map.get("cn=jane doe,ou=staff,dc=corp").is_none());
+        assert!(!map.contains_key("cn=jane doe,ou=staff,dc=corp"));
         // Dropping the SID clears it from the primary-group map.
         assert!(ldap_primary_group_members(&mut conn, 1).unwrap().is_empty());
     }

@@ -16,10 +16,13 @@ vi.mock('@/router', () => ({
   landAfterLogin,
 }))
 const post = vi.hoisted(() => vi.fn())
+const get = vi.hoisted(() => vi.fn())
+const patch = vi.hoisted(() => vi.fn())
 vi.mock('@nosdesk/core/apiClient', () => ({
   default: {
     post,
-    get: vi.fn(),
+    get,
+    patch,
     defaults: { headers: { common: {} } },
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
@@ -30,6 +33,10 @@ const authService = vi.hoisted(() => ({
   clearSetupStatusCache: vi.fn(),
 }))
 vi.mock('@nosdesk/core/services/authService', () => ({ default: authService }))
+// The browser this admin set up from: Sydney, Australian English.
+vi.mock('@/utils/browserRegion', () => ({
+  browserRegion: () => ({ timeZone: 'Australia/Sydney', languages: ['en-AU', 'en'] }),
+}))
 // The animated hero needs a 2D canvas, which jsdom lacks.
 vi.mock('@/components/auth/AuthLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
 
@@ -129,5 +136,116 @@ describe('signing in elsewhere', () => {
 
     expect(await useAuthStore().login({ email: admin.email, password: 'secret' })).toBe(true)
     expect(landAfterLogin).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** What the server offers the first admin for the workspace's region. */
+const regionalOptions = {
+  languages: ['en-AU', 'en-GB', 'en-US', 'fr-FR', 'nl-NL'],
+  countries: [
+    { code: 'AU', currency: 'AUD' },
+    { code: 'US', currency: 'USD' },
+  ],
+  currencies: ['AUD', 'USD'],
+}
+
+describe('the region on the setup form', () => {
+  beforeEach(() => {
+    authService.checkSetupStatus.mockResolvedValue({ requires_setup: true, regional_options: regionalOptions })
+  })
+
+  const row = (view: VueWrapper, name: string) =>
+    view.find(`[data-test="regional-row-${name}"] [data-test="regional-value"]`).text()
+
+  async function openForm() {
+    wrapper = mountWithProviders(OnboardingView)
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows the four rows read from the browser, each with Change', async () => {
+    const view = await openForm()
+
+    expect(view.find('form [data-test="onboarding-regional"]').exists()).toBe(true)
+    expect(row(view, 'timeZone')).toBe('Australia/Sydney')
+    expect(row(view, 'country')).toBe('Australia')
+    // No catalogue is loaded here, so the language shows as its tag.
+    expect(row(view, 'language')).toBe('en-AU')
+    expect(row(view, 'currency')).toContain('(AUD)')
+    expect(view.findAll('[data-test="regional-change"]')).toHaveLength(4)
+  })
+
+  it('sends them with the administrator, and the finished screen asks again for nothing', async () => {
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    const view = await createAdministrator()
+
+    expect(authService.setupInitialAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: admin.email,
+        regional: { time_zone: 'Australia/Sydney', language: 'en-AU', country: 'AU', currency: null },
+      }),
+      'setup-token',
+    )
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
+    await view.find('[data-test="onboarding-open"]').trigger('click')
+    await flushPromises()
+    expect(patch).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalledWith('/admin/regional', expect.anything())
+  })
+
+  it('sends them before sign-in, so a required second factor loses nothing', async () => {
+    // REQUIRE_ADMIN_MFA: sign-in answers that a second factor comes first,
+    // and the next stop is its setup page, not the finished screen.
+    post.mockResolvedValue({
+      data: { success: false, mfa_setup_required: true, user_uuid: admin.uuid },
+    })
+    await createAdministrator()
+
+    const sent = authService.setupInitialAdmin.mock.calls[0][0]
+    expect(sent.regional).toEqual({
+      time_zone: 'Australia/Sydney',
+      language: 'en-AU',
+      country: 'AU',
+      currency: null,
+    })
+    expect(authService.setupInitialAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      post.mock.invocationCallOrder[0],
+    )
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('sends what the admin changed', async () => {
+    const view = await openForm()
+    const rows = view.findComponent({ name: 'RegionalRows' })
+    rows.vm.$emit('update:modelValue', {
+      timeZone: 'Pacific/Auckland',
+      country: null,
+      language: 'en-US',
+      currency: 'USD',
+    })
+    await flushPromises()
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    await view.find('input[autocomplete="name"]').setValue(admin.name)
+    await view.find('input[autocomplete="email"]').setValue(admin.email)
+    await view.find('#admin-password').setValue('correct horse')
+    await view.find('#confirm-password').setValue('correct horse')
+    await view.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(authService.setupInitialAdmin.mock.calls[0][0].regional).toEqual({
+      time_zone: 'Pacific/Auckland',
+      language: 'en-US',
+      country: null,
+      currency: 'USD',
+    })
+  })
+
+  it('stays away, and sends nothing, on a server that offers no options', async () => {
+    authService.checkSetupStatus.mockResolvedValue({ requires_setup: true })
+    post.mockResolvedValue({ data: { success: true, csrf_token: 'csrf', user: admin } })
+    const view = await createAdministrator()
+
+    expect(view.find('[data-test="onboarding-regional"]').exists()).toBe(false)
+    expect(authService.setupInitialAdmin.mock.calls[0][0]).not.toHaveProperty('regional')
   })
 })

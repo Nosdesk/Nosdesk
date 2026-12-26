@@ -18,7 +18,7 @@
  * expected, and `<ResponsiveMenu>` already gives it a bottom sheet
  * on mobile for free.
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -29,12 +29,11 @@ import UserAvatar from './UserAvatar.vue'
 import ResponsiveMenu from './common/ResponsiveMenu.vue'
 import MenuList, { type MenuItem } from './common/MenuList.vue'
 import MenuRow from './common/MenuItem.vue'
-import BugReportModal from './BugReportModal.vue'
-import ContactSupportModal from './ContactSupportModal.vue'
 import { isHostedDeploymentRef } from '@nosdesk/core/services/instanceConfig'
 import { controlPlaneBillingUrl, openControlPlaneBilling } from '@/services/nosdeskAccount'
 import { useTrialNotice } from '@/composables/useTrialNotice'
 import { menuLine } from '@/utils/trialNotice'
+import { helpLocation } from '@/router/helpRoute'
 
 interface Props {
   showMenu: boolean
@@ -132,20 +131,12 @@ const items = computed<MenuItem[]>(() => {
   if (authStore.isAdmin) {
     out.push({ id: 'admin', label: fluent.$t('user-menu-administration'), icon: 'admin' })
   }
-  // The one pulled link to the seeded Getting Started page (first-run
-  // plan, slice 6): no tour, no checklist, just where the guide lives.
-  out.push({ id: 'help', label: fluent.$t('user-menu-help'), icon: 'book', divider: true })
-  // Cloud: a person to write to about the account, which a bug report is not.
-  if (hosted) {
-    out.push({ id: 'contact-support', label: fluent.$t('user-menu-contact-support'), icon: 'email' })
-  }
-  out.push({ id: 'report-problem', label: fluent.$t('user-menu-report-problem'), icon: 'warning' })
+  // The Help page: documentation, problem reports, feature requests, help
+  // and the person's own requests, in one place.
+  out.push({ id: 'help', label: fluent.$t('user-menu-help'), icon: 'help', divider: true })
   out.push({ id: 'logout', label: fluent.$t('user-menu-sign-out'), danger: true })
   return out
 })
-
-const bugReportOpen = ref(false)
-const contactSupportOpen = ref(false)
 
 function handleProfileClick() {
   if (authStore.user) router.push(`/users/${authStore.user.uuid}`)
@@ -177,13 +168,7 @@ function handleSelect(id: string) {
       void openControlPlaneBilling()
       break
     case 'help':
-      router.push('/documentation/collections/getting-started')
-      break
-    case 'contact-support':
-      contactSupportOpen.value = true
-      break
-    case 'report-problem':
-      bugReportOpen.value = true
+      router.push(helpLocation())
       break
     case 'logout':
       try {
@@ -234,7 +219,4 @@ function handleSelect(id: string) {
 
     <MenuList :items="items" @select="handleSelect" />
   </ResponsiveMenu>
-
-  <BugReportModal :is-open="bugReportOpen" @close="bugReportOpen = false" />
-  <ContactSupportModal :is-open="contactSupportOpen" @close="contactSupportOpen = false" />
 </template>

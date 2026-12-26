@@ -217,9 +217,13 @@ async fn a_requester_cannot_use_a_staff_only_plugin() {
             },
         )
         .expect("viewer");
-        deliveries_pinned(&pool, a.workspace_id, &viewer, &[row.clone()], |r| {
-            ActionView::from_row(r.0, r.1, &r.2, &r.3, &r.4)
-        })[0]
+        deliveries_pinned(
+            &pool,
+            a.workspace_id,
+            &viewer,
+            std::slice::from_ref(&row),
+            |r| ActionView::from_row(r.0, r.1, &r.2, &r.3, &r.4),
+        )[0]
     };
     assert_eq!(deliver_to(a.member_uuid), Delivery::Drop);
     assert_eq!(deliver_to(a.admin_uuid), Delivery::Send);

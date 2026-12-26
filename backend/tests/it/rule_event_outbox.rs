@@ -66,6 +66,9 @@ const SKIPPED: &[&str] = &[
     "ticket.rated",
     // Reordering a ticket within a day is no activity.
     "ticket.rank_changed",
+    // The webhook name for a ticket's place (`ticket_place.*` sync events),
+    // never a ticket sync event.
+    "ticket.place_changed",
 ];
 
 fn actor(ws: &WorkspaceSeed) -> ActorContext {
@@ -223,7 +226,7 @@ fn the_trigger_enqueues_only_what_a_rule_trigger_reads() {
             c,
             SyncAggregate::Plugin,
             "plugin.deploy_finished",
-            serde_json::json!({"ticket_id": 1}),
+            serde_json::json!({"event": {"ticket_id": 1}}),
         )?;
         assert_eq!(enqueued_in(c, id)?, None, "a plugin event is not enqueued");
         Ok::<_, diesel::result::Error>(())

@@ -14,6 +14,7 @@ use actix_web::web;
 use tracing::info;
 
 use crate::db::Pool;
+use crate::services::location::LocationService;
 use crate::services::notifications::NotificationService;
 use crate::services::scheduler::StatusRegistry;
 use crate::services::search::SearchService;
@@ -53,6 +54,7 @@ pub fn spawn_scheduled_jobs(
     pool: Pool,
     search_service: web::Data<Arc<SearchService>>,
     notification_service: web::Data<NotificationService>,
+    location_service: web::Data<Arc<LocationService>>,
     scheduler_shutdown: tokio_util::sync::CancellationToken,
     frontend_url: String,
 ) -> StatusRegistry {
@@ -61,6 +63,7 @@ pub fn spawn_scheduled_jobs(
         pool,
         search_service.get_ref().clone(),
         notification_service.into_inner(),
+        location_service.get_ref().clone(),
         frontend_url,
     ) {
         crate::services::scheduler::spawn_periodic(
@@ -81,6 +84,7 @@ pub fn scheduled_jobs(
     pool: Pool,
     search_service: Arc<SearchService>,
     notification_service: Arc<NotificationService>,
+    location_service: Arc<LocationService>,
     frontend_url: String,
 ) -> Vec<ScheduledJob> {
     use crate::services::scheduled_jobs as jobs;
@@ -222,6 +226,46 @@ pub fn scheduled_jobs(
         Duration::from_secs(24 * 60 * 60),
         move || jobs::prune_webhook_deliveries(p.clone()),
     ));
+    // Daily: the retention schedules for copies of people: outbound mail
+    // bodies and inbound headers (90 days), dead letters (30), archived
+    // notifications (180 after archiving), searches (90) and the original
+    // of each inbound message (90).
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "outbound_emails.prune_bodies",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_outbound_email_bodies(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "channel_messages.prune_headers",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_channel_headers(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "inbound_dead_letters.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_inbound_dead_letters(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "notifications.prune_archived",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_archived_notifications(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "search_query_log.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_search_query_log(p.clone()),
+    ));
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "email_raw.prune",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::prune_email_raw(p.clone()),
+    ));
     // Hourly, and once soon after start: helpdesk import copies whose job
     // ended, went or sat idle, and partial copies a dead step left.
     let p = pool.clone();
@@ -259,19 +303,39 @@ pub fn scheduled_jobs(
         move || jobs::prune_sync_actions_partitions(p.clone()),
     ));
 
-    // Daily: hard-delete soft-deleted users past the retention
-    // window. The cascade in repository::users::purge_user is
-    // destructive (comments / tickets get NULLed or reassigned)
-    // so the grace window (default 30 days, set via
-    // NOSDESK_USER_PURGE_GRACE_DAYS) is the operator-facing
-    // safety net. The worker re-tries failed rows on the next
-    // tick rather than aborting the sweep.
+    // Daily: finish soft-deleted users past the retention window. A
+    // contact is erased in place (services::person_erasure); an account
+    // goes through repository::users::purge_user, which is destructive
+    // (comments / tickets get NULLed or reassigned), so the grace window
+    // (default 30 days, set via NOSDESK_USER_PURGE_GRACE_DAYS) is the
+    // operator-facing safety net. The worker re-tries failed rows on the
+    // next tick rather than aborting the sweep.
     let p = pool.clone();
     let s = search_service.clone();
     registry.push(ScheduledJob::new(
         "users.purge_soft_deleted",
         Duration::from_secs(24 * 60 * 60),
         move || jobs::purge_soft_deleted_users(p.clone(), s.clone()),
+    ));
+
+    // Daily: the erasure ledger lets go of each erased person's uuid and
+    // address hashes once they have been kept long enough to replay the
+    // erasure after a restore.
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "erasure_ledger.expire_keys",
+        Duration::from_secs(24 * 60 * 60),
+        move || jobs::expire_erasure_ledger_keys(p.clone()),
+    ));
+
+    // Hourly: finish any erasure whose files or search documents weren't
+    // all deleted when it ran; the ledger row keeps the list until they are.
+    let p = pool.clone();
+    let s = search_service.clone();
+    registry.push(ScheduledJob::new(
+        "erasure_ledger.retry_cleanup",
+        Duration::from_secs(60 * 60),
+        move || jobs::retry_erasure_cleanups(p.clone(), s.clone()),
     ));
 
     // Daily: hard-delete workspaces whose archive grace window
@@ -397,6 +461,17 @@ pub fn scheduled_jobs(
         move || jobs::fire_elapsed_rules(p.clone(), s.clone()),
     ));
 
+    // Hourly: fetch the reference exchange rates once a day where they are
+    // wanted (Cloud, or a workspace that turned them on); the hourly tick
+    // retries a failed fetch and picks up a workspace that just turned them
+    // on. Single-machine via lock.
+    let p = pool.clone();
+    registry.push(ScheduledJob::new(
+        "exchange_rates.refresh",
+        Duration::from_secs(60 * 60),
+        move || jobs::refresh_exchange_rates(p.clone()),
+    ));
+
     // Daily: rebuild the time-elapsed rules' clock queue from the tickets,
     // so a missed event or a deleted reply can't leave a clock wrong for long.
     let p = pool.clone();
@@ -404,6 +479,17 @@ pub fn scheduled_jobs(
         "rules.elapsed_reconcile",
         Duration::from_secs(24 * 60 * 60),
         move || jobs::reconcile_elapsed_rules(p.clone()),
+    ));
+
+    // Every 60s: place people's addresses and sites on the map, those a save
+    // or a directory sync left waiting, and every one in a workspace whose
+    // map just came on. Does nothing while location is off for the server.
+    let p = pool.clone();
+    let l = location_service.clone();
+    registry.push(ScheduledJob::new(
+        "location.address_pins",
+        Duration::from_secs(60),
+        move || jobs::place_address_pins(p.clone(), l.clone()),
     ));
 
     // Hourly: approve requests nobody answered within their workspace's

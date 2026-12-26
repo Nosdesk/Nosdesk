@@ -117,7 +117,6 @@ src/handlers/documentation.rs page_id
 src/handlers/documentation.rs parent_id
 src/handlers/documentation.rs restored_by
 src/handlers/feature_flags.rs actor
-src/handlers/feature_flags.rs cleared
 src/handlers/feature_flags.rs flag
 src/handlers/feature_flags.rs target
 src/handlers/feature_flags.rs user
@@ -391,7 +390,6 @@ src/services/scheduled_jobs.rs job
 src/services/scheduled_jobs.rs job_id
 src/services/scheduled_jobs.rs loan_id
 src/services/scheduled_jobs.rs max_retention_days
-src/services/scheduled_jobs.rs name
 src/services/scheduled_jobs.rs purged
 src/services/scheduled_jobs.rs read_retention_days
 src/services/scheduled_jobs.rs recipient

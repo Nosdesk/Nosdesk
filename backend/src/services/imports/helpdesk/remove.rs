@@ -13,6 +13,9 @@
 //! files'), so importing the source again brings it back. The accounts the
 //! import created or seated stay: an account may have signed in, been
 //! mentioned or been given a seat by hand since, and the report lists them.
+//! So do the clients its organizations became, and who it put in them: a
+//! client may have been given sites and people by hand since, and a rerun
+//! finds it again by its reference.
 //!
 //! It runs in the background in batches ([`remove_batch`]), each one
 //! transaction, so a large import never holds one long transaction. Run each

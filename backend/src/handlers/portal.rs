@@ -65,6 +65,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route("/tickets", web::get().to(list_my_tickets))
         .route("/tickets", web::post().to(create_my_ticket))
         .route("/request-types", web::get().to(list_request_types))
+        .route("/places", web::get().to(list_places))
         .route("/notice", web::get().to(get_notice))
         .route(
             "/events",
@@ -155,6 +156,19 @@ impl PortalContext {
         match self.scope {
             PortalScope::Full => true,
             PortalScope::Ticket(scoped) => scoped == ticket_id,
+        }
+    }
+
+    /// The places reader this session is (location 1.2, P16): the person as
+    /// a requester, whatever their role elsewhere, since the portal is the
+    /// requester's view. `None` for a session opened from a ticket's link:
+    /// someone who hasn't signed in, a guest among them, sees no place.
+    pub(crate) fn place_reader(&self) -> Option<crate::repository::places::PlaceReader> {
+        match self.scope {
+            PortalScope::Full => Some(crate::repository::places::PlaceReader::Requester {
+                user: self.user_uuid,
+            }),
+            PortalScope::Ticket(_) => None,
         }
     }
 
@@ -1463,6 +1477,8 @@ pub struct CustomerAuthor {
     /// Staff reply (agent/admin/owner) rather than the requester's own.
     pub is_staff: bool,
     pub is_you: bool,
+    /// The author was erased: the app shows "Erased person".
+    pub erased: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1503,6 +1519,7 @@ fn customer_thread(
     conn: &mut DbConnection,
     ticket_id: i32,
     viewer: Uuid,
+    vis: &VisibilityContext,
 ) -> QueryResult<Vec<CustomerComment>> {
     let mut comments =
         crate::repository::comments::get_public_comments_by_ticket_id(conn, ticket_id)?;
@@ -1517,6 +1534,38 @@ fn customer_thread(
     // A reply an import credited to its placeholder author shows who wrote
     // it at the source, by name only, never their address.
     let placeholders = crate::repository::import_source_ids::placeholders_among(conn, &authors)?;
+    // A mention keeps the person's key, and the requester's app holds only
+    // the people they may know of (`directory::roster`): each one reads
+    // `@Name` here, with the person's name as it is now (an agent's alias in
+    // this workspace), and anyone else reads `@Someone`.
+    let mut mentioned: Vec<Uuid> = comments
+        .iter()
+        .filter(|c| c.content_format == crate::models::ContentFormat::Html)
+        .flat_map(|c| {
+            [
+                Some(&c.content),
+                c.new_content.as_ref(),
+                c.quoted_content.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .flat_map(|text| {
+                use crate::services::notifications::mentions;
+                mentions::parse_mentions(&mentions::key_only(text))
+            })
+        })
+        .collect();
+    mentioned.sort();
+    mentioned.dedup();
+    let names = crate::repository::users::display_names_for(conn, vis, &mentioned)?;
+    let named = |c: &crate::models::Comment, text: String| -> String {
+        use crate::services::notifications::mentions;
+        if c.content_format == crate::models::ContentFormat::Html {
+            mentions::with_names(&mentions::key_only(&text), &names)
+        } else {
+            text
+        }
+    };
     Ok(comments
         .into_iter()
         .map(|c| {
@@ -1525,9 +1574,12 @@ fn customer_thread(
             let source_name = on_placeholder
                 .then(|| imported_author_name(c.channel_metadata.as_ref()))
                 .flatten();
-            // The placeholder holds no seat: a reply credited to it is a
-            // staff reply when its author was staff at the source.
-            let source_staff = on_placeholder.then(|| {
+            // The placeholder, and a contact or account an import made for
+            // someone with no seat here, hold no staff role: an imported
+            // reply by one is a staff reply when its author was staff at
+            // the source.
+            let unseated = on_placeholder || !roles.contains_key(&c.user_uuid);
+            let source_staff = unseated.then(|| {
                 c.channel_metadata
                     .as_ref()
                     .and_then(|m| m.get("import")?.get("author_role")?.as_str())
@@ -1542,6 +1594,7 @@ fn customer_thread(
                     is_staff: source_staff
                         .unwrap_or_else(|| roles.get(&c.user_uuid).is_some_and(|r| r.is_staff())),
                     is_you: c.user_uuid == viewer,
+                    erased: user.is_some_and(|u| u.erased_at.is_some()),
                 },
                 attachments: attachments
                     .remove(&c.id)
@@ -1555,11 +1608,11 @@ fn customer_thread(
                     })
                     .collect(),
                 id: c.id,
-                content: c.content,
+                content: named(&c, c.content.clone()),
+                new_content: c.new_content.clone().map(|t| named(&c, t)),
+                quoted_content: c.quoted_content.clone().map(|t| named(&c, t)),
                 content_format: c.content_format,
                 render_kind: c.render_kind,
-                new_content: c.new_content,
-                quoted_content: c.quoted_content,
                 created_at: c.created_at,
             }
         })
@@ -1635,6 +1688,7 @@ pub async fn get_my_ticket_by_number(
 
 fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpResponse {
     let viewer = portal.user_uuid;
+    let places = portal.place_reader();
     let result = tc.run(move |conn| {
         let vis = portal.visibility(conn)?;
         if !can_view_ticket(conn, &vis, ticket_id)? {
@@ -1645,7 +1699,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
         let can_reply = can_view_ticket(conn, &own, ticket_id)?;
         let ticket = crate::repository::tickets::get_ticket_by_id(conn, ticket_id)?;
         let states = state_map(conn)?;
-        let comments = customer_thread(conn, ticket_id, viewer)?;
+        let comments = customer_thread(conn, ticket_id, viewer, &vis)?;
         // The requester's own answer to "is it fixed?", if they gave one.
         let rating = crate::repository::ticket_ratings::for_ticket(conn, ticket_id)?
             .filter(|r| r.rater_uuid == viewer)
@@ -1661,6 +1715,14 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
             }
             _ => None,
         };
+        // Where the job is, as text, when it is a place of theirs
+        // (`repository::places::portal`); no map, so no pin.
+        let place = match &places {
+            Some(reader) => {
+                crate::repository::places::portal::ticket_place(conn, reader, ticket_id)?
+            }
+            None => None,
+        };
         Ok(Some((
             CustomerTicket::for_viewer(ticket, &states, viewer, conn),
             comments,
@@ -1669,6 +1731,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
             participants,
             can_reply,
             merged_into,
+            place,
         )))
     });
     match result {
@@ -1680,6 +1743,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
             participants,
             can_reply,
             merged_into,
+            place,
         ))) => HttpResponse::Ok().json(json!({
             "ticket": ticket,
             "comments": comments,
@@ -1688,6 +1752,7 @@ fn my_ticket(mut tc: TenantConn, portal: PortalContext, ticket_id: i32) -> HttpR
             "participants": participants,
             "can_reply": can_reply,
             "merged_into": merged_into,
+            "place": place,
         })),
         Ok(None) => errors::not_found("Ticket not found"),
         Err(e) => {
@@ -1890,6 +1955,18 @@ pub struct NewPortalTicket {
     /// Ids from `POST /api/portal/files`.
     #[serde(default)]
     pub attachment_ids: Vec<i32>,
+    /// The Where answer: one of `GET /api/portal/places`.
+    #[serde(default)]
+    pub place: Option<NewPortalPlace>,
+}
+
+/// A place chosen in the Where field: a site, or a location inside one.
+#[derive(Debug, Deserialize)]
+pub struct NewPortalPlace {
+    #[serde(default)]
+    pub site_id: Option<i32>,
+    #[serde(default)]
+    pub location_id: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -2015,6 +2092,47 @@ pub async fn list_request_types(mut tc: TenantConn, _portal: PortalContext) -> i
     }
 }
 
+/// `GET /api/portal/places`: the places the Where field on a new request
+/// offers (location 1.2, P16), the one the requester chose last first:
+/// their client's sites that aren't homes and the locations inside them, by
+/// name path. Empty when they see none, and for a session opened from a
+/// ticket's link; the form then shows no Where field. Text only: no
+/// address, pin or map.
+pub async fn list_places(mut tc: TenantConn, portal: PortalContext) -> HttpResponse {
+    let Some(reader) = portal.place_reader() else {
+        return HttpResponse::Ok().json(json!({ "places": [] }));
+    };
+    match tc.run(|conn| crate::repository::places::portal::choices(conn, &reader)) {
+        Ok(places) => HttpResponse::Ok().json(json!({ "places": places })),
+        Err(e) => {
+            tracing::error!(error = ?e, "portal: failed to list places");
+            errors::internal("Failed to load places")
+        }
+    }
+}
+
+/// Why a new request wasn't opened.
+enum NewRequestRefusal {
+    /// The Where answer isn't a place the requester may choose.
+    UnknownPlace,
+    Db(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for NewRequestRefusal {
+    fn from(e: diesel::result::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+impl From<crate::repository::places::PlaceError> for NewRequestRefusal {
+    fn from(e: crate::repository::places::PlaceError) -> Self {
+        match e {
+            crate::repository::places::PlaceError::Db(e) => Self::Db(e),
+            _ => Self::UnknownPlace,
+        }
+    }
+}
+
 pub async fn create_my_ticket(
     mut tc: TenantConn,
     portal: PortalContext,
@@ -2044,28 +2162,67 @@ pub async fn create_my_ticket(
     let has_files = !attachment_ids.is_empty();
     let user_uuid = portal.user_uuid;
     let search = Arc::clone(search_service.get_ref());
+    // The Where answer (P16), when it names a place. A full session's
+    // reader: `refuse_unless_full` turned a link's session away above.
+    let place = body
+        .place
+        .filter(|p| p.site_id.is_some() || p.location_id.is_some())
+        .map(|p| (p.site_id, p.location_id));
+    let places = portal.place_reader();
 
     let requested_type = body.category_id;
-    let result = tc.run(move |conn| {
+    // One transaction (`run_result`): the ticket, its client and its place
+    // are written together or not at all.
+    let result = tc.run_result(move |conn| {
+        use crate::repository::places::{clients, ticket_places, PlaceReader};
+        // The place first, read as the requester: one they can't choose is
+        // refused before anything is written or any client is read for it,
+        // so the ticket never takes a client from a site they can't see.
+        let chosen = match (place, &places) {
+            (None, _) => None,
+            (Some(_), None) => return Err(NewRequestRefusal::UnknownPlace),
+            (Some((site, location)), Some(reader)) => {
+                let copy = ticket_places::requester_copy(conn, reader, site, location)?;
+                Some((reader, copy.site_id, copy.location_id))
+            }
+        };
         let default_state = crate::repository::workflow_states::default_state(conn)?;
         let category_id =
             crate::repository::categories::offered_request_type(conn, requested_type)?;
+        // Whose job it is: the chosen site's client, else the requester's
+        // (`clients::for_new_ticket`).
+        let client_id = match chosen {
+            Some((_, site, _)) => {
+                clients::for_new_ticket(conn, &PlaceReader::System, Some(user_uuid), site)?
+            }
+            None => None,
+        };
         let new_ticket = NewTicket {
             title: title.clone(),
             workflow_state_id: default_state.id,
             requester_uuid: Some(user_uuid),
             category_id,
+            client_id,
             submitted_via: Some("portal".to_string()),
             ..Default::default()
         };
         let annotation = crate::repository::tickets::TicketCreationAnnotation {
             source: Some("portal".to_string()),
             subject: Some(title.clone()),
-            ..Default::default()
         };
         let ticket = crate::repository::tickets::create_ticket_with_annotation(
             conn, new_ticket, annotation, None,
         )?;
+        if let Some((reader, site, location)) = chosen {
+            ticket_places::place_new_request(
+                conn,
+                reader,
+                ticket.id,
+                site,
+                location,
+                Some(user_uuid),
+            )?;
+        }
 
         // First customer-visible comment carries the description (and any
         // files). Non-fatal (mirrors the guest portal): the ticket is the
@@ -2096,7 +2253,7 @@ pub async fn create_my_ticket(
                 }
             }
         }
-        Ok((ticket, first_comment))
+        Ok::<_, NewRequestRefusal>((ticket, first_comment))
     });
 
     if let Ok((ticket, Some(comment_id))) = &result {
@@ -2116,7 +2273,16 @@ pub async fn create_my_ticket(
             ticket,
             &std::collections::HashMap::new(),
         )),
-        Err(e) => {
+        // Every refusal reads alike: a site of another client, an archived
+        // one and one that doesn't exist are all "not a place you can
+        // choose".
+        Err(NewRequestRefusal::UnknownPlace) => errors::with_fields(
+            actix_web::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "UNKNOWN_PLACE",
+            "That isn't a place you can choose",
+            json!({}),
+        ),
+        Err(NewRequestRefusal::Db(e)) => {
             tracing::error!(error = ?e, "portal: failed to create ticket");
             errors::internal("Failed to create ticket")
         }

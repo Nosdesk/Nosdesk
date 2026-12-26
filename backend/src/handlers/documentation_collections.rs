@@ -80,8 +80,17 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 pub async fn get_collections(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let audience = repository::PageAudience::from_auth(&auth);
 
+    let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
     match tc.run(|conn| {
-        repository::documentation_collections::get_collections_for_user(conn, &audience)
+        let mut collections =
+            repository::documentation_collections::get_collections_for_user(conn, &audience)?;
+        // Who a collection is open to names people only the caller may know
+        // of (`directory::roster`): everyone for staff.
+        let known = crate::repository::directory::roster_here(conn, &viewer)?;
+        for c in &mut collections {
+            c.visible_to_users.retain(|u| known.admits(&u.uuid));
+        }
+        Ok::<_, diesel::result::Error>(collections)
     }) {
         Ok(collections) => HttpResponse::Ok().json(collections),
         Err(e) => {
@@ -123,6 +132,7 @@ pub async fn get_collection(
             collection,
             workspace_uuid,
             &audience,
+            &crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth),
         )))
     });
 
@@ -160,6 +170,7 @@ pub async fn get_collection_by_slug(
             collection,
             workspace_uuid,
             &audience,
+            &crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth),
         )))
     });
 
@@ -190,6 +201,7 @@ fn collection_response(
     collection: crate::models::DocumentationCollection,
     workspace_uuid: Uuid,
     audience: &repository::PageAudience,
+    viewer: &crate::repository::ticket_visibility::VisibilityContext,
 ) -> serde_json::Value {
     let pages = repository::documentation_collections::get_pages_in_collection(conn, collection.id)
         .and_then(|pages| audience.filter_pages(conn, pages))
@@ -199,10 +211,17 @@ fn collection_response(
         collection.id,
     )
     .unwrap_or_default();
+    // Of the people it is open to, those the caller may know of
+    // (`directory::roster`): everyone for staff. A failed read names no one.
+    let known = crate::repository::directory::roster_here(conn, viewer);
     let visible_users = repository::documentation_collections::get_visible_users_for_collection(
         conn,
         collection.id,
     )
+    .map(|mut users| {
+        users.retain(|u| known.as_ref().is_ok_and(|k| k.admits(&u.uuid)));
+        users
+    })
     .unwrap_or_default();
     let is_public = !collection.restricted;
 
@@ -321,7 +340,8 @@ pub async fn create_collection(
             users,
             created_by,
         )?;
-        let payload = collection_response(conn, collection, workspace_uuid, &audience);
+        let viewer = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+        let payload = collection_response(conn, collection, workspace_uuid, &audience, &viewer);
         Ok(CreateCollectionOutcome::Created(payload))
     });
 

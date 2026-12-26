@@ -623,6 +623,19 @@ mod tests {
         );
     }
 
+    /// An export from 1.1.12 to 1.1.14 names 1.1.12, the release that
+    /// shipped its schema.
+    #[test]
+    fn a_1_1_12_export_names_1_1_12() {
+        let m = export_manifest(2, "1.1.14", "ignored", Some(prefix_at("20261110000000")));
+        assert_eq!(
+            check_importable(&m),
+            Err(ImportRefusal::Earlier {
+                release: "1.1.12".to_string()
+            })
+        );
+    }
+
     #[test]
     fn a_newer_export_is_refused_naming_its_release() {
         let m = export_manifest(2, "99.0.0", "ignored", Some(("99990101000000", "abc")));
