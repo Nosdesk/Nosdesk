@@ -349,6 +349,10 @@ pub struct OnboardingStatus {
     /// workspace (`REQUIRE_ADMIN_MFA`), so the setup page describes the steps
     /// that will actually follow.
     pub admin_mfa_required: bool,
+    /// While setup is required, what the first admin may set the workspace's
+    /// region to on the setup form.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub regional_options: Option<crate::models::RegionalOptions>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -356,6 +360,10 @@ pub struct AdminSetupRequest {
     pub name: String,
     pub email: String,
     pub password: String,
+    /// The workspace's region as the setup form shows it, read from the
+    /// first admin's browser: saved with the admin and confirmed as theirs.
+    #[serde(default)]
+    pub regional: Option<crate::models::RegionalUpdate>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

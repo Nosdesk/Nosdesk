@@ -63,6 +63,12 @@ vi.mock('@nosdesk/core/services/importService', () => ({
   },
 }))
 
+const places = vi.hoisted(() => ({ exportSites: vi.fn() }))
+vi.mock('@nosdesk/core/services/placesService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nosdesk/core/services/placesService')>()),
+  placesService: { exportSites: (...a: unknown[]) => places.exportSites(...a) },
+}))
+
 const hooks = vi.hoisted(() => ({ list: vi.fn() }))
 vi.mock('@nosdesk/core/services/webhookService', () => ({
   default: { listWebhooks: (...a: unknown[]) => hooks.list(...a) },
@@ -778,6 +784,37 @@ describe('CsvImportView Done', () => {
       await download().trigger('click')
       await flushPromises()
       expect(api.template).toHaveBeenLastCalledWith('users', undefined, 'xlsx')
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('offers Export beside the template for sites only, and saves the sites as the server names them', async () => {
+    places.exportSites.mockResolvedValue({ blob: new Blob(['name\n']), filename: 'sites-20261204.csv' })
+    const createObjectURL = vi.fn(() => 'blob:sites')
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() })
+    const saved: string[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download)
+    })
+    try {
+      await mountAt()
+      const exportButton = () => wrapper!.find('[data-test="import-export-sites"]')
+      expect(exportButton().exists()).toBe(false)
+      const sites = wrapper!.findAll('[role="radio"]').find((r) => r.text() === 'csv-import-type-sites')
+      await sites!.trigger('click')
+      expect(wrapper!.text()).toContain('import-export-sites-help')
+      await exportButton().trigger('click')
+      await flushPromises()
+      expect(places.exportSites).toHaveBeenCalledTimes(1)
+      expect(saved).toEqual(['sites-20261204.csv'])
+
+      places.exportSites.mockRejectedValue({})
+      await exportButton().trigger('click')
+      await flushPromises()
+      expect(wrapper!.text()).toContain('import-export-sites-failed')
+      expect(currentStep()).toBe('start')
     } finally {
       click.mockRestore()
       vi.unstubAllGlobals()

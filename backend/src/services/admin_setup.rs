@@ -65,6 +65,9 @@ pub struct InitialAdminInput<'a> {
     pub name: &'a str,
     pub email: &'a str,
     pub password_hash: &'a str,
+    /// The workspace's region from the setup form, saved and confirmed as
+    /// the new admin's.
+    pub regional: Option<crate::handlers::regional::Columns>,
 }
 
 /// Holds the advisory lock for the lifetime of the transaction
@@ -96,6 +99,7 @@ pub fn create_initial_admin(
     // transaction; the advisory lock + count short-circuit run inside
     // it exactly as before.
     let actor = ActorContext::bootstrap("admin_setup");
+    let mut regional = input.regional;
     with_actor_context(conn, &actor, |c| {
         sql_query(format!(
             "SELECT pg_advisory_xact_lock({SETUP_ADVISORY_LOCK_KEY})"
@@ -166,18 +170,7 @@ pub fn create_initial_admin(
                 aggregate_id: user.uuid.to_string(),
                 op: crate::models::SyncOp::Insert,
                 event_type: "user.created",
-                data: json!({
-                    "uuid": user.uuid,
-                    "name": user.name,
-                    "email": user_email.email,
-                    // Bootstrap admin: platform super-user and owner of
-                    // the bootstrap workspace (the membership above).
-                    "platform_role": "platform_admin",
-                    "workspace_role": "owner",
-                    "pronouns": user.pronouns,
-                    "avatar_url": user.avatar_url,
-                    "avatar_thumb": user.avatar_thumb,
-                }),
+                data: json!({ "uuid": user.uuid }),
                 groups: crate::sync::groups::workspace(),
                 causation_id: None,
             },
@@ -188,6 +181,15 @@ pub fn create_initial_admin(
         // the admin on failure. Idempotent: a no-op when categories
         // already exist (e.g. CLI seeded, then web setup re-runs).
         crate::repository::categories::seed_defaults_if_empty(c, Some(user.uuid))?;
+
+        // The region the admin confirmed on the setup form. The workspace
+        // has no tickets or rules yet, so a new zone moves no clocks.
+        if let Some(regional) = regional.take() {
+            crate::repository::site_settings::update_site_settings(
+                c,
+                regional.confirmed_by(user.uuid),
+            )?;
+        }
 
         // A new install's first workspace starts with SLA off, as a newly
         // provisioned one does: the initial migration seeded its Default
@@ -279,6 +281,7 @@ pub fn seed_from_env(conn: &mut DbConnection) -> Result<bool, EnvSeedError> {
             name: &name,
             email: &email,
             password_hash: password_hash.trim(),
+            regional: None,
         },
     ) {
         Ok(_) => {

@@ -1,6 +1,6 @@
-//! Upgrading from 1.0.12 renames a workspace whose slug 1.1 reserves, instead
-//! of failing the migration at boot. Runs every migration against a database
-//! seeded at the 1.0.12 boundary.
+//! Upgrading from 1.0.12 renames a workspace whose slug a later version
+//! reserves, instead of failing the migration at boot. Runs every migration
+//! against a database seeded at the 1.0.12 boundary.
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Text};
@@ -68,7 +68,7 @@ fn a_workspace_on_a_newly_reserved_slug_is_renamed_on_upgrade() {
         conn.run_migration(&**m)
             .unwrap_or_else(|e| panic!("migration {name} failed: {e}"));
         if name == LAST_IN_1_0_12 {
-            // Slugs 1.0.12 allowed and 1.1 reserves, one that keeps its slug,
+            // Slugs 1.0.12 allowed and later versions reserve, one that keeps its slug,
             // and the names a rename must step past: a taken slug and a
             // retired one.
             for (slug, name) in [
@@ -77,6 +77,8 @@ fn a_workspace_on_a_newly_reserved_slug_is_renamed_on_upgrade() {
                 ("widget", "Widget"),
                 ("widget-workspace", "Widget workspace"),
                 ("feedback", "Feedback"),
+                ("maps", "Maps"),
+                ("address", "Address"),
                 ("acme", "Acme"),
             ] {
                 run(
@@ -94,10 +96,12 @@ fn a_workspace_on_a_newly_reserved_slug_is_renamed_on_upgrade() {
     }
     assert!(seeded, "{LAST_IN_1_0_12} must be in the migration set");
 
-    let renamed: Vec<(&str, String)> = ["Teams", "Inbound", "Widget", "Feedback", "Acme"]
-        .into_iter()
-        .map(|name| (name, slug_of(&mut conn, name)))
-        .collect();
+    let renamed: Vec<(&str, String)> = [
+        "Teams", "Inbound", "Widget", "Feedback", "Maps", "Address", "Acme",
+    ]
+    .into_iter()
+    .map(|name| (name, slug_of(&mut conn, name)))
+    .collect();
     assert_eq!(
         renamed,
         vec![
@@ -105,6 +109,8 @@ fn a_workspace_on_a_newly_reserved_slug_is_renamed_on_upgrade() {
             ("Inbound", "inbound-workspace".to_string()),
             ("Widget", "widget-2".to_string()),
             ("Feedback", "feedback-2".to_string()),
+            ("Maps", "maps-workspace".to_string()),
+            ("Address", "address-workspace".to_string()),
             ("Acme", "acme".to_string()),
         ],
         "a newly reserved slug gets -workspace, or the next free -N"
@@ -113,12 +119,12 @@ fn a_workspace_on_a_newly_reserved_slug_is_renamed_on_upgrade() {
 
     let count = diesel::sql_query(
         "SELECT count(*) AS n FROM workspaces \
-         WHERE name IN ('Teams', 'Inbound', 'Widget', 'Widget workspace', 'Feedback', 'Acme')",
+         WHERE name IN ('Teams', 'Inbound', 'Widget', 'Widget workspace', 'Feedback', 'Maps', 'Address', 'Acme')",
     )
     .get_result::<Count>(&mut conn)
     .expect("count workspaces")
     .n;
-    assert_eq!(count, 6, "renaming keeps every workspace");
+    assert_eq!(count, 8, "renaming keeps every workspace");
 
     let validated = diesel::sql_query(
         "SELECT convalidated FROM pg_constraint WHERE conname = 'workspaces_slug_not_reserved'",

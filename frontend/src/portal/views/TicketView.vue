@@ -9,6 +9,7 @@ import Icon from '@/components/common/Icon.vue'
 import CommentContent from '@/components/ticketComponents/CommentContent.vue'
 import TicketStatusIcon from '@/components/TicketStatusIcon.vue'
 import { formatDate, formatDateTime, formatRelativeTime } from '@nosdesk/core/utils/dateUtils'
+import { erasedPersonLabel } from '@nosdesk/core/utils/personName'
 import { ticketRoute } from '@nosdesk/core/utils/ticketRoutes'
 
 import AttachmentPicker from '../components/AttachmentPicker.vue'
@@ -240,11 +241,11 @@ async function sendReply(): Promise<void> {
                 class="absolute left-4 top-10 bottom-0 w-px bg-[var(--color-border-default)]"
                 aria-hidden="true"
               />
-              <PortalAvatar :name="comment.author.name" :src="comment.author.avatar_url" />
+              <PortalAvatar :name="comment.author.erased ? erasedPersonLabel() : comment.author.name" :src="comment.author.avatar_url" />
               <div class="flex flex-col gap-1.5 flex-1 min-w-0">
                 <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
                   <span class="font-medium text-primary">
-                    {{ comment.author.is_you ? t('portal-thread-you') : comment.author.name }}
+                    {{ comment.author.is_you ? t('portal-thread-you') : comment.author.erased ? erasedPersonLabel() : comment.author.name }}
                   </span>
                   <span
                     v-if="comment.author.is_staff"
@@ -390,6 +391,17 @@ async function sendReply(): Promise<void> {
               <dd class="text-primary tabular-nums text-right">#{{ detail.data.value.ticket.number }}</dd>
               <dt class="text-secondary">{{ t('portal-details-opened') }}</dt>
               <dd class="text-primary text-right">{{ formatDate(detail.data.value.ticket.created) }}</dd>
+              <!-- Where the job is, as text when it is one of their client's
+                   places. No map in the portal. -->
+              <template v-if="detail.data.value.place">
+                <dt class="text-secondary">{{ t('portal-details-where') }}</dt>
+                <dd class="flex flex-col items-end gap-0.5 text-right min-w-0">
+                  <span class="text-primary break-words">{{ detail.data.value.place.label }}</span>
+                  <span v-if="detail.data.value.place.address" class="text-xs text-secondary break-words">
+                    {{ detail.data.value.place.address }}
+                  </span>
+                </dd>
+              </template>
               <dt class="text-secondary">{{ t('portal-details-updated') }}</dt>
               <dd class="text-primary text-right">{{ formatRelativeTime(detail.data.value.ticket.modified) }}</dd>
               <template v-if="detail.data.value.ticket.requested_by">

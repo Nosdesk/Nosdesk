@@ -18,6 +18,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { useQuery } from '@pinia/colada'
+import { formatMoneyWithCode } from '@nosdesk/core/utils/money'
 
 import Button from '@/components/common/Button.vue'
 import Callout from '@/components/common/Callout.vue'
@@ -311,15 +312,11 @@ const historySpan = computed(() => {
     ? dayFormat(h.earliest)
     : t('import-review-history-span', { from: dayFormat(h.earliest), to: dayFormat(h.latest) })
 })
-const money = (amount: string, currency: string) => {
-  try {
-    return new Intl.NumberFormat(lang, { style: 'currency', currency }).format(Number(amount))
-  } catch {
-    return `${amount} ${currency}`
-  }
-}
+// Totals, so each says its currency, as the records view's do.
 const historyCosts = computed(() =>
-  (history.value?.costs ?? []).map((c) => money(c.amount, c.currency)).join(' · '),
+  (history.value?.costs ?? [])
+    .map((c) => formatMoneyWithCode(c.amount, c.currency, lang))
+    .join(' · '),
 )
 
 const firstCreated = computed(() => catalogLines.value.find((l) => l.names.length > 0)?.field ?? null)

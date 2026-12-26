@@ -654,7 +654,7 @@ pub fn build_burnup(conn: &mut DbConnection, cycle: &Cycle) -> QueryResult<serde
 
     let member_at = |at: DateTime<Utc>, ivs: &[Interval]| {
         ivs.iter()
-            .any(|iv| iv.start <= at && iv.end.map_or(true, |e| at < e))
+            .any(|iv| iv.start <= at && iv.end.is_none_or(|e| at < e))
     };
 
     let start_day = start_at.date_naive();

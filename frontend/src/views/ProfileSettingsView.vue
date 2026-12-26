@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import { ref, watch, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useFluent } from 'fluent-vue';
@@ -18,6 +19,7 @@ import {
   UserProfileCard,
   AppearanceSettings,
   LocalizationSettings,
+  DisplayCurrencySettings,
   NotificationSettings,
   SecuritySettings,
   MFASettings,
@@ -40,6 +42,7 @@ import type { Group } from '@nosdesk/core/types/group';
 import { workspaceSlugOf } from '@/router/workspaceRouting';
 import apiClient from '@nosdesk/core/apiClient';
 import ConfirmIdentity from '@/components/auth/ConfirmIdentity.vue';
+import PersonErasureSection from '@/components/settings/PersonErasureSection.vue';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -500,11 +503,10 @@ const cancelDelete = () => {
             </div>
             <div class="min-w-0 flex-1 overflow-hidden">
               <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ $t('settings-user-heading') }}</h1>
-              <p class="text-sm sm:text-base text-secondary">
-                <span class="block sm:inline">{{ t('user-settings-managing-for') }} </span>
-                <span class="text-accent font-medium break-all">{{ targetUser.name }}</span>
-                <span class="text-tertiary break-all"> ({{ targetUser.email }})</span>
-              </p>
+              <i18n :path="targetUser.email ? 'user-settings-managing' : 'user-settings-managing-no-email'" tag="p" class="text-sm sm:text-base text-secondary">
+                <template #name><span class="text-accent font-medium break-words">{{ personName(targetUser) }}</span></template>
+                <template #email><span class="text-tertiary break-all">{{ targetUser.email }}</span></template>
+              </i18n>
             </div>
           </div>
         </div>
@@ -771,13 +773,19 @@ const cancelDelete = () => {
           </div>
 
           <!-- Language Tab -->
-          <div v-if="activeTab === 'language'">
+          <div v-if="activeTab === 'language'" class="flex flex-col gap-4">
             <LocalizationSettings
               :target-user-uuid="targetUserUuid"
               :target-locale="targetUser?.locale"
               :target-timezone="targetUser?.timezone"
               @success="handleSuccess"
               @updated="handleTargetUpdated"
+              @error="handleError"
+            />
+            <!-- One's own: it shapes how this person reads totals. -->
+            <DisplayCurrencySettings
+              v-if="!isAdminMode"
+              @success="handleSuccess"
               @error="handleError"
             />
           </div>
@@ -869,6 +877,15 @@ const cancelDelete = () => {
             <p v-else-if="!isAdminMode && !identityManaged" class="text-sm text-secondary">
               {{ t('user-settings-delete-self-hint') }}
             </p>
+
+            <!-- Erase: a contact of this workspace, for its admins. The
+                 section asks the server and shows nothing for anyone else. -->
+            <PersonErasureSection
+              v-if="isManagingOtherUser && authStore.isAdmin && targetUser"
+              :uuid="targetUser.uuid"
+              :name="targetUser.name"
+              @erased="router.push({ path: '/users', query: { population: 'requesters' } })"
+            />
           </div>
           </template>
         </div>

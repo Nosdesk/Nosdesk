@@ -91,9 +91,11 @@ pub struct OutboundEmail {
     /// Drives deliverability headers (List-Unsubscribe on notification only).
     pub mail_class: String,
     /// Held for someone watching the portal live: dropped instead of sent if
-    /// they view the ticket before it goes out. Last field so the column order
-    /// matches the schema.
+    /// they view the ticket before it goes out.
     pub skip_if_seen_by: Option<Uuid>,
+    /// When the retention job let go of the body and headers; such a row is
+    /// never sent again. Last field so the column order matches the schema.
+    pub body_pruned_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, Insertable)]

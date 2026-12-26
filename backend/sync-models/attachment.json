@@ -3,12 +3,12 @@
   "schema_version": 2,
   "audience": "ticket",
   "fields": {
-    "id": { "rust": "i32", "ts": "number", "primary": true },
-    "comment_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "name": { "rust": "String", "ts": "string" },
-    "url": { "rust": "String", "ts": "string" },
-    "mime_type": { "rust": "Option<String>", "ts": "string | null" },
-    "file_size": { "rust": "Option<i64>", "ts": "number | null" }
+    "id": { "rust": "i32", "ts": "number", "class": "content", "primary": true },
+    "comment_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "name": { "rust": "String", "ts": "string", "class": "content" },
+    "url": { "rust": "String", "ts": "string", "class": "content" },
+    "mime_type": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "file_size": { "rust": "Option<i64>", "ts": "number | null", "class": "content" }
   },
   "events": [
     { "type": "attachment.created", "op": "I" },

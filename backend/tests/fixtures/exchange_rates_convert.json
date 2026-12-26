@@ -1,0 +1,21 @@
+{
+  "rates": [
+    { "base": "EUR", "quote": "USD", "rate": 1.05, "date": "2026-12-11", "source": "ecb" },
+    { "base": "EUR", "quote": "AUD", "rate": 1.6, "date": "2026-12-11", "source": "ecb" },
+    { "base": "EUR", "quote": "GBP", "rate": 0.8, "date": "2026-12-04", "source": "ecb" },
+    { "base": "USD", "quote": "AUD", "rate": 1.5, "date": "2026-12-01", "source": "manual" },
+    { "base": "NZD", "quote": "AUD", "rate": 0.9, "date": "2026-11-20", "source": "manual" }
+  ],
+  "cases": [
+    { "name": "the same currency converts at 1", "from": "AUD", "to": "AUD", "factor": 1, "date": null, "fetched": false },
+    { "name": "an entered rate wins over the reference rates", "from": "USD", "to": "AUD", "factor": 1.5, "date": "2026-12-01", "fetched": false },
+    { "name": "an entered rate reads in either direction", "from": "AUD", "to": "USD", "factor": 0.6666666666666666, "date": "2026-12-01", "fetched": false },
+    { "name": "other pairs cross through the euro, dated by the older rate", "from": "GBP", "to": "USD", "factor": 1.3125, "date": "2026-12-04", "fetched": true },
+    { "name": "the euro has 1", "from": "EUR", "to": "AUD", "factor": 1.6, "date": "2026-12-11", "fetched": true },
+    { "name": "to the euro", "from": "USD", "to": "EUR", "factor": 0.9523809523809523, "date": "2026-12-11", "fetched": true },
+    { "name": "a pair with no entered rate crosses even when one side has one", "from": "GBP", "to": "AUD", "factor": 2, "date": "2026-12-04", "fetched": true },
+    { "name": "an entered pair converts with no reference rate for either side", "from": "NZD", "to": "AUD", "factor": 0.9, "date": "2026-11-20", "fetched": false },
+    { "name": "entered rates never chain", "from": "NZD", "to": "USD", "factor": null, "date": null, "fetched": null },
+    { "name": "a currency with no rate has no conversion", "from": "JPY", "to": "AUD", "factor": null, "date": null, "fetched": null }
+  ]
+}

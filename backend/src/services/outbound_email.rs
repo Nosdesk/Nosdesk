@@ -202,7 +202,7 @@ impl OutboundEmailResolver {
         } else {
             None
         };
-        self.from_row(row, identity)
+        self.service_for_row(row, identity)
     }
 
     /// Resolve using the resolver's own pooled, RLS-pinned connection, for
@@ -221,7 +221,7 @@ impl OutboundEmailResolver {
                 Ok((row, identity))
             })
             .map_err(ResolveError::Background)?;
-        self.from_row(row, identity)
+        self.service_for_row(row, identity)
     }
 
     /// Whether the managed default identity can be built at all: hosted with
@@ -369,7 +369,7 @@ impl OutboundEmailResolver {
     /// direct sends stop leaking the platform From: a workspace whose
     /// identity can't be built (archived, missing) errs rather than sending
     /// tenant content from the shared platform domain.
-    fn from_row(
+    fn service_for_row(
         &self,
         row: Option<WorkspaceEmailSettings>,
         identity: Option<(i32, String, String)>,
@@ -705,7 +705,7 @@ mod tests {
             "support@acme.test"
         );
         assert!(
-            map.get(&424242).is_none(),
+            !map.contains_key(&424242),
             "on hosted an unconfigured workspace must not fall back to the platform identity"
         );
     }
@@ -737,7 +737,7 @@ mod tests {
         let map = resolver_no_fallback()
             .resolve_batch(&mut conn, &[424242])
             .unwrap();
-        assert!(map.get(&424242).is_none());
+        assert!(!map.contains_key(&424242));
     }
 
     // The bootstrap workspace in the test DB is id=1, slug 'default', name
@@ -799,7 +799,7 @@ mod tests {
             "support@default.nosdesk.test"
         );
         assert!(
-            map.get(&424242).is_none(),
+            !map.contains_key(&424242),
             "no workspaces row (archived/unknown) still defers — never the platform From"
         );
     }

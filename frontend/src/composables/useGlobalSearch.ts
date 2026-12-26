@@ -3,7 +3,9 @@ import { useRouter } from 'vue-router';
 import { useDebouncedRef } from '@/composables/useDebouncedRef';
 import { searchService } from '@nosdesk/core/services/searchService';
 import type { SearchResult, SearchResponse, GroupedSearchResults, SearchEntityType, SearchSortOrder } from '@nosdesk/core/types/search';
-import { groupResultsByType, emptyGroupedResults, ENTITY_DISPLAY_ORDER, ENTITY_TYPE_CONFIG } from '@nosdesk/core/types/search';
+import { groupResultsByType, emptyGroupedResults, knownResults, allSearchTypes, ENTITY_DISPLAY_ORDER, ENTITY_TYPE_CONFIG, PLACE_SEARCH_TYPES } from '@nosdesk/core/types/search';
+import { useWorkspaceFeatures } from '@/composables/useWorkspaceFeatures';
+import { useAuthStore } from '@/stores/auth';
 import { translate } from '@/i18n';
 import { primeKeyboard } from '@/composables/keyboardPrimer';
 
@@ -49,7 +51,34 @@ const SCOPE_ALIASES: Record<string, SearchEntityType> = {
   comments: 'comment',
   attachment: 'attachment',
   attachments: 'attachment',
+  place: 'site',
+  places: 'site',
+  site: 'site',
+  sites: 'site',
+  location: 'site_location',
+  locations: 'site_location',
+  client: 'client',
+  clients: 'client',
 };
+
+/**
+ * The `types` a search sends. Places are opt-in on the server: a site, a
+ * location inside one or a client comes back only when `types` names it.
+ * So a search across everything names every kind once the person can open
+ * Places (staff, with the area not turned off); anyone else sends none, as
+ * before, and gets no place. Scoped to Places, a search asks for sites and
+ * the locations inside them together.
+ */
+export function searchTypes(scope: string | undefined, places: boolean): string | undefined {
+  if (scope === 'site') return places ? PLACE_SEARCH_TYPES.filter((t) => t !== 'client').join(',') : scope;
+  if (scope) return scope;
+  return places ? allSearchTypes() : undefined;
+}
+
+/** Whether this person's searches ask for places. */
+function searchesPlaces(): boolean {
+  return useAuthStore().isTechnician && !useWorkspaceFeatures().isOff('places');
+}
 
 /**
  * Resolve a completed `in:` token to a scope, or null. Exact aliases
@@ -59,6 +88,13 @@ const SCOPE_ALIASES: Record<string, SearchEntityType> = {
  * their own. Tokens that prefix nothing stay plain query text.
  */
 function resolveScopeToken(token: string): SearchEntityType | null {
+  const kind = aliasKind(token);
+  // Clients are staff's, as the places are: `in:client` is no scope for
+  // anyone else.
+  return kind === 'client' && !searchesPlaces() ? null : kind;
+}
+
+function aliasKind(token: string): SearchEntityType | null {
   const lower = token.toLowerCase();
   if (SCOPE_ALIASES[lower]) return SCOPE_ALIASES[lower];
   const candidates = new Set(
@@ -187,16 +223,19 @@ function startSearchEffects() {
         const response: SearchResponse = await searchService.search({
           q: searchQuery,
           limit: 50,
-          types: activeTypes.value,
+          types: searchTypes(activeTypes.value, searchesPlaces()),
           sort: sortOrder.value,
           author: authorFilter.value?.uuid,
         });
 
-        results.value = response.results;
-        groupedResults.value = groupResultsByType(response.results);
-        totalResults.value = response.total;
+        // A kind the palette has no row for yet is left out, and out of the
+        // count, in either order.
+        const shown = knownResults(response.results);
+        results.value = shown;
+        groupedResults.value = groupResultsByType(shown);
+        totalResults.value = Math.max(0, response.total - (response.results.length - shown.length));
         searchTookMs.value = response.took_ms;
-        selectedIndex.value = response.results.length > 0 ? 0 : -1;
+        selectedIndex.value = shown.length > 0 ? 0 : -1;
       } catch (err) {
         console.error('Search error:', err);
         error.value = translate('search-failed', undefined, 'Search failed. Please try again.');

@@ -359,30 +359,21 @@ mod tests {
         // Build a synthetic permanent / transient pair using a
         // serde_json::Error as the inner source; the variant choice
         // is what we're verifying, not the source content.
-        let err = MsGraphSyncError::from_status(
-            429,
-            std::io::Error::new(std::io::ErrorKind::Other, "rate limited"),
-        );
+        let err = MsGraphSyncError::from_status(429, std::io::Error::other("rate limited"));
         assert!(matches!(
             err,
             MsGraphSyncError::HttpTransient { status: 429, .. }
         ));
         assert_eq!(err.classify(), Classification::Transient);
 
-        let err = MsGraphSyncError::from_status(
-            404,
-            std::io::Error::new(std::io::ErrorKind::Other, "gone"),
-        );
+        let err = MsGraphSyncError::from_status(404, std::io::Error::other("gone"));
         assert!(matches!(
             err,
             MsGraphSyncError::HttpPermanent { status: 404, .. }
         ));
         assert_eq!(err.classify(), Classification::Permanent);
 
-        let err = MsGraphSyncError::from_status(
-            503,
-            std::io::Error::new(std::io::ErrorKind::Other, "down"),
-        );
+        let err = MsGraphSyncError::from_status(503, std::io::Error::other("down"));
         assert_eq!(err.classify(), Classification::Transient);
     }
 

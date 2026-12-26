@@ -517,6 +517,7 @@ async fn full_cycle_inbound_internal_outbound() {
                 raw_source_uri: None,
                 render_kind: None,
                 client_id: None,
+                via: None,
             },
             None,
         )
@@ -583,6 +584,7 @@ async fn full_cycle_inbound_internal_outbound() {
                 raw_source_uri: None,
                 render_kind: None,
                 client_id: None,
+                via: None,
             },
             None,
         )

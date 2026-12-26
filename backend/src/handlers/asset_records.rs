@@ -446,7 +446,7 @@ pub(crate) fn read_cost(body: CostBody, fallback: Option<String>) -> Result<Cost
         .or(fallback)
         .ok_or_else(|| {
             Refusal::BadRequest(
-                "cost.currency is required while the workspace has no currency".into(),
+                "cost.currency is required while the workspace has no currency; an admin sets one under Admin, Regional settings".into(),
             )
         })?;
     let text = match body.amount {

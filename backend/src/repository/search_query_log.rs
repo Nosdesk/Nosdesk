@@ -204,10 +204,21 @@ pub fn logged_queries(
 }
 
 // sync-audit-only: Operational / bespoke tables
-/// Drop log rows older than `retention_days`. Run periodically by
-/// the scheduler. Returns the number of rows deleted.
-pub fn prune_old_rows(conn: &mut DbConnection, retention_days: i32) -> Result<usize, Error> {
-    let cutoff = chrono::Utc::now().naive_utc() - chrono::Duration::days(retention_days as i64);
-    diesel::delete(search_query_log::table.filter(search_query_log::searched_at.lt(cutoff)))
-        .execute(conn)
+/// Drop up to `limit` log rows made before `before`, oldest first, across
+/// every workspace the connection reads. Run by the scheduler
+/// (`search_query_log.prune`) in batches. Returns the number deleted.
+pub fn prune_old_rows(
+    conn: &mut DbConnection,
+    before: chrono::DateTime<chrono::Utc>,
+    limit: i64,
+) -> Result<usize, Error> {
+    use diesel::sql_types::{BigInt, Timestamptz};
+    diesel::sql_query(
+        "DELETE FROM search_query_log \
+         WHERE id IN (SELECT id FROM search_query_log WHERE searched_at < $1 \
+                      ORDER BY searched_at LIMIT $2)",
+    )
+    .bind::<Timestamptz, _>(before)
+    .bind::<BigInt, _>(limit)
+    .execute(conn)
 }

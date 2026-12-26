@@ -7,7 +7,9 @@
 //! a matching manifest fails this test; bumping a schema_version in
 //! the registry without bumping it in the manifest also fails. So does
 //! emitting an event type a manifest doesn't list, listing one nothing
-//! emits, or an asset payload whose fields differ from `asset.json`.
+//! emits, or an asset payload whose fields differ from `asset.json`. Every
+//! payload field carries a data class, and identity sits on the `user`
+//! aggregate only, but for the exceptions listed with their audit findings.
 
 use diesel::prelude::*;
 use regex::Regex;
@@ -34,6 +36,8 @@ struct Manifest {
     audience: String,
     #[serde(default)]
     fields: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    event_fields: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     events: Vec<EventEntry>,
 }
@@ -90,6 +94,13 @@ fn all_aggregates() -> Vec<SyncAggregate> {
         AssetAudit,
         AssetLoan,
         AssetRecord,
+        AssetMove,
+        AssetStandin,
+        Site,
+        SiteLocation,
+        SiteContact,
+        TicketPlace,
+        Client,
     ]
 }
 
@@ -441,4 +452,361 @@ fn lazy_asset_rows_match_the_manifest() {
         .map(|c| c[1].to_string())
         .collect();
     assert_eq!(fields, asset_manifest_fields(), "toAssetCacheRow");
+}
+
+/// The place payloads, as they land in `sync_actions` and as the bootstrap
+/// sends them, have exactly their manifests' fields; a delete names only the
+/// row.
+#[test]
+fn place_payload_fields_match_the_manifests() {
+    use backend::repository::places::{contacts, locations, sites, PlaceReader};
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(2);
+    let seeded = common::seed_two_workspaces(&mut pool.get().expect("conn"));
+    let reference = "test:sync_model_registry";
+    let ws = seeded.a.workspace_id;
+    let staff = PlaceReader::Staff;
+
+    let snapshot = run_in_workspace(&pool, reference, ws, |c| {
+        let made = (|| {
+            let site = sites::create(
+                c,
+                &staff,
+                sites::SiteInput {
+                    name: "Manifest check".into(),
+                    street: Some("1 Main St".into()),
+                    notes: Some("Never sent".into()),
+                    ..Default::default()
+                },
+            )?;
+            let room = locations::create(
+                c,
+                &staff,
+                site.id,
+                locations::LocationInput {
+                    name: "Room".into(),
+                    ..Default::default()
+                },
+            )?;
+            contacts::replace(
+                c,
+                &staff,
+                site.id,
+                vec![contacts::ContactInput {
+                    user_uuid: seeded.a.member_uuid,
+                    role: None,
+                    priority: None,
+                }],
+                None,
+            )?;
+            locations::delete(c, &staff, room.id)?;
+            Ok::<_, backend::repository::places::PlaceError>(())
+        })();
+        made.map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))?;
+        Ok((
+            sites::snapshot_rows(c, &staff)?,
+            contacts::snapshot_rows(c, &staff)?,
+        ))
+    })
+    .expect("places");
+
+    let mut conn = pool.get().expect("conn");
+    let emitted: Vec<(String, serde_json::Value)> =
+        with_actor_bypass_context(&mut conn, &ActorContext::system(reference), |c| {
+            sync_actions::table
+                .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "aggregate::text IN ('site', 'site_location', 'site_contact')",
+                ))
+                .order(sync_actions::sync_id.asc())
+                .select((sync_actions::event_type, sync_actions::data))
+                .load(c)
+        })
+        .expect("the place rows");
+    let fields =
+        |name: &str| -> BTreeSet<String> { load_manifest(name).fields.keys().cloned().collect() };
+    for (event, data) in &emitted {
+        let aggregate = event.split('.').next().expect("a prefix");
+        if event.ends_with(".deleted") || event.ends_with(".removed") {
+            assert_eq!(keys(data), BTreeSet::from(["id".to_string()]), "{event}");
+        } else {
+            assert_eq!(keys(data), fields(aggregate), "{event}");
+        }
+    }
+    let seen: BTreeSet<&str> = emitted.iter().map(|(e, _)| e.as_str()).collect();
+    assert!(seen.contains("site.created") && seen.contains("site_location.created"));
+    assert!(seen.contains("site_contact.added") && seen.contains("site_location.deleted"));
+    let (site_rows, contact_rows) = snapshot;
+    assert_eq!(
+        keys(&site_rows[0]),
+        fields("site"),
+        "the site bootstrap row"
+    );
+    assert_eq!(
+        keys(&contact_rows[0]),
+        fields("site_contact"),
+        "the contact bootstrap row"
+    );
+}
+
+/// A ticket's place record, live and in the bootstrap, has exactly the
+/// manifest's fields (ids and flags, no address); a removal names only the
+/// ticket.
+#[test]
+fn ticket_place_payload_fields_match_the_manifest() {
+    use backend::models::{AddressParts, NewTicket, Ticket};
+    use backend::repository::places::ticket_places::{self, GivenPin, PlaceInput, PlaceSource};
+    use backend::repository::places::PlaceReader;
+    let db = common::TestDb::new();
+    let pool = db.pool_with_size(2);
+    let seeded = common::seed_two_workspaces(&mut pool.get().expect("conn"));
+    let reference = "test:sync_model_registry";
+    let ws = seeded.a.workspace_id;
+    let staff = PlaceReader::Staff;
+
+    let snapshot = run_in_workspace(&pool, reference, ws, |c| {
+        let state = backend::repository::workflow_states::default_state(c)?;
+        let ticket: Ticket = diesel::insert_into(backend::schema::tickets::table)
+            .values(&NewTicket {
+                title: "Manifest check".to_string(),
+                workflow_state_id: state.id,
+                ..Default::default()
+            })
+            .get_result(c)?;
+        let made = (|| {
+            let input = PlaceInput {
+                source: PlaceSource::Typed {
+                    address: AddressParts {
+                        street: Some("1 Main St".into()),
+                        ..Default::default()
+                    },
+                    pin: Some(GivenPin::Manual {
+                        latitude: 1.0,
+                        longitude: 2.0,
+                    }),
+                },
+                residential: None,
+            };
+            ticket_places::set_place(c, &staff, ticket.id, &input, None, None)?;
+            ticket_places::set_place(c, &staff, ticket.id, &input, None, None)?;
+            let rows = ticket_places::snapshot_rows(c, &staff)?;
+            ticket_places::clear_place(c, &staff, ticket.id)?;
+            Ok::<_, backend::repository::places::PlaceError>(rows)
+        })();
+        made.map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))
+    })
+    .expect("a ticket place");
+
+    let mut conn = pool.get().expect("conn");
+    let emitted: Vec<(String, serde_json::Value)> =
+        with_actor_bypass_context(&mut conn, &ActorContext::system(reference), |c| {
+            sync_actions::table
+                .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "aggregate::text = 'ticket_place'",
+                ))
+                .order(sync_actions::sync_id.asc())
+                .select((sync_actions::event_type, sync_actions::data))
+                .load(c)
+        })
+        .expect("the ticket place rows");
+    let fields: BTreeSet<String> = load_manifest("ticket_place")
+        .fields
+        .keys()
+        .cloned()
+        .collect();
+    let seen: Vec<&str> = emitted.iter().map(|(e, _)| e.as_str()).collect();
+    assert_eq!(
+        seen,
+        [
+            ticket_places::ADDED,
+            ticket_places::CHANGED,
+            ticket_places::REMOVED
+        ]
+    );
+    for (event, data) in &emitted {
+        if event == ticket_places::REMOVED {
+            assert_eq!(
+                keys(data),
+                BTreeSet::from(["ticket_id".to_string()]),
+                "{event}"
+            );
+        } else {
+            assert_eq!(keys(data), fields, "{event}");
+        }
+    }
+    assert_eq!(keys(&snapshot[0]), fields, "the bootstrap row");
+}
+
+/// The data classes a payload field may carry.
+const FIELD_CLASSES: [&str; 3] = ["key", "identity", "content"];
+
+/// Identity outside the `user` aggregate, each with the audit finding that
+/// covers it. History keeps these values for ever; the slice that strips one
+/// from the payload deletes its line. None today.
+const IDENTITY_OUTSIDE_USER: &[(&str, &str)] = &[];
+
+/// Every row and event field of every manifest, with its entry, as
+/// `aggregate.field`.
+fn all_fields(m: &Manifest) -> Vec<(String, &serde_json::Value)> {
+    m.fields
+        .iter()
+        .chain(m.event_fields.iter())
+        .map(|(k, v)| (format!("{}.{k}", m.name), v))
+        .collect()
+}
+
+#[test]
+fn every_payload_field_has_a_data_class() {
+    let mut bad = Vec::new();
+    for agg in all_aggregates() {
+        let m = load_manifest(agg.as_str());
+        for key in m.fields.keys() {
+            if m.event_fields.contains_key(key) {
+                bad.push(format!("{}.{key}: in both fields and event_fields", m.name));
+            }
+        }
+        for (name, entry) in all_fields(&m) {
+            let mut entries = vec![(name.clone(), entry)];
+            if let Some(nested) = entry.get("fields").and_then(|f| f.as_object()) {
+                entries.extend(nested.iter().map(|(k, v)| (format!("{name}.{k}"), v)));
+            }
+            for (name, entry) in entries {
+                let class = entry.get("class").and_then(|c| c.as_str());
+                if !class.is_some_and(|c| FIELD_CLASSES.contains(&c)) {
+                    bad.push(format!("{name}: class {class:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "payload fields without a data class (key, identity or content): {bad:#?}"
+    );
+}
+
+/// Identity lives in the person store and reaches clients through the `user`
+/// aggregate. Anywhere else it is a copy history keeps.
+#[test]
+fn identity_is_on_the_user_aggregate_only() {
+    let mut found = BTreeSet::new();
+    for agg in all_aggregates() {
+        if agg == SyncAggregate::User {
+            continue;
+        }
+        let m = load_manifest(agg.as_str());
+        for (name, entry) in all_fields(&m) {
+            if entry.get("class").and_then(|c| c.as_str()) == Some("identity") {
+                found.insert(name);
+            }
+        }
+    }
+    let listed: BTreeSet<String> = IDENTITY_OUTSIDE_USER
+        .iter()
+        .map(|(f, _)| f.to_string())
+        .collect();
+    let unlisted: Vec<&String> = found.difference(&listed).collect();
+    assert!(
+        unlisted.is_empty(),
+        "identity fields outside the user aggregate (send the person's key instead): \
+         {unlisted:?}"
+    );
+    let stale: Vec<&String> = listed.difference(&found).collect();
+    assert!(
+        stale.is_empty(),
+        "IDENTITY_OUTSIDE_USER entries no payload carries any more; delete them: {stale:?}"
+    );
+}
+
+/// The top-level `"key":` entries of the JSON object literal that opens at
+/// `src[open]`.
+fn literal_keys(src: &str, open: usize) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let key = Regex::new(r#"^"([A-Za-z_0-9]+)"\s*:"#).expect("key pattern");
+    let (mut depth, mut in_str, mut keys) = (0usize, false, Vec::new());
+    let mut i = open;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_str {
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            b'"' => {
+                if depth == 1 {
+                    if let Some(c) = key.captures(&src[i..]) {
+                        keys.push(c[1].to_string());
+                    }
+                }
+                in_str = true;
+            }
+            b'{' | b'[' | b'(' => depth += 1,
+            b'}' | b']' | b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    keys
+}
+
+/// Every key of a `json!({...})` literal written as a `SyncEmit`'s `data` is
+/// declared in its aggregate's manifest. Payloads built elsewhere are checked
+/// at runtime by `emit::record` in the paths the tests run; this reaches the
+/// literal ones no test runs.
+#[test]
+fn every_literal_payload_key_is_declared() {
+    let block = Regex::new(r"SyncEmit\s*\{").expect("block pattern");
+    let aggregate = Regex::new(r"SyncAggregate::(\w+)").expect("aggregate pattern");
+    let data_field = Regex::new(r"\bdata\s*[:,}]").expect("data field pattern");
+    let literal =
+        Regex::new(r"^data\s*:\s*(?:serde_json::)?json!\s*\(\s*\{").expect("literal pattern");
+    let by_variant: Vec<(String, SyncAggregate)> = all_aggregates()
+        .into_iter()
+        .map(|a| (format!("{a:?}"), a))
+        .collect();
+    let mut undeclared = Vec::new();
+    for (rel, src) in emitting_source() {
+        for m in block.find_iter(&src) {
+            let rest = &src[m.end()..(m.end() + 4000).min(src.len())];
+            let Some(variant) = aggregate.captures(&rest[..600.min(rest.len())]) else {
+                continue;
+            };
+            let Some(agg) = by_variant
+                .iter()
+                .find(|(v, _)| v == &variant[1])
+                .map(|(_, a)| *a)
+            else {
+                continue;
+            };
+            // The block's own `data` field; a shorthand `data,` or a call
+            // is checked at runtime instead.
+            let Some(field) = data_field.find(rest) else {
+                continue;
+            };
+            let Some(d) = literal.find(&rest[field.start()..]) else {
+                continue;
+            };
+            let manifest = load_manifest(agg.as_str());
+            for key in literal_keys(rest, field.start() + d.end() - 1) {
+                if !manifest.fields.contains_key(&key) && !manifest.event_fields.contains_key(&key)
+                {
+                    undeclared.push(format!("{}.{key} ({rel})", agg.as_str()));
+                }
+            }
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "payload keys no manifest declares: {undeclared:#?}"
+    );
 }

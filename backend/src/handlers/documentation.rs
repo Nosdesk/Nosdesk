@@ -641,72 +641,51 @@ enum PageLoadOutcome {
 
 // Get a single documentation page by ID
 pub async fn get_documentation_page(
-    mut tc: TenantConn,
+    tc: TenantConn,
     id: web::Path<i32>,
     query: web::Query<GetDocumentationPageQuery>,
     auth: AuthContext,
 ) -> impl Responder {
-    let page_id = id.into_inner();
     let want_tickets = embed_includes(&query.embed, "tickets");
-    let audience = repository::PageAudience::from_auth(&auth);
-    let ticket_ctx = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
-
-    let outcome = tc.run(|conn| {
-        let page = match repository::get_documentation_page(page_id, conn) {
-            Ok(p) => p,
-            Err(_) => return Ok(PageLoadOutcome::NotFound),
-        };
-        match audience.try_can_read(conn, page.id) {
-            Ok(true) => {}
-            Ok(false) => return Ok(PageLoadOutcome::NotFound),
-            Err(_) => return Ok(PageLoadOutcome::VisibilityCheckFailed),
-        }
-        let mut response = match to_page_response(page, conn) {
-            Ok(r) => r,
-            Err(e) => return Ok(PageLoadOutcome::ResponseBuildFailed(e)),
-        };
-        response.requires_verification =
-            repository::page_requires_verification(conn, response.id).unwrap_or(false);
-        if want_tickets {
-            if let Err(e) = embed_page_tickets(&mut response, conn, &ticket_ctx) {
-                return Ok(PageLoadOutcome::EmbedFailed(e));
-            }
-        }
-        Ok::<_, diesel::result::Error>(PageLoadOutcome::Ok(response))
-    });
-
-    match outcome {
-        Ok(PageLoadOutcome::Ok(resp)) => HttpResponse::Ok().json(resp),
-        Ok(PageLoadOutcome::NotFound) => errors::not_found_msg("Page not found"),
-        Ok(PageLoadOutcome::VisibilityCheckFailed) => {
-            errors::internal("Failed to check page visibility")
-        }
-        Ok(PageLoadOutcome::ResponseBuildFailed(err)) => {
-            error!(error = %err, "Failed to build page response");
-            errors::internal("Failed to load page")
-        }
-        Ok(PageLoadOutcome::EmbedFailed(err)) => {
-            error!(error = %err, "Failed to embed page tickets");
-            errors::internal("Failed to load page")
-        }
-        Err(_) => errors::internal("Failed to load page"),
-    }
+    page_response(tc, &auth, PageKey::Id(id.into_inner()), want_tickets)
 }
 
 // Get a documentation page by its slug
 pub async fn get_documentation_page_by_slug(
-    mut tc: TenantConn,
+    tc: TenantConn,
     slug: web::Path<String>,
     query: web::Query<GetDocumentationPageQuery>,
     auth: AuthContext,
 ) -> impl Responder {
-    let page_slug = slug.into_inner();
     let want_tickets = embed_includes(&query.embed, "tickets");
-    let audience = repository::PageAudience::from_auth(&auth);
-    let ticket_ctx = crate::repository::ticket_visibility::VisibilityContext::from_auth(&auth);
+    page_response(tc, &auth, PageKey::Slug(slug.into_inner()), want_tickets)
+}
+
+/// How a caller names a documentation page.
+pub enum PageKey {
+    Id(i32),
+    Slug(String),
+}
+
+/// One documentation page as `auth` may read it: the answer of
+/// `GET /documentation/pages/{id}` and `/slug/{slug}`, and what the MCP
+/// `get_documentation` tool reads. A page the caller's audience can't open
+/// is a 404, as one that doesn't exist.
+pub fn page_response(
+    mut tc: TenantConn,
+    auth: &AuthContext,
+    key: PageKey,
+    want_tickets: bool,
+) -> HttpResponse {
+    let audience = repository::PageAudience::from_auth(auth);
+    let ticket_ctx = crate::repository::ticket_visibility::VisibilityContext::from_auth(auth);
 
     let outcome = tc.run(|conn| {
-        let page = match repository::get_documentation_page_by_slug(&page_slug, conn) {
+        let page = match &key {
+            PageKey::Id(id) => repository::get_documentation_page(*id, conn),
+            PageKey::Slug(slug) => repository::get_documentation_page_by_slug(slug, conn),
+        };
+        let page = match page {
             Ok(p) => p,
             Err(_) => return Ok(PageLoadOutcome::NotFound),
         };

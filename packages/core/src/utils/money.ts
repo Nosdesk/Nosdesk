@@ -5,18 +5,51 @@
  * exponent (`backend/src/utils/money.rs`); this formats what it sent and
  * never derives digits from `Intl`, whose data can disagree with ISO.
  */
+import { shallowRef } from 'vue'
 import { getDateConfig } from './dateUtils'
 
 const DECIMAL = /^-?\d+(\.\d+)?$/
 
+/** The workspace currency, which amounts are read against; null when unknown. */
+const workspaceCurrency = shallowRef<string | null>(null)
+
 /**
- * `amount` in `currency` for the active locale: `"1250.50"` AUD is
- * `A$1,250.50` in en-US and `1 250,50 $AU` in fr-FR. Shows exactly the
- * decimals the amount carries. Falls back to `"1250.50 AUD"` for an
- * amount or code `Intl` can't take.
+ * Set the workspace currency `formatMoney` reads amounts against, or null
+ * when it isn't known. Reactive: what formats money re-renders when it
+ * arrives.
+ */
+export function setWorkspaceCurrency(currency: string | null): void {
+  workspaceCurrency.value = currency?.trim().toUpperCase() || null
+}
+
+/** The workspace currency `formatMoney` reads amounts against. */
+export function getWorkspaceCurrency(): string | null {
+  return workspaceCurrency.value
+}
+
+/**
+ * `amount` in `currency` for the active locale, showing exactly the
+ * decimals the amount carries.
+ *
+ * The workspace's own currency takes its plain local symbol: `"1250.50"`
+ * AUD in an AUD workspace is `$1,250.50` in en-US and en-AU alike. Another
+ * currency whose symbol would read the same takes one that tells them
+ * apart: USD there is `US$1,250.50`, and AUD in a USD workspace is
+ * `A$1,250.50`. Where no symbol tells them apart, the code shows
+ * (`GBP 12.00` beside an EGP workspace's `£` in en-AU). Any other currency
+ * formats as the locale has it (`€12.00`, `1 250,50 $AU` in fr-FR), as
+ * does every currency while the workspace's isn't known.
+ *
+ * Falls back to `"1250.50 AUD"` for an amount or code `Intl` can't take.
  */
 export function formatMoney(amount: string, currency: string, locale?: string): string {
-  return formatAmount(amount, currency, 'symbol', locale)
+  if (!DECIMAL.test(amount)) return `${amount} ${currency}`
+  const lang = locale ?? getDateConfig().defaultLocale
+  try {
+    return formatSymbol(amount, currency.toUpperCase(), lang, workspaceCurrency.value)
+  } catch {
+    return `${amount} ${currency}`
+  }
 }
 
 /**
@@ -29,22 +62,89 @@ export function formatMoneyWithCode(amount: string, currency: string, locale?: s
   return formatAmount(amount, currency, 'code', locale)
 }
 
+type Display = 'symbol' | 'narrowSymbol' | 'code'
+
+function numberFormat(
+  amount: string,
+  currency: string,
+  currencyDisplay: Display,
+  locale: string,
+): Intl.NumberFormat {
+  const fraction = amount.split('.')[1]?.length ?? 0
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    currencyDisplay,
+    minimumFractionDigits: fraction,
+    maximumFractionDigits: fraction,
+  })
+}
+
+/** Where the locale's own symbols don't tell two currencies apart, these
+ *  do: en-GB writes `US$`, `A$`, `NZ$`, `CA$`, `JP¥` and `CN¥`. */
+const DISTINCT_SYMBOL_LOCALES = ['en-GB', 'en']
+
+const symbols = new Map<string, string>()
+
+/** The symbol `Intl` writes for `currency` in `locale`, cached. */
+function symbolOf(currency: string, locale: string, display: Display): string {
+  const key = `${locale}|${currency}|${display}`
+  let symbol = symbols.get(key)
+  if (symbol === undefined) {
+    symbol =
+      numberFormat('1', currency, display, locale)
+        .formatToParts(1)
+        .find((p) => p.type === 'currency')
+        ?.value.trim() ?? currency
+    symbols.set(key, symbol)
+  }
+  return symbol
+}
+
+const same = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase()
+
+function formatSymbol(amount: string, currency: string, locale: string, home: string | null): string {
+  // A decimal string formats exactly, beyond a double's precision; the
+  // DOM lib types `format` as taking numbers only.
+  const value = amount as unknown as number
+  if (!home) return numberFormat(amount, currency, 'symbol', locale).format(value)
+  if (currency === home) return numberFormat(amount, currency, 'narrowSymbol', locale).format(value)
+
+  let bare: string
+  try {
+    bare = symbolOf(home, locale, 'narrowSymbol')
+  } catch {
+    return numberFormat(amount, currency, 'symbol', locale).format(value)
+  }
+  const own = symbolOf(currency, locale, 'symbol')
+  if (!same(symbolOf(currency, locale, 'narrowSymbol'), bare) && !same(own, bare)) {
+    return numberFormat(amount, currency, 'symbol', locale).format(value)
+  }
+  // The locale's own symbol, when it names this currency apart (`$US`).
+  if (!same(own, bare) && !same(own, currency)) {
+    return numberFormat(amount, currency, 'symbol', locale).format(value)
+  }
+  // One from a locale that writes it apart, in this locale's layout.
+  for (const other of DISTINCT_SYMBOL_LOCALES) {
+    const symbol = symbolOf(currency, other, 'symbol')
+    if (same(symbol, bare) || same(symbol, currency)) continue
+    return numberFormat(amount, currency, 'narrowSymbol', locale)
+      .formatToParts(value)
+      .map((p) => (p.type === 'currency' ? symbol : p.value))
+      .join('')
+  }
+  return numberFormat(amount, currency, 'code', locale).format(value)
+}
+
 function formatAmount(
   amount: string,
   currency: string,
-  currencyDisplay: 'symbol' | 'code',
+  currencyDisplay: Display,
   locale?: string,
 ): string {
-  const fraction = amount.split('.')[1]?.length ?? 0
   if (!DECIMAL.test(amount)) return `${amount} ${currency}`
   try {
-    const format = new Intl.NumberFormat(locale ?? getDateConfig().defaultLocale, {
-      style: 'currency',
-      currency,
-      currencyDisplay,
-      minimumFractionDigits: fraction,
-      maximumFractionDigits: fraction,
-    })
+    const format = numberFormat(amount, currency, currencyDisplay, locale ?? getDateConfig().defaultLocale)
     // A decimal string formats exactly, beyond a double's precision; the
     // DOM lib types `format` as taking numbers only.
     return format.format(amount as unknown as number)

@@ -85,9 +85,11 @@ const ALLOWED_FIELDS: &[&str] = &[
     "queue_id",
     "requester_uuid",
     "rule_id",
+    "site_id",
     "state_id",
     "sync_id",
     "bug_report_id",
+    "bug_report_ids",
     "client_session_id",
     "ticket_id",
     "ticket_number",
@@ -135,6 +137,10 @@ const ALLOWED_FIELDS: &[&str] = &[
     // What held a request form's confirmation: suppressed | per_address |
     // new_addresses (handlers::users::confirmation_hold). Never the address.
     "hold",
+    // A feedback request's state (received | seen | answered | planned |
+    // shipped | declined) and whether its answer was mailed. Never the text.
+    "feedback_state",
+    "mailed",
     "kind",
     "mode",
     "op",
@@ -192,6 +198,11 @@ const ALLOWED_FIELDS: &[&str] = &[
     "backup_from_version",
     "backup_migration",
     "scratch_database",
+    // Search rebuilds: how many site, location and client documents were
+    // written. Counts, prefixed so a bare `sites` elsewhere stays redacted.
+    "indexed_sites",
+    "indexed_site_locations",
+    "indexed_clients",
     // notification outbox: per-row intent and recipient counts.
     "intents",
     "recipients",
@@ -215,6 +226,13 @@ const ALLOWED_FIELDS: &[&str] = &[
     "request_host",
     "failed",
     "processed",
+    // Person erasure and its sweeps: the ledger row id and counts only.
+    "ledger_id",
+    "deleted_tickets",
+    "done",
+    "cleared",
+    "erased",
+    "held",
     // SLA breach sweep: people notified, notices refused, breaches with no
     // assignee or watcher, and admins told about those. Counts only.
     "notified",

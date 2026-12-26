@@ -82,6 +82,9 @@ pub struct Comment {
     /// NULL for replies from anywhere else. Kept off the wire.
     #[serde(skip)]
     pub client_id: Option<Uuid>,
+    /// `mcp` when an AI agent posted it with the author's token
+    /// (`sync::actor::ActorVia`); NULL when the author did.
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Insertable, Default)]
@@ -120,6 +123,10 @@ pub struct NewComment {
     /// The composer's id for a reply from the app (see `Comment::client_id`).
     #[serde(default)]
     pub client_id: Option<Uuid>,
+    /// Not the caller's to set: `repository::comments` stamps it from the
+    /// actor making the write, and it is never read from a request.
+    #[serde(skip)]
+    pub via: Option<String>,
 }
 
 /// Insert payload for a reply a helpdesk import writes: history, so it keeps
@@ -229,4 +236,18 @@ pub struct NewCommentWithAttachments {
     /// with the comment already saved instead of a second one.
     #[serde(default)]
     pub client_id: Option<Uuid>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_cannot_say_how_a_comment_was_made() {
+        let sent: NewComment = serde_json::from_value(serde_json::json!({
+            "content": "hi", "ticket_id": 1, "user_uuid": Uuid::nil(), "via": "mcp",
+        }))
+        .unwrap();
+        assert_eq!(sent.via, None);
+    }
 }

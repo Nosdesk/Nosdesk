@@ -70,6 +70,7 @@ import type {
 } from '@nosdesk/core/types/asset'
 import { formatMoney } from '@nosdesk/core/utils/money'
 import { totalText } from '@/components/assets/records/recordTotals'
+import { useApproxTotal } from '@/composables/useExchangeRates'
 
 const fluent = useFluent()
 const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key, args)
@@ -108,6 +109,9 @@ const records = computed<AssetRecordListRow[]>(() => pages.value.flatMap((page) 
 const total = computed(() => first.value?.total ?? 0)
 const openCount = computed(() => first.value?.open ?? 0)
 const totals = computed(() => first.value?.totals ?? [])
+/** The totals in the reader's currency, approximate and dated. Display only. */
+const { about } = useApproxTotal()
+const aboutTotals = computed(() => about(totals.value))
 const remaining = computed(() => Math.max(0, total.value - records.value.length))
 const loadingMore = computed(() => listQuery.asyncStatus.value === 'loading' && pages.value.length > 0)
 /** Nothing to say yet: the first answer hasn't come. No skeleton; the
@@ -581,6 +585,11 @@ const inProgress = (record: AssetRecordListRow) => (record.completed_on === null
               :class="item.currency === currency ? 'font-medium text-primary' : 'text-secondary'"
             >{{ totalLabel(item) }}</span>
           </span>
+          <span
+            v-if="aboutTotals"
+            class="basis-full text-right text-tertiary tabular-nums"
+            data-records-about
+          >{{ aboutTotals }}</span>
         </div>
       </template>
 

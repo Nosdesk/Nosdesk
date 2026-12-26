@@ -1802,7 +1802,6 @@ impl EmailService {
                 }),
                 signoff: None,
                 preheader: &footer,
-                ..Default::default()
             },
             locale,
         );
@@ -1907,7 +1906,6 @@ impl EmailService {
                 }),
                 signoff: None,
                 preheader: &footer,
-                ..Default::default()
             },
             locale,
         );
@@ -2295,7 +2293,6 @@ impl EmailService {
                 }),
                 signoff: None,
                 preheader: "",
-                ..Default::default()
             },
             &locale,
         );
@@ -2444,7 +2441,6 @@ impl EmailService {
                 notice: None,
                 signoff: None,
                 preheader: &footer,
-                ..Default::default()
             },
             locale,
         );

@@ -80,6 +80,14 @@ describe('UserPicker', () => {
     expect(asked.assignable.every((a) => a === true)).toBe(true)
   })
 
+  it('says an erased person is on the ticket, and keeps them out of the search', async () => {
+    const erased = { uuid: 'u-9', name: '', erased_at: '2026-12-01T00:00:00Z' }
+    const input = await mountPicker({ type: 'requester', modelValue: 'u-9', currentUser: erased })
+    expect(input.value).toBe('Erased person')
+    await open(input)
+    expect(options().filter((o) => o.textContent?.includes('Erased person'))).toHaveLength(1)
+  })
+
   it('lists you once when the ticket is already yours', async () => {
     auth.user = { uuid: 'u-2', name: 'Grace Hopper', email: 'grace@example.test', avatar_thumb: null, avatar_url: null }
     auth.isTechnician = true

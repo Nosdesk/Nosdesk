@@ -201,13 +201,8 @@ fn request_workspace_host(req: &actix_web::HttpRequest) -> Option<String> {
     use actix_web::HttpMessage;
     // Gate: only build a per-workspace verifier for a resolved hosted workspace.
     // Drop the extensions borrow before reading headers.
-    if req
-        .extensions()
-        .get::<crate::extractors::WorkspaceContext>()
-        .is_none()
-    {
-        return None;
-    }
+    req.extensions()
+        .get::<crate::extractors::WorkspaceContext>()?;
     let host = req
         .headers()
         .get(actix_web::http::header::HOST)

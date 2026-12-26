@@ -26,7 +26,7 @@ vi.mock('@/composables/useNotificationFeed', () => ({
   useNotificationFeed: () => ({ unreadCount: ref(0) }),
 }))
 vi.mock('@/composables/useWorkspaceCapabilities', () => ({
-  useWorkspaceCapabilities: () => ({ assetsVisible: ref(true) }),
+  useWorkspaceCapabilities: () => ({ assetsVisible: ref(true), hasClients: ref(false) }),
 }))
 vi.mock('@/plugins/loader', () => ({ getSlotRegistrations: () => [] }))
 vi.mock('@/components/documentationComponents/DocumentationNav.vue', () => ({
@@ -49,6 +49,7 @@ const routes = [
   stubRoute('/documentation', 'documentation'),
   stubRoute('/documentation/:path', 'documentation-page'),
   stubRoute('/inbox', 'inbox'),
+  stubRoute('/help-and-feedback', 'help'),
 ]
 
 const noopDirective = { install: (app: import('vue').App) => void app.directive('prefetch', {}) }

@@ -9,13 +9,24 @@
  * their own columns; where it is not they wrap under it, on the title's
  * line. That is the row's only response to width, and it is the browser's
  * wrap, not a breakpoint.
+ *
+ * A job with a place says where in the same details: its town, or the
+ * site's name. The next job of today alone has a line more, its street
+ * and the way to the maps app, so the extra line is itself what says
+ * "next".
+ *
+ * Beside the day's map, a row leads with the numeral its pin carries: the
+ * job's place in the day's order among the jobs that have a pin. A job
+ * with none keeps the column empty, so the titles stay on one line.
  */
 import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import Icon from '@/components/common/Icon.vue'
+import LinkButton from '@/components/common/LinkButton.vue'
 import PriorityIndicator from '@/components/common/PriorityIndicator.vue'
 import SizeChip from '@/components/planning/SizeChip.vue'
 import WorkflowStateGlyph from '@/components/views/WorkflowStateGlyph.vue'
+import { openExternalUrl } from '@/platform'
 import { useUsersDirectory } from '@/composables/useUsersDirectory'
 import { priorityForBadge, priorityLabel } from '@/utils/priorityHelpers'
 import { dueChipLabel, dueDay, formatDay, type Day } from '@nosdesk/core/utils/ticketDates'
@@ -39,6 +50,17 @@ const props = defineProps<{
   /** Shown without its time (a job carried in from an earlier day, whose
    *  time belongs to that day). */
   timeless?: boolean
+  /** Where the job is: a town, or a site's name; "Suggested: …" for a
+   *  place nobody has saved. */
+  place?: string | null
+  /** The next job of today: its street and the maps link, on a line of
+   *  their own. */
+  next?: { street: string; maps: string } | null
+  /** Beside the day's map: the numeral on this job's pin, or `null` for a
+   *  job with no pin. Absent with no map, and the column isn't drawn. */
+  order?: number | null
+  /** Its pin is the one chosen or under the pointer on the map. */
+  pointed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -49,6 +71,8 @@ const emit = defineEmits<{
   (e: 'size', minutes: number | null): void
   (e: 'menu', event: MouseEvent): void
   (e: 'move', by: -1 | 1): void
+  /** The pointer came over the row, or left it: its pin lifts on the map. */
+  (e: 'point', over: boolean): void
 }>()
 
 const fluent = useFluent()
@@ -59,6 +83,10 @@ const timeLabel = computed(() => (time.value ? formatWallTime(time.value) : ''))
 const requester = computed(() =>
   props.card.requester_uuid ? (getUserHandle(props.card.requester_uuid).user.value?.name ?? '') : '',
 )
+
+function openMaps(): void {
+  if (props.next) void openExternalUrl(props.next.maps)
+}
 
 /** A click with no pointer behind it (a screen reader's, or one sent
  *  from the keyboard) opens the job; a pointer's click is the drag
@@ -118,9 +146,11 @@ function onKeydown(event: KeyboardEvent): void {
     :data-row="card.id"
     class="plan-row plan-row-hold group relative flex items-start gap-3 border-b border-subtle/40 px-4 py-2.5 cursor-pointer transition-colors has-[[data-row-open]:focus-visible]:bg-surface-hover"
     :class="[
-      selected ? 'bg-accent/5 hover:bg-accent/10' : 'hover:bg-surface-hover',
+      selected ? 'bg-accent/5 hover:bg-accent/10' : pointed ? 'bg-surface-hover' : 'hover:bg-surface-hover',
       lifted && 'opacity-40',
     ]"
+    @pointerenter="order != null && emit('point', true)"
+    @pointerleave="order != null && emit('point', false)"
     @pointerdown="!fixed && emit('row-down', $event)"
     @click="fixed && emit('open')"
     @contextmenu.prevent="emit('menu', $event)"
@@ -132,6 +162,18 @@ function onKeydown(event: KeyboardEvent): void {
          line priority and size already hold, and the title takes the
          row's width. A job with no time closes its gutter to the grip at
          the same point, so no row gets a line for a grip alone. -->
+    <!-- The numeral on this job's pin, beside the day's map. An order, not
+         a route. -->
+    <span
+      v-if="order !== undefined"
+      class="flex min-h-(--leading-5) w-4 shrink-0 items-center justify-center text-sm font-semibold tabular-nums text-primary"
+      data-row-order
+    >
+      <template v-if="order != null">
+        <span aria-hidden="true">{{ order }}</span>
+        <span class="sr-only">{{ $t('plan-row-pin', { order }) }}</span>
+      </template>
+    </span>
     <div class="plan-lead flex min-w-0 flex-1 items-start" :class="time && 'flex-wrap'">
       <!-- Gutter: the time of a booked job, the grip of any other. -->
       <div
@@ -199,6 +241,12 @@ function onKeydown(event: KeyboardEvent): void {
             <!-- At the 12px floor on a phone, so medium weight in the
                  secondary colour rather than the smallest and faintest. -->
             <span class="min-w-11 shrink-0 font-mono text-2xs tabular-nums whitespace-nowrap max-md:font-medium max-md:text-secondary">#{{ card.number }}</span>
+            <span
+              v-if="place"
+              class="max-w-[50%] min-w-0 flex-[0_1_auto] max-md:max-w-none max-md:[overflow-wrap:anywhere] md:truncate"
+              :title="place"
+              data-row-place
+            >{{ place }}</span>
             <span class="min-w-0 flex-1 max-md:flex-[0_1_auto] max-md:[overflow-wrap:anywhere] md:truncate">{{ requester }}</span>
             <span
               v-if="due"
@@ -207,6 +255,24 @@ function onKeydown(event: KeyboardEvent): void {
               :title="due.title"
             >{{ due.label }}</span>
           </span>
+          <!-- The next job only: where to go, and the way there. The
+               control keeps its own press, so it neither drags nor opens
+               the row. -->
+          <!-- The street takes the line and the button follows it; in a
+               narrow column (the list beside the day's map) the button
+               wraps under the street rather than squeezing it. -->
+          <div
+            v-if="next"
+            class="flex basis-full flex-wrap items-center justify-between gap-x-3 gap-y-1 pt-0.5"
+            data-row-next
+          >
+            <span class="min-w-[min(12rem,100%)] flex-1 text-sm leading-5 text-primary [overflow-wrap:anywhere]">{{ next.street }}</span>
+            <span class="flex shrink-0 items-center max-md:min-h-11" data-no-drag @pointerdown.stop @click.stop>
+              <LinkButton :href="next.maps" size="sm" data-row-maps @click.prevent="openMaps">
+                {{ $t('location-map-open-in-maps') }}
+              </LinkButton>
+            </span>
+          </div>
         </div>
       </div>
     </div>

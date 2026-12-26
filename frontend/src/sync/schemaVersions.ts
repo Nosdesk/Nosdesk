@@ -16,19 +16,26 @@ import type { SyncAggregate } from '@nosdesk/core/sync/types'
  * entry here in the same commit.
  */
 export const SCHEMA_VERSIONS: Partial<Record<SyncAggregate, number>> = {
-  ticket: 2,
+  ticket: 3,
   project: 1,
   project_ticket: 1,
   ticket_asset: 1,
   linked_ticket: 1,
   workflow_state: 1,
-  comment: 1,
+  comment: 2,
   attachment: 2,
-  user: 2,
+  user: 3,
   asset: 1,
   cycle: 1,
   documentation_page: 1,
   documentation_collection: 2,
+  site: 1,
+  site_location: 1,
+  site_contact: 1,
+  ticket_place: 1,
+  client: 1,
+  // The live spans, for "Stand-ins here" and the counts.
+  asset_standin: 1,
 }
 
 /**

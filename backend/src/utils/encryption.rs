@@ -194,7 +194,8 @@ pub enum KeyringError {
     #[error(
         "no MFA_KEK_V* environment variable found. Generate one with \
          `openssl rand -hex 32` and export it as MFA_KEK_V1 (plus \
-         MFA_KEK_VERSION=1). See docs for the rotation procedure."
+         MFA_KEK_VERSION=1). SECURITY.md, \"Rotating the encryption key\", \
+         covers rotation."
     )]
     NoKeksLoaded,
     #[error(
@@ -234,7 +235,7 @@ pub enum CryptoError {
 
 /// All loaded KEKs plus the current-write version. Built once at boot from
 /// env (`from_env`) and stashed in the `KEYRING` singleton. Tests and the
-/// future rewrap CLI can build one manually via `from_keys`.
+/// rewrap CLI can build one manually via `from_keys`.
 pub struct Keyring {
     keys: HashMap<u16, [u8; 32]>,
     current: u16,
@@ -333,7 +334,7 @@ impl Keyring {
     }
 
     /// The current-write KEK version. New encrypts stamp this into the
-    /// frame; the rewrap query selects rows with `kek_id < this`.
+    /// frame; `secrets rewrap` moves every value whose frame names another version.
     pub fn current_version(&self) -> u16 {
         self.current
     }

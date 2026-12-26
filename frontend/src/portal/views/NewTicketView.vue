@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ticketRoute } from '@nosdesk/core/utils/ticketRoutes'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { useFluent } from 'fluent-vue'
 import { usePublicSettingsStore } from '@nosdesk/core/stores/publicSettings'
+import { errorCode } from '@/utils/errors'
 
 import Button from '@/components/common/Button.vue'
 import FormInput from '@/components/common/FormInput.vue'
@@ -14,8 +15,16 @@ import RequestTypePicker from '@/components/requester/RequestTypePicker.vue'
 
 import AttachmentPicker from '../components/AttachmentPicker.vue'
 import PortalLayout from '../components/PortalLayout.vue'
+import WherePicker from '../components/WherePicker.vue'
 import { usePortalMe } from '../usePortalMe'
-import { createMyTicket, listRequestTypes, searchHelpArticles, type PortalAttachment } from '../service'
+import {
+  createMyTicket,
+  listPlaces,
+  listRequestTypes,
+  searchHelpArticles,
+  type PortalAttachment,
+  type PortalPlaceChoice,
+} from '../service'
 
 const { $t: t } = useFluent()
 const router = useRouter()
@@ -32,28 +41,50 @@ const suggestArticles = computed(
 )
 
 const types = useQuery({ key: ['portal', 'request-types'], query: listRequestTypes })
+// The Where field: only once the places have loaded and there is at least
+// one; on none, a load still running or a failed one, the form has no field.
+const places = useQuery({ key: ['portal', 'places'], query: listPlaces })
+const offered = computed(() => places.data.value ?? [])
+const place = ref<PortalPlaceChoice | null>(null)
+// A lone place is the answer unless changed: "At Head office".
+watch(
+  offered,
+  (list) => {
+    if (list.length === 1 && place.value === null) place.value = list[0]
+  },
+  { immediate: true },
+)
 const requestType = ref<number | null>(null)
 const title = ref('')
 const description = ref('')
 const files = ref<PortalAttachment[]>([])
 const submitting = ref(false)
-const failed = ref(false)
+const failed = ref<'error' | 'place' | null>(null)
 
 async function submit(): Promise<void> {
   if (!title.value.trim()) return
   submitting.value = true
-  failed.value = false
+  failed.value = null
   try {
     const ticket = await createMyTicket(
       title.value.trim(),
       description.value.trim(),
       files.value.map((f) => f.id),
       requestType.value,
+      place.value,
     )
     void queryCache.invalidateQueries({ key: ['portal', 'tickets'] })
+    void queryCache.invalidateQueries({ key: ['portal', 'places'] })
     void router.push(ticketRoute(ticket.number))
-  } catch {
-    failed.value = true
+  } catch (e) {
+    if (errorCode(e) === 'UNKNOWN_PLACE') {
+      // The place went out of reach meanwhile: offer the places as they are now.
+      failed.value = 'place'
+      place.value = null
+      void queryCache.invalidateQueries({ key: ['portal', 'places'] })
+    } else {
+      failed.value = 'error'
+    }
     submitting.value = false
   }
 }
@@ -90,8 +121,11 @@ async function submit(): Promise<void> {
             resize="vertical"
             :disabled="submitting"
           />
+          <WherePicker v-if="offered.length" v-model="place" :places="offered" :disabled="submitting" />
           <AttachmentPicker v-model="files" :disabled="submitting" />
-          <p v-if="failed" role="alert" class="text-sm text-status-error">{{ t('portal-new-failed') }}</p>
+          <p v-if="failed" role="alert" class="text-sm text-status-error">
+            {{ failed === 'place' ? t('portal-new-place-gone') : t('portal-new-failed') }}
+          </p>
           <div class="flex flex-wrap items-center gap-3 border-t border-default -mx-5 sm:-mx-6 px-5 sm:px-6 pt-4">
             <Button type="button" variant="ghost" :disabled="submitting" @click="router.back()">
               {{ t('portal-new-cancel') }}

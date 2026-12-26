@@ -236,7 +236,9 @@ const commentNodes: {[key: string]: NodeSpec} = {
     attrs: {
       ychange: { default: null },
       uuid: {},
-      name: {},
+      // Mentions written before keys-only also stored a name and photo; new
+      // ones store the key alone and are named from the pool when shown.
+      name: { default: '' },
       avatarUrl: { default: null }
     },
     group: 'inline',
@@ -253,15 +255,15 @@ const commentNodes: {[key: string]: NodeSpec} = {
       }
     }],
     toDOM(node) {
+      // Serialized with the key alone: the stored HTML names no one, and
+      // whoever renders it names the person from the pool.
       const domAttrs = calcYchangeDomAttrs(node.attrs, {
         'data-mention': 'true',
         'data-uuid': node.attrs.uuid,
-        'data-name': node.attrs.name,
-        'data-avatar-url': node.attrs.avatarUrl || '',
         'class': 'mention-chip',
         'contenteditable': 'false'
       });
-      return ['span', domAttrs, `@${node.attrs.name}`];
+      return ['span', domAttrs];
     }
   },
 

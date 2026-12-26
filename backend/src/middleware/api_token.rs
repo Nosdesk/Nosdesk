@@ -465,7 +465,7 @@ async fn finalize<B: MessageBody>(
     // simply never asked.
     if !crate::middleware::token_scope::claims_may_call(&claims, req.method(), req.path()) {
         return Err(crate::errors::forbidden_error(
-            "API token scope does not permit this request",
+            crate::middleware::token_scope::refusal_message(req.method(), req.path()),
         ));
     }
     request_context::populate(&req, &claims);

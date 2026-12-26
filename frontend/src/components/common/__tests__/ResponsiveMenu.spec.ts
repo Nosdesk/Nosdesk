@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, nextTick } from 'vue'
+import { h, nextTick, ref } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 import ResponsiveMenu from '@/components/common/ResponsiveMenu.vue'
@@ -29,6 +29,7 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = null
   document.body.innerHTML = ''
+  vi.unstubAllGlobals()
 })
 
 function mountMenu(props: Record<string, unknown>, content: () => unknown) {
@@ -137,6 +138,40 @@ describe('ResponsiveMenu on desktop', () => {
     const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')
     expect(dialog?.getAttribute('aria-label')).toBe('Display')
     expect(dialog?.querySelector('#search')).not.toBeNull()
+  })
+
+  // The ticket header's trigger renders once the ticket is in the pool, so on
+  // a cold load the menu mounts first, with no anchor element yet.
+  it('opens beside an anchor element that mounted after the menu', async () => {
+    // floating-ui watches a sized anchor for layout shifts; jsdom has no observer.
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const trigger = ref<HTMLElement | null>(null)
+    wrapper = mountWithProviders(
+      ResponsiveMenu,
+      { open: false, anchor: { type: 'element', element: () => trigger.value } },
+      { default: () => h(MenuList, { items: [{ id: 'flag', label: 'Flag' }] }) },
+    )
+    await settle()
+
+    const button = document.createElement('button')
+    button.getBoundingClientRect = () => new DOMRect(500, 100, 32, 32)
+    document.body.appendChild(button)
+    trigger.value = button
+    await settle()
+
+    await wrapper.setProps({ open: true })
+    await settle()
+    const popper = document.body.querySelector<HTMLElement>('[data-reka-popper-content-wrapper]')
+    // Start-aligned with the trigger. jsdom's viewport has no size, so flip
+    // puts it above (100 - the 4px offset) rather than below.
+    expect(popper?.style.transform).toBe('translate(500px, 96px)')
   })
 })
 

@@ -35,7 +35,6 @@ use crate::repository::asset_record_types::{
 };
 use crate::repository::site_settings as settings_repo;
 use crate::services::assets::record_catalogue;
-use crate::utils::money;
 
 pub fn config(cfg: &mut web::ServiceConfig) {
     cfg.route("/admin/asset-record-types", web::get().to(admin_list))
@@ -283,7 +282,7 @@ pub async fn list_for_picker(
         Ok((types, settings, timezone)) => HttpResponse::Ok().json(json!({
             "types": types,
             "currency": settings.currency_code,
-            "suggested_currency": money::suggested_currency(&settings.default_locale),
+            "suggested_currency": crate::services::regional::resolve(&settings).suggested_currency(),
             "timezone": timezone.name(),
         })),
         Err(e) => {

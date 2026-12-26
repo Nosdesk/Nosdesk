@@ -14,11 +14,13 @@ pub mod asset_lifecycle;
 pub mod asset_loans;
 pub mod asset_media;
 pub mod asset_models;
+pub mod asset_places;
 pub mod asset_record_list;
 pub mod asset_record_types;
 pub mod asset_records;
 pub mod asset_replacement;
 pub mod asset_settings;
+pub mod asset_standins;
 pub mod asset_statuses;
 pub mod asset_timeline;
 pub mod asset_usage;
@@ -34,6 +36,7 @@ pub mod canned_responses;
 pub mod categories;
 pub mod channels;
 pub mod client_errors;
+pub mod clients;
 pub mod collab_images;
 pub mod collaboration;
 pub mod csp_reports;
@@ -47,6 +50,7 @@ pub mod email_queue;
 pub mod email_stop;
 pub mod email_suppressions;
 pub mod email_verification;
+pub mod exchange_rates;
 pub mod feature_flags;
 pub mod files;
 pub mod groups;
@@ -60,19 +64,26 @@ pub mod imports_docs;
 pub mod imports_helpdesk;
 pub mod inbound_dead_letters;
 pub mod inbound_email;
+pub mod internal_feedback;
 pub mod internal_routes;
 pub mod internal_support;
 pub mod internal_workspaces;
 pub mod invitation;
 pub mod knowledge_gaps;
 pub mod ldap_integration;
+pub mod location;
+pub mod location_setup;
 pub mod manufacturers;
+pub mod mcp;
 pub mod microsoft_graph;
 pub mod msgraph_integration;
 pub mod notices;
 pub mod notifications;
 pub mod passkeys;
 pub mod password_reset;
+pub mod person_erasure;
+pub mod place_brief;
+pub mod places;
 pub mod plugin_collections;
 pub mod plugin_events;
 pub mod plugin_sandbox;
@@ -81,6 +92,7 @@ pub mod portal;
 pub mod portal_events;
 pub mod portal_sso;
 pub mod projects;
+pub mod regional;
 pub mod requester_sso;
 pub mod rules;
 pub mod saved_views;
@@ -94,6 +106,7 @@ pub mod system;
 pub mod tags;
 pub mod teams;
 pub mod ticket_merge;
+pub mod ticket_places;
 pub mod ticket_watchers;
 pub mod tickets;
 pub mod unsubscribe;
@@ -312,12 +325,7 @@ pub async fn add_comment_to_ticket(
     };
 
     // Extract user info for the response
-    let user_info = Some(crate::models::UserInfoWithAvatar {
-        uuid: commenter_user.uuid,
-        name: commenter_user.name.clone(),
-        avatar_url: commenter_user.avatar_url.clone(),
-        avatar_thumb: commenter_user.avatar_thumb.clone(),
-    });
+    let user_info = Some(crate::models::UserInfoWithAvatar::from(&commenter_user));
 
     // Get ticket info for notifications
     let ticket = tc
@@ -1010,6 +1018,46 @@ pub async fn serve_public_file(
         Ok(response) => response,
         Err(e) => {
             error!(storage_path = %storage_path, error = ?e, "Error serving public file");
+            errors::not_found_msg("Not found")
+        }
+    }
+}
+
+/// A person's photo from their own prefix (`users/{uuid}/avatar.webp`, an
+/// imported avatar's own type, `banner.webp` or `thumb.webp`), public like
+/// the folders above. Any other name under the prefix is refused.
+pub async fn serve_person_photo(
+    path: web::Path<(String, String)>,
+    req: actix_web::HttpRequest,
+    storage: web::Data<Arc<dyn crate::utils::storage::Storage>>,
+) -> impl Responder {
+    let (person, filename) = path.into_inner();
+    let Ok(person) = uuid::Uuid::parse_str(&person) else {
+        return errors::not_found_msg("Not found");
+    };
+    // An imported avatar keeps its image type (`avatar.png`).
+    let known = matches!(filename.as_str(), "banner.webp" | "thumb.webp")
+        || filename
+            .strip_prefix("avatar.")
+            .is_some_and(|ext| matches!(ext, "webp" | "png" | "jpg" | "jpeg" | "gif"));
+    if !known {
+        return errors::not_found_msg("Not found");
+    }
+    let storage_path = format!(
+        "{}/{filename}",
+        crate::utils::image::person_storage_prefix(person)
+    );
+    match crate::utils::storage::serve_file_from_storage(
+        storage.as_ref().clone(),
+        &storage_path,
+        &req,
+        crate::utils::storage::Caching::Public,
+    )
+    .await
+    {
+        Ok(response) => response,
+        Err(e) => {
+            error!(storage_path = %storage_path, error = ?e, "Error serving a person's photo");
             errors::not_found_msg("Not found")
         }
     }

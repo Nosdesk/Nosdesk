@@ -47,6 +47,9 @@ pub struct AppState {
     pub plugin_proxy_service: web::Data<crate::services::plugins::PluginProxyService>,
     pub registry_cache: web::Data<crate::services::plugins::registry::SharedCache>,
     pub search_service: web::Data<Arc<crate::services::search::SearchService>>,
+    /// Geocoding from the address packs in `LOCATION_PACKS_DIR`; off without
+    /// them.
+    pub location_service: web::Data<Arc<crate::services::location::LocationService>>,
     pub yjs_app_state: web::Data<crate::handlers::collaboration::YjsAppState>,
     pub system_state: web::Data<crate::handlers::system::SystemState>,
     pub public_limiter_data: web::Data<RequestLimiter>,
@@ -55,7 +58,13 @@ pub struct AppState {
     pub auth_limiter_data: web::Data<RequestLimiter>,
     pub frontend_logs_limiter_data: web::Data<RequestLimiter>,
     pub client_errors_limiter_data: web::Data<RequestLimiter>,
+    /// The MCP endpoint's per-token quota (`handlers::mcp`).
+    pub mcp_limiter_data: web::Data<RequestLimiter>,
     pub storage_data: web::Data<Arc<dyn crate::utils::storage::Storage>>,
+    /// Whether location is on for this server (`LOCATION_ENABLED`) and where
+    /// map tiles come from (`TILE_BASE`), for the security headers and
+    /// `/api/config`.
+    pub map_tiles_data: web::Data<crate::utils::map_tiles::MapTiles>,
     pub inbound_s3_data: web::Data<Option<crate::services::inbound_email::s3_fetch::InboundS3>>,
     pub channel_control_data: web::Data<crate::services::channels::supervisor::ChannelControl>,
     pub scheduler_status_data: web::Data<crate::services::scheduler::StatusRegistry>,
@@ -361,6 +370,10 @@ pub fn build_state(
         info!("NOSDESK_REGISTRY_URL is empty; registry sync disabled");
     }
 
+    // Map tiles: with LOCATION_ENABLED on, the tile host (TILE_BASE) joins the
+    // page's img-src and the client learns it from /api/config.
+    let map_tiles_data = web::Data::new(crate::utils::map_tiles::MapTiles::from_env());
+
     // Initialize search service for full-text search
     let search_service = {
         use std::path::Path;
@@ -385,6 +398,11 @@ pub fn build_state(
             }
         }
     };
+
+    // Address packs for geocoding, opened once. Missing packs leave it off.
+    let location_service = web::Data::new(Arc::new(
+        crate::services::location::LocationService::from_env(),
+    ));
 
     // Notifications derived from the event log. The trigger on sync_actions
     // enqueues the rows; this claims them (one instance at a time) and hands
@@ -492,6 +510,7 @@ pub fn build_state(
     let auth_limiter_data = web::Data::new(limiters.auth);
     let frontend_logs_limiter_data = web::Data::new(limiters.frontend_logs);
     let client_errors_limiter_data = web::Data::new(limiters.client_errors);
+    let mcp_limiter_data = web::Data::new(limiters.mcp);
 
     if host == "0.0.0.0" {
         warn!("Server bound to all interfaces (0.0.0.0)");
@@ -568,6 +587,7 @@ pub fn build_state(
         pool.clone(),
         search_service.clone(),
         notification_service.clone(),
+        location_service.clone(),
         scheduler_shutdown.clone(),
         frontend_url.clone(),
     );
@@ -585,6 +605,7 @@ pub fn build_state(
             plugin_proxy_service,
             registry_cache,
             search_service,
+            location_service,
             yjs_app_state,
             system_state,
             public_limiter_data,
@@ -592,7 +613,9 @@ pub fn build_state(
             auth_limiter_data,
             frontend_logs_limiter_data,
             client_errors_limiter_data,
+            mcp_limiter_data,
             storage_data,
+            map_tiles_data,
             inbound_s3_data,
             channel_control_data,
             scheduler_status_data,
@@ -835,6 +858,7 @@ pub fn configure_app(
     // Extractor failures (a body, query or path that doesn't parse) answer
     // with the `{error, code}` envelope, not actix's plain text.
     let json_config = crate::errors::json_config(config.max_payload_size);
+    let location_enabled = state.location_service.is_enabled();
     let multipart_config = crate::errors::form_config(config.max_payload_size);
     cfg.app_data(json_config)
         .app_data(multipart_config)
@@ -848,6 +872,7 @@ pub fn configure_app(
             .app_data(state.push_sender_data.clone())
             .app_data(state.push_mode_data.clone())
             .app_data(state.storage_data.clone())
+            .app_data(state.map_tiles_data.clone())
             .app_data(state.notification_service.clone())
             .app_data(state.outbound_resolver_data.clone())
             .app_data(state.channel_control_data.clone())
@@ -856,6 +881,7 @@ pub fn configure_app(
             .app_data(state.plugin_proxy_service.clone())
             .app_data(state.registry_cache.clone())
             .app_data(state.search_service.clone())
+            .app_data(state.location_service.clone())
             .app_data(state.analytics_cache.clone())
             .app_data(state.inbound_s3_data.clone())
 
@@ -881,6 +907,12 @@ pub fn configure_app(
             .route("/uploads/users/avatars/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/banners/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
             .route("/uploads/users/thumbs/{filename:.*}", web::get().to(crate::handlers::serve_public_file))
+            // A person's own photos, one prefix each (`users/{uuid}/`). The
+            // uuid pattern keeps it off the three folders above.
+            .route(
+                "/uploads/users/{person:[0-9a-fA-F-]{36}}/{filename}",
+                web::get().to(crate::handlers::serve_person_photo),
+            )
             // Workspace-scoped branding first. The legacy route below is
             // single-segment (not `{filename:.*}`) so it cannot swallow this
             // two-segment path, which a greedy tail pattern would.
@@ -1124,6 +1156,9 @@ pub fn configure_app(
                     // platform middleware sorts each by surface; the
                     // support gate wraps every support route.
                     .configure(crate::handlers::internal_support::config)
+                    // What people send Nosdesk from the Help page: the
+                    // operator console's list and its answer.
+                    .configure(crate::handlers::internal_feedback::config)
             )
 
             // === PLUGIN SANDBOX (unauthenticated; token-gated) ===
@@ -1154,6 +1189,10 @@ pub fn configure_app(
                     // must satisfy the route's required scope; cookie sessions
                     // and un-narrowed tokens carry `full` and short-circuit.
                     .wrap(actix_web::middleware::from_fn(crate::middleware::dual_auth_middleware))
+
+                    // The MCP endpoint agents reach with an API token, with its
+                    // own per-token quota inside the scope's per-address one.
+                    .configure(crate::handlers::mcp::config_limited(state.mcp_limiter_data.clone()))
 
                     // Authentication Provider management (admin only) - simplified for environment-based config
                     .configure(crate::handlers::auth_providers::config)
@@ -1297,6 +1336,12 @@ pub fn configure_app(
                     // admins.
                     .configure(crate::handlers::workspace_features::config)
 
+                    // Places: sites, the locations inside them and who to
+                    // contact there. Every route reads through the caller's
+                    // PlaceReader.
+                    .configure(crate::handlers::places::config)
+                    .configure(crate::handlers::clients::config)
+
                     // Backup and restore (admin only)
                     .configure(crate::handlers::backup::config)
 
@@ -1315,10 +1360,26 @@ pub fn configure_app(
                     // ===== SSE / SEARCH / NOTIFICATIONS / BUG REPORTS =====
                     .configure(crate::handlers::sse::config)
                     .configure(crate::handlers::search::config)
+                    // Geocoding: agents search the address packs on this
+                    // instance. Under this scope's limiter like /search. Not
+                    // mounted at all while LOCATION_ENABLED is off.
+                    .configure(|cfg| {
+                        if location_enabled {
+                            crate::handlers::location::config(cfg);
+                        }
+                    })
+                    // Admin > Places and the map credits page: mounted with
+                    // location off too, so they can say it is off.
+                    .configure(crate::handlers::location_setup::config)
                     // Requester sign-in provider (workspace admins).
                     .configure(crate::handlers::requester_sso::config)
                     .configure(crate::handlers::approval_settings::config)
                     .configure(crate::handlers::asset_settings::config)
+                    .configure(crate::handlers::regional::config)
+                    .configure(crate::handlers::exchange_rates::config)
+                    // Erasing a person: preview, erase, holds, the Erasures
+                    // list and the requested-tickets setting (workspace admins).
+                    .configure(crate::handlers::person_erasure::config)
                     .configure(crate::handlers::approvals::config)
                     .configure(crate::handlers::widget::config)
                     .configure(crate::handlers::teams::config)
@@ -1329,6 +1390,9 @@ pub fn configure_app(
 
                     // ===== TICKET MANAGEMENT =====
                     .configure(crate::handlers::tickets::config)
+                    // A ticket's place: staff only, read through the
+                    // caller's PlaceReader.
+                    .configure(crate::handlers::ticket_places::config)
                     // ===== PROJECT MANAGEMENT =====
                     .configure(crate::handlers::projects::config)
                     // ===== GROUP DETAIL (All authenticated users) =====
@@ -1514,6 +1578,9 @@ pub struct RequestLimiters {
     pub auth: RequestLimiter,
     pub frontend_logs: RequestLimiter,
     pub client_errors: RequestLimiter,
+    /// One bucket per API token on the MCP endpoint, so one agent in a loop
+    /// spends its own quota and not its office's address.
+    pub mcp: RequestLimiter,
 }
 
 /// Build [`RequestLimiters`] without contacting Redis. Fails only on a
@@ -1629,12 +1696,25 @@ pub fn build_request_limiters(config: &Config) -> std::io::Result<RequestLimiter
         std::io::Error::other("Client-errors rate limiter initialization failed")
     })?;
 
+    let mcp = RequestLimiter::build(
+        "mcp",
+        &config.redis_url,
+        config.mcp_rate_limit_per_minute as usize,
+        Duration::from_secs(60),
+        crate::handlers::mcp::rate_limit_key,
+    )
+    .map_err(|e| {
+        error!(error = %e, "Failed to build the MCP rate limiter (check REDIS_URL)");
+        std::io::Error::other("MCP rate limiter initialization failed")
+    })?;
+
     Ok(RequestLimiters {
         public,
         public_form,
         auth,
         frontend_logs,
         client_errors,
+        mcp,
     })
 }
 
@@ -2166,7 +2246,11 @@ pub async fn build_server(
 
         App::new()
             .wrap(cors)
-            .wrap(crate::middleware::SecurityHeaders) // Apply security headers globally
+            // Apply security headers globally. The map tile host joins img-src
+            // while location is on for this server (LOCATION_ENABLED).
+            .wrap(crate::middleware::SecurityHeaders::with_map_tiles(
+                state.map_tiles_data.get_ref().clone(),
+            ))
             .wrap(crate::utils::csrf::CsrfProtection)
             // Workspace context resolution. Sits before the auth
             // middlewares because authenticated routes need the

@@ -10,8 +10,9 @@ import { useFluent } from 'fluent-vue'
 
 import ConditionGroupEditor from './ConditionGroupEditor.vue'
 import { CONDITION_BUILDER } from './conditionContext'
-import { CHANGEABLE_FIELDS, fieldDef, type ConditionGroup, type ConditionNode } from './conditionTree'
+import { CHANGEABLE_FIELDS, changeableFields, fieldDef, type ConditionGroup, type ConditionNode } from './conditionTree'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
+import { useClients } from '@/composables/useClients'
 import userService from '@/services/userService'
 import { categoryService } from '@nosdesk/core/services/categoryService'
 import { useTagsStore } from '@nosdesk/core/stores/tags'
@@ -41,6 +42,23 @@ const t = (key: string, args?: Record<string, string | number>) => fluent.$t(key
 
 const states = useWorkflowStatesStore()
 const tags = useTagsStore()
+const clients = useClients()
+
+/** Clients the conditions name, so one archived since still shows by name. */
+const namedClientIds = computed(() => {
+  const ids = new Set<number>()
+  const walk = (node: ConditionNode) => {
+    if (node.kind === 'group') {
+      node.children.forEach(walk)
+      return
+    }
+    if (node.field !== 'ticket.client' && node.field !== 'ticket.requester.client') return
+    const values = Array.isArray(node.value) ? node.value : [node.value]
+    for (const v of values) if (typeof v === 'number') ids.add(v)
+  }
+  walk(props.modelValue)
+  return ids
+})
 void states.load()
 
 const categoriesQuery = useWorkspaceQuery({
@@ -93,7 +111,15 @@ provide(CONDITION_BUILDER, {
   ),
   categoryOptions: computed(() => (categoriesQuery.data.value ?? []).map((c) => ({ value: c.id, label: c.name }))),
   tagOptions: computed(() => tags.tags.map((tag) => ({ value: tag.id, label: tag.name }))),
-  changedFieldOptions: computed(() => CHANGEABLE_FIELDS.map((name) => ({ value: name, label: fieldLabel(name) }))),
+  clientOptions: computed(() =>
+    clients.all.value
+      .filter((c) => !c.archived_at || namedClientIds.value.has(c.id))
+      .map((c) => ({ value: c.id, label: c.archived_at ? t('clients-picker-archived', { name: c.name }) : c.name })),
+  ),
+  hasClients: () => clients.shown.value,
+  changedFieldOptions: computed(() =>
+    changeableFields(clients.shown.value).map((name) => ({ value: name, label: fieldLabel(name) })),
+  ),
   userName: (uuid) =>
     picked.get(uuid) ?? (usersQuery.data.value ?? []).find((u) => u.uuid === uuid)?.name ?? null,
   rememberUser: (uuid, name) => {

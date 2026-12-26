@@ -16,18 +16,18 @@ use crate::models::SyncAggregate;
 
 pub fn schema_version_for(aggregate: SyncAggregate) -> i16 {
     match aggregate {
-        SyncAggregate::Ticket => 2,
+        SyncAggregate::Ticket => 3,
         SyncAggregate::Project => 1,
         SyncAggregate::ProjectTicket => 1,
         SyncAggregate::WorkflowState => 1,
-        SyncAggregate::Comment => 1,
+        SyncAggregate::Comment => 2,
         SyncAggregate::Attachment => 2,
         SyncAggregate::Assignment => 1,
         SyncAggregate::GroupMembership => 1,
         SyncAggregate::Plugin => 1,
         SyncAggregate::Cycle => 1,
         SyncAggregate::CycleTicket => 1,
-        SyncAggregate::User => 2,
+        SyncAggregate::User => 3,
         SyncAggregate::Asset => 1,
         SyncAggregate::AssetMedia => 2,
         SyncAggregate::AssetLifecycleEvent => 1,
@@ -45,5 +45,12 @@ pub fn schema_version_for(aggregate: SyncAggregate) -> i16 {
         SyncAggregate::AssetAudit => 1,
         SyncAggregate::AssetLoan => 1,
         SyncAggregate::AssetRecord => 1,
+        SyncAggregate::AssetMove => 1,
+        SyncAggregate::AssetStandin => 1,
+        SyncAggregate::Site => 1,
+        SyncAggregate::SiteLocation => 1,
+        SyncAggregate::SiteContact => 1,
+        SyncAggregate::TicketPlace => 1,
+        SyncAggregate::Client => 1,
     }
 }

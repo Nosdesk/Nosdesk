@@ -289,3 +289,64 @@ async fn the_feed_leaves_out_file_events_and_merge_moves() {
         "{events:?}"
     );
 }
+
+#[actix_web::test]
+async fn a_change_made_over_mcp_says_so() {
+    crate::common::ensure_test_keyring();
+    let test_db = crate::common::TestDb::new();
+    let pool = test_db.pool_with_size(4);
+    let mut conn = pool.get().expect("conn");
+    let agent = member(&mut conn, "Agent", "agent");
+    let state = backend::repository::workflow_states::default_state(&mut conn)
+        .expect("default state")
+        .id;
+    let ticket: Ticket = diesel::insert_into(backend::schema::tickets::table)
+        .values(&NewTicket {
+            title: "Printer".to_string(),
+            workflow_state_id: state,
+            ..Default::default()
+        })
+        .get_result(&mut conn)
+        .expect("insert ticket");
+
+    let by_hand = ActorContext::user_at_workspace(agent.uuid, WS);
+    let mut through_mcp = by_hand.clone();
+    through_mcp.set_through_mcp(Uuid::now_v7());
+    for actor in [&by_hand, &through_mcp] {
+        backend::sync::session::with_actor_context(&mut conn, actor, |c| {
+            backend::repository::comments::create_comment(
+                c,
+                NewComment {
+                    content: "<p>note</p>".to_string(),
+                    ticket_id: ticket.id,
+                    user_uuid: agent.uuid,
+                    is_internal: true,
+                    // Whatever a caller says, the session's actor decides.
+                    via: (actor.reference.is_none()).then(|| "mcp".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+        })
+        .expect("comment");
+    }
+    drop(conn);
+
+    let srv = spawn(&pool, &agent);
+    let mut resp = awc::Client::new()
+        .get(srv.url(&format!("/api/tickets/{}/activity", ticket.id)))
+        .send()
+        .await
+        .expect("send");
+    let body: serde_json::Value = resp.json().await.expect("json");
+    let shown: Vec<_> = body["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|e| e["event_type"] == "comment.created")
+        // On the entry, and on the comment the event carries to every pool.
+        .map(|e| (e["via"].clone(), e["data"]["via"].clone()))
+        .collect();
+    let (mcp, none) = (serde_json::json!("mcp"), serde_json::Value::Null);
+    assert_eq!(shown, vec![(mcp.clone(), mcp), (none.clone(), none)]);
+}

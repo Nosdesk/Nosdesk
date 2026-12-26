@@ -3,18 +3,23 @@
   "schema_version": 1,
   "audience": "staff",
   "fields": {
-    "id": { "rust": "i64", "ts": "number", "primary": true },
-    "title": { "rust": "String", "ts": "string" },
-    "description": { "rust": "Option<String>", "ts": "string | null" },
-    "status": { "rust": "String", "ts": "string" },
-    "assignee_uuid": { "rust": "Option<Uuid>", "ts": "string | null" },
-    "resolved_page_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "subject_page_id": { "rust": "Option<i32>", "ts": "number | null" },
-    "evidence_count": { "rust": "i32", "ts": "number" },
-    "impact_score": { "rust": "i32", "ts": "number" },
-    "last_evidence_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null" },
-    "created_at": { "rust": "NaiveDateTime", "ts": "string" },
-    "updated_at": { "rust": "NaiveDateTime", "ts": "string" }
+    "id": { "rust": "i64", "ts": "number", "class": "content", "primary": true },
+    "title": { "rust": "String", "ts": "string", "class": "content" },
+    "description": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
+    "status": { "rust": "String", "ts": "string", "class": "content" },
+    "assignee_uuid": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key" },
+    "resolved_page_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "subject_page_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "evidence_count": { "rust": "i32", "ts": "number", "class": "content" },
+    "impact_score": { "rust": "i32", "ts": "number", "class": "content" },
+    "last_evidence_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null", "class": "content" },
+    "created_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" },
+    "updated_at": { "rust": "NaiveDateTime", "ts": "string", "class": "content" },
+    "draft_page_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
+  },
+  "event_fields": {
+    "gap_id": { "class": "content" },
+    "signal_id": { "class": "content" }
   },
   "notes": "Signal events (signal_received / signal_dismissed) reference the parent gap by aggregate_id; the knowledge_gap_signals child rows are not a separate aggregate. status-changing updates emit knowledge_gap.resolved / .dismissed; other field updates emit .updated.",
   "events": [

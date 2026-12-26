@@ -67,6 +67,7 @@ fn seed(pool: &backend::db::Pool, ws_id: i32, user: uuid::Uuid) -> (i32, Notific
                 channels_delivered: serde_json::json!([]),
                 interrupts: true,
                 source_sync_id: None,
+                actor_uuid: None,
             })
             .get_result(conn)?;
         insert_for(

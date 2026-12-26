@@ -8,8 +8,10 @@
 //!
 //! Design:
 //!   * `full` credentials (every cookie session and every un-narrowed
-//!     token) short-circuit before this policy is consulted. Only
-//!     deliberately-narrowed API tokens are constrained.
+//!     token) pass every route except the MCP endpoint, which is its own
+//!     permission model and needs an explicit `mcp:read` or `mcp:write`
+//!     (`ScopeSet::grants`). Otherwise only deliberately-narrowed API
+//!     tokens are constrained.
 //!   * The policy returns a `ScopeRequirement`. Anything not explicitly
 //!     mapped defaults to `Full`, which a narrowed token can never
 //!     satisfy, so a new or cross-cutting route fail-closes rather than
@@ -86,12 +88,27 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
         return ScopeRequirement::Capability(Domain::Tickets, Action::Write);
     }
 
+    // The MCP endpoint: every call is a POST whatever the tool does, so the
+    // route asks only whether the token may use MCP at all, which only an
+    // explicit MCP scope answers (not `full`, not `*:read`). The tool registry
+    // checks `mcp:write` for each write tool (`services::tools`).
+    if rest.split(['/', '?']).next() == Some("mcp") {
+        return ScopeRequirement::Capability(Domain::Mcp, Action::Read);
+    }
+
     let action = action_for(method, rest);
     // The workspace's feature map is what a ticket integration reads to know
     // whether SLA runs; its writes live under /admin/ and need `admin`.
     // Other `workspace/*` routes (export, import) stay full.
     if action == Action::Read && rest.split('?').next() == Some("workspace/features") {
         return ScopeRequirement::Capability(Domain::Tickets, Action::Read);
+    }
+    // A ticket's place (`tickets/{id}/place`, and its refresh) is a place:
+    // the copied address can be someone's home, so a token scoped to
+    // tickets alone doesn't read or write it.
+    let mut parts = rest.split('?').next().unwrap_or("").split('/');
+    if parts.next() == Some("tickets") && parts.nth(1) == Some("place") {
+        return ScopeRequirement::Capability(Domain::Places, action);
     }
     let segment = rest.split(['/', '?']).next().unwrap_or("");
 
@@ -139,6 +156,10 @@ pub fn required_scope(method: &Method, path: &str) -> ScopeRequirement {
         "users" | "groups" => (Domain::Users, Domain::Users),
 
         "notifications" => (Domain::Notifications, Domain::Notifications),
+
+        // Places: sites and their locations, clients, and address search
+        // (`/location/search`, a read though it is a POST).
+        "places" | "location" | "clients" => (Domain::Places, Domain::Places),
 
         "dashboard" | "analytics" | "search" => (Domain::Analytics, Domain::Analytics),
 
@@ -197,20 +218,28 @@ fn action_for(method: &Method, rest: &str) -> Action {
 /// unrestricted `collab` JWT. Nothing had to be wrong for that to happen,
 /// only forgotten, which is the argument for the funnel over the wrap.
 pub fn claims_may_call(claims: &Claims, method: &Method, path: &str) -> bool {
-    // Cookie sessions and un-narrowed tokens carry `full`.
-    if claims.scope == "full" {
-        return true;
-    }
     // A file token reads file bytes and does nothing else.
     if claims.scope == crate::utils::jwt::FILES_SCOPE {
         return is_file_read(method, path);
     }
+    // Cookie sessions and un-narrowed tokens carry `full`, which `grants`
+    // honours for every domain but MCP.
+    let scopes = ScopeSet::parse(&claims.scope);
     match required_scope(method, path) {
         ScopeRequirement::Any => true,
-        ScopeRequirement::Full => false,
-        ScopeRequirement::Capability(domain, action) => {
-            ScopeSet::parse(&claims.scope).grants(domain, action)
+        ScopeRequirement::Full => scopes.is_full(),
+        ScopeRequirement::Capability(domain, action) => scopes.grants(domain, action),
+    }
+}
+
+/// The message for a request [`claims_may_call`] refused. The MCP endpoint
+/// names the scope it takes, since a `full` token is refused there too.
+pub fn refusal_message(method: &Method, path: &str) -> &'static str {
+    match required_scope(method, path) {
+        ScopeRequirement::Capability(Domain::Mcp, _) => {
+            "The MCP endpoint needs a token with the mcp:read or mcp:write scope"
         }
+        _ => "API token scope does not permit this request",
     }
 }
 
@@ -294,9 +323,11 @@ mod tests {
     #[test]
     fn full_credentials_are_unaffected() {
         let full = claims_scoped("full");
-        // Cookie sessions and un-narrowed tokens carry `full`; every path,
-        // mapped or not, must stay open to them or this move would have
-        // logged out the whole product.
+        // Cookie sessions and un-narrowed tokens carry `full`; every API
+        // path, mapped or not, must stay open to them or this move would
+        // have logged out the whole product. A token that adds an MCP scope
+        // beside `full` keeps all of it.
+        let full_mcp = claims_scoped("full mcp:write");
         for path in [
             "/api/collaboration/token",
             "/api/tickets/5",
@@ -308,7 +339,41 @@ mod tests {
                 "full credential refused at {path}"
             );
             assert!(claims_may_call(&full, &Method::POST, path));
+            assert!(claims_may_call(&full_mcp, &Method::GET, path));
+            assert!(claims_may_call(&full_mcp, &Method::POST, path));
         }
+    }
+
+    #[test]
+    fn the_mcp_endpoint_needs_an_mcp_scope() {
+        for scope in ["mcp:read", "mcp:write", "full mcp:read", "*:read mcp:write"] {
+            let claims = claims_scoped(scope);
+            assert!(
+                claims_may_call(&claims, &Method::POST, "/api/mcp"),
+                "{scope} should reach the MCP endpoint"
+            );
+        }
+        // MCP is its own permission model: full API access is not MCP access.
+        for scope in [
+            "full",
+            "*:read",
+            "tickets:write",
+            "docs:read",
+            "analytics:read",
+            "admin",
+        ] {
+            let claims = claims_scoped(scope);
+            assert!(
+                !claims_may_call(&claims, &Method::POST, "/api/mcp"),
+                "{scope} must not reach the MCP endpoint"
+            );
+        }
+        // The MCP scope opens nothing else.
+        let mcp = claims_scoped("mcp:write");
+        assert!(!claims_may_call(&mcp, &Method::GET, "/api/tickets/5"));
+        assert!(!claims_may_call(&mcp, &Method::POST, "/api/tickets"));
+        assert!(!claims_may_call(&mcp, &Method::GET, "/api/sync/bootstrap"));
+        assert!(claims_may_call(&mcp, &Method::GET, "/api/me"));
     }
 
     #[test]
@@ -498,6 +563,7 @@ mod tests {
             "/api/admin/email/config",
             "/api/admin/backup/export",
             "/api/admin/channels",
+            "/api/admin/regional",
             "/api/webhooks",
             "/api/sla/workspace-summary",
             "/api/plugins",
@@ -513,6 +579,14 @@ mod tests {
         }
         assert_eq!(
             req(Method::POST, "/api/admin/channels"),
+            Capability(Domain::Admin, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PATCH, "/api/admin/regional"),
+            Capability(Domain::Admin, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PUT, "/api/admin/exchange-rates/manual/USD/AUD"),
             Capability(Domain::Admin, Action::Write)
         );
     }
@@ -545,6 +619,104 @@ mod tests {
         assert_eq!(
             req(Method::POST, "/api/search/rebuild"),
             Capability(Domain::Admin, Action::Write)
+        );
+    }
+
+    #[test]
+    fn address_search_is_a_places_read() {
+        assert_eq!(
+            req(Method::POST, "/api/location/search"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/places/sites"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/places/sites"),
+            Capability(Domain::Places, Action::Write)
+        );
+        for brief in [
+            "/api/places/sites/3/brief",
+            "/api/places/sites/3/timeline?sources=move",
+            "/api/places/locations/9/brief",
+            "/api/places/locations/9/timeline",
+            "/api/places/pins?bbox=144,-38,146,-37&layers=sites,jobs",
+            "/api/places/nearby?lat=-37.8&lon=144.9",
+        ] {
+            assert_eq!(
+                req(Method::GET, brief),
+                Capability(Domain::Places, Action::Read),
+                "{brief}"
+            );
+        }
+        assert_eq!(
+            req(Method::PATCH, "/api/clients/5"),
+            Capability(Domain::Places, Action::Write)
+        );
+    }
+
+    #[test]
+    fn map_credits_are_a_places_read_and_admin_places_is_admin() {
+        assert_eq!(
+            req(Method::GET, "/api/location/credits"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/admin/places"),
+            Capability(Domain::Admin, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/admin/places/backfill/retry"),
+            Capability(Domain::Admin, Action::Write)
+        );
+    }
+
+    #[test]
+    fn a_tickets_place_is_a_places_route_and_the_ticket_stays_a_tickets_one() {
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::PUT, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::DELETE, "/api/tickets/7/place?x=1"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/tickets/7/place/refresh"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place/brief"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::POST, "/api/tickets/7/place/keep"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::PATCH, "/api/tickets/7/place"),
+            Capability(Domain::Places, Action::Write)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/place/suggestion"),
+            Capability(Domain::Places, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7"),
+            Capability(Domain::Tickets, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/paginated?siteId=3"),
+            Capability(Domain::Tickets, Action::Read)
+        );
+        assert_eq!(
+            req(Method::GET, "/api/tickets/7/places"),
+            Capability(Domain::Tickets, Action::Read)
         );
     }
 

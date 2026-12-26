@@ -8,7 +8,7 @@
  * the pool, return a reactive computed.
  *
  * Three reasons to stay a wrapper rather than have callers call
- * `useReference('user', uuid)` directly:
+ * `usePerson(uuid)` directly:
  *
  *  1. The `getUserHandle(uuid)` API predates the sync engine and is
  *     used by ~10 surfaces (UserCell, RevisionList,
@@ -24,14 +24,16 @@
  *     for the lazy fetcher) lives here, not in every consumer.
  *
  * Pool membership is the source of truth: bootstrap loads every
- * workspace user, and SSE delivers user.created / .updated /
+ * workspace person the viewer may know of (a requester gets the staff and
+ * the people their records name, not the whole roster), and SSE delivers
+ * user.created / .updated /
  * .deleted as `sync_actions` frames the lifecycle layer pipes into
  * `pool.upsert` / `pool.remove`. Avatar / name changes propagate
  * within a single SSE round-trip, no manual cache coordination.
  */
 import { computed, type ComputedRef } from 'vue'
 import * as pool from '@nosdesk/core/sync/pool'
-import { useReference } from '@nosdesk/core/sync/composables'
+import { usePerson, type Person } from '@nosdesk/core/sync/people'
 import type { User } from '@nosdesk/core/types/user'
 
 export type UserStatus = 'loading' | 'resolved' | 'missing'
@@ -42,42 +44,16 @@ export interface UserHandle {
 }
 
 /**
- * Pool projection of the User row (the subset bootstrap streams).
- * Frontend `User` type carries fields the projection deliberately
- * omits (mfa, signature, dashboard_layout, etc.); narrow here so
- * the directory only exposes what's actually in the pool.
- */
-type PoolUser = Pick<
-  User,
-  | 'uuid'
-  | 'name'
-  | 'email'
-  | 'platform_role'
-  | 'workspace_role'
-  | 'pronouns'
-  | 'avatar_url'
-  | 'avatar_thumb'
->
-
-/**
- * Coerce the pool projection to the broader frontend `User` shape.
- * Defaults the omitted fields to nullish/empty so consumers reading
- * `.signature` etc. against a directory user don't blow up on
- * undefined property access. This is purely a type-shape adapter;
- * any consumer that genuinely needs MFA / signature / dashboard
- * data should call userService directly, those fields aren't part
+ * Coerce a person to the broader frontend `User` shape. Defaults the omitted
+ * fields to nullish/empty so consumers reading `.signature` etc. against a
+ * directory user don't blow up on undefined property access. This is purely
+ * a type-shape adapter; any consumer that genuinely needs MFA / signature /
+ * dashboard data should call userService directly, those fields aren't part
  * of the sync projection by design.
  */
-function asUser(u: PoolUser): User {
+function asUser(person: Person): User {
   return {
-    uuid: u.uuid,
-    name: u.name,
-    email: u.email,
-    platform_role: u.platform_role,
-    workspace_role: u.workspace_role ?? null,
-    pronouns: u.pronouns ?? null,
-    avatar_url: u.avatar_url ?? null,
-    avatar_thumb: u.avatar_thumb ?? null,
+    ...person,
     banner_url: null,
     theme: null,
     signature: null,
@@ -96,12 +72,12 @@ if (import.meta.hot) {
 }
 
 function makeHandle(uuid: string): UserHandle {
-  // useReference: returns a reactive computed over `pool.get` AND
+  // usePerson: returns a reactive computed over the pool row AND
   // schedules a lazy fetch through the per-aggregate referenceFetcher
   // wired in `sync/lifecycle.ts`. Bootstrap covers the common case;
   // the fetcher only fires for uuids created mid-session before
   // their `user.created` SSE arrived.
-  const ref = useReference<PoolUser>('user', uuid)
+  const ref = usePerson(uuid)
   return {
     user: computed<User | null>(() => {
       const u = ref.value

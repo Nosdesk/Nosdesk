@@ -355,6 +355,12 @@ pub struct TestDb {
 impl TestDb {
     pub fn new() -> Self {
         ensure_template_ready();
+        // JWT_SECRET keys the erasure ledger, which a test of any
+        // repository may reach. Only the variable: a test that boots the
+        // server inits the keyring itself.
+        if std::env::var("JWT_SECRET").is_err() {
+            std::env::set_var("JWT_SECRET", "test-jwt-secret-32-characters-min-for-tests");
+        }
 
         // 24 hex chars from a v4 UUID. v7's first 48 bits are a
         // timestamp, so tests starting in the same millisecond
@@ -920,7 +926,7 @@ pub fn insert_contact(
 
 /// Seed one workspace end-to-end and return its handle. `label` is
 /// woven into the slug/name/plugin so A and B never collide.
-fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
+pub fn seed_one_workspace(conn: &mut TestPooledConn, label: &str) -> WorkspaceSeed {
     use backend::models::{NewPlugin, NewWorkspace, PluginState};
     use backend::repository::webhooks::create_webhook;
     use backend::repository::workspaces::{add_membership, create_workspace, SeatWriteAuthority};
@@ -1064,6 +1070,23 @@ pub fn seed_two_workspaces(conn: &mut TestPooledConn) -> TwoWorkspaces {
         a: seed_one_workspace(conn, "a"),
         b: seed_one_workspace(conn, "b"),
     }
+}
+
+/// Give the pinned workspace a client that no one belongs to, so its sites
+/// with no client are staff's alone (location 1.2, decision A8: they reach
+/// requesters only while a workspace has no clients). For a test of what a
+/// requester outside every client is given, which is no place.
+pub fn serve_a_client(conn: &mut backend::db::DbConnection) {
+    use backend::repository::places::{clients, PlaceReader};
+    clients::create(
+        conn,
+        &PlaceReader::Staff,
+        clients::ClientInput {
+            name: "Unrelated client".into(),
+            ..Default::default()
+        },
+    )
+    .expect("a client");
 }
 
 /// Put `workspace_id`'s SLA back on its default, on, as a workspace upgraded

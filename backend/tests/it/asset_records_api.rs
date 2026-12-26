@@ -328,10 +328,29 @@ async fn agents_write_records_with_warnings_and_edits_hold_to_their_version() {
         .any(|w| w["code"] == "before_purchase"));
     let id = record["id"].as_i64().expect("id");
 
-    // A cost without a code is in the workspace currency (none set: the
-    // default locale's suggestion).
+    // A cost without a code is in the workspace currency: refused while the
+    // workspace has none, else the one its country uses.
     let mut body = repair("2024-02-01");
     body["cost"] = json!({ "amount": "10" });
+    let (status, refused) = call(&f, f.agent, Method::POST, &uri, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // An older client that sends no currency learns where to set one.
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Regional settings")),
+        "{refused}"
+    );
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                country_code: Some(Some("US".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
     let (status, created) = call(&f, f.agent, Method::POST, &uri, Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["record"]["cost"]["currency"], "USD");
@@ -393,6 +412,187 @@ async fn agents_write_records_with_warnings_and_edits_hold_to_their_version() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[actix_web::test]
+async fn the_currency_a_person_reads_totals_in_never_changes_what_is_stored() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    add_repair(&f).await;
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                country_code: Some(Some("AU".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
+    with_actor_bypass_context(
+        &mut f.pool.get().expect("conn"),
+        &ActorContext::system(REF),
+        |c| {
+            backend::repository::user_preferences::update(
+                c,
+                f.agent,
+                backend::models::UpdateUserPreferences {
+                    currency_code: Some(Some("USD".to_string())),
+                    ..Default::default()
+                },
+            )
+        },
+    )
+    .expect("prefer USD");
+
+    // An amount without a code takes the workspace's currency, not the one
+    // the person reads in.
+    let uri = format!("/api/assets/{}/records", f.asset);
+    let mut body = repair("2024-02-01");
+    body["cost"] = json!({ "amount": "10" });
+    let (status, created) = call(&f, f.agent, Method::POST, &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["record"]["cost"],
+        json!({ "amount": "10.00", "currency": "AUD", "amount_minor": 1000 })
+    );
+
+    // Totals stay in their own currencies, and none is converted.
+    let mut body = repair("2024-03-01");
+    body["cost"] = json!({ "amount": "5", "currency": "USD" });
+    create(&f, f.agent, body).await;
+    let (status, list) = call(&f, f.agent, Method::GET, "/api/assets/records", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["currency"], "AUD", "{list}");
+    let totals: Vec<(&str, i64)> = list["totals"]
+        .as_array()
+        .expect("totals")
+        .iter()
+        .map(|t| {
+            (
+                t["currency"].as_str().expect("code"),
+                t["amount_minor"].as_i64().expect("minor"),
+            )
+        })
+        .collect();
+    assert_eq!(totals, [("USD", 500), ("AUD", 1000)]);
+}
+
+#[actix_web::test]
+async fn costs_sort_by_what_they_convert_to_while_rates_are_on_and_nothing_converted_leaves() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    add_repair(&f).await;
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                currency_code: Some(Some("AUD".to_string())),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+    });
+    let cost = |day: &str, amount: &str, currency: &str| {
+        let mut body = repair(day);
+        body["cost"] = json!({ "amount": amount, "currency": currency });
+        body
+    };
+    let aud_100 = create(&f, f.agent, cost("2024-01-01", "100", "AUD")).await;
+    let usd_80 = create(&f, f.agent, cost("2024-01-02", "80", "USD")).await;
+    let aud_90 = create(&f, f.agent, cost("2024-01-03", "90", "AUD")).await;
+    let jpy = create(&f, f.agent, cost("2024-01-04", "50000", "JPY")).await;
+
+    let order = |list: &Value| -> Vec<i64> {
+        list["records"]
+            .as_array()
+            .expect("records")
+            .iter()
+            .map(|r| r["id"].as_i64().expect("id"))
+            .collect()
+    };
+    let uri = "/api/assets/records?sort=cost&dir=desc";
+    let (status, before) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    // Without rates minor units only compare within a currency, so costs
+    // group by currency, the workspace's first, then the rest by code.
+    assert_eq!(order(&before), [aud_100, aud_90, jpy, usd_80]);
+    let (_, before_ascending) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/assets/records?sort=cost&dir=asc",
+        None,
+    )
+    .await;
+    assert_eq!(order(&before_ascending), [aud_90, aud_100, jpy, usd_80]);
+
+    in_ws(&f, |c| {
+        site_settings::update_site_settings(
+            c,
+            UpdateSiteSettings {
+                exchange_rates: Some(Some("manual".to_string())),
+                ..Default::default()
+            },
+        )?;
+        backend::repository::exchange_rates::set_manual(
+            c,
+            "USD",
+            "AUD",
+            &"1.5".parse().expect("rate"),
+            f.agent,
+        )
+    });
+    let (status, after) = call(&f, f.agent, Method::GET, uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    // US$80 is A$120; the yen has no rate, so it follows.
+    assert_eq!(order(&after), [usd_80, aud_100, aud_90, jpy]);
+    let (_, ascending) = call(
+        &f,
+        f.agent,
+        Method::GET,
+        "/api/assets/records?sort=cost&dir=asc",
+        None,
+    )
+    .await;
+    assert_eq!(order(&ascending), [aud_90, aud_100, usd_80, jpy]);
+
+    // The rates order the rows and change nothing the list says.
+    let strip = |mut v: Value| {
+        for r in v["records"].as_array_mut().expect("records") {
+            r.as_object_mut().expect("record").remove("id");
+        }
+        v["records"] = json!(v["records"].as_array().map(Vec::len));
+        v
+    };
+    assert_eq!(
+        strip(before.clone())["totals"],
+        strip(after.clone())["totals"]
+    );
+    let keys = |v: &Value| {
+        let mut k: Vec<String> = v.as_object().expect("list").keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&before), keys(&after));
+    let record_keys = |v: &Value| {
+        let mut k: Vec<String> = v["records"][0]
+            .as_object()
+            .expect("record")
+            .keys()
+            .cloned()
+            .collect();
+        k.sort();
+        k
+    };
+    assert_eq!(record_keys(&before), record_keys(&after));
+    let stored: Vec<Value> = after["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .map(|r| r["cost"].clone())
+        .collect();
+    assert!(stored.contains(&json!({ "amount": "80.00", "currency": "USD", "amount_minor": 8000 })));
 }
 
 #[actix_web::test]
@@ -1119,8 +1319,6 @@ async fn a_ticket_staff_cant_see_is_not_linked() {
                 },
                 TicketCreationAnnotation {
                     source: Some("guest_portal".into()),
-                    from_email: Some("guest@example.com".into()),
-                    from_name: Some("Guest".into()),
                     subject: Some("Camera won't focus".into()),
                 },
                 None,

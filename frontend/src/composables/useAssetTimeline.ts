@@ -125,7 +125,13 @@ export function useAssetRecordTypes(enabled: MaybeRefOrGetter<boolean>) {
   const suggestedCurrency = computed(() => query.data.value?.suggested_currency ?? null)
   /** The workspace timezone, which the server reads a record's day in. */
   const timezone = computed(() => query.data.value?.timezone ?? null)
-  return { query, types, currency, suggestedCurrency, timezone }
+  /** The currency an amount without one is in: the workspace's, else the
+   *  one its country suggests; null when it has none (a money field then
+   *  asks), undefined until it's known. */
+  const workspaceCurrency = computed<string | null | undefined>(() =>
+    query.data.value ? (query.data.value.currency ?? query.data.value.suggested_currency ?? null) : undefined,
+  )
+  return { query, types, currency, suggestedCurrency, workspaceCurrency, timezone }
 }
 
 /** Refetch the asset's timeline when a record, status change, loan, ticket
@@ -144,9 +150,20 @@ export function useAssetTimelineSync(
       const id = toValue(assetId)
       const others = toValue(related)
       const touches = actions.some((a) => {
-        const data = a.data as { id?: number; asset_id?: number; replacement_asset_id?: number | null } | null
+        const data = a.data as {
+          id?: number
+          asset_id?: number
+          replacement_asset_id?: number | null
+          original_asset_id?: number
+          standin_asset_id?: number | null
+        } | null
         if (!data) return false
         if (a.aggregate === 'asset') return toValue(fields) && data.id === id
+        // A stand-in span names its assets on both sides.
+        if (a.aggregate === 'asset_standin') {
+          const sides = [data.original_asset_id, data.standin_asset_id]
+          return sides.some((side) => side != null && (side === id || others.includes(side)))
+        }
         return (
           data.asset_id === id ||
           data.replacement_asset_id === id ||
@@ -156,7 +173,16 @@ export function useAssetTimelineSync(
       if (touches) void invalidate(id)
     },
     {
-      aggregates: ['asset_record', 'asset_lifecycle_event', 'asset_loan', 'ticket_asset', 'asset_media', 'asset'],
+      aggregates: [
+        'asset_record',
+        'asset_lifecycle_event',
+        'asset_loan',
+        'asset_move',
+        'asset_standin',
+        'ticket_asset',
+        'asset_media',
+        'asset',
+      ],
       debounceMs: 250,
     },
   )

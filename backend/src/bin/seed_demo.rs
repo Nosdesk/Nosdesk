@@ -340,15 +340,7 @@ fn seed(
                 aggregate_id: user.uuid.to_string(),
                 op: SyncOp::Insert,
                 event_type: "user.created",
-                data: json!({
-                    "uuid": user.uuid,
-                    "name": user.name,
-                    "email": du.email,
-                    "platform_role": "user",
-                    "workspace_role": membership_role,
-                    "avatar_url": null,
-                    "avatar_thumb": null,
-                }),
+                data: json!({ "uuid": user.uuid }),
                 groups: groups::workspace(),
                 causation_id: None,
             },
@@ -501,6 +493,7 @@ fn seed(
             start_time: None,
             estimate_minutes: None,
             acknowledge: None,
+            client_id: None,
         };
 
         let project_id = match &dt.project {
@@ -560,6 +553,7 @@ fn seed(
                     raw_source_uri: None,
                     render_kind: None,
                     client_id: None,
+                    via: None,
                 },
                 None,
             )?;
@@ -757,6 +751,7 @@ fn seed_history(
                 start_time: None,
                 estimate_minutes: None,
                 acknowledge: None,
+                client_id: None,
             };
             let ticket = repository::tickets::create_ticket(conn, new_ticket)?;
 

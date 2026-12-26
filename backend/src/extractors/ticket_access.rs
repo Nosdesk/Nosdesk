@@ -149,64 +149,85 @@ impl FromRequest for TicketAccess {
                 (None, None) => return Err(TicketAccessError::NoTicketIdInRoute),
             };
 
-            // Visibility gate. Reuses the same primitive as
-            // list / search filtering so single-record and list
-            // surfaces can't drift.
-            let pool = req
-                .app_data::<web::Data<Pool>>()
-                .ok_or_else(|| TicketAccessError::Database("Pool not found".into()))?;
-            let mut conn = pool
-                .get()
-                .map_err(|e| TicketAccessError::Database(e.to_string()))?;
-            let vis = VisibilityContext::from_auth(&auth);
-            // Run the RLS-gated visibility check inside a workspace-pinned
-            // transaction, exactly as `TenantConn` runs every tenant query.
-            // `can_view_ticket` carries no explicit workspace filter and the
-            // tickets policy keys off `app.workspace_id`; `with_actor_context`
-            // sets it with SET LOCAL, so the read scopes to this request's
-            // workspace and reverts at commit, leaving nothing on the pooled
-            // connection to leak. A ticket route always resolves a workspace;
-            // if one somehow didn't, the unpinned read fails closed (404),
-            // and a number, which only means something within a workspace,
-            // finds nothing.
-            let visible = match crate::handlers::helpers::request_workspace_id(&req) {
-                Some(ws) => {
-                    let actor =
-                        crate::sync::actor::ActorContext::user_at_workspace(auth.user_uuid, ws);
-                    crate::sync::session::with_actor_context(&mut conn, &actor, |c| {
-                        let ticket_id = match key {
-                            TicketKey::Id(id) => Some(id),
-                            TicketKey::Number(number) => {
-                                crate::repository::tickets::id_for_number(c, ws, number)?
-                            }
-                        };
-                        match ticket_id {
-                            Some(id) if ticket_visibility::can_view_ticket(c, &vis, id)? => {
-                                Ok(Some(id))
-                            }
-                            _ => Ok(None),
-                        }
-                    })
-                }
-                None => match key {
-                    TicketKey::Id(id) => ticket_visibility::can_view_ticket(&mut conn, &vis, id)
-                        .map(|allowed| allowed.then_some(id)),
-                    TicketKey::Number(_) => Ok(None),
-                },
-            }
-            .map_err(|e| {
-                match key {
-                    TicketKey::Id(ticket_id) => {
-                        error!(error = ?e, ticket_id, "ticket visibility check failed")
-                    }
-                    TicketKey::Number(ticket_number) => {
-                        error!(error = ?e, ticket_number, "ticket visibility check failed")
-                    }
-                }
-                TicketAccessError::Database(e.to_string())
-            })?;
-            let ticket_id = visible.ok_or(TicketAccessError::NotVisible)?;
-            Ok(TicketAccess { ticket_id, auth })
+            TicketAccess::resolve(&req, auth, key)
         })
+    }
+}
+
+impl TicketAccess {
+    /// The ticket numbered `number` in the request's workspace, for `auth`,
+    /// through the same gate the extractor runs. For callers that name a
+    /// ticket outside the URL: an MCP tool call carries the number in its
+    /// arguments.
+    pub async fn for_number(req: &HttpRequest, number: i32) -> Result<Self, TicketAccessError> {
+        let auth = AuthContext::extract(req)
+            .await
+            .map_err(TicketAccessError::Auth)?;
+        Self::resolve(req, auth, TicketKey::Number(number))
+    }
+
+    /// The visibility gate: `auth` may read the ticket `key` names.
+    fn resolve(
+        req: &HttpRequest,
+        auth: AuthContext,
+        key: TicketKey,
+    ) -> Result<Self, TicketAccessError> {
+        // Visibility gate. Reuses the same primitive as
+        // list / search filtering so single-record and list
+        // surfaces can't drift.
+        let pool = req
+            .app_data::<web::Data<Pool>>()
+            .ok_or_else(|| TicketAccessError::Database("Pool not found".into()))?;
+        let mut conn = pool
+            .get()
+            .map_err(|e| TicketAccessError::Database(e.to_string()))?;
+        let vis = VisibilityContext::from_auth(&auth);
+        // Run the RLS-gated visibility check inside a workspace-pinned
+        // transaction, exactly as `TenantConn` runs every tenant query.
+        // `can_view_ticket` carries no explicit workspace filter and the
+        // tickets policy keys off `app.workspace_id`; `with_actor_context`
+        // sets it with SET LOCAL, so the read scopes to this request's
+        // workspace and reverts at commit, leaving nothing on the pooled
+        // connection to leak. A ticket route always resolves a workspace;
+        // if one somehow didn't, the unpinned read fails closed (404),
+        // and a number, which only means something within a workspace,
+        // finds nothing.
+        let visible = match crate::handlers::helpers::request_workspace_id(req) {
+            Some(ws) => {
+                let actor = crate::sync::actor::ActorContext::user_at_workspace(auth.user_uuid, ws);
+                crate::sync::session::with_actor_context(&mut conn, &actor, |c| {
+                    let ticket_id = match key {
+                        TicketKey::Id(id) => Some(id),
+                        TicketKey::Number(number) => {
+                            crate::repository::tickets::id_for_number(c, ws, number)?
+                        }
+                    };
+                    match ticket_id {
+                        Some(id) if ticket_visibility::can_view_ticket(c, &vis, id)? => {
+                            Ok(Some(id))
+                        }
+                        _ => Ok(None),
+                    }
+                })
+            }
+            None => match key {
+                TicketKey::Id(id) => ticket_visibility::can_view_ticket(&mut conn, &vis, id)
+                    .map(|allowed| allowed.then_some(id)),
+                TicketKey::Number(_) => Ok(None),
+            },
+        }
+        .map_err(|e| {
+            match key {
+                TicketKey::Id(ticket_id) => {
+                    error!(error = ?e, ticket_id, "ticket visibility check failed")
+                }
+                TicketKey::Number(ticket_number) => {
+                    error!(error = ?e, ticket_number, "ticket visibility check failed")
+                }
+            }
+            TicketAccessError::Database(e.to_string())
+        })?;
+        let ticket_id = visible.ok_or(TicketAccessError::NotVisible)?;
+        Ok(TicketAccess { ticket_id, auth })
     }
 }

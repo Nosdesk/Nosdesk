@@ -3,12 +3,12 @@ import type { VueWrapper } from '@vue/test-utils'
 import { mountWithProviders } from '@/test/mountWithProviders'
 
 // A Cloud trialist could not find billing anywhere in the app. On Cloud the
-// workspace owner's menu links to the account dashboard's billing page, and
-// everyone can reach support. Self-hosted shows neither.
+// workspace owner's menu links to the account dashboard's billing page.
+// Everyone reaches help from one Help row, on Cloud and self-hosted.
 
 const CP = 'https://manage.example.com'
 
-const { hosted, auth, openExternalUrl, workspaces } = await vi.hoisted(async () => ({
+const { hosted, auth, openExternalUrl, workspaces, push } = await vi.hoisted(async () => ({
   hosted: (await import('vue')).ref(true),
   workspaces: (await import('vue')).reactive({
     showSwitcher: false,
@@ -22,6 +22,7 @@ const { hosted, auth, openExternalUrl, workspaces } = await vi.hoisted(async () 
     logout: () => {},
   },
   openExternalUrl: vi.fn(async (_url: string) => {}),
+  push: vi.fn(),
 }))
 
 vi.mock('@nosdesk/core/services/instanceConfig', async (importOriginal) => ({
@@ -35,7 +36,7 @@ vi.mock('@/stores/myWorkspaces', () => ({ useMyWorkspacesStore: () => workspaces
 vi.mock('@/composables/useWorkspaceSwitch', () => ({ useWorkspaceSwitch: () => ({ switchWorkspace: vi.fn() }) }))
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push }),
 }))
 
 import UserDropdownMenu from '@/components/UserDropdownMenu.vue'
@@ -81,7 +82,7 @@ describe('Plan and billing', () => {
     auth.user.workspace_role = role
     await openMenu()
     expect(row('user-menu-plan-billing')).toBeUndefined()
-    expect(row('user-menu-contact-support')).toBeTruthy()
+    expect(row('user-menu-help')).toBeTruthy()
   })
 
   it('is not shown to a self-hosted owner', async () => {
@@ -132,28 +133,15 @@ describe('Trial end under Plan and billing', () => {
   })
 })
 
-describe('Contact support', () => {
-  it('shows the support address with a mailto link and a copy button on Cloud', async () => {
+describe('Help', () => {
+  it.each([true, false])('opens the Help page (hosted: %s)', async (isHosted) => {
+    hosted.value = isHosted
     auth.user.workspace_role = 'agent'
-    const writeText = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    await openMenu()
-    row('user-menu-contact-support')!.click()
-    await settle()
-
-    const mailto = document.querySelector<HTMLAnchorElement>('a[href="mailto:support@nosdesk.com"]')
-    expect(mailto?.textContent?.trim()).toBe('support@nosdesk.com')
-    const copy = document.querySelector<HTMLButtonElement>('button[aria-label="support-address-copy"]')
-    expect(copy, 'the copy button').toBeTruthy()
-    copy!.click()
-    await settle()
-    expect(writeText).toHaveBeenCalledWith('support@nosdesk.com')
-  })
-
-  it('is not shown on self-hosted', async () => {
-    hosted.value = false
     await openMenu()
     expect(row('user-menu-contact-support')).toBeUndefined()
-    expect(row('user-menu-report-problem')).toBeTruthy()
+    expect(row('user-menu-report-problem')).toBeUndefined()
+    row('user-menu-help')!.click()
+    await settle()
+    expect(push).toHaveBeenCalledWith(expect.objectContaining({ name: 'help' }))
   })
 })
