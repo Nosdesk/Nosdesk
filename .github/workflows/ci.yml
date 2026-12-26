@@ -244,7 +244,9 @@ jobs:
       - name: cargo deny check
         if: matrix.part == 'unit'
         working-directory: backend
-        run: cargo deny check
+        # An ignore in deny.toml that no longer matches fails the check, so
+        # the bump that brings an upstream fix also says to drop the ignore.
+        run: cargo deny check -D advisory-not-detected
 
       # ---- integration ----
 
