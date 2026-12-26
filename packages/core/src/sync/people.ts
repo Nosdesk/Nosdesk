@@ -17,7 +17,7 @@
  */
 import { computed, type ComputedRef, type MaybeRefOrGetter } from 'vue'
 import * as pool from './pool'
-import { useReference } from './composables'
+import { useAggregate, useReference } from './composables'
 import type { User } from '../types/user'
 import { isErased, personName } from '../utils/personName'
 
@@ -35,7 +35,13 @@ type PersonRow = Pick<User, 'uuid'> &
       | 'avatar_thumb'
       | 'erased_at'
     >
-  >
+  > & {
+    /** Location 1.2: staff are sent where each person belongs. */
+    client_id?: number | null
+    work_site_id?: number | null
+    work_location_id?: number | null
+    deleted_at?: string | null
+  }
 
 /** A person, ready to show. */
 export interface Person {
@@ -50,6 +56,13 @@ export interface Person {
   avatar_url: string | null
   avatar_thumb: string | null
   erased_at: string | null
+  /** The client they belong to, if any. */
+  client_id: number | null
+  /** Where they work: a site, and a location within it. */
+  work_site_id: number | null
+  work_location_id: number | null
+  /** Removed from the workspace. */
+  deleted_at: string | null
 }
 
 function personFromRow(row: PersonRow): Person {
@@ -64,6 +77,10 @@ function personFromRow(row: PersonRow): Person {
     avatar_url: erased ? null : (row.avatar_url ?? null),
     avatar_thumb: erased ? null : (row.avatar_thumb ?? null),
     erased_at: row.erased_at ?? null,
+    client_id: row.client_id ?? null,
+    work_site_id: row.work_site_id ?? null,
+    work_location_id: row.work_location_id ?? null,
+    deleted_at: row.deleted_at ?? null,
   }
 }
 
@@ -79,4 +96,11 @@ export function readPerson(uuid: string | null | undefined): Person | null {
 export function usePerson(uuid: MaybeRefOrGetter<string | null | undefined>): ComputedRef<Person | null> {
   const row = useReference<PersonRow>('user', uuid)
   return computed(() => (row.value ? personFromRow(row.value) : null))
+}
+
+/** Everyone the pool holds, ready to show. For a screen that lists or counts
+ *  people rather than naming one. */
+export function usePeople(): ComputedRef<Person[]> {
+  const rows = useAggregate<PersonRow>('user')
+  return computed(() => rows.value.map(personFromRow))
 }

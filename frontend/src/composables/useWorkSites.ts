@@ -6,6 +6,7 @@
  */
 import { computed, type ComputedRef } from 'vue'
 import { useAggregate } from '@nosdesk/core/sync/composables'
+import { usePeople } from '@nosdesk/core/sync/people'
 import type { SiteLocationRow, SiteRow } from '@nosdesk/core/types/places'
 import { siteChoice, type SiteChoice } from '@/components/places/picker/pickerModel'
 
@@ -36,7 +37,7 @@ export interface UseWorkSites {
 export function useWorkSites(): UseWorkSites {
   const sites = useAggregate<SiteRow>('site')
   const locations = useAggregate<SiteLocationRow>('site_location')
-  const people = useAggregate<WorkSiteFields>('user')
+  const people = usePeople()
 
   const siteById = computed(() => new Map(sites.value.map((s) => [s.id, s])))
   const personById = computed(() => new Map(people.value.map((p) => [p.uuid, p])))

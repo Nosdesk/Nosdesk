@@ -55,6 +55,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useClients } from '@/composables/useClients'
 import { useSyncActions } from '@/composables/useSyncActions'
 import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
 import { openExternalUrl } from '@/platform'
 import { extractErrorMessage } from '@/utils/errors'
@@ -438,7 +439,7 @@ const requester = computed(() =>
  *  (02-experience 6.3): their job is likelier at a site than at home. */
 const clients = useClients()
 const ticketRow = useEntity<{ client_id?: number | null }>('ticket', () => props.ticketId)
-const requesterRow = useEntity<{ client_id?: number | null }>('user', () => props.requesterUuid ?? null)
+const requesterRow = computed(() => readPerson(props.requesterUuid))
 const poolSites = useAggregate<SiteRow>('site')
 const pickerClient = computed(() => {
   if (!clients.shown.value) return null
