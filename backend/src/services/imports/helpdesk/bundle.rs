@@ -307,8 +307,9 @@ pub struct Person {
 pub struct Organization {
     pub source_id: String,
     pub name: String,
-    /// Shown in the plan, never written: not to sign-in domains, not to any
-    /// membership, not used to match an account.
+    /// Kept on the client the organization becomes, where they bring people
+    /// in only once the workspace trusts their address. Never written to
+    /// sign-in domains, never used to match an account.
     #[serde(default)]
     pub domain_names: Vec<String>,
     /// Its members saw each other's tickets at the source.

@@ -1142,9 +1142,13 @@ asset-access-all = Tous les actifs
 # MT: pending native review (fr-FR)
 asset-access-none = Aucun
 # MT: pending native review (fr-FR)
+asset-access-client = Ceux de leur client
+# MT: pending native review (fr-FR)
 asset-access-all-hint = Les demandeurs voient tous les actifs, y compris ceux qu'ils n'ont pas, dans leur application et sur les pages des actifs.
 # MT: pending native review (fr-FR)
 asset-access-none-hint = Les demandeurs ne voient aucun actif : ni la liste des actifs, ni les actifs liés à leurs tickets, ni les appareils ou prêts de leur propre profil.
+# MT: pending native review (fr-FR)
+asset-access-client-hint = Les demandeurs ne voient que les actifs appartenant à leur client : dans la liste des actifs, sur leurs tickets et sur leur propre profil. Une personne sans client n'en voit aucun.
 # MT: pending native review (fr-FR)
 asset-access-saved = Accès des demandeurs enregistré
 # MT: pending native review (fr-FR)
@@ -2107,7 +2111,7 @@ admin-data-import-microsoft-description = Des utilisateurs, des groupes et des a
 # MT: pending native review (fr-FR)
 admin-data-import-csv-title = Feuille de calcul
 # MT: pending native review (fr-FR)
-admin-data-import-csv-description = Des actifs, des utilisateurs et des tickets depuis un fichier .csv ou .xlsx.
+admin-data-import-csv-description = Des actifs, des utilisateurs, des tickets et des sites depuis un fichier .csv ou .xlsx.
 admin-data-import-ad-title = LDAP / Active Directory
 # MT: pending native review (fr-FR)
 admin-data-import-ad-description = Des utilisateurs et des groupes depuis Active Directory ou un autre annuaire LDAP.
@@ -2200,6 +2204,8 @@ admin-api-tokens-scope-domain-docs = Documentation
 admin-api-tokens-scope-domain-projects = Projets
 admin-api-tokens-scope-domain-users = Utilisateurs
 admin-api-tokens-scope-domain-notifications = Notifications
+# MACHINE TRANSLATION, pending native review
+admin-api-tokens-scope-domain-places = Lieux
 admin-api-tokens-scope-domain-analytics = Analytique
 admin-api-tokens-scope-domain-admin = Paramètres d'administration
 admin-api-tokens-scope-domain-audit = Journal d'audit
@@ -2970,6 +2976,8 @@ admin-webhooks-category-assets = Appareils
 admin-webhooks-category-projects = Projets
 admin-webhooks-category-documentation = Documentation
 admin-webhooks-category-users = Utilisateurs
+# MT: pending native review (fr-FR)
+admin-webhooks-category-places = Lieux
 admin-webhooks-event-ticket-created = Ticket créé
 admin-webhooks-event-ticket-updated = Ticket mis à jour
 admin-webhooks-event-ticket-deleted = Ticket supprimé
@@ -4008,7 +4016,7 @@ csv-import-type-tickets = Tickets
 # MT: pending native review (fr-FR)
 import-title = Importer des données
 # MT: pending native review (fr-FR)
-import-subtitle = Importez des actifs, des utilisateurs ou des tickets depuis un tableur.
+import-subtitle = Importez des actifs, des utilisateurs, des tickets ou des sites depuis un tableur.
 # MT: pending native review (fr-FR)
 import-stepper-label = Étapes de l'import
 # MT: pending native review (fr-FR)
@@ -4382,6 +4390,7 @@ import-options-heading = Options d'import
 import-options-match-label = { $type ->
     [users] Retrouver les utilisateurs existants par
     [tickets] Tickets existants
+    [sites] Retrouver le site de chaque ligne par
     [asset_records] Retrouver l'actif de chaque ligne par
    *[other] Retrouver les actifs existants par
    }
@@ -4643,6 +4652,7 @@ import-values-footer-link = Correspondances enregistrées
 import-matches-noun = { $type ->
     [users] d'utilisateurs
     [tickets] de tickets
+    [sites] de sites
     [asset_records] d'historique des interventions
    *[assets] de ressources
 }
@@ -4651,6 +4661,7 @@ import-matches-nouns = { $type ->
     [users] les utilisateurs
     [tickets] les tickets
     [documentation] la documentation
+    [sites] les sites
     [asset_records] l'historique des interventions
    *[assets] les ressources
 }
@@ -4668,6 +4679,7 @@ import-matches-type-label = Type d'import
 import-matches-type-option = { $type ->
     [users] Utilisateurs
     [tickets] Tickets
+    [sites] Sites
     [asset_records] Historique des interventions
    *[assets] Ressources
 } · { $count }
@@ -4992,6 +5004,10 @@ import-review-changes-records = { $type ->
         [one] 1 ticket
        *[other] { $count } tickets
        }
+    [sites] { $count ->
+        [one] 1 lieu
+       *[other] { $count } lieux
+       }
     [asset_records] { $count ->
         [one] 1 intervention
        *[other] { $count } interventions
@@ -5018,6 +5034,7 @@ import-review-empty-skipped = Aucune ligne ignorée. Toutes les lignes sont vali
 import-review-empty-new = { $type ->
     [users] Aucun nouvel utilisateur. Chaque ligne correspond à un utilisateur existant.
     [tickets] Aucun nouveau ticket.
+    [sites] Aucun nouveau site ni emplacement.
     [asset_records] Aucune nouvelle intervention.
    *[other] Aucun nouvel actif. Chaque ligne correspond à un actif existant.
    }
@@ -5043,6 +5060,10 @@ import-review-confirm-both = { $type ->
         [one] 1 personne sera ajoutée et { $updated } mises à jour.
        *[other] { $created } personnes seront ajoutées et { $updated } mises à jour.
        }
+    [sites] { $created ->
+        [one] 1 lieu sera créé et { $updated } mis à jour.
+       *[other] { $created } lieux seront créés et { $updated } mis à jour.
+       }
     [asset_records] { $created ->
         [one] 1 intervention sera créée et { $updated } mises à jour.
        *[other] { $created } interventions seront créées et { $updated } mises à jour.
@@ -5062,6 +5083,10 @@ import-review-confirm-created = { $type ->
         [one] 1 ticket sera créé.
        *[other] { $count } tickets seront créés.
        }
+    [sites] { $count ->
+        [one] 1 lieu sera créé.
+       *[other] { $count } lieux seront créés.
+       }
     [asset_records] { $count ->
         [one] 1 intervention sera créée.
        *[other] { $count } interventions seront créées.
@@ -5077,6 +5102,10 @@ import-review-confirm-updated = { $type ->
         [one] 1 personne sera mise à jour.
        *[other] { $count } personnes seront mises à jour.
        }
+    [sites] { $count ->
+        [one] 1 lieu sera mis à jour.
+       *[other] { $count } lieux seront mis à jour.
+       }
     [asset_records] { $count ->
         [one] 1 intervention sera mise à jour.
        *[other] { $count } interventions seront mises à jour.
@@ -5091,6 +5120,10 @@ import-review-confirm-unchanged = { $type ->
     [users] { $count ->
         [one] 1 ligne correspond à un utilisateur existant et reste inchangée.
        *[other] { $count } lignes correspondent à des utilisateurs existants et restent inchangées.
+       }
+    [sites] { $count ->
+        [one] 1 ligne correspond à un lieu existant et reste inchangée.
+       *[other] { $count } lignes correspondent à des lieux existants et restent inchangées.
        }
     [asset_records] { $count ->
         [one] 1 ligne correspond à une intervention déjà enregistrée et reste inchangée.
@@ -5150,6 +5183,10 @@ import-done-created = { $type ->
         [one] 1 ticket créé
        *[other] { $count } tickets créés
        }
+    [sites] { $count ->
+        [one] 1 lieu créé
+       *[other] { $count } lieux créés
+       }
     [asset_records] { $count ->
         [one] 1 intervention créée
        *[other] { $count } interventions créées
@@ -5173,6 +5210,7 @@ import-done-created-title = Créé dans votre espace de travail
 import-done-view = { $type ->
     [users] Voir ces utilisateurs
     [tickets] Voir ces tickets
+    [sites] Voir les lieux
     [asset_records] Voir les actifs
    *[other] Voir ces actifs
    }
@@ -5487,6 +5525,14 @@ import-field-assets-purchase-date = Date d'achat
 import-field-assets-purchase-cost = Coût d'achat
 # MT: pending native review (fr-FR)
 import-field-assets-purchase-currency = Devise d'achat
+# MT: pending native review (fr-FR)
+import-field-assets-site = Site
+# MT: pending native review (fr-FR)
+import-field-assets-site-location = Emplacement dans le site
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site = Site habituel
+# MT: pending native review (fr-FR)
+import-field-assets-usual-site-location = Emplacement habituel dans le site
 # MT: pending native review (fr-FR)
 import-field-assets-primary-user = Utilisateur principal
 # MT: pending native review (fr-FR)
@@ -6881,6 +6927,12 @@ ticket-activity-phrase-loan-issued-plain = a prêté un appareil
 ticket-activity-phrase-loan-returned = a retourné un appareil prêté
 ticket-activity-phrase-referenced = a mentionné ce ticket dans
 ticket-activity-phrase-referenced-internal = a mentionné ce ticket dans une note interne sur
+# MT: pending native review
+ticket-activity-phrase-place-set = a défini le lieu
+# MT: pending native review
+ticket-activity-phrase-place-changed = a modifié le lieu
+# MT: pending native review
+ticket-activity-phrase-place-removed = a retiré le lieu
 ticket-activity-phrase-generic = a effectué une modification
 
 # Ticket : sélecteur d'étiquettes (TicketTagsField).
@@ -9958,6 +10010,20 @@ portal-new-description-label = Description
 portal-new-description-placeholder = Dites-nous ce qui se passe et comment nous pouvons vous aider.
 portal-new-submit = Envoyer la demande
 portal-new-failed = Votre demande n'a pas été envoyée. Réessayez.
+# MT: pending native review (fr-FR)
+portal-new-place-gone = Ce lieu ne peut plus être choisi. Choisissez-en un autre, ou Aucun de ceux-ci.
+# MT: pending native review (fr-FR)
+portal-where-label = Où
+# MT: pending native review (fr-FR)
+portal-where-at = À { $place }
+# MT: pending native review (fr-FR)
+portal-where-change = Modifier
+# MT: pending native review (fr-FR)
+portal-where-none = Aucun de ceux-ci
+# MT: pending native review (fr-FR)
+portal-where-find = Trouver un lieu
+# MT: pending native review (fr-FR)
+portal-where-no-match = Aucun lieu ne correspond
 portal-attachments = Pièces jointes
 portal-attach-files = Joindre des fichiers
 portal-attach-hint = Images, PDF ou texte, jusqu'à 10 Mo chacun, 5 fichiers maximum.
@@ -10315,6 +10381,8 @@ portal-details-number = Demande
 portal-details-opened = Ouverte
 portal-details-updated = Mise à jour
 portal-details-requester = Demandée par
+# MT: pending native review (fr-FR)
+portal-details-where = Où
 portal-resolve-open-title = Déjà réglé ?
 portal-people-cancel = Annuler
 portal-new-intro = Dites à l'équipe ce dont vous avez besoin. Vous recevrez la réponse ici et par e-mail.
@@ -12855,6 +12923,14 @@ asset-timeline-marker-purchased = Acheté
 # MT: pending native review (fr-FR)
 asset-timeline-more = Plus
 # MT: pending native review (fr-FR)
+asset-timeline-move-from-fact = depuis { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-nowhere = Emplacement retiré
+# MT: pending native review (fr-FR)
+asset-timeline-move-to = Déplacé vers { $place }
+# MT: pending native review (fr-FR)
+asset-timeline-move-usual-fact = désormais son emplacement habituel
+# MT: pending native review (fr-FR)
 asset-timeline-moved-to = passé à { $status }
 # MT: pending native review (fr-FR)
 asset-timeline-nothing-matches = Rien pour ce filtre.
@@ -12887,6 +12963,17 @@ asset-timeline-sentence-last = { $records }. Derniers travaux le { $date }.
 asset-timeline-show-older-than = Afficher les entrées avant { $date }
 # MT: pending native review (fr-FR)
 asset-timeline-someone = quelqu'un
+# MT: pending native review (fr-FR)
+asset-timeline-standin-days = { $count ->
+    [one] { $count } jour
+   *[other] { $count } jours
+}
+# MT: pending native review (fr-FR)
+asset-timeline-standin-ended = Remplacement temporaire terminé
+# MT: pending native review (fr-FR)
+asset-timeline-standin-for = Remplace temporairement { $original }
+# MT: pending native review (fr-FR)
+asset-timeline-standin-started = { $standin } en remplacement temporaire
 # MT: pending native review (fr-FR)
 asset-timeline-status-moved = Passé à { $status }
 # MT: pending native review (fr-FR)
@@ -13058,6 +13145,22 @@ admin-webhooks-event-asset-record-created = Intervention créée
 admin-webhooks-event-asset-record-updated = Intervention mise à jour
 # MT: pending native review (fr-FR)
 admin-webhooks-event-asset-record-deleted = Intervention supprimée
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-moved = Appareil déplacé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-standin-started = Remplacement temporaire commencé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-asset-standin-ended = Remplacement temporaire terminé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-created = Site créé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-updated = Site mis à jour
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-archived = Site archivé
+# MT: pending native review (fr-FR)
+admin-webhooks-event-site-restored = Site restauré
+# MT: pending native review (fr-FR)
+admin-webhooks-event-ticket-place-changed = Lieu du ticket modifié
 # MT: pending native review (fr-FR)
 admin-rule-editor-action-open-asset-record = Ouvrir une intervention sur les ressources liées
 # MT: pending native review (fr-FR)
@@ -13429,6 +13532,895 @@ asset-attribute-money-below-minimum = Saisissez au moins { $min }
 # MT: pending native review (fr-FR)
 asset-attribute-money-above-maximum = Saisissez au plus { $max }
 
+# Carte de localisation : la carte sous une adresse, sur un ticket ou sur un actif (machine, à relire par un locuteur natif).
+location-map-label = Carte
+location-map-zoom-in = Zoom avant
+location-map-zoom-out = Zoom arrière
+location-map-keyboard-hint = Utilisez les flèches pour déplacer la carte, et plus ou moins pour zoomer.
+location-map-center-pin-hint = L'épingle reste au centre. Déplacez la carte sous elle pour choisir l'endroit.
+location-map-wheel-hint = Maintenez { $key } et faites défiler pour zoomer sur la carte
+location-map-touch-hint = Utilisez deux doigts pour déplacer la carte
+location-map-approximate-street = Position approximative : la rue a été trouvée, pas le numéro
+location-map-approximate-locality = Position approximative : quelque part à { $place }
+location-map-approximate-town = Position approximative : la ville a été trouvée, pas l'adresse
+location-map-approximate-place = Position approximative : vérifiez le quartier
+location-map-approximate-unknown = Position approximative : l'adresse n'a pas été trouvée exactement
+location-map-pin-approximate = { $label }, position approximative
+location-map-pin-numbered = { $order }. { $name }
+location-map-pin-move-hint = Faites glisser l'épingle, ou utilisez les flèches, pour la déplacer.
+location-map-cluster = { $count } lieux proches les uns des autres. Zoomez pour les voir un par un.
+location-map-unavailable = Le fond de carte ne peut pas se charger pour le moment.
+location-map-open-in-maps = Ouvrir dans Maps
+location-map-credits = Crédits de la carte
+
+## Location search: address packs on this server
+# MACHINE TRANSLATION, pending native review
+location-search-text-required = Saisissez une adresse à rechercher.
+location-search-text-too-long = Une adresse peut compter au plus { $max } caractères.
+location-search-postal-address = Une boîte postale est un lieu où le courrier est retiré, pas un lieu sur une carte. Recherchez plutôt l'adresse de la rue.
+location-search-not-found = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal.
+location-search-unreadable = Ce texte ne se lit pas comme une adresse. Essayez une rue, une ville et un code postal.
+location-search-country-not-covered = Ce serveur ne peut pas rechercher d'adresses dans ce pays.
+location-search-country-needed = Choisissez le pays dans lequel rechercher.
+location-search-unknown-country = Ce pays n'est pas reconnu par ce serveur. Utilisez un code à deux lettres, par exemple AU.
+location-search-off = La recherche d'adresses n'est pas activée ici.
+
+# Importer des sites : les sites et les emplacements qu'ils contiennent,
+# depuis un tableur (location 1.2).
+# MT: pending native review (fr-FR)
+csv-import-type-sites = Sites et emplacements
+# MT: pending native review (fr-FR)
+import-field-sites-name = Nom
+# MT: pending native review (fr-FR)
+import-field-sites-code = Code
+# MACHINE TRANSLATION, pending native review
+import-field-sites-client = Client
+# MT: pending native review (fr-FR)
+import-field-sites-external-ref = Référence externe
+# MT: pending native review (fr-FR)
+import-field-sites-kind = Type
+# MT: pending native review (fr-FR)
+import-field-sites-status = Statut
+# MT: pending native review (fr-FR)
+import-field-sites-street = Rue
+# MT: pending native review (fr-FR)
+import-field-sites-city = Ville
+# MT: pending native review (fr-FR)
+import-field-sites-region = Région
+# MT: pending native review (fr-FR)
+import-field-sites-postal-code = Code postal
+# MT: pending native review (fr-FR)
+import-field-sites-country = Pays
+# MT: pending native review (fr-FR)
+import-field-sites-latitude = Latitude
+# MT: pending native review (fr-FR)
+import-field-sites-longitude = Longitude
+# MT: pending native review (fr-FR)
+import-field-sites-time-zone = Fuseau horaire
+# MT: pending native review (fr-FR)
+import-field-sites-residential = Résidentiel
+# MT: pending native review (fr-FR)
+import-field-sites-resident = Occupant
+# MT: pending native review (fr-FR)
+import-field-sites-notes = Notes
+# MT: pending native review (fr-FR)
+import-field-sites-parent = Emplacement parent
+# MT: pending native review (fr-FR)
+import-field-sites-location = Emplacement
+# MT: pending native review (fr-FR)
+import-field-sites-location-kind = Type d'emplacement
+# MT: pending native review (fr-FR)
+import-sites-status-planned = Prévu
+# MT: pending native review (fr-FR)
+import-sites-status-active = Actif
+# MT: pending native review (fr-FR)
+import-sites-status-closed = Fermé
+# MT: pending native review (fr-FR)
+import-options-match-sites = Chaque ligne retrouve son site par sa référence externe, puis son code, puis son nom. Une ligne qui n'en trouve aucun crée un nouveau site.
+# MT: pending native review (fr-FR)
+import-map-summary-match-sites = Sites retrouvés par référence externe, code ou nom
+# MT: pending native review (fr-FR)
+import-map-create-heading-sites = Les nouveaux sites ont besoin de { $fields }
+# MT: pending native review (fr-FR)
+import-map-create-sites = Rien ne { $count ->
+    [one] le fournit
+   *[other] les fournit
+   }, donc les lignes qui retrouvent un site le mettent à jour, et celles des nouveaux sites seront signalées à l'étape Vérifier.
+# MT: pending native review (fr-FR)
+import-map-detect-sites = Ce fichier contient les colonnes { $headers }. Vous importez des sites ?
+# MT: pending native review (fr-FR)
+import-map-switch-sites = Passer aux sites
+# MT: pending native review (fr-FR)
+import-map-switch-sites-help = Les colonnes sont associées à nouveau pour les sites.
+# MT: pending native review (fr-FR)
+import-template-sites-help = Placez chaque emplacement d'un site sur sa propre ligne avec le nom du site, sous forme de chemin depuis le haut du site, par exemple Niveau 2 > Local technique. Les lignes peuvent répéter les informations du site ou les laisser vides.
+
+# Lieux : arborescence des sites, page d'un site et emplacements (location 1.2, P11) (machine, à relire par un locuteur natif).
+nav-places = Lieux
+nav-group-more = Plus
+route-title-places = Lieux
+route-title-place-view = Lieu
+search-entity-type-sites = Sites
+search-entity-type-site-locations = Emplacements
+search-global-filter-places = Lieux
+places-title = Lieux
+places-add = Ajouter
+places-add-place = Ajouter un lieu
+places-find = Trouver un lieu
+places-find-none = Aucun lieu nommé « { $query } ».
+places-segment-label = Afficher
+places-segment-sites = Sites
+places-segment-jobs = Interventions
+places-empty = Rien ici pour le moment. Les lieux apparaissent quand les interventions et les équipements reçoivent une adresse.
+places-choose = Choisissez un lieu pour voir où il se trouve et ce qui s’y trouve.
+places-archived = Archivé
+places-archived-note = Archivé. Il reste dans l’historique et n’est plus proposé dans les sélecteurs.
+places-show-archived = { $count ->
+        [one] Afficher 1 site archivé
+       *[other] Afficher { $count } sites archivés
+    }
+places-hide-archived = Masquer les sites archivés
+places-only-on-map = Afficher seulement ce qui est sur la carte
+places-no-fixed-address = Pas d’adresse fixe
+places-site-home = Un domicile
+places-job-address = Une adresse
+places-count-assets = { $count ->
+        [one] 1 équipement
+       *[other] { $count } équipements
+    }
+places-count-open-tickets = { $count ->
+        [one] 1 ticket ouvert
+       *[other] { $count } tickets ouverts
+    }
+places-count-other-jobs = { $count ->
+        [one] 1 autre intervention ici
+       *[other] { $count } autres interventions ici
+    }
+places-count-standins = { $count ->
+        [one] 1 remplaçant
+       *[other] { $count } remplaçants
+    }
+places-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+places-count-jobs = { $count ->
+        [one] 1 intervention
+       *[other] { $count } interventions
+    }
+places-count-jobs-today = { $count ->
+        [one] 1 intervention aujourd’hui
+       *[other] { $count } interventions aujourd’hui
+    }
+places-jobs-earlier = Plus tôt
+places-jobs-today = Aujourd’hui
+places-jobs-tomorrow = Demain
+places-jobs-later = Plus tard
+places-jobs-none = Sans date
+places-jobs-here = Autres interventions ici
+places-map-sites = Carte des sites
+places-map-jobs = Carte des interventions ouvertes
+places-map-of = Carte de { $name }
+places-tree-expand = Afficher ce que contient { $name }
+places-tree-collapse = Masquer ce que contient { $name }
+places-sheet-resize = Redimensionner la liste
+places-back-to-list = Retour à la liste
+places-open-page = Ouvrir la page
+places-open-ticket = Ouvrir le ticket
+places-move-pin = Déplacer le repère
+places-set-pin = Placer le repère
+places-pin-title = Repère de { $name }
+places-pin-use = Utiliser cet endroit
+places-pin-remove = Retirer le repère
+places-here-now = Ici en ce moment
+places-inside = À l’intérieur
+places-inside-empty = Aucun emplacement à l’intérieur pour le moment.
+places-inside-add-short = Ajouter
+places-save-failed = L’enregistrement a échoué. Réessayez.
+places-off-title = Les lieux sont désactivés
+places-off-body = Les lieux sont désactivés dans cet espace de travail. Ses sites et emplacements sont conservés et réapparaissent quand un administrateur réactive les lieux.
+places-off-back = Retour au tableau de bord
+places-missing-title = Ce lieu est introuvable
+places-missing-body = Il a peut-être été supprimé, ou le lien est incorrect.
+places-section-where = Où il se trouve
+places-section-getting-in = Comment y accéder
+places-notes-label = Accès
+places-notes-hint = Stationnement, accueil, clés, personne à contacter. Réservé à l’équipe.
+places-notes-add = Ajouter des notes sur l’accès
+places-standins = Remplaçants ici
+places-standin-since = depuis le { $date }
+# MT: pending native review (fr-FR)
+places-standin-for = pour { $original }
+places-open-tickets = Tickets ouverts
+places-assets = Équipements
+places-assets-all = Tous
+places-assets-by-location = Équipements par emplacement
+places-assets-empty = Rien n’est enregistré ici.
+places-assets-no-location = Sans emplacement
+places-assets-show-all = Afficher les { $count }
+places-fact-client = Client
+places-fact-time-zone = Fuseau horaire
+places-fact-contact = Contact
+places-menu = Actions du lieu
+places-menu-edit-site = Modifier le site
+places-menu-arrange = Organiser l’intérieur
+places-menu-archive = Archiver le site
+places-menu-restore = Restaurer le site
+places-menu-delete-location = Supprimer l’emplacement
+places-archive-title = Archiver { $name } ?
+places-archive-body = Il quitte l’arborescence et les sélecteurs. Son historique est conservé et il peut être restauré.
+places-site-add-title = Ajouter un lieu
+places-site-edit-title = Modifier le site
+places-site-name = Nom
+places-site-name-placeholder = Siège
+places-site-name-required = Donnez un nom au lieu.
+places-site-address = Adresse
+places-site-street = Adresse
+places-site-address-hint = Laissez l’adresse vide pour un lieu mobile, comme une camionnette.
+places-site-city = Ville
+places-site-region = Région
+places-site-postal-code = Code postal
+places-site-country = Pays
+places-site-residential = C’est le domicile de quelqu’un
+places-site-residential-hint = L’adresse d’un domicile reste réservée à l’équipe et est réduite à la ville si les données de cette personne sont effacées.
+places-site-resident = Qui habite ici
+places-site-resident-placeholder = Rechercher une personne
+places-site-resident-hint = L’effacement des données de cette personne retrouve alors ce domicile, quelle que soit l’adresse indiquée.
+places-homes-foot = { $count ->
+        [one] { $count } domicile n’indique pas qui y habite
+       *[other] { $count } domiciles n’indiquent pas qui y habite
+    }
+places-homes-all = Afficher tous les sites
+places-inside-title = À l’intérieur de { $name }
+places-inside-tabs = Que faire
+places-inside-tab-arrange = Organiser
+places-inside-tab-type = Saisir
+places-inside-tab-catalogue = Catalogue
+places-inside-tab-assets = Depuis les équipements
+places-inside-none = Rien à l’intérieur pour le moment. Ajoutez des emplacements en les saisissant, depuis le catalogue, ou à partir de ce qu’indiquent déjà les équipements.
+places-inside-type-label = Emplacements dans { $name }
+places-inside-type-hint = Un par ligne. Indentez une ligne pour la placer dans celle du dessus. Une liste collée fonctionne aussi.
+places-inside-type-placeholder = Niveau 1
+      Accueil
+      Studio A
+    Niveau 2
+places-inside-add = Ajouter les emplacements
+places-inside-add-count = { $count ->
+        [one] Ajouter 1 emplacement
+       *[other] Ajouter { $count } emplacements
+    }
+places-inside-added = { $count ->
+        [one] 1 emplacement ajouté.
+       *[other] { $count } emplacements ajoutés.
+    }
+places-inside-added-reused = { $count } ajoutés. { $reused } existaient déjà.
+places-inside-moved-assets = { $count ->
+        [one] 1 équipement déplacé.
+       *[other] { $count } équipements déplacés.
+    }
+places-inside-catalogue-hint = Choisissez un modèle, cochez ce que ce lieu possède et renommez ce que vous voulez. Seuls les éléments cochés sont ajoutés.
+places-inside-catalogue-name = Nom pour { $name }
+places-inside-assets-hint = Emplacements saisis sur les équipements qui ne sont pas encore sur un site. Cochez ceux qui se trouvent dans { $name }.
+places-inside-assets-none = Chaque équipement avec un emplacement saisi est déjà sur un site.
+places-inside-assets-move = Déplacer aussi ces équipements ici
+places-inside-assets-move-hint = Seulement les équipements qui ne sont pas encore sur un site. Le texte reste sur chaque équipement comme note.
+places-inside-move-up = Monter { $name }
+places-inside-move-down = Descendre { $name }
+places-inside-move-in = Placer { $name } dans celui du dessus
+places-inside-move-out = Sortir { $name } d’un niveau
+places-inside-rename = Renommer { $name }
+places-inside-done = Terminé
+places-inside-delete-title = Supprimer { $name } ?
+places-inside-delete-body = Les équipements et tickets placés ici restent sur le site. Cette action est irréversible.
+places-inside-delete-body-inside = { $count ->
+        [one] L’emplacement qu’il contient est aussi supprimé. Les équipements et tickets qui s’y trouvent restent sur le site. Cette action est irréversible.
+       *[other] Les { $count } emplacements qu’il contient sont aussi supprimés. Les équipements et tickets qui s’y trouvent restent sur le site. Cette action est irréversible.
+    }
+places-timeline = Chronologie
+places-timeline-filter = Afficher dans la chronologie
+places-timeline-filter-all = Tout
+places-timeline-filter-moves = Déplacements
+# MT: pending native review (fr-FR)
+places-timeline-filter-standins = Remplaçants
+places-timeline-filter-tickets = Tickets
+places-timeline-filter-work = Travaux
+places-timeline-filter-changes = Modifications
+places-timeline-empty = Rien ne s’est encore passé ici.
+places-timeline-older = Afficher les plus anciens
+places-timeline-an-asset = Un équipement
+places-timeline-a-ticket = Un ticket
+places-timeline-arrived = { $asset } est arrivé
+places-timeline-arrived-from = { $asset } est arrivé de { $from }
+places-timeline-left = { $asset } est parti
+places-timeline-left-for = { $asset } est parti pour { $to }
+places-timeline-moved = { $asset } a été déplacé
+places-timeline-moved-to = { $asset } a été déplacé vers { $to }
+places-timeline-from = depuis { $from }
+places-timeline-work = Travaux sur { $asset }
+places-timeline-added = Ajouté à Nosdesk
+places-timeline-location-added = { $name } ajouté
+places-timeline-archived = Archivé
+places-timeline-restored = Restauré
+# MT: pending native review (fr-FR)
+places-timeline-standin-started = { $standin } remplace { $original }
+# MT: pending native review (fr-FR)
+places-timeline-standin-ended = { $standin } ne remplace plus { $original }
+# MT: pending native review (fr-FR)
+places-timeline-standin-days = { $count ->
+    [one] { $count } jour
+   *[other] { $count } jours
+}
+places-timeline-edited = Détails modifiés
+places-timeline-changed = Modifié : { $what }
+places-change-name = nom
+places-change-address = adresse
+places-change-pin = repère
+places-change-notes = notes
+places-change-code = code
+places-change-kind = type
+places-change-status = statut
+places-change-time-zone = fuseau horaire
+places-change-residential = marqueur de domicile
+places-change-external-ref = référence
+places-change-parent = position
+places-catalogue-office = Bureau
+places-catalogue-office-reception = Accueil
+places-catalogue-office-meeting-room = Salle de réunion
+places-catalogue-office-comms-room = Local technique
+places-catalogue-office-store-room = Réserve
+places-catalogue-office-kitchen = Cuisine
+places-catalogue-levels = Étages
+places-catalogue-levels-ground-floor = Rez-de-chaussée
+places-catalogue-levels-level-1 = Niveau 1
+places-catalogue-levels-level-2 = Niveau 2
+places-catalogue-levels-basement = Sous-sol
+places-catalogue-school = École
+places-catalogue-school-front-office = Secrétariat
+places-catalogue-school-block-a = Bâtiment A
+places-catalogue-school-room-1 = Salle 1
+places-catalogue-school-room-2 = Salle 2
+places-catalogue-school-library = Bibliothèque
+places-catalogue-school-hall = Grande salle
+places-catalogue-broadcast = Audiovisuel
+places-catalogue-broadcast-studio-a = Studio A
+places-catalogue-broadcast-studio-b = Studio B
+places-catalogue-broadcast-control-room = Régie
+places-catalogue-broadcast-rack-room = Salle des baies
+places-catalogue-broadcast-edit-suite = Salle de montage
+places-catalogue-workshop = Atelier
+places-catalogue-workshop-bench = Établi
+places-catalogue-workshop-loan-shelf = Étagère de prêt
+places-catalogue-workshop-quarantine = Quarantaine
+places-catalogue-workshop-parts-store = Magasin de pièces
+
+# Lieux : le sélecteur de lieu, le lieu d'un ticket et d'un équipement, les déplacements, les remplaçants et la ville dans Ma journée (location 1.2, P10) (machine, à relire par un locuteur natif).
+place-picker-aria = Choisir un lieu
+place-picker-title = Lieu
+place-picker-back = Retour
+place-picker-find = Trouver un lieu ou une adresse
+place-picker-find-names = Trouver un lieu
+place-picker-for = Pour { $name }
+place-picker-address-home = Domicile
+place-picker-address-work = Travail
+place-picker-address-other = Autre adresse
+place-picker-works-at = Travaille à
+place-picker-sites = Sites
+place-picker-more-sites = { $count ->
+    [one] 1 autre site. Saisissez son nom pour le trouver.
+   *[other] { $count } autres sites. Saisissez un nom pour en trouver un.
+}
+place-picker-more-matches = { $count ->
+    [one] 1 autre résultat. Continuez à saisir pour préciser.
+   *[other] { $count } autres résultats. Continuez à saisir pour préciser.
+}
+place-picker-recent = Récents
+place-picker-drop-pin = Placer un repère sur la carte
+place-picker-name-this = Nommer ce lieu
+place-picker-search-addresses = Rechercher l’adresse « { $query } »
+place-picker-no-match-search = Aucun lieu nommé « { $query } ». Rechercher parmi les adresses
+place-picker-no-match = Aucun lieu nommé « { $query } ».
+place-picker-use-typed = Utiliser « { $query } » tel que saisi
+place-picker-addresses = Adresses
+place-picker-searching = Recherche d’adresses en cours
+place-picker-search-failed = La recherche d’adresses n’a pas répondu. Réessayez.
+place-picker-search-in = Rechercher en { $country }
+place-picker-precision-house = Numéro
+place-picker-precision-house-unconfirmed = Numéro, approximatif : vérifiez la commune
+place-picker-precision-street = Rue seulement, approximatif
+place-picker-precision-town = Ville seulement, approximatif
+place-picker-declined-po-box = Une boîte postale ne peut pas être placée sur une carte.
+place-picker-declined-not-found-pin = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal, ou placez un repère.
+place-picker-declined-not-found-plain = Aucune adresse ne correspond. Vérifiez la rue, la ville et le code postal.
+place-picker-declined-unreadable = Cela ne ressemble pas à une adresse. Essayez une rue, une ville et un code postal.
+place-picker-declined-country-pin = La recherche d’adresses n’est pas encore disponible pour ce pays ({ $country }). Placez plutôt un repère.
+place-picker-declined-country-plain = La recherche d’adresses n’est pas encore disponible pour ce pays ({ $country }).
+place-picker-declined-country-unnamed-pin = La recherche d’adresses n’est pas encore disponible pour ce pays. Placez plutôt un repère.
+place-picker-declined-country-unnamed-plain = La recherche d’adresses n’est pas encore disponible pour ce pays.
+place-picker-declined-country-needed = Dans quel pays se trouve-t-elle ?
+place-picker-declined-off = La recherche d’adresses n’est pas activée ici.
+place-picker-empty = Aucun lieu pour l’instant. Trouvez un site par son nom, ou ajoutez-en un dans Lieux.
+place-picker-empty-sites = Aucun site pour l’instant. Ajoutez-en un dans Lieux, puis choisissez-le ici.
+place-picker-where-at = Où, à { $site } ?
+place-picker-anywhere = N’importe où à { $site }
+place-picker-use-place = Utiliser ce lieu
+place-picker-pin-title = Placer un repère
+place-picker-pin-hint = Déplacez la carte pour choisir l’endroit
+place-picker-pin-exact = Un repère placé à la main est exact.
+place-picker-use-where-i-am = Utiliser ma position
+place-picker-locate-failed = Impossible de trouver votre position. Déplacez plutôt la carte.
+place-picker-dropped-pin = Repère placé
+place-picker-name-title = Nommer ce lieu
+place-picker-name-label = Nom
+place-picker-name-placeholder = Siège
+place-picker-name-why = Un nom permet de le choisir à nouveau.
+place-picker-name-why-site = Le lieu d’un équipement a besoin d’un nom, pour être retrouvé et choisi à nouveau.
+place-picker-name-save = Enregistrer
+place-picker-name-failed = Ce lieu n’a pas pu être enregistré. Réessayez.
+ticket-place-heading = Lieu
+ticket-place-add = Ajouter un lieu
+ticket-place-change = Modifier
+ticket-place-remove = Retirer le lieu
+ticket-place-use = Utiliser pour cette intervention
+ticket-place-update = Mettre à jour
+ticket-place-keep = Conserver
+ticket-place-site-moved = { $site } a déménagé le { $date }. Mettre à jour cette intervention ?
+ticket-place-the-site = Le site
+ticket-place-the-requester = le demandeur
+ticket-place-suggested = Suggestion : adresse de { $name } ({ $kind })
+ticket-place-suggested-plain = Suggestion : adresse du demandeur ({ $kind })
+ticket-place-pin-only = Un repère sur la carte
+ticket-place-open-place = Ouvrir ce lieu
+ticket-place-call = Appeler { $name }
+ticket-place-call-plain = Appeler
+ticket-place-earlier-jobs = { $count ->
+    [one] 1 autre intervention ici
+   *[other] { $count } autres interventions ici
+}
+ticket-place-save-failed = Le lieu n’a pas pu être enregistré. Réessayez.
+ticket-place-remove-failed = Le lieu n’a pas pu être retiré. Réessayez.
+asset-place-heading = Lieu
+asset-place-move = Déplacer
+asset-place-set = Définir le lieu
+asset-place-none = Pas encore de lieu
+asset-place-away = Hors de son lieu habituel
+asset-place-away-since = Hors de son lieu habituel depuis le { $date }
+asset-place-now-at = Actuellement
+asset-place-usually = D’habitude
+asset-place-note = Emplacement saisi
+asset-place-standing-in-for = Remplace temporairement
+asset-place-is-standing-in = le remplace temporairement
+asset-move-title = Déplacer { $name }
+asset-move-title-many = { $count ->
+    [one] Déplacer { $count } actif
+   *[other] Déplacer { $count } actifs
+}
+asset-move-bulk-action = { $count ->
+    [one] Déplacer { $count } actif
+   *[other] Déplacer { $count } actifs
+}
+asset-move-back-many = Déplacer
+asset-move-to = Vers
+asset-move-to-placeholder = Choisir un lieu
+asset-move-when = Quand
+asset-move-note = Note
+asset-move-note-placeholder = Facultatif
+asset-move-usual = C’est désormais son lieu habituel
+asset-move-usual-many = C’est désormais leur lieu habituel
+asset-move-usual-on = Ce lieu devient celui où il se trouve d’habitude.
+asset-move-usual-off = Un déplacement temporaire : son lieu habituel ne change pas.
+# MACHINE TRANSLATION, pending native review
+asset-move-usual-on-many = Ce lieu devient celui où ils se trouvent d’habitude.
+asset-move-usual-off-many = Un déplacement temporaire : leurs lieux habituels ne changent pas.
+asset-move-submit = Déplacer
+asset-move-failed = Ce déplacement n’a pas pu être enregistré. Réessayez.
+asset-move-already-there = { $name } se trouve déjà à { $place }.
+asset-move-done-many = { $count ->
+    [one] { $count } actif déplacé
+   *[other] { $count } actifs déplacés
+}
+asset-move-done-many-some = { $moved } déplacés, { $there } déjà sur place
+asset-standin-something = Un élément
+asset-standin-this-asset = cet actif
+asset-standin-end = Terminer le remplacement
+asset-standin-end-title = Terminer le remplacement temporaire
+asset-standin-end-return-original = Remettre { $asset } à son lieu habituel
+asset-standin-end-return-standin = Renvoyer { $standin } à son lieu habituel
+asset-standin-end-hint = Décochez une ligne pour laisser cet élément où il est.
+# MACHINE TRANSLATION, pending native review
+asset-standin-end-nothing-to-return = Les deux restent où ils sont, car aucun n’a de lieu habituel où retourner.
+asset-standin-end-failed = Le remplacement n’a pas pu être terminé. Réessayez.
+asset-standin-where-going = Où va-t-il ?
+asset-standin-where-going-placeholder = Choisir un lieu, ou le laisser où il est
+asset-standin-where-going-clear = Effacer le lieu
+asset-standin-while-away = Remplaçant pendant son absence
+asset-standin-find = Trouver un actif
+asset-standin-none-found = Aucun actif disponible ne correspond.
+asset-standin-change = Modifier
+asset-standin-describe-instead = Pas dans Nosdesk ? Décrivez-le plutôt
+asset-standin-choose-instead = Choisir plutôt un actif
+asset-standin-describe-label = Décrire le remplaçant
+asset-standin-describe-placeholder = Location chez Videocraft, numéro de série 88214
+asset-standin-described-hint = Une seule ligne. Elle apparaît sur { $asset } et sur le lieu, sans page propre.
+asset-standin-goes-to = Va à { $place }, où se trouve { $asset } actuellement.
+asset-standin-goes-nowhere = { $asset } n’a pas encore de lieu : le remplaçant reste où il est.
+asset-standin-set-status = Passer { $standin } à En service
+asset-standin-copy-assignment = Lui attribuer aussi l’utilisateur principal et les groupes de { $asset }
+asset-standin-return-usual = Remettre { $asset } à { $place }
+asset-standin-return-end = Terminer le remplacement : renvoyer { $standin } à { $place }
+asset-standin-return-end-came-from = Terminer le remplacement : renvoyer { $standin } d’où il vient
+asset-standin-return-end-described = Terminer le remplacement : { $standin }
+asset-standin-return-hint = Laissez le remplacement décoché pour garder { $standin } sur place jusqu’à ce que quelqu’un le récupère.
+asset-standin-timeline-left-for-repair = Parti en réparation. { $standin } le remplace
+asset-standin-timeline-returned-ended = De retour à { $place }. Remplacement terminé
+asset-standin-timeline-ended-returned = Remplacement terminé. De retour à { $place }
+asset-standin-timeline-became-replacement = Devenu le remplaçant définitif de { $original }
+asset-standin-timeline-replaced-by-standin = Remplacement terminé. { $standin } est devenu le remplaçant définitif
+asset-standin-timeline-cancelled = Remplacement annulé
+asset-standin-timeline-route = { $from } → { $to }
+places-timeline-standin-left-for-repair = { $original } est parti en réparation. { $standin } le remplace
+places-timeline-standin-became-replacement = { $standin } est devenu le remplaçant définitif de { $original }
+# P10, My day town line: no new keys. The Maps control and the row menu reuse location-map-open-in-maps.
+# End of location 1.2, P10.
+
+# Lieux 1.2 : les suggestions de la carte d'un ticket et le marqueur de domicile sur une adresse ou une épingle (machine, à relire par un locuteur natif).
+ticket-place-suggested-work = Suggestion : le lieu de travail de { $name }
+ticket-place-suggested-work-plain = Suggestion : le lieu de travail du demandeur
+ticket-place-suggested-client-site = Suggestion : le seul site de { $client }
+ticket-place-suggested-client-site-plain = Suggestion : le seul site de son client
+ticket-place-home = C’est le domicile de quelqu’un
+ticket-place-home-hint = Seule l’équipe voit cette adresse. Si les données du demandeur sont effacées, un domicile est réduit à sa ville. Une entreprise est conservée, sauf si c’est aussi l’adresse de son domicile.
+ticket-place-marker-failed = Le lieu n’a pas pu être marqué. Réessayez.
+# End of location 1.2, card suggestions and home marker.
+
+# Lieux 1.2 : le lieu de travail d'une personne, sur sa page, dans la liste des personnes et dans l'import des personnes (machine, à relire par un locuteur natif).
+user-work-title = Travail
+user-work-site-title = Travaille à
+user-work-site-placeholder = Choisir un site
+user-work-site-clear = Effacer le lieu de travail
+user-work-site-none = Non défini
+user-work-site-hint = Ses tickets proposent d’abord ce lieu.
+user-work-site-archived = Ce site est archivé. Il reste ici, et ses tickets ne le proposent plus.
+user-work-site-save-failed = Le lieu de travail n’a pas pu être enregistré. Réessayez.
+user-mgmt-column-works-at = Travaille à
+import-field-users-works-at = Travaille à
+# End of location 1.2, where someone works.
+
+# Clients : les organisations qu'un espace de travail sert, leur page et leurs domaines, et le client d'une personne, d'un site, d'un équipement et d'un ticket (location 1.2, P15) (machine, à relire par un locuteur natif).
+nav-clients = Clients
+route-title-clients = Clients
+route-title-client-view = Client
+search-entity-type-clients = Clients
+clients-title = Clients
+clients-add = Ajouter un client
+clients-find = Trouver un client
+clients-find-none = Aucun client nommé « { $query } ».
+clients-empty-title = Pas encore de client
+clients-empty-body = Un client est une organisation pour laquelle vous travaillez. Son nom figure sur ses sites, ses personnes, ses équipements et ses tickets : vous voyez tout ce qui le concerne au même endroit, et vous distinguez le « Siège » de deux clients.
+clients-first-note = Dès que vous ajoutez un client, les demandeurs ne voient que les sites de leur propre client. Les sites qui n'appartiennent à aucun client ne sont alors visibles que par l'équipe.
+clients-col-name = Nom
+clients-col-sites = Sites
+clients-col-people = Personnes
+clients-col-assets = Équipements
+clients-col-open-tickets = Tickets ouverts
+clients-count-sites = { $count ->
+        [one] 1 site
+       *[other] { $count } sites
+    }
+clients-count-people = { $count ->
+        [one] 1 personne
+       *[other] { $count } personnes
+    }
+clients-holds-nothing = Rien pour l'instant
+clients-holds-nothing-long = Rien ne porte encore le nom de ce client. Donnez-lui un site, des personnes, des équipements ou des tickets.
+clients-show-archived = { $count ->
+        [one] Afficher 1 client archivé
+       *[other] Afficher { $count } clients archivés
+    }
+clients-hide-archived = Masquer les clients archivés
+clients-show-all = Tout afficher ({ $count })
+clients-save-failed = Cette modification n'a pas pu être enregistrée. Réessayez.
+clients-form-add-title = Ajouter un client
+clients-form-edit-title = Modifier le client
+clients-form-name = Nom
+clients-form-name-placeholder = Acme Fret
+clients-form-name-required = Donnez un nom au client.
+clients-form-name-taken = Un autre client porte déjà ce nom.
+clients-form-code = Code
+clients-form-code-hint = Un nom court pour les listes, comme ACME. Facultatif.
+clients-form-code-taken = Un autre client a déjà ce code.
+clients-form-notes = Notes
+clients-form-notes-hint = Pour l'équipe uniquement : contrats, qui appeler, tout ce qui est utile à savoir.
+clients-notes-add = Ajouter des notes sur ce client
+clients-archived-note = Archivé. Ses sites, personnes, équipements et tickets gardent son nom, mais il n'apparaît plus dans les sélecteurs et ses domaines ne font plus entrer personne.
+clients-menu = Actions sur le client
+clients-menu-edit = Modifier les informations
+clients-menu-domains = Modifier les domaines
+clients-menu-archive = Archiver
+clients-menu-restore = Restaurer
+clients-archive-title = Archiver { $name } ?
+clients-archive-body = Il disparaît des sélecteurs et de la recherche. Tout ce qui porte son nom le garde, et ses domaines ne font plus entrer personne. Vous pourrez le restaurer plus tard.
+clients-missing-title = Ce client n'est pas ici
+clients-missing-body = Il a peut-être été supprimé, ou vous n'y avez pas accès.
+clients-sites = Sites
+clients-sites-empty = Pas encore de site.
+clients-add-site = Ajouter un site
+clients-people = Personnes
+clients-people-source-domain = { $count ->
+        [one] 1 entrée par son domaine de messagerie
+       *[other] { $count } entrées par leur domaine de messagerie
+    }
+clients-people-source-manual = { $count ->
+        [one] 1 ajoutée par l'équipe
+       *[other] { $count } ajoutées par l'équipe
+    }
+clients-people-source-import = { $count ->
+        [one] 1 issue d'une importation
+       *[other] { $count } issues d'une importation
+    }
+clients-people-source-directory = { $count ->
+        [one] 1 issue de l'annuaire
+       *[other] { $count } issues de l'annuaire
+    }
+clients-fact-code = Code
+clients-fact-external-ref = Référence externe
+clients-fact-source = Provenance
+clients-fact-source-import = Une importation
+clients-fact-added = Ajouté le
+clients-picker-none = Aucun client
+clients-picker-archived = { $name } (archivé)
+clients-picker-find = Trouver un client
+clients-picker-no-match = Aucun client ne correspond.
+clients-domains-heading = Domaines
+clients-domains-add-short = Ajouter
+clients-domains-rule = Les personnes ayant une adresse vérifiée sur ces domaines rejoignent ce client automatiquement.
+clients-domains-empty = Ajoutez les domaines de messagerie du client : les personnes ayant une adresse vérifiée sur ces domaines le rejoignent automatiquement.
+clients-domains-title = Domaines de { $client }
+clients-domains-explain = Les personnes dont l'adresse e-mail est sur l'un de ces domaines rejoignent { $client } dès que cette adresse est vérifiée ici : elles se sont connectées avec, ont répondu à un e-mail envoyé à cette adresse, ou votre fournisseur de connexion ou votre annuaire s'en porte garant. En attendant, elles patientent et rejoignent le client dès que c'est le cas. Personne n'est retiré d'un autre client.
+clients-domains-archived = { $client } est archivé : ses domaines ne font entrer personne tant qu'il n'est pas restauré.
+clients-domains-add-label = Ajouter un domaine
+clients-domains-add-placeholder = example.com
+clients-domains-add = Ajouter
+clients-domains-remove = Retirer { $domain }
+clients-domains-none = Aucun domaine. Seule l'équipe peut ajouter des personnes à ce client.
+clients-domains-not-a-domain = « { $domain } » n'est pas un domaine.
+clients-domains-check-failed = Impossible de vérifier cette modification. Réessayez.
+clients-domains-joining = { $count ->
+        [one] 1 personne rejoint { $client } maintenant
+       *[other] { $count } personnes rejoignent { $client } maintenant
+    }
+clients-domains-waiting = { $count ->
+        [one] 1 rejoindra une fois son adresse vérifiée
+       *[other] { $count } rejoindront une fois leur adresse vérifiée
+    }
+clients-domains-elsewhere = { $count ->
+        [one] 1 reste dans un autre client
+       *[other] { $count } restent dans un autre client
+    }
+clients-domains-nobody-yet = Personne ici n'a encore d'adresse sur ce domaine.
+clients-domains-leaving = { $count ->
+        [one] 1 personne entrée par { $domains } quitte { $client }.
+       *[other] { $count } personnes entrées par { $domains } quittent { $client }.
+    }
+clients-domains-removed-nobody = Personne n'est entré par { $domains }, donc personne ne part.
+clients-domains-joined = { $count ->
+        [one] 1 personne a rejoint { $client }.
+       *[other] { $count } personnes ont rejoint { $client }.
+    }
+clients-domains-left = { $count ->
+        [one] 1 personne a quitté { $client }.
+       *[other] { $count } personnes ont quitté { $client }.
+    }
+places-our-places = Nos lieux
+places-client-label = Client
+places-client-no-sites = Pas encore de site
+places-add-client = Ajouter un client
+places-site-client = Client
+places-site-client-hint = À qui appartient le site. Un demandeur voit les sites de son propre client.
+user-client-title = Client
+user-client-hint = Le client auquel cette personne appartient ici. Elle peut aussi le rejoindre par son domaine de messagerie vérifié.
+user-client-set-by-hand = Défini à la main : elle reste dans { $client }, quel que soit son domaine de messagerie.
+asset-client-heading = Client
+asset-client-none = À nous
+asset-client-hint = À qui appartient l'équipement, où qu'il se trouve.
+asset-client-save-failed = Le client n'a pas pu être enregistré. Réessayez.
+asset-move-client-hint = Repris du site la première fois que l'équipement reçoit un lieu. Les déplacements suivants n'y touchent pas.
+ticket-detail-prop-client = Client
+admin-rule-conditions-field-ticket-client = Client
+admin-rule-conditions-field-ticket-requester-client = Client du demandeur
+admin-rule-conditions-field-ticket-client-id = Client
+# End of location 1.2, P15.
+
+# Lieux : les cartes. La carte sous l'adresse d'une personne, et Ma journée à côté de sa carte (location 1.2, P12) (machine, à relire par un locuteur natif).
+user-addresses-show-map = Afficher la carte
+user-addresses-hide-map = Masquer la carte
+user-addresses-not-placed = Impossible de situer cette adresse sur la carte.
+user-addresses-drop-pin = Placer un repère
+user-addresses-pin-failed = Ce repère n’a pas pu être enregistré. Réessayez.
+plan-day-show-map = Afficher la journée sur une carte
+plan-day-show-list = Afficher la journée en liste seule
+plan-day-map-label = Les tâches du jour, numérotées dans l’ordre de la journée
+plan-row-pin = Repère { $order } sur la carte
+job-place-suggested = Suggestion : { $place }
+location-map-pin-suggested = { $name }, suggestion
+places-job-suggested = Suggestion. Ouvrez le ticket pour l’utiliser.
+plan-day-map-unplaced =
+    { $count ->
+        [one] 1 tâche n’a pas de repère sur la carte.
+       *[other] { $count } tâches n’ont pas de repère sur la carte.
+    }
+# End of location 1.2, P12.
+# Lieux 1.2, P21 : la page des crédits de la carte et Administration > Lieux (machine, à relire par un locuteur natif).
+location-map-credits-link = Crédits
+route-title-place-credits = Crédits de la carte
+route-title-admin-places = Lieux
+admin-nav-places-title = Lieux
+admin-nav-places-description = La carte, la recherche d'adresses et leurs crédits
+place-credits-map-heading = La carte
+place-credits-map-data = Données cartographiques
+place-credits-basemap = Fond de carte
+place-credits-landcover = Occupation du sol
+place-credits-renderer = Dessinée par
+place-credits-tiles-from = Tuiles depuis
+place-credits-map-tiles = Tuiles de carte
+place-credits-maps-off = Les cartes sont désactivées sur ce serveur.
+place-credits-tiles-off = Non configurées sur ce serveur.
+place-credits-archive = Archive { $version }
+place-credits-packs-heading = Recherche d'adresses
+place-credits-no-packs = Ce serveur n'a aucun paquet d'adresses.
+place-credits-pack-no-notice = Aucune mention n'accompagne ce paquet.
+place-credits-pack-sources = Toutes les sources
+place-credits-privacy-heading = Confidentialité
+place-credits-privacy-tiles = Chaque carte charge ses tuiles depuis { $host }, qui voit votre adresse IP et la zone affichée. Aucune adresse, aucun nom ni aucun ticket n'est envoyé.
+place-credits-privacy-tile-logs = Ses journaux ne conservent pas les chemins des tuiles.
+place-credits-privacy-policy = Politique de confidentialité de Nosdesk
+place-credits-privacy-search = S'exécute sur ce serveur. Les adresses ne sont envoyées nulle part.
+place-credits-privacy-open-in-maps = Envoie l'adresse à Apple Plans ou Google Maps uniquement quand vous le choisissez.
+admin-places-title = Lieux
+admin-places-description = La carte, la recherche d'adresses et leurs crédits.
+admin-places-workspace-heading = Cet espace de travail
+admin-places-map = Carte
+admin-places-map-on-desc = Activée. Les cartes chargent leurs tuiles depuis { $host }, et ce serveur situe les adresses, les sites et les tâches ouvertes.
+admin-places-map-on-no-tiles-desc = Activée. Ce serveur situe les adresses, les sites et les tâches ouvertes.
+admin-places-map-off-desc = Désactivée. Ni cartes, ni recherche d'adresses, ni requêtes de tuiles.
+admin-places-map-not-offered = Indisponible : les cartes sont désactivées sur ce serveur.
+admin-places-area = Lieux dans la barre latérale
+admin-places-area-desc = Masqué le range sous Plus. Les lieux fonctionnent dans les deux cas.
+admin-places-area-shown = Affiché
+admin-places-area-tucked = Masqué
+admin-places-country = Pays par défaut
+admin-places-country-from-regional = D'après les paramètres régionaux de l'espace de travail
+admin-places-country-change = Modifier dans les paramètres régionaux
+admin-places-country-from-locale = D'après la langue de l'espace de travail
+admin-places-country-from-only = Le seul pays doté d'un paquet d'adresses
+admin-places-country-not-covered = Ce serveur n'a aucun paquet d'adresses pour ce pays
+admin-places-country-none = Aucun
+admin-places-country-none-desc = Une adresse sans pays demande dans quel pays chercher.
+admin-places-feature-error = Cette modification n'a pas pu être enregistrée. Réessayez.
+admin-places-server-heading = Ce serveur
+admin-places-server-maps = Cartes
+admin-places-on = Activé
+admin-places-off = Désactivé
+admin-places-not-read = Non lu tant que les cartes sont désactivées
+admin-places-server-tiles = Tuiles de carte
+admin-places-tiles-off = Non configurées : aucune carte n'est dessinée
+admin-places-server-archive = Archive des tuiles
+admin-places-server-packs = Paquets d'adresses
+admin-places-packs-folder-unset = Aucun dossier de paquets défini
+admin-places-packs-folder-unreadable = Le dossier des paquets est illisible
+admin-places-packs-none = Aucun paquet dans le dossier
+admin-places-packs-count =
+    { $packs ->
+        [one] 1 paquet
+       *[other] { $packs } paquets
+    } pour { $countries ->
+        [one] 1 pays
+       *[other] { $countries } pays
+    }
+admin-places-hint-enabled = Mettez-le à true pour dessiner des cartes et chercher des adresses.
+admin-places-hint-tile-base = Non défini, il vaut https://maps.nosdesk.com. Vide, il désactive les tuiles.
+admin-places-hint-archive = Ne le définissez que pour passer à une archive plus récente sur l'hôte des tuiles.
+admin-places-hint-packs = Un dossier de fichiers .pack, chacun accompagné de son .NOTICE.txt.
+admin-places-server-privacy = Confidentialité
+admin-places-privacy-tiles = Les requêtes de tuiles vont à { $host }, qui voit l'adresse IP de chaque personne et la zone affichée.
+admin-places-restart = Ces réglages sont définis dans l'environnement du serveur et lus à son démarrage. Redémarrez-le après une modification.
+admin-places-packs-heading = Paquets d'adresses
+admin-places-credits-link = Crédits et mentions
+admin-places-pack-licence-in-notice = Licence dans sa mention
+admin-places-pack-no-notice = Aucune mention. Ajoutez { $file } à côté du paquet.
+admin-places-packs-empty = Aucun paquet : les adresses ne sont pas recherchées.
+admin-places-skipped-unreviewed = Non utilisé : ses sources n'ont pas été validées.
+admin-places-skipped-unreadable = Non utilisé : cette version de Nosdesk ne peut pas le lire.
+admin-places-backfill-heading = Situés sur la carte
+admin-places-backfill-addresses = Adresses des personnes
+admin-places-backfill-sites = Sites
+admin-places-backfill-jobs = Tâches ouvertes
+admin-places-backfill-status = Recherche en arrière-plan
+admin-places-backfill-none = Rien à situer
+admin-places-backfill-placed = { $count } situés
+admin-places-backfill-waiting = { $count } en attente
+admin-places-backfill-not-found = { $count } introuvables
+admin-places-backfill-walking = Recherche en cours
+admin-places-backfill-walked = Dernière recherche { $at }
+admin-places-backfill-not-walked = Pas encore recherché
+admin-places-retry = Chercher de nouveau
+admin-places-retry-desc =
+    { $count ->
+        [one] Cherche de nouveau dans les paquets le lieu introuvable, comme après l'ajout d'un paquet.
+       *[other] Cherche de nouveau dans les paquets les { $count } lieux introuvables, comme après l'ajout d'un paquet.
+    }
+admin-places-retried =
+    { $count ->
+        [one] 1 lieu sera recherché de nouveau dans la minute.
+       *[other] { $count } lieux seront recherchés de nouveau dans la minute.
+    }
+admin-places-retry-error = La recherche n'a pas pu être lancée. Réessayez.
+admin-places-map-on-title = Activer la carte ?
+admin-places-map-on-message = Ce serveur situe sur la carte les adresses, les sites et les tâches ouvertes de l'espace de travail. Les cartes chargent leurs tuiles depuis { $host }, qui voit l'adresse IP de chaque personne et la zone affichée.
+admin-places-map-on-message-no-tiles = Ce serveur situe sur la carte les adresses, les sites et les tâches ouvertes de l'espace de travail.
+admin-places-map-on-confirm = Activer
+admin-places-map-off-title = Désactiver la carte ?
+admin-places-map-off-message = Les cartes et la recherche d'adresses s'arrêtent pour cet espace de travail. Les repères déjà placés sont conservés, et masqués.
+admin-places-map-off-confirm = Désactiver
+# End of location 1.2, P21.
+
+# Lieux 1.2 : les emplacements saisis sur les équipements avant les lieux, classés en sites et en emplacements depuis Lieux, et l'export des sites à côté de l'import (machine, à relire par un locuteur natif).
+places-empty-typed = Vos équipements indiquent déjà où ils se trouvent, en texte : { $names ->
+        [one] { $names } emplacement
+       *[other] { $names } emplacements
+    } pour { $assets ->
+        [one] { $assets } équipement
+       *[other] { $assets } équipements
+    }. Classez-les en sites et en emplacements pour les voir ici.
+places-typed-sort = Classer les emplacements saisis
+places-typed-foot = { $count ->
+        [one] { $count } emplacement saisi à classer
+       *[other] { $count } emplacements saisis à classer
+    }
+places-typed-title = Emplacements saisis
+places-typed-hint = Les équipements qui ne sont pas encore sur un site, selon l’emplacement saisi sur chacun. Placez des noms dans un site, ou faites de l’un d’eux un site à part entière. Les équipements y sont déplacés, et le texte saisi reste sur chacun comme note.
+places-typed-none = Tout est classé. Chaque équipement avec un emplacement saisi est sur un site.
+places-typed-put-inside = Placer dans un site
+places-typed-put-inside-count = { $count ->
+        [one] En placer { $count } dans un site
+       *[other] En placer { $count } dans un site
+    }
+places-typed-make-site = En faire un site
+places-typed-leave-hint = Cochez un seul nom pour en faire un site. Ce que vous laissez garde son texte saisi et reste dans cette liste.
+places-typed-site-title = Faire de « { $text } » un site
+places-typed-site-hint = { $count ->
+        [one] { $count } équipement indique « { $text } ». Il est déplacé vers le nouveau site, qui devient son lieu habituel.
+       *[other] { $count } équipements indiquent « { $text } ». Ils sont déplacés vers le nouveau site, qui devient leur lieu habituel.
+    }
+places-typed-address-add = Ajouter une adresse (facultatif)
+places-typed-address-clear = Retirer l’adresse
+places-typed-address-hint = Laissez vide pour un lieu sans adresse fixe. Vous pourrez en ajouter une plus tard.
+places-typed-name-taken = Un autre site porte déjà ce nom. Donnez-en un autre à celui-ci, ou revenez en arrière pour déplacer ses équipements vers ce site.
+places-typed-back = Retour
+places-typed-make-site-save = Créer le site
+places-typed-done-inside = { $count ->
+        [0] Ajouté à { $place }. Aucun équipement à déplacer.
+        [one] Ajouté à { $place }, et 1 équipement y a été déplacé.
+       *[other] Ajouté à { $place }, et { $count } équipements y ont été déplacés.
+    }
+places-typed-done-site = { $count ->
+        [0] { $site } est maintenant un site. Aucun équipement à déplacer.
+        [one] { $site } est maintenant un site, et 1 équipement y a été déplacé.
+       *[other] { $site } est maintenant un site, et { $count } équipements y ont été déplacés.
+    }
+places-typed-move-to = Déplacer vers { $site }
+places-typed-done-move = { $count ->
+        [0] Aucun équipement à déplacer vers { $site }.
+        [one] 1 équipement déplacé vers { $site }.
+       *[other] { $count } équipements déplacés vers { $site }.
+    }
+place-picker-find-address = Rechercher une adresse
+place-picker-type-address = Saisir l’adresse
+place-picker-empty-address = Saisissez l’adresse pour la garder telle quelle.
+import-export-sites = Exporter les sites
+import-export-sites-help = Ou partez des sites existants : Exporter les sites les enregistre dans ces colonnes, à modifier puis à réimporter.
+import-export-sites-failed = Les sites n’ont pas pu être exportés. Réessayez.
+# End of location 1.2, typed locations and the sites export.
+
 # MACHINE TRANSLATION, pending native review
 ## Effacer une personne : un contact de l'espace de travail, effacé par ses administrateurs.
 person-erased = Personne effacée
@@ -13525,6 +14517,8 @@ erasures-item-mail-records = Enregistrements d'e-mails ({ $count })
 erasures-item-original-messages = Messages d'origine ({ $count })
 erasures-item-notifications = Notifications ({ $count })
 erasures-item-searches = Recherches ({ $count })
+erasures-item-homes = Domiciles, réduits à leur localité ({ $count })
+erasures-item-home-addresses-on-tickets = Adresses personnelles sur des tickets, réduites à leur localité ({ $count })
 erasures-item-mail-suppressions = Blocages d'e-mails ({ $count })
 erasures-reason-content-unlinked = ce qu'elle a écrit reste, dissocié
 erasures-reason-workspace-setting = conservé, selon le paramètre de l'espace de travail

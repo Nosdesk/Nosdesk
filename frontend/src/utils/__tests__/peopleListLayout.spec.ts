@@ -28,6 +28,13 @@ describe('the People list for staff', () => {
     ])
     expect(peopleColumns(true, true)).toEqual(['user', 'email', 'created_at'])
     expect(peopleFacets(true)).toEqual(['name', 'role'])
+  })
+
+  it('names where requesters work once the workspace has a site, and keeps the team within its width', () => {
+    expect(peopleColumns(true, true, true)).toEqual(['user', 'email', 'works_at', 'created_at'])
+    expect(peopleColumns(true, false, true)).not.toContain('works_at')
+    expect(peopleColumns(false, true, true)).toEqual(['user'])
+    expect(peopleFacets(true)).toEqual(['name', 'role'])
     expect(peopleGroupAxes(true)).toEqual(['role', 'status', 'joined'])
   })
 })

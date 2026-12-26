@@ -41,6 +41,8 @@ import userService, { type BulkUserActionResult } from '@/services/userService'
 import { usersKeys } from '@nosdesk/core/queries/users'
 import { displayRole, effectiveRole, type User, type UserRole } from '@nosdesk/core/types/user'
 import { peopleColumns, peopleFacets, peopleGroupAxes } from '@/utils/peopleListLayout'
+import { useWorkSites } from '@/composables/useWorkSites'
+import PlacePath from '@/components/places/PlacePath.vue'
 
 defineOptions({ name: 'UsersListView' })
 
@@ -65,6 +67,10 @@ const userUuid = computed<string | null>(() => auth.user?.uuid ?? null)
 // Staff see the working roster; anyone else gets only names and avatars of
 // other people (see `peopleListLayout`).
 const isStaff = computed(() => auth.isTechnician)
+// Where each person works, from their pool row (staff's), named by path.
+const workSites = useWorkSites()
+const workPath = (uuid: string) =>
+  workSites.placeOfPerson(uuid)?.choice.label.split(' › ').map((name) => ({ name })) ?? null
 
 const layoutRef = useTemplateRef<ListPageLayoutExpose>('layout')
 const scrollContainerRef = computed<HTMLElement | null>(
@@ -233,6 +239,8 @@ const columns = computed(() => {
     ? [
         userCol,
         { ...emailCol, width: 'minmax(150px,320px)' },
+        // From the sync pool, not the page: not sortable on the server.
+        { field: 'works_at', label: t('user-mgmt-column-works-at'), width: 'minmax(120px,220px)', sortable: false, responsive: 'md' },
         { field: 'created_at', label: t('user-mgmt-column-joined'), width: 'minmax(110px,150px)', sortable: true, responsive: 'md' },
       ]
     : [
@@ -243,7 +251,7 @@ const columns = computed(() => {
         { field: 'device_count', label: t('user-mgmt-column-assets'), width: 'minmax(70px,90px)', sortable: true, responsive: 'md' },
         { field: 'created_at', label: t('user-mgmt-column-joined'), width: 'minmax(110px,150px)', sortable: true, responsive: 'lg', defaultHidden: true },
       ]
-  const shown: string[] = peopleColumns(isStaff.value, isRequesters.value)
+  const shown: string[] = peopleColumns(isStaff.value, isRequesters.value, workSites.hasSites.value)
   return all.filter((c) => shown.includes(c.field))
 })
 
@@ -669,6 +677,12 @@ function formatPurgeAt(deletedAt: string): string {
           <template #cell-created_at="{ item }">
             <DateCell :value="item.created_at" format="clean-relative" />
           </template>
+
+          <template #cell-works_at="{ item }">
+            <span v-if="workPath(item.uuid)" class="min-w-0 truncate text-sm" data-testid="people-works-at">
+              <PlacePath :parts="workPath(item.uuid)!" />
+            </span>
+          </template>
         </DataTable>
       </template>
 
@@ -691,6 +705,9 @@ function formatPurgeAt(deletedAt: string): string {
             <div v-if="isStaff" class="flex flex-wrap items-center gap-2 mt-1 text-xs">
               <NosdeskAccountChip v-if="isIdentityExternallyManaged(item)" />
               <span v-if="item.email" class="text-tertiary truncate grown-wrap max-w-[200px]">{{ item.email }}</span>
+              <span v-if="isRequesters && workPath(item.uuid)" class="truncate grown-wrap max-w-[200px]">
+                <PlacePath :parts="workPath(item.uuid)!" />
+              </span>
               <span
                 class="inline-flex items-center px-1.5 py-0.5 rounded font-medium capitalize"
                 :class="{

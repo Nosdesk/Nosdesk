@@ -7,10 +7,17 @@
 //! - the old asset's open tickets are linked to the new one as well
 //!   ([`tickets::add_device_to_ticket`]); the old links stay;
 //! - its holder, managed by, location and groups are copied to the new one
-//!   ([`assets::update_device`] and [`asset_groups::add_groups_to_asset`]);
+//!   ([`assets::update_device`] and [`asset_groups::add_groups_to_asset`]),
+//!   and the new one moves to where the old one lives
+//!   ([`asset_places::move_asset`], reason `replacement`);
 //! - the old asset moves to retired, in stock or disposed
 //!   ([`asset_lifecycle::transition`]), completing the one open record of
 //!   the stay it leaves.
+//!
+//! When the new asset is the old one's live stand-in ("Keep Loaner 4 as the
+//! replacement"), its span ends as `became_replacement` whatever is asked
+//! ([`asset_standins::end_for_replacement`]): it is staying, so nothing goes
+//! back and its status, holder and any loan stay as they are.
 //!
 //! Nothing runs unless asked. Everything asked runs in one transaction, so
 //! a refusal by any part leaves every part undone. A retry adds no second
@@ -27,9 +34,13 @@ use crate::models::{
     Asset, AssetLifecycleEvent, AssetRecord, AssetStatus, AssetUpdate, OutcomeCategory,
     WorkflowStateCategory,
 };
+use crate::models::{MoveReason, MoveSource};
 use crate::repository::asset_lifecycle::{
     self, CompleteRecordInput, DisposalInput, TransitionError, TransitionInput,
 };
+use crate::repository::asset_places::{self, MoveError, MoveInput, Place};
+use crate::repository::asset_standins;
+use crate::repository::places::PlaceReader;
 use crate::repository::ticket_visibility::{self, VisibilityContext};
 use crate::repository::{
     asset_groups, asset_record_types as types_repo, asset_records as records_repo, assets, tickets,
@@ -76,7 +87,8 @@ pub struct TicketsCarried {
 /// What the new asset took from the old one.
 #[derive(Debug, Serialize)]
 pub struct AssignmentCopied {
-    /// The fields written: `holder`, `managed_by`, `location`.
+    /// The fields written: `holder`, `managed_by`, `location`, and `place`
+    /// when the new asset moved.
     pub copied: Vec<&'static str>,
     /// Fields the old asset has that a synced new asset can't take here:
     /// its holder and location belong to the sync.
@@ -106,6 +118,12 @@ pub struct CarryOverResult {
     pub tickets: Option<TicketsCarried>,
     pub assignment: Option<AssignmentCopied>,
     pub old_asset: Option<OldAssetMoved>,
+    /// The stand-in span this ended, when the new asset was the old one's
+    /// live stand-in.
+    pub standin_ended: Option<i32>,
+    /// A loan the ended stand-in is still out on, for the dialog to offer
+    /// returning.
+    pub standin_loan_open: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -118,12 +136,23 @@ pub enum ReplacementError {
     NoReplacementAsset,
     /// The old asset's move was refused.
     Transition(TransitionError),
+    /// The new asset's move to the old one's place was refused.
+    Move(MoveError),
     Db(Error),
 }
 
 impl From<Error> for ReplacementError {
     fn from(e: Error) -> Self {
         ReplacementError::Db(e)
+    }
+}
+
+impl From<MoveError> for ReplacementError {
+    fn from(e: MoveError) -> Self {
+        match e {
+            MoveError::Db(e) => ReplacementError::Db(e),
+            e => ReplacementError::Move(e),
+        }
     }
 }
 
@@ -135,13 +164,15 @@ impl From<TransitionError> for ReplacementError {
 
 /// Run the carry-overs `input` asks for, from record `record_id` of asset
 /// `asset_id` to the asset it names as the replacement. `viewer` is whoever
-/// asks: only tickets they can see are linked.
+/// asks: only tickets they can see are linked, and the place moves only to a
+/// site `places` sees.
 pub fn carry_over(
     conn: &mut DbConnection,
     asset_id: i32,
     record_id: i32,
     input: CarryOver,
     viewer: &VisibilityContext,
+    places: &PlaceReader,
     actor: Option<uuid::Uuid>,
 ) -> Result<CarryOverResult, ReplacementError> {
     conn.transaction::<CarryOverResult, ReplacementError, _>(|conn| {
@@ -183,13 +214,23 @@ pub fn carry_over(
             Err(e) => return Err(e.into()),
         };
 
+        // A stand-in kept as the replacement stays where it is: its span
+        // ends before anything moves it, and a retry finds none live.
+        let ended = asset_standins::end_for_replacement(conn, old.id, new.id, actor)?;
+        let standin_loan_open = match ended.as_ref().and_then(|s| s.loan_id) {
+            Some(loan_id) => crate::repository::asset_loans::active_for_asset(conn, new.id)?
+                .filter(|l| l.id == loan_id)
+                .map(|l| l.id),
+            None => None,
+        };
+
         let tickets = if input.link_open_tickets {
             Some(link_open_tickets(conn, old.id, new.id, viewer)?)
         } else {
             None
         };
         let assignment = if input.copy_assignment {
-            Some(copy_assignment(conn, &old, &new, actor)?)
+            Some(copy_assignment(conn, &old, &new, record.id, places, actor)?)
         } else {
             None
         };
@@ -205,6 +246,8 @@ pub fn carry_over(
             tickets,
             assignment,
             old_asset,
+            standin_ended: ended.map(|s| s.id),
+            standin_loan_open,
         })
     })
 }
@@ -272,13 +315,18 @@ fn link_open_tickets(
 }
 
 /// Copy what the old asset has: a field it leaves empty clears nothing on
-/// the new one, and a group the new one is in stays.
+/// the new one, and a group the new one is in stays. The new asset moves to
+/// where the old one lives: its usual place, which becomes the new one's
+/// too, else where it is. A repair trip leaves the old asset away from its
+/// usual place, and the replacement belongs where it came from.
 fn copy_assignment(
     conn: &mut DbConnection,
     old: &Asset,
     new: &Asset,
+    record_id: i32,
+    places: &PlaceReader,
     actor: Option<uuid::Uuid>,
-) -> QueryResult<AssignmentCopied> {
+) -> Result<AssignmentCopied, ReplacementError> {
     // A synced asset's holder and location are the sync's, as an edit of
     // the asset itself finds them; managed by is Nosdesk's own.
     let synced = new.external_sync_source.is_some();
@@ -310,6 +358,28 @@ fn copy_assignment(
     }
     if !copied.is_empty() {
         assets::update_device(conn, new.id, update)?;
+    }
+
+    // Entra and Intune never write places, so a synced asset takes one too.
+    let (place, sets_home) = match Place::home_of(old) {
+        home if !home.is_nowhere() => (home, true),
+        _ => (Place::current_of(old), false),
+    };
+    if !place.is_nowhere() {
+        let moved = asset_places::move_asset(
+            conn,
+            places,
+            MoveInput {
+                sets_home,
+                record_id: Some(record_id),
+                source: MoveSource::Manual,
+                recorded_by: actor,
+                ..MoveInput::new(new.id, place, MoveReason::Replacement)
+            },
+        )?;
+        if moved.written.is_some() {
+            copied.push("place");
+        }
     }
 
     let old_groups: BTreeSet<i32> = asset_groups::groups_for_asset(conn, old.id)?
@@ -388,6 +458,7 @@ fn move_old(
                 record_id: Some(id),
                 ..Default::default()
             }),
+            places: None,
         },
     )?;
     Ok(OldAssetMoved {

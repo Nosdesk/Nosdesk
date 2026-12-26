@@ -13,9 +13,12 @@
     "avatar_thumb": { "rust": "Option<String>", "ts": "string | null", "class": "identity" },
     "deleted_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null", "class": "identity" },
     "erased_at": { "rust": "Option<NaiveDateTime>", "ts": "string | null", "class": "identity" },
-    "dashboard_layout": { "rust": "Option<serde_json::Value>", "ts": "DashboardLayout | null | undefined", "class": "identity" }
+    "dashboard_layout": { "rust": "Option<serde_json::Value>", "ts": "DashboardLayout | null | undefined", "class": "identity" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null | undefined", "class": "identity" },
+    "work_site_id": { "rust": "Option<i32>", "ts": "number | null | undefined", "class": "identity" },
+    "work_location_id": { "rust": "Option<i32>", "ts": "number | null | undefined", "class": "identity" }
   },
-  "notes": "`fields` is the row a pool holds. History holds keys, never identity: every `user.*` event is stored as `{ \"uuid\": .. }` alone, and the delta, the live stream and webhook delivery send the person's current row in its place (sync::user_rows), so a replayed event shows the person as they are now. Fields a viewer may not see are left out (sync::user_projection): of someone else, everyone gets the name, pronouns and avatar, staff also the email and workspace role, and only the person their platform role and dashboard layout. `user.erased` sends the tombstone: `erased_at` set, `name` empty and the rest null, so every pool shows an erased person where the uuid is named.",
+  "notes": "`fields` is the row a pool holds. History holds keys, never identity: every `user.*` event is stored as `{ \"uuid\": .. }` alone, and the delta, the live stream and webhook delivery send the person's current row in its place (sync::user_rows), so a replayed event shows the person as they are now. Fields a viewer may not see are left out (sync::user_projection): of someone else, everyone gets the name, pronouns and avatar, staff also the email, workspace role, client and where they work, and only the person their platform role and dashboard layout. `user.erased` sends the tombstone: `erased_at` set, `name` empty and the rest null, so every pool shows an erased person where the uuid is named.",
   "events": [
     { "type": "user.created", "op": "I" },
     { "type": "user.updated", "op": "U" },

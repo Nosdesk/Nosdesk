@@ -1,0 +1,5 @@
+G-NAF © Geoscape Australia licensed by the Commonwealth of Australia. Available under the Open Geo-coded National Address File End User Licence Agreement.
+This pack is a modified version of the Licensed Material (G-NAF August 2026).
+https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf
+
+Use restriction: this data must not be used to generate an address or a compilation of addresses for sending mail, unless each address has been verified as capable of receiving mail by reference to a secondary source of information other than this data.

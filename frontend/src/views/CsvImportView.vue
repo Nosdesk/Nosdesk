@@ -60,6 +60,7 @@ import { outcomes, planDelta } from '@/components/import/reviewModel'
 import { cards as valueCards, needsValues } from '@/components/import/valuesModel'
 import { useAssetKindsQuery } from '@/composables/useAssetKindsQuery'
 import { saveFile } from '@/platform'
+import { placesService } from '@nosdesk/core/services/placesService'
 import {
   forgetImportJob,
   importFieldsQueryKey,
@@ -93,7 +94,7 @@ const STEP_KEYS: Record<Step, string> = {
 // The type Start opens on: the last one this browser imported or
 // switched to.
 const LAST_TYPE_KEY = 'nosdesk.import.lastType'
-const JOB_TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records']
+const JOB_TYPES: ImportJobType[] = ['assets', 'users', 'tickets', 'asset_records', 'sites']
 
 function readLastType(): ImportJobType {
   const asked = JOB_TYPES.find((t) => t === route.query.type)
@@ -211,6 +212,7 @@ const typeOptions = computed(() => [
   { value: 'users' as ImportJobType, label: t('csv-import-type-users') },
   { value: 'tickets' as ImportJobType, label: t('csv-import-type-tickets') },
   { value: 'asset_records' as ImportJobType, label: t('csv-import-type-asset-records') },
+  { value: 'sites' as ImportJobType, label: t('csv-import-type-sites') },
 ])
 
 const stepIndex = computed(() => STEPS.value.indexOf(step.value))
@@ -376,6 +378,24 @@ async function downloadTemplate() {
     errorMessage.value = apiError(e, 'import-template-failed')
   } finally {
     downloadingTemplate.value = false
+  }
+}
+
+const exportingSites = ref(false)
+
+/** The sites as they are, in the import's columns: export, edit, import
+ *  back. Through the API client, as the template is. */
+async function exportSites() {
+  if (exportingSites.value) return
+  exportingSites.value = true
+  errorMessage.value = ''
+  try {
+    const { blob, filename } = await placesService.exportSites()
+    await saveFile(blob, filename)
+  } catch (e) {
+    errorMessage.value = apiError(e, 'import-export-sites-failed')
+  } finally {
+    exportingSites.value = false
   }
 }
 
@@ -764,10 +784,19 @@ const doneOutcomes = computed(() => (job.value?.summary ? outcomes(job.value.sum
 const headlineOnDone = computed(() => (job.value ? doneHeadline(t, job.value) : ''))
 const reportOnDone = computed(() => !!job.value && reportOffered(job.value))
 
-/** The records the import touched: the asset list filtered to them; users
- *  and tickets open their lists. */
+/** Places, where imported sites are listed, once this build has the page. */
+const placesRouted = computed(() => router.resolve('/places').matched.length > 0)
+
+/** Whether Done offers to open what the import touched. */
+const viewOffered = computed(() => job.value?.job_type !== 'sites' || placesRouted.value)
+
+/** The records the import touched: the asset list filtered to them; users,
+ *  tickets and sites open their lists. */
 function viewImported() {
   switch (job.value?.job_type) {
+    case 'sites':
+      router.push('/places')
+      return
     case 'users':
       router.push('/admin/users')
       return
@@ -949,6 +978,12 @@ async function includeDuplicates(include: boolean) {
             <p v-if="selectedType === 'asset_records'" class="text-xs text-tertiary">
               {{ $t('import-template-record-type-help') }}
             </p>
+            <p v-if="selectedType === 'sites'" class="text-xs text-tertiary">
+              {{ $t('import-template-sites-help') }}
+            </p>
+            <p v-if="selectedType === 'sites'" class="text-xs text-tertiary">
+              {{ $t('import-export-sites-help') }}
+            </p>
             <p class="text-xs text-tertiary">{{ $t('import-template-format-help') }}</p>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div v-if="selectedType === 'assets'" class="w-full sm:w-64" data-test="import-template-kind">
@@ -990,6 +1025,17 @@ async function includeDuplicates(include: boolean) {
                   @click="downloadTemplate"
                 >
                   {{ $t('import-template-download') }}
+                </Button>
+              </div>
+              <div v-if="selectedType === 'sites'">
+                <Button
+                  variant="secondary"
+                  icon="download"
+                  data-test="import-export-sites"
+                  :loading="exportingSites"
+                  @click="exportSites"
+                >
+                  {{ $t('import-export-sites') }}
                 </Button>
               </div>
             </div>
@@ -1117,7 +1163,7 @@ async function includeDuplicates(include: boolean) {
         />
 
         <div class="flex flex-wrap items-center gap-2" data-test="import-done-actions">
-          <Button data-test="import-done-view" @click="viewImported">
+          <Button v-if="viewOffered" data-test="import-done-view" @click="viewImported">
             {{ $t('import-done-view', { type: job.job_type }) }}
           </Button>
           <Button

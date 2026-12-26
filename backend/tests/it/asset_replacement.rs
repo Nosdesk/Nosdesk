@@ -1034,6 +1034,7 @@ async fn the_old_asset_moves_to_a_named_status_of_its_target() {
                 disposal: None,
                 record: None,
                 complete_record: None,
+                places: None,
             },
         )
         .map(|_| ())

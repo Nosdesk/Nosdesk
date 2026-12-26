@@ -35,7 +35,9 @@
     "recorded_by": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key" },
     "updated_at": { "rust": "DateTime<Utc>", "ts": "string", "class": "content" },
     "updated_by": { "rust": "Option<Uuid>", "ts": "string | null", "class": "key" },
-    "version": { "rust": "i32", "ts": "number", "class": "content" }
+    "version": { "rust": "i32", "ts": "number", "class": "content" },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
   },
   "events": [
     { "type": "asset_record.created", "op": "I" },

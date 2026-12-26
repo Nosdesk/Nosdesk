@@ -57,6 +57,23 @@ export interface UserAddress {
   country: string | null;
   source: string | null;
   label: string | null;
+  /** Where the address is on the map, while the workspace's map is on.
+   *  Personal location: it comes over REST and nowhere else. */
+  pin?: UserAddressPin | null;
+}
+
+/** An address's pin: `placed` with coordinates, or why it has none yet. */
+export interface UserAddressPin {
+  /** `placed`; `waiting` for the geocoder; `not_found` when it can't be
+   *  placed from its text; `none` with no address to place. */
+  status: 'placed' | 'waiting' | 'not_found' | 'none';
+  latitude?: number;
+  longitude?: number;
+  /** `house`, `street`, `locality`, or `manual` for one set by hand. */
+  precision?: 'house' | 'street' | 'locality' | 'manual';
+  place_confirmed?: boolean;
+  approximate?: boolean;
+  settled_at?: string;
 }
 
 export interface UserAddressInput {
@@ -197,6 +214,25 @@ export const updateUserAddress = async (
 
 export const deleteUserAddress = async (uuid: string, id: number): Promise<void> => {
   await apiClient.delete(`/users/${uuid}/addresses/${id}`);
+};
+
+/** Set or move an address's pin by hand (staff, while the workspace's map
+ *  is on). It is exact from then on, and lasts until the address's text
+ *  changes; a directory-synced address takes one too. */
+export const setUserAddressPin = async (
+  uuid: string,
+  id: number,
+  latitude: number,
+  longitude: number,
+): Promise<UserAddress> => {
+  const response = await apiClient.put(`/users/${uuid}/addresses/${id}/pin`, { latitude, longitude });
+  return response.data as UserAddress;
+};
+
+/** Drop a pin set by hand: the address is placed from its text again. */
+export const clearUserAddressPin = async (uuid: string, id: number): Promise<UserAddress> => {
+  const response = await apiClient.delete(`/users/${uuid}/addresses/${id}/pin`);
+  return response.data as UserAddress;
 };
 
 /** Set or clear someone's manager (admins only). */

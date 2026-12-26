@@ -15,10 +15,10 @@ use uuid::Uuid;
 
 use crate::db::DbConnection;
 use crate::models::{
-    DirectoryContact, NewUserAddress, NewUserPhoneNumber, NewUserProfile, UserAddress,
-    UserAddressInput, UserPhoneInput, UserPhoneNumber, UserProfile, UserProfileInput,
+    DirectoryAddress, DirectoryContact, NewUserAddress, NewUserPhoneNumber, NewUserProfile,
+    UserAddress, UserAddressInput, UserPhoneInput, UserPhoneNumber, UserProfile, UserProfileInput,
 };
-use crate::repository::pinned_workspace;
+use crate::repository::{address_pins, pinned_workspace};
 use crate::schema::{user_addresses, user_field_schema, user_phone_numbers, user_profiles};
 use crate::services::custom_fields::order::{normalise_order, stored_order};
 
@@ -554,18 +554,38 @@ fn clear_primary_addresses(conn: &mut DbConnection, user_uuid: Uuid) -> QueryRes
     .execute(conn)
 }
 
+/// The address part of `input`, as the normaliser reads it.
+fn input_fields(input: &UserAddressInput) -> crate::services::location::AddressFields {
+    address_pins::fields_of(
+        input.street.as_deref(),
+        input.city.as_deref(),
+        input.region.as_deref(),
+        input.postal_code.as_deref(),
+        input.country.as_deref(),
+    )
+}
+
 // sync-audit-only: user address is per-(user,workspace) contact data (audited); folds into the user sync payload in a later phase
+/// Add an address. With `map_on` (the workspace keeps pins) the new row
+/// records its text's hash and waits for the geocoder; without it, no pin
+/// column is written.
 pub fn create_address(
     conn: &mut DbConnection,
     user_uuid: Uuid,
     input: &UserAddressInput,
     source: Option<String>,
     actor: Option<Uuid>,
+    map_on: bool,
 ) -> QueryResult<UserAddress> {
     conn.transaction(|conn| {
         if input.is_primary {
             clear_primary_addresses(conn, user_uuid)?;
         }
+        let address_hash = if map_on {
+            address_pins::plan(None, &input_fields(input)).address_hash
+        } else {
+            None
+        };
         diesel::insert_into(user_addresses::table)
             .values(NewUserAddress {
                 user_uuid,
@@ -579,34 +599,44 @@ pub fn create_address(
                 source,
                 label: input.label.clone(),
                 created_by: actor,
+                address_hash,
             })
             .get_result(conn)
     })
 }
 
 // sync-audit-only: user address is per-(user,workspace) contact data (audited); folds into the user sync payload in a later phase
+/// Edit an address. With `map_on`, text that hashes as before keeps its pin
+/// (a hand-set one too), and new text drops it and waits for the geocoder;
+/// without it, no pin column is written.
 pub fn update_address(
     conn: &mut DbConnection,
     id: i32,
     user_uuid: Uuid,
     input: &UserAddressInput,
+    map_on: bool,
 ) -> QueryResult<UserAddress> {
     conn.transaction(|conn| {
         if input.is_primary {
             clear_primary_addresses(conn, user_uuid)?;
         }
-        diesel::update(user_addresses::table.find(id))
-            .set((
-                user_addresses::address_type.eq(input.address_type.clone()),
-                user_addresses::is_primary.eq(input.is_primary),
-                user_addresses::street.eq(input.street.clone()),
-                user_addresses::city.eq(input.city.clone()),
-                user_addresses::region.eq(input.region.clone()),
-                user_addresses::postal_code.eq(input.postal_code.clone()),
-                user_addresses::country.eq(input.country.clone()),
-                user_addresses::label.eq(input.label.clone()),
-            ))
-            .get_result(conn)
+        let text = (
+            user_addresses::address_type.eq(input.address_type.clone()),
+            user_addresses::is_primary.eq(input.is_primary),
+            user_addresses::street.eq(input.street.clone()),
+            user_addresses::city.eq(input.city.clone()),
+            user_addresses::region.eq(input.region.clone()),
+            user_addresses::postal_code.eq(input.postal_code.clone()),
+            user_addresses::country.eq(input.country.clone()),
+            user_addresses::label.eq(input.label.clone()),
+        );
+        let target = user_addresses::table.find(id);
+        if !map_on {
+            return diesel::update(target).set(text).get_result(conn);
+        }
+        let before = get_address(conn, id)?;
+        let pin = address_pins::plan(before.as_ref(), &input_fields(input));
+        diesel::update(target).set((text, &pin)).get_result(conn)
     })
 }
 
@@ -699,15 +729,57 @@ pub fn apply_directory_contact(
                 .execute(conn)?;
         }
 
-        // Address: replace this source's row, leave manual + other sources.
-        diesel::delete(
-            user_addresses::table
-                .filter(user_addresses::workspace_id.eq(pinned_workspace()))
-                .filter(user_addresses::user_uuid.eq(user_uuid))
-                .filter(user_addresses::source.eq(source)),
-        )
-        .execute(conn)?;
-        if let Some(addr) = &contact.address {
+        apply_directory_address(conn, user_uuid, source, contact.address.as_ref(), actor)
+    })
+}
+
+/// This source's address row for a person, kept in place: the same text
+/// writes nothing, changed text updates the row (so its id, and a pin set
+/// by hand, stay while the text hashes as before), and an address the
+/// directory no longer has is deleted. Manual rows and other sources' rows
+/// are left alone. While the workspace keeps pins, changed text drops the
+/// pin and waits for the background geocoder; nothing is geocoded here, so a
+/// sync of thousands of people costs no searches.
+fn apply_directory_address(
+    conn: &mut DbConnection,
+    user_uuid: Uuid,
+    source: &str,
+    address: Option<&DirectoryAddress>,
+    actor: Option<Uuid>,
+) -> QueryResult<()> {
+    let existing: Vec<UserAddress> = user_addresses::table
+        .filter(user_addresses::workspace_id.eq(pinned_workspace()))
+        .filter(user_addresses::user_uuid.eq(user_uuid))
+        .filter(user_addresses::source.eq(source))
+        .order(user_addresses::id.asc())
+        .load(conn)?;
+    let (kept, extra) = match (address, existing.split_first()) {
+        (Some(_), Some((first, rest))) => (Some(first), rest),
+        _ => (None, existing.as_slice()),
+    };
+    let extra: Vec<i32> = extra.iter().map(|row| row.id).collect();
+    if !extra.is_empty() {
+        diesel::delete(user_addresses::table.filter(user_addresses::id.eq_any(extra)))
+            .execute(conn)?;
+    }
+    let Some(addr) = address else {
+        return Ok(());
+    };
+    let text = address_pins::fields_of(
+        addr.street.as_deref(),
+        addr.city.as_deref(),
+        addr.region.as_deref(),
+        addr.postal_code.as_deref(),
+        addr.country.as_deref(),
+    );
+    let map_on = address_pins::map_on(conn)?;
+    match kept {
+        None => {
+            let address_hash = if map_on {
+                address_pins::plan(None, &text).address_hash
+            } else {
+                None
+            };
             diesel::insert_into(user_addresses::table)
                 .values(NewUserAddress {
                     user_uuid,
@@ -721,11 +793,36 @@ pub fn apply_directory_contact(
                     source: Some(source.to_string()),
                     label: None,
                     created_by: actor,
+                    address_hash,
                 })
                 .execute(conn)?;
         }
-        Ok(())
-    })
+        Some(row) => {
+            let same = row.street == addr.street
+                && row.city == addr.city
+                && row.region == addr.region
+                && row.postal_code == addr.postal_code
+                && row.country == addr.country;
+            if same {
+                return Ok(());
+            }
+            let columns = (
+                user_addresses::street.eq(addr.street.clone()),
+                user_addresses::city.eq(addr.city.clone()),
+                user_addresses::region.eq(addr.region.clone()),
+                user_addresses::postal_code.eq(addr.postal_code.clone()),
+                user_addresses::country.eq(addr.country.clone()),
+            );
+            let target = user_addresses::table.find(row.id);
+            if map_on {
+                let pin = address_pins::plan(Some(row), &text);
+                diesel::update(target).set((columns, &pin)).execute(conn)?;
+            } else {
+                diesel::update(target).set(columns).execute(conn)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

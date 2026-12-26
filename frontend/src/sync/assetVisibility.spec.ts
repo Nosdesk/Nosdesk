@@ -34,3 +34,25 @@ describe('followAssetVisibility', () => {
     expect(pool.has('ticket_asset', '1:7')).toBe(true)
   })
 })
+
+describe('followAssetVisibility with a scope', () => {
+  beforeEach(seeded)
+
+  it('drops the assets when the ones the viewer gets change while shown', async () => {
+    // Every asset, as before clients: nothing to drop.
+    await followAssetVisibility(true, 'delta', 'all')
+    expect(pool.has('asset', 7)).toBe(true)
+    // Their client's now: the pool reads them again from nothing.
+    await followAssetVisibility(true, 'delta', 'client:3')
+    expect(pool.has('asset', 7)).toBe(false)
+    expect(pool.has('ticket_asset', '1:7')).toBe(false)
+    expect(pool.has('ticket', 1)).toBe(true)
+  })
+
+  it('keeps them while the scope stays the same', async () => {
+    await followAssetVisibility(true, 'delta', 'client:3')
+    seeded()
+    await followAssetVisibility(true, 'delta', 'client:3')
+    expect(pool.has('asset', 7)).toBe(true)
+  })
+})

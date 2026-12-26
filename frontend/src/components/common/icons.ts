@@ -107,6 +107,13 @@ export const ICON_REGISTRY = {
   book: {
     d: 'M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253',
   },
+  /** Office building, "a client": an organisation the workspace serves
+   * (the Clients link, a client hit in search). Heroicons
+   * `building-office`. Distinct from `team` (people) and `mapPin` (a
+   * place): a client is neither. */
+  building: {
+    d: 'M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21',
+  },
   /** Calendar grid with day-tick marks. Used wherever a surface
    * places tickets onto specific days (the Calendar built-in view,
    * due-date picker headers). Distinct from `clock` (a generic

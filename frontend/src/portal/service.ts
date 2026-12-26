@@ -89,6 +89,25 @@ export interface PortalTicketDetail {
   can_reply: boolean
   /** The number of the request it was merged into, when the viewer can see it. */
   merged_into: number | null
+  /** Where the job is, as text, when it is one of the requester's client's
+   *  places; null (or absent from an older server) otherwise. No pin. */
+  place?: PortalPlaceText | null
+}
+
+/** A ticket's place as its requester reads it: the name path and the address
+ *  copied with it. */
+export interface PortalPlaceText {
+  label: string
+  address: string | null
+}
+
+/** A place the Where field on a new request offers. */
+export interface PortalPlaceChoice {
+  site_id: number
+  /** A location inside the site; null for the site itself. */
+  location_id: number | null
+  /** The name path: "Head office › Level 2 › Boardroom". */
+  label: string
 }
 
 export interface PortalMe {
@@ -206,20 +225,30 @@ export async function getMyTicketByNumber(number: number): Promise<PortalTicketD
   return data
 }
 
-/** Open a new ticket; the description (and any files) become the first comment. */
+/** Open a new ticket; the description (and any files) become the first
+ *  comment, and `place` (one of `listPlaces`) is where the job is. */
 export async function createMyTicket(
   title: string,
   description: string,
   attachmentIds: number[] = [],
   categoryId: number | null = null,
+  place: Pick<PortalPlaceChoice, 'site_id' | 'location_id'> | null = null,
 ): Promise<PortalTicket> {
   const { data } = await portalApi.post<PortalTicket>('/tickets', {
     title,
     description,
     attachment_ids: attachmentIds,
     category_id: categoryId,
+    ...(place ? { place: { site_id: place.site_id, location_id: place.location_id } } : {}),
   })
   return data
+}
+
+/** The places the Where field offers, the one chosen last first; empty when
+ *  the requester sees none, and the form then has no Where field. */
+export async function listPlaces(): Promise<PortalPlaceChoice[]> {
+  const { data } = await portalApi.get<{ places: PortalPlaceChoice[] }>('/places')
+  return data.places
 }
 
 /** What a requester can pick when opening a request (empty when none). */

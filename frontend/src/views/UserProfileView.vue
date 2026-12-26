@@ -21,6 +21,9 @@ import NosdeskAccountCard from "@/components/identity/NosdeskAccountCard.vue";
 import UserContactCard from "@/components/settings/UserContactCard.vue";
 import UserPhonesCard from "@/components/settings/UserPhonesCard.vue";
 import UserAddressesCard from "@/components/settings/UserAddressesCard.vue";
+import UserWorkCard from "@/components/settings/UserWorkCard.vue";
+import { useClients } from "@/composables/useClients";
+import { useWorkSites } from "@/composables/useWorkSites";
 import UserDevicesCard from "@/components/settings/UserDevicesCard.vue";
 import UserAssignedTickets from "@/components/UserAssignedTickets.vue";
 import BaseDropdown from "@/components/common/BaseDropdown.vue";
@@ -149,6 +152,7 @@ const roleOptions = computed(() => [
 // their own; only admins can change roles.
 const isOwnProfile = computed(() => authStore.user?.uuid === userUuid.value);
 const canEdit = computed(() => isOwnProfile.value || authStore.isAdmin);
+const clients = useClients();
 const canEditRole = computed(() => authStore.isAdmin);
 
 // Check if the profile user can have assigned tickets (technicians and admins only)
@@ -164,6 +168,17 @@ const canHaveAssignedTickets = computed(() => {
 const canEditContact = computed(
     () => isOwnProfile.value || !!profileQuery.bundle.value?.editable?.contact,
 );
+
+// Where they work: staff see it once the workspace has a site to choose (or
+// the person already works at one), and change it under the contact gate.
+const workSites = useWorkSites();
+const workSiteShown = computed(
+    () =>
+        authStore.isTechnician &&
+        !!userProfile.value?.uuid &&
+        (workSites.hasSites.value || !!workSites.placeOfPerson(userProfile.value.uuid)),
+);
+const canEditWorkSite = computed(() => authStore.isTechnician && canEditContact.value);
 
 // In hosted, a staff member's identity is control-plane-owned, so the product
 // hands management off to the control plane instead of exposing the in-product
@@ -695,6 +710,22 @@ watch(
                          cards' bottom margins, so the gap comes from the parent
                          instead. md+ switches back to the masonry. -->
                     <div class="flex flex-col gap-4 md:block md:columns-2 xl:columns-3">
+                        <!-- Work: the client they belong to and the site they
+                             work at. Staff only, each once the workspace has
+                             one to choose. -->
+                        <div
+                            v-if="userProfile?.uuid && (clients.shown.value || workSiteShown)"
+                            class="break-inside-avoid md:mb-4"
+                        >
+                            <UserWorkCard
+                                :uuid="userProfile.uuid"
+                                :show-client="clients.shown.value"
+                                :show-work-site="workSiteShown"
+                                :work-site-editable="canEditWorkSite"
+                                :name="userProfile.name"
+                            />
+                        </div>
+
                         <!-- Email Addresses Section -->
                         <div v-if="userProfile?.uuid && targetExternallyManaged" class="break-inside-avoid md:mb-4">
                             <NosdeskAccountCard :user="userProfile" />

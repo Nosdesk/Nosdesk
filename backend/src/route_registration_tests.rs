@@ -36,6 +36,28 @@ async fn email_stop_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn location_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::location::config,
+        &[("POST", "/location/search"), ("GET", "/location/backfill")],
+    )
+    .await;
+}
+
+#[actix_web::test]
+async fn location_setup_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::location_setup::config,
+        &[
+            ("GET", "/location/credits"),
+            ("GET", "/admin/places"),
+            ("POST", "/admin/places/backfill/retry"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn sse_config_routes_registered() {
     assert_config_registers(crate::handlers::sse::config, &[("POST", "/events/token")]).await;
 }
@@ -62,6 +84,85 @@ async fn workspace_features_config_routes_registered() {
             ("GET", "/workspace/features"),
             ("GET", "/admin/workspace/features"),
             ("PATCH", "/admin/workspace/features"),
+        ],
+    )
+    .await;
+}
+
+/// The literal segments (`export`, `from-text`, `location-suggestions`) sit
+/// beside `{id}` routes, so each is probed: `{id:\d+}` keeps them apart.
+#[actix_web::test]
+async fn places_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::places::config,
+        &[
+            ("GET", "/places/sites"),
+            ("POST", "/places/sites"),
+            ("GET", "/places/sites/export"),
+            ("POST", "/places/sites/from-text"),
+            ("GET", "/places/sites/1"),
+            ("PATCH", "/places/sites/1"),
+            ("POST", "/places/sites/1/from-text"),
+            ("POST", "/places/sites/1/archive"),
+            ("POST", "/places/sites/1/restore"),
+            ("PUT", "/places/sites/1/pin"),
+            ("DELETE", "/places/sites/1/pin"),
+            ("GET", "/places/sites/1/locations"),
+            ("POST", "/places/sites/1/locations"),
+            ("POST", "/places/sites/1/locations/from-text"),
+            ("GET", "/places/sites/1/contacts"),
+            ("PUT", "/places/sites/1/contacts"),
+            ("PATCH", "/places/locations/1"),
+            ("DELETE", "/places/locations/1"),
+            ("PUT", "/places/locations/1/pin"),
+            ("GET", "/places/location-suggestions"),
+            ("GET", "/places/pins"),
+            ("GET", "/places/nearby"),
+            ("GET", "/places/sites/1/brief"),
+            ("GET", "/places/sites/1/timeline"),
+            ("GET", "/places/locations/1/brief"),
+            ("GET", "/places/locations/1/timeline"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
+async fn clients_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::clients::config,
+        &[
+            ("GET", "/clients"),
+            ("POST", "/clients"),
+            ("GET", "/clients/1"),
+            ("PATCH", "/clients/1"),
+            ("POST", "/clients/1/archive"),
+            ("POST", "/clients/1/restore"),
+            ("GET", "/clients/1/domains"),
+            ("PUT", "/clients/1/domains"),
+            ("GET", "/clients/1/brief"),
+            ("PUT", "/users/019a0000-0000-7000-8000-00000000000a/client"),
+            (
+                "PUT",
+                "/users/019a0000-0000-7000-8000-00000000000a/work-site",
+            ),
+            ("PUT", "/assets/1/client"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
+async fn ticket_places_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::ticket_places::config,
+        &[
+            ("GET", "/tickets/1/place"),
+            ("PUT", "/tickets/1/place"),
+            ("DELETE", "/tickets/1/place"),
+            ("POST", "/tickets/1/place/refresh"),
+            ("POST", "/tickets/1/place/keep"),
+            ("GET", "/tickets/1/place/brief"),
         ],
     )
     .await;
@@ -489,6 +590,8 @@ async fn users_config_routes_registered() {
             ("POST", "/users/1/addresses"),
             ("PUT", "/users/1/addresses/1"),
             ("DELETE", "/users/1/addresses/1"),
+            ("PUT", "/users/1/addresses/1/pin"),
+            ("DELETE", "/users/1/addresses/1/pin"),
             ("GET", "/admin/user-fields"),
             ("PUT", "/admin/user-fields"),
             ("GET", "/ldap/settings"),
@@ -534,6 +637,10 @@ async fn assets_config_routes_registered() {
             ("GET", "/assets/records"),
             ("GET", "/assets/records/facets"),
             ("GET", "/assets/records/export"),
+            // Literal beside `/assets/{id}`, which `{id:\d+}` keeps apart.
+            ("POST", "/assets/moves"),
+            ("GET", "/assets/standins"),
+            ("POST", "/assets/standins/1/end"),
             ("GET", "/assets/grouping-dataset"),
             ("POST", "/assets/rollouts"),
             ("GET", "/asset-kinds"),
@@ -576,6 +683,10 @@ async fn assets_config_routes_registered() {
             ("DELETE", "/assets/1/records/1"),
             ("PUT", "/assets/1/records/1/media"),
             ("POST", "/assets/1/records/1/replacement"),
+            ("GET", "/assets/1/place"),
+            ("GET", "/assets/1/moves"),
+            ("POST", "/assets/1/moves"),
+            ("POST", "/assets/1/standins"),
             ("GET", "/assets/1/timeline"),
             ("GET", "/assets/1/media"),
             ("POST", "/assets/1/media"),

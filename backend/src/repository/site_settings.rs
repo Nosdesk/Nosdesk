@@ -1,6 +1,7 @@
 use crate::db::DbConnection;
 use crate::models::{SiteSettings, UpdateSiteSettings};
 use crate::schema::site_settings;
+use crate::services::location::WorkspaceCountry;
 use diesel::prelude::*;
 use uuid::Uuid;
 
@@ -69,6 +70,15 @@ pub fn workspace_timezone(conn: &mut DbConnection) -> QueryResult<chrono_tz::Tz>
         None,
         zone.as_deref().unwrap_or("UTC"),
     ))
+}
+
+/// The pinned workspace's country and what gave it
+/// ([`crate::services::regional::resolve`]), the last hint for an address
+/// search. `None` when its regional settings say nothing, or it has no
+/// settings row. Reads without creating one.
+pub fn workspace_country(conn: &mut DbConnection) -> QueryResult<Option<WorkspaceCountry>> {
+    Ok(find_site_settings(conn)?
+        .and_then(|settings| crate::services::regional::resolve(&settings).country))
 }
 
 /// The domains the pinned workspace knows as its organisation's: those an

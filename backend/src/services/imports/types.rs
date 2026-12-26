@@ -22,6 +22,10 @@ pub enum ImportedRecords {
     Tickets(Vec<models::Ticket>),
     /// Records of work done; not indexed for search.
     AssetRecords(Vec<models::AssetRecord>),
+    /// The site each written row of a sites import made or changed, once
+    /// per row: a row that adds a location to a site writes the site's
+    /// search documents again too.
+    Sites(Vec<i32>),
 }
 
 /// A user written by the import, paired with its primary email so the
@@ -41,6 +45,7 @@ impl ImportedRecords {
             Self::Assets(v) => v.len(),
             Self::Tickets(v) => v.len(),
             Self::AssetRecords(v) => v.len(),
+            Self::Sites(v) => v.len(),
         }
     }
 
@@ -61,6 +66,8 @@ pub enum ImportType {
     /// Records of work done on assets: years of service history.
     #[serde(rename = "asset_records")]
     AssetRecords,
+    /// Sites and the locations inside them (location 1.2).
+    Sites,
 }
 
 impl ImportType {
@@ -70,6 +77,7 @@ impl ImportType {
             Self::Users => "users",
             Self::Tickets => "tickets",
             Self::AssetRecords => "asset_records",
+            Self::Sites => "sites",
         }
     }
 
@@ -79,6 +87,7 @@ impl ImportType {
             "users" => Some(Self::Users),
             "tickets" => Some(Self::Tickets),
             "asset_records" => Some(Self::AssetRecords),
+            "sites" => Some(Self::Sites),
             _ => None,
         }
     }

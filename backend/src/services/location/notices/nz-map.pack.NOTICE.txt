@@ -1,0 +1,3 @@
+© OpenStreetMap contributors, Overture Maps Foundation. https://www.openstreetmap.org/copyright
+Contains information from OpenStreetMap and Overture Maps, which is made available here under the Open Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/
+Built with the scripts at https://github.com/Nosdesk/woopwoop/tree/main/eval

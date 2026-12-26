@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::models::{Asset, AssetGroupRef, AssetUpdate, Group, NewAsset, User};
 use crate::repository;
 use crate::repository::groups as groups_repo;
+use crate::repository::places::PlaceReader;
 use crate::services::assets::projection::{self, VisibleAttributes};
 use crate::services::assets::{
     model_stamp, purchase_cost, validate_for_kind, AssetValidationError, SYNC_OWNED_ATTRIBUTE_KEYS,
@@ -23,26 +24,45 @@ use crate::services::imports::assets::{
 use crate::services::search::indexing_tasks;
 use crate::services::search::SearchService;
 
-/// Whether `auth` gets no assets: a requester in a workspace that shows
-/// requesters none (`site_settings.requester_asset_visibility`). Staff see
-/// every asset. A failed read hides them. Hidden reads as absent: a list
-/// leaves every asset out, and a route for one asset answers 404.
-pub(crate) fn assets_hidden_from(conn: &mut crate::db::DbConnection, auth: &AuthContext) -> bool {
-    !auth.can_handle_tickets()
-        && !repository::assets::requester_asset_visibility(conn)
-            .is_ok_and(|v| v == crate::models::RequesterAssetVisibility::All)
+/// Which assets `auth` gets (`repository::assets::asset_sight`): staff every
+/// one; a requester every one, their client's, or none, as the workspace
+/// shows requesters (`site_settings.requester_asset_visibility`). A failed
+/// read gets none. Hidden reads as absent: a list leaves the asset out, and
+/// a route for one asset answers 404.
+pub(crate) fn asset_sight_for(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+) -> repository::assets::AssetSight {
+    repository::assets::asset_sight(conn, &PlaceReader::from_auth(auth)).unwrap_or_else(|e| {
+        error!(error = ?e, "asset visibility unreadable; showing no asset");
+        repository::assets::AssetSight::none()
+    })
 }
 
-/// [`Error::NotFound`] when `auth` gets no assets, for a route about one
-/// asset, so its existing not-found arm answers.
-pub(crate) fn require_assets_visible(
+/// [`Error::NotFound`] when `auth` gets no asset at all, for a route about
+/// assets in general (the status picker), so its not-found arm answers.
+pub(crate) fn require_any_asset_visible(
     conn: &mut crate::db::DbConnection,
     auth: &AuthContext,
 ) -> Result<(), Error> {
-    if assets_hidden_from(conn, auth) {
+    if asset_sight_for(conn, auth).sees_none() {
         Err(Error::NotFound)
     } else {
         Ok(())
+    }
+}
+
+/// [`Error::NotFound`] when `auth` doesn't get asset `asset_id`, for a route
+/// about one asset, so its existing not-found arm answers.
+pub(crate) fn require_asset_visible(
+    conn: &mut crate::db::DbConnection,
+    auth: &AuthContext,
+    asset_id: i32,
+) -> Result<(), Error> {
+    if asset_sight_for(conn, auth).sees_asset(conn, asset_id)? {
+        Ok(())
+    } else {
+        Err(Error::NotFound)
     }
 }
 
@@ -58,7 +78,7 @@ pub(crate) fn strip_staff_asset_fields<'a>(
     if auth.can_handle_tickets() {
         return;
     }
-    let keys = VisibleAttributes::for_viewer(conn, false);
+    let keys = VisibleAttributes::for_reader(conn, &PlaceReader::from_auth(auth));
     strip_staff_asset_rows(assets, auth, &keys);
 }
 
@@ -83,7 +103,8 @@ fn visible_attributes(tc: &mut TenantConn, auth: &AuthContext) -> VisibleAttribu
     if auth.can_handle_tickets() {
         return VisibleAttributes::everything();
     }
-    tc.run(|conn| Ok::<_, Error>(VisibleAttributes::for_viewer(conn, false)))
+    let reader = PlaceReader::from_auth(auth);
+    tc.run(|conn| Ok::<_, Error>(VisibleAttributes::for_reader(conn, &reader)))
         .unwrap_or_else(|_| VisibleAttributes::nothing())
 }
 
@@ -169,6 +190,21 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         .route(
             "/assets/records/export",
             web::get().to(crate::handlers::asset_record_list::export),
+        )
+        // Move several assets at once. Literal, so `{id:\d+}` can't take it.
+        .route(
+            "/assets/moves",
+            web::post().to(crate::handlers::asset_places::bulk),
+        )
+        // Stand-ins: the swap history and a span's end. Literal, so
+        // `{id:\d+}` can't take them.
+        .route(
+            "/assets/standins",
+            web::get().to(crate::handlers::asset_standins::list),
+        )
+        .route(
+            "/assets/standins/{sid:\\d+}/end",
+            web::post().to(crate::handlers::asset_standins::end),
         )
         .route(
             "/assets/grouping-dataset",
@@ -343,6 +379,22 @@ pub fn config(cfg: &mut web::ServiceConfig) {
             web::post().to(crate::handlers::asset_replacement::carry_over),
         )
         .route(
+            "/assets/{id:\\d+}/place",
+            web::get().to(crate::handlers::asset_places::place),
+        )
+        .route(
+            "/assets/{id:\\d+}/moves",
+            web::get().to(crate::handlers::asset_places::list),
+        )
+        .route(
+            "/assets/{id:\\d+}/moves",
+            web::post().to(crate::handlers::asset_places::create),
+        )
+        .route(
+            "/assets/{id:\\d+}/standins",
+            web::post().to(crate::handlers::asset_standins::start),
+        )
+        .route(
             "/assets/{id:\\d+}/timeline",
             web::get().to(crate::handlers::asset_timeline::list_for_asset),
         )
@@ -462,7 +514,9 @@ pub struct AssetExportQuery {
     /// `snapshot` (default) exports current-state rows; `history` exports the
     /// lifecycle event log (one row per transition, ticket-correlated);
     /// `records` one row per asset record (staff only); `timeline` one row
-    /// per timeline entry.
+    /// per timeline entry; `moves` one row per move between places the
+    /// reader may see; `standins` one row per stand-in span, the swap
+    /// history (staff only).
     scope: Option<String>,
     /// `records` and `timeline`: records of this type only, by slug or id.
     /// A `records` export of one type has a column per type field.
@@ -537,6 +591,16 @@ pub struct AssetResponse {
     pub is_editable: bool,
     /// Linked catalog model, or null for a model-less asset.
     pub model_id: Option<i32>,
+    /// Where it is and usually lives: a site and a location inside it. Null
+    /// for a reader who can't see the site, who then gets no `location`
+    /// text either (see `assets_for_viewer`).
+    pub site_id: Option<i32>,
+    pub location_id: Option<i32>,
+    pub home_site_id: Option<i32>,
+    pub home_location_id: Option<i32>,
+    /// Whose equipment it is: a client. Null for a reader who isn't staff
+    /// unless they see the site it stands at.
+    pub client_id: Option<i32>,
 }
 
 /// A row of the paginated list: the asset, its open loan and its newest
@@ -635,6 +699,11 @@ impl AssetResponse {
             low_stock_threshold: device.low_stock_threshold.as_ref().map(|q| q.to_string()),
             is_editable,
             model_id,
+            site_id: device.site_id,
+            location_id: device.location_id,
+            home_site_id: device.home_site_id,
+            home_location_id: device.home_location_id,
+            client_id: device.client_id,
             primary_user,
             groups: groups.into_iter().map(GroupInfo::from).collect(),
             // Enriched by the list / detail callers; empty by default.
@@ -685,7 +754,8 @@ fn resolve_asset_user(u: &User, conn: &mut crate::db::DbConnection) -> UserInfo 
 }
 
 /// Assets as `auth` may see them. Staff get them whole. Anyone else gets no
-/// notes and none of the attributes `keys` keeps back (`staff_only_keys`).
+/// notes, none of the attributes `keys` keeps back (`staff_only_keys`), and no
+/// place of a site they can't see (nor the text of an asset at one).
 /// The people an asset names reach them only when `known` holds them
 /// (`directory::roster`): the embedded primary user then goes through
 /// `sync::user_projection`, as the user routes do (of someone else, the name
@@ -866,20 +936,25 @@ pub async fn calendar_overlay(
         kind: String,
         #[diesel(sql_type = diesel::sql_types::Date)]
         warranty_end_date: NaiveDate,
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Int4>)]
+        client_id: Option<i32>,
     }
     let rows: Result<Vec<WarrantyOverlayRow>, Error> = tc.run(|conn| {
         use diesel::RunQueryDsl;
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        diesel::sql_query(
-            "SELECT id, name, kind, NULLIF(attributes->>'warranty_end_date','')::date AS warranty_end_date \
+        let mut rows: Vec<WarrantyOverlayRow> = diesel::sql_query(
+            "SELECT id, name, kind, NULLIF(attributes->>'warranty_end_date','')::date AS warranty_end_date, client_id \
              FROM assets \
              WHERE NULLIF(attributes->>'warranty_end_date','')::date BETWEEN $1 AND $2",
         )
         .bind::<diesel::sql_types::Date, _>(start)
         .bind::<diesel::sql_types::Date, _>(end)
-        .load(conn)
+        .load(conn)?;
+        sight.retain(&mut rows, |row| row.client_id);
+        Ok(rows)
     });
     // The date is an attribute: only where the viewer's kind shows it.
     let visible = visible_attributes(&mut tc, &auth);
@@ -1087,10 +1162,12 @@ pub async fn create_rollout(
 /// Get all devices
 pub async fn get_all_devices(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        let devices = repository::get_all_devices(conn)?;
+        let mut devices = repository::get_all_devices(conn)?;
+        sight.retain(&mut devices, |a| a.client_id);
         Ok(devices_to_responses(conn, devices))
     });
 
@@ -1148,6 +1225,8 @@ pub async fn export_assets(
         Some("history") => ExportScope::History,
         Some("records") => ExportScope::Records,
         Some("timeline") => ExportScope::Timeline,
+        Some("moves") => ExportScope::Moves,
+        Some("standins") => ExportScope::Standins,
         _ => ExportScope::Snapshot,
     };
     let mut sources = match crate::handlers::asset_timeline::parse_sources(query.sources.as_deref())
@@ -1187,11 +1266,13 @@ pub async fn export_assets(
             ids: ids.as_deref(),
             visible: Some(&visible),
         };
-        let rows = if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        let mut rows = if sight.sees_none() {
             Vec::new()
         } else {
             repository::assets::list_for_export(conn, filters)?
         };
+        sight.retain(&mut rows, |a| a.client_id);
         let ids: Vec<i32> = rows.iter().map(|a| a.id).collect();
         let extra = match scope {
             ExportScope::Snapshot => ExportExtra::None,
@@ -1201,6 +1282,29 @@ pub async fn export_assets(
             }
             ExportScope::Records => {
                 records_export(conn, &auth, &ids, query.record_type.as_deref())?
+            }
+            ExportScope::Moves => {
+                let sight = crate::repository::places::access::site_sight(
+                    conn,
+                    &PlaceReader::from_auth(&auth),
+                )?;
+                ExportExtra::Moves(crate::repository::asset_places::moves_for_export(
+                    conn, &sight, &ids,
+                )?)
+            }
+            // The swap history is staff's: anyone else gets the columns.
+            ExportScope::Standins if !auth.can_handle_tickets() => ExportExtra::Standins {
+                spans: Vec::new(),
+                named: HashMap::new(),
+            },
+            ExportScope::Standins => {
+                let sight = crate::repository::places::access::site_sight(
+                    conn,
+                    &PlaceReader::from_auth(&auth),
+                )?;
+                let spans = crate::repository::asset_standins::for_export(conn, &sight, &ids)?;
+                let named = crate::repository::asset_standins::named_assets(conn, &spans)?;
+                ExportExtra::Standins { spans, named }
             }
             ExportScope::Timeline => {
                 // Only staff see records, so only theirs read the type.
@@ -1229,7 +1333,7 @@ pub async fn export_assets(
                         ]),
                         ..filter.clone()
                     };
-                    let viewer = crate::handlers::asset_timeline::viewer(&auth, true);
+                    let viewer = crate::handlers::asset_timeline::viewer(conn, &auth, true)?;
                     let probe = repository::asset_timeline::page(
                         conn,
                         &ids,
@@ -1283,6 +1387,8 @@ pub async fn export_assets(
         ExportExtra::History(_) => "asset-history",
         ExportExtra::Records { .. } => "asset-records",
         ExportExtra::Timeline(_) => "asset-timeline",
+        ExportExtra::Moves(_) => "asset-moves",
+        ExportExtra::Standins { .. } => "asset-standins",
     };
     // The snapshot's `status_label` column and the timeline's status details
     // name each named status.
@@ -1305,14 +1411,44 @@ pub async fn export_assets(
         ExportExtra::TooManyFieldChanges => Err("too many field changes".to_string()),
         ExportExtra::None if json => serde_json::to_vec(&rows).map_err(|e| e.to_string()),
         ExportExtra::None => {
-            let cost_headers = match tc.run(imports_assets::workspace_cost_headers) {
-                Ok(headers) => headers,
+            // The place columns name the sites the reader sees, which the
+            // rows' projection has already kept to.
+            let reader = PlaceReader::from_auth(&auth);
+            let columns = tc.run(|conn| {
+                Ok::<_, Error>((
+                    imports_assets::ExportHeaders::workspace(conn)?,
+                    crate::repository::places::placing::directory(conn, &reader)?,
+                ))
+            });
+            let (headers, places) = match columns {
+                Ok(columns) => columns,
                 Err(e) => {
                     error!(error = ?e, "Database error exporting assets");
                     return errors::internal("Failed to export assets");
                 }
             };
-            write_assets_csv(&rows, &status_labels, &cost_headers).map_err(|e| e.to_string())
+            write_assets_csv(&rows, &status_labels, &headers, &places).map_err(|e| e.to_string())
+        }
+        ExportExtra::Moves(moves) => {
+            let headers = crate::services::assets::moves_export::headers();
+            let cells = crate::services::assets::moves_export::rows(&moves, &by_id);
+            if json {
+                serde_json::to_vec(&imports_assets::cells_json(&headers, &cells))
+                    .map_err(|e| e.to_string())
+            } else {
+                imports_assets::write_cells_csv(&headers, &cells).map_err(|e| e.to_string())
+            }
+        }
+        ExportExtra::Standins { spans, named } => {
+            let headers = crate::services::assets::standins_export::headers();
+            let cells =
+                crate::services::assets::standins_export::rows(&spans, &named, chrono::Utc::now());
+            if json {
+                serde_json::to_vec(&imports_assets::cells_json(&headers, &cells))
+                    .map_err(|e| e.to_string())
+            } else {
+                imports_assets::write_cells_csv(&headers, &cells).map_err(|e| e.to_string())
+            }
         }
         ExportExtra::History(events) if json => {
             serde_json::to_vec(&build_history_rows(&rows, &events)).map_err(|e| e.to_string())
@@ -1384,6 +1520,8 @@ enum ExportScope {
     History,
     Records,
     Timeline,
+    Moves,
+    Standins,
 }
 
 /// What the records export reads besides the assets and records.
@@ -1406,6 +1544,13 @@ enum ExportExtra {
         lookups: RecordLookups,
     },
     Timeline(Vec<crate::handlers::asset_timeline::Projected>),
+    /// The moves of the exported assets the reader may see.
+    Moves(Vec<crate::models::AssetMove>),
+    /// The stand-in spans of the exported assets, and both sides' names.
+    Standins {
+        spans: Vec<crate::models::AssetStandin>,
+        named: HashMap<i32, crate::repository::asset_timeline::AssetRef>,
+    },
     /// The timeline export named field changes and there are more than
     /// [`FIELD_EXPORT_CAP`] of them in its window.
     TooManyFieldChanges,
@@ -1506,7 +1651,7 @@ fn timeline_entries(
     ticket_details: bool,
     reads_audit: bool,
 ) -> Result<Vec<crate::handlers::asset_timeline::Projected>, Error> {
-    let viewer = crate::handlers::asset_timeline::viewer(auth, reads_audit);
+    let viewer = crate::handlers::asset_timeline::viewer(conn, auth, reads_audit)?;
     let page = repository::asset_timeline::page(conn, asset_ids, &viewer, filter, None, None)?;
     crate::handlers::asset_timeline::project(conn, auth, page.entries, ticket_details)
 }
@@ -1523,7 +1668,7 @@ pub async fn record_card(
     let asset_id = path.into_inner();
     let ticket_details = crate::handlers::asset_timeline::reads_tickets(&req);
     let result = tc.run(|conn| {
-        require_assets_visible(conn, &auth)?;
+        require_asset_visible(conn, &auth, asset_id)?;
         let asset = repository::get_device_by_id(conn, asset_id)?;
         // The card is the asset's history, not its audit trail: no field
         // changes.
@@ -1574,11 +1719,17 @@ pub async fn record_card(
 
 /// Get distinct non-empty asset locations for filters and form suggestions.
 pub async fn get_asset_locations(mut tc: TenantConn, auth: AuthContext) -> impl Responder {
+    let sites = visible_attributes(&mut tc, &auth).location_text_sites();
     match tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        crate::repository::assets::list_asset_locations(conn)
+        crate::repository::assets::list_asset_locations(
+            conn,
+            sites.as_deref(),
+            sight.owners().as_deref(),
+        )
     }) {
         Ok(locations) => HttpResponse::Ok().json(
             locations
@@ -1668,7 +1819,8 @@ pub async fn get_paginated_devices(
     };
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok((Vec::new(), 0));
         }
         let ids = match import {
@@ -1691,6 +1843,7 @@ pub async fn get_paginated_devices(
             low_stock,
             ids.as_deref(),
             &keys,
+            &sight,
         )?;
         let mut extras = Vec::with_capacity(devices.len());
         let devices: Vec<Asset> = devices
@@ -1757,7 +1910,7 @@ pub async fn get_device_by_id(
     let device_id = path.into_inner();
 
     let result = tc.run(|conn| {
-        require_assets_visible(conn, &auth)?;
+        require_asset_visible(conn, &auth, device_id)?;
         let device = repository::get_device_by_id(conn, device_id)?;
         let user = device
             .primary_user_uuid
@@ -1810,10 +1963,12 @@ pub async fn get_user_devices(
     };
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok(Vec::new());
         }
-        let devices = crate::repository::assets::get_devices_for_user(conn, &user_uuid)?;
+        let mut devices = crate::repository::assets::get_devices_for_user(conn, &user_uuid)?;
+        sight.retain(&mut devices, |a| a.client_id);
         Ok(devices_to_responses(conn, devices))
     });
 
@@ -2443,7 +2598,8 @@ pub async fn get_paginated_devices_excluding(
     let search = query.search.clone();
 
     let result = tc.run(|conn| {
-        if assets_hidden_from(conn, &auth) {
+        let sight = asset_sight_for(conn, &auth);
+        if sight.sees_none() {
             return Ok((Vec::new(), 0));
         }
         let (devices, total_count) =
@@ -2453,6 +2609,7 @@ pub async fn get_paginated_devices_excluding(
                 page_size,
                 search.as_deref(),
                 &exclude_ids,
+                &sight,
             )?;
         let device_responses = devices_to_responses(conn, devices);
         Ok((device_responses, total_count))

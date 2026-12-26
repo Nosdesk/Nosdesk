@@ -203,7 +203,7 @@ pub async fn list_for_asset(
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = query.offset.unwrap_or(0).max(0);
     match tc.run(|conn| {
-        crate::handlers::assets::require_assets_visible(conn, &auth)?;
+        crate::handlers::assets::require_asset_visible(conn, &auth, asset_id)?;
         repo::list_for_asset(conn, asset_id, limit, offset)
     }) {
         Ok(mut rows) => {

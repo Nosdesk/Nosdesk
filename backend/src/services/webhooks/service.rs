@@ -44,6 +44,25 @@ fn outward_data(event_type: &str, data: &serde_json::Value) -> serde_json::Value
     data
 }
 
+/// A sync event's data as its delivery row keeps it. A place event is built
+/// here from an allow-list of ids and names ([`super::places`]): its sync
+/// record carries a business site's address and pin, and no names. Anything
+/// else is kept as the event log has it, a `user.*` event by key alone, and
+/// [`as_sent`] fills the person in at each attempt.
+///
+/// `sync_event_type` is the row's own type, which `webhook_type` maps from.
+/// The drain reads past row security, so a read here names `workspace_id`.
+fn stored_data(
+    conn: &mut crate::db::DbConnection,
+    workspace_id: i32,
+    webhook_type: WebhookEventType,
+    sync_event_type: &str,
+    data: &serde_json::Value,
+) -> diesel::QueryResult<serde_json::Value> {
+    let place = super::places::payload(conn, workspace_id, webhook_type, sync_event_type, data)?;
+    Ok(place.unwrap_or_else(|| data.clone()))
+}
+
 /// The envelope as it goes out: `payload` with a `user.*` person's current
 /// row in place of the key the delivery row keeps. The delivery row stores
 /// the envelope as the event log has it, so it holds no one's name or
@@ -256,11 +275,13 @@ impl WebhookService {
                 if subscribers.is_empty() {
                     continue;
                 }
+                // Built only for a workspace with subscribers: a place
+                // event's names are read here.
                 let payload = WebhookPayload {
                     id: Uuid::now_v7(),
                     event_type: event_type_str.to_string(),
                     timestamp: Utc::now(),
-                    data: outward_data(event_type_str, data),
+                    data: stored_data(conn, *workspace_id, webhook_type, event_type, data)?,
                 };
                 for webhook in subscribers {
                     pending.push((

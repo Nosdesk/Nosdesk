@@ -10,8 +10,9 @@
 //! The bootstrap streams the bounded, every-view-needs-it aggregates
 //! up front: `workflow_state`, `user` (the workspace's people) and
 //! `asset` (always), plus `documentation_collection` /
-//! `documentation_page` and `project` / `project_ticket` when the
-//! workspace grant is present. Documentation
+//! `documentation_page`, `site` / `site_location` / `site_contact`, the
+//! live `asset_standin`s and `project` / `project_ticket` when the workspace
+//! grant is present. Documentation
 //! rows are visibility-filtered per caller (they are emitted to the
 //! workspace group but readable per page/collection grant). Tickets,
 //! comments, and attachments stay lazy-loaded through `useReference`
@@ -249,7 +250,13 @@ fn stream_bootstrap_inner(
                 "approvals_enabled": capabilities.approvals_enabled,
                 "approvals_held": capabilities.approvals_held,
                 "assets_visible": capabilities.assets_visible,
+                "assets_scope": capabilities.assets_scope,
                 "features": capabilities.features,
+                "has_sites": capabilities.has_sites,
+                "has_site_locations": capabilities.has_site_locations,
+                "has_ticket_places": capabilities.has_ticket_places,
+                "has_clients": capabilities.has_clients,
+                "has_standins": capabilities.has_standins,
                 "snapshot_max_age_secs": super::snapshot_max_age_secs(),
                 "exchange_rates": exchange_rates,
             }
@@ -333,9 +340,15 @@ fn stream_bootstrap_inner(
     // lookup, and the count is bounded (~hundreds in the wild),
     // not unbounded like tickets. The row is the live event payload,
     // so bootstrap and incremental updates carry the same fields. A
-    // requester gets none when the workspace shows requesters no assets.
+    // requester gets only the assets the workspace shows them
+    // (`repository::assets::asset_sight`): every one, their client's, or
+    // none.
     let asset_rows: Vec<Asset> = if capabilities.assets_visible {
-        assets::table.order(assets::name.asc()).load(conn)?
+        capabilities
+            .asset_sight
+            .narrow(assets::table.into_boxed())
+            .order(assets::name.asc())
+            .load(conn)?
     } else {
         Vec::new()
     };
@@ -451,6 +464,52 @@ fn stream_bootstrap_inner(
                     "updated_at": p.updated_at,
                 }),
             )?;
+        }
+    }
+
+    // Places: every site, location and client the viewer's places reader
+    // opens to them (a requester's client's, staff every one), and the site
+    // contacts for staff, with the workspace grant. The rows are the live
+    // emits' payloads: no notes, and no address or pin of a residential
+    // site.
+    if want_all {
+        let places = viewer.places();
+        for (model, rows) in [
+            (
+                "client",
+                crate::repository::places::clients::snapshot_rows(conn, &places)?,
+            ),
+            (
+                "site",
+                crate::repository::places::sites::snapshot_rows(conn, &places)?,
+            ),
+            (
+                "site_location",
+                crate::repository::places::locations::snapshot_rows(conn, &places)?,
+            ),
+            (
+                "site_contact",
+                crate::repository::places::contacts::snapshot_rows(conn, &places)?,
+            ),
+            // Ids and flags only: the copied address and pin stay over
+            // REST.
+            (
+                "ticket_place",
+                crate::repository::places::ticket_places::snapshot_rows(conn, &places)?,
+            ),
+            // The live stand-ins, for staff: ids, the place's ids and the
+            // dates, no free text.
+            (
+                "asset_standin",
+                crate::repository::asset_standins::snapshot_rows(conn, &places)?,
+            ),
+        ] {
+            for mut row in rows {
+                if let Some(fields) = row.as_object_mut() {
+                    fields.insert("__model__".into(), json!(model));
+                }
+                send(tx, row)?;
+            }
         }
     }
 
@@ -692,6 +751,7 @@ fn stream_bootstrap_inner(
                 "requester_uuid": t.requester_uuid,
                 "assignee_uuid": t.assignee_uuid,
                 "category_id": t.category_id,
+                "client_id": t.client_id,
                 "triage_state": t.triage_state,
                 "spam_suspected": t.spam_suspected,
                 "approval_state": t.approval_state,
@@ -743,7 +803,7 @@ fn stream_bootstrap_inner(
             conn,
             &detail_ticket_ids,
             viewer.ctx.sees_all(),
-            capabilities.assets_visible,
+            &capabilities.asset_sight,
             tx,
         )?;
     }
@@ -763,7 +823,7 @@ fn stream_ticket_detail_extras(
     conn: &mut crate::db::DbConnection,
     ticket_ids: &[i32],
     sees_all: bool,
-    assets_visible: bool,
+    asset_sight: &crate::repository::assets::AssetSight,
     tx: &Sink,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Restricted viewers see only public comments on their visible
@@ -825,12 +885,17 @@ fn stream_ticket_detail_extras(
         }
     }
 
-    let asset_links: Vec<TicketAsset> = if assets_visible {
-        ticket_assets::table
-            .filter(ticket_assets::ticket_id.eq_any(ticket_ids))
-            .load(conn)?
-    } else {
+    // The links to the assets the viewer gets.
+    let asset_links: Vec<TicketAsset> = if asset_sight.sees_none() {
         Vec::new()
+    } else {
+        let mut links: Vec<TicketAsset> = ticket_assets::table
+            .filter(ticket_assets::ticket_id.eq_any(ticket_ids))
+            .load(conn)?;
+        let ids: Vec<i32> = links.iter().map(|l| l.asset_id).collect();
+        let shown = asset_sight.visible_ids(conn, &ids)?;
+        links.retain(|l| shown.contains(&l.asset_id));
+        links
     };
     for ta in asset_links {
         send(

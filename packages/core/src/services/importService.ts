@@ -2,7 +2,7 @@ import type { useQueryCache } from '@pinia/colada'
 import apiClient from '../apiClient'
 import { fileNameFromDisposition } from '../utils/contentDisposition'
 
-export type ImportJobType = 'assets' | 'users' | 'tickets' | 'asset_records'
+export type ImportJobType = 'assets' | 'users' | 'tickets' | 'asset_records' | 'sites'
 
 /** A template download's file format. */
 export type ImportTemplateFormat = 'csv' | 'xlsx'
