@@ -100,6 +100,8 @@ export interface Asset {
     role?: string;
     avatar_url?: string | null;
     avatar_thumb?: string | null;
+    /** Set when the person was erased; `name` is then empty. */
+    erased_at?: string | null;
   } | null;
   /** Directory-group memberships (Intune/Entra-synced or manual). */
   groups?: AssetGroup[];

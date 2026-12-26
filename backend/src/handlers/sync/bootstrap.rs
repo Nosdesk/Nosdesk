@@ -859,6 +859,7 @@ fn stream_ticket_detail_extras(
                 // must travel with the bootstrap so the pool-native view
                 // picks inline vs iframe correctly without a REST fetch.
                 "render_kind": c.render_kind,
+                "via": c.via,
                 "created_at": c.created_at,
             }),
         )?;

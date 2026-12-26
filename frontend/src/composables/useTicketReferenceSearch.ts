@@ -4,9 +4,11 @@
  * The workspace pool already holds every ticket the agent can see, so
  * this is a synchronous filter over it: no request, no debounce, no
  * cancellation. A numeric query matches ticket numbers by prefix (an
- * exact number first); anything else matches the title.
+ * exact number first); anything else matches the title. The ticket being
+ * written on is left out, exact number included: it can't refer to itself.
  */
 import { computed, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue'
+import { useCurrentTicketId } from '@/composables/currentTicket'
 import { useSyncTicketsStore, type SyncTicket } from '@/sync/stores/tickets'
 import { ticketNumber } from '@/utils/ticketNumbers'
 
@@ -17,10 +19,11 @@ export function useTicketReferenceSearch(
   limit = DEFAULT_LIMIT,
 ): ComputedRef<SyncTicket[]> {
   const all = useSyncTicketsStore().all()
+  const currentId = useCurrentTicketId()
   return computed(() => {
     const q = toValue(query).trim()
     if (!q) return []
-    const pool = all.value
+    const pool = all.value.filter((t) => t.id !== currentId.value)
     if (/^\d+$/.test(q)) {
       const exact = pool.find((t) => String(ticketNumber(t)) === q)
       const prefix = pool

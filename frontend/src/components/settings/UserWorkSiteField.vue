@@ -17,7 +17,8 @@ archived site stays theirs and says so.
 import { computed, ref } from 'vue'
 import { useFluent } from 'fluent-vue'
 import * as pool from '@nosdesk/core/sync/pool'
-import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
+import { useAggregate } from '@nosdesk/core/sync/composables'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { clientsService } from '@nosdesk/core/services/clientsService'
 import type { SiteRow } from '@nosdesk/core/types/places'
 import AlertMessage from '@/components/common/AlertMessage.vue'
@@ -25,7 +26,7 @@ import PlacePath from '@/components/places/PlacePath.vue'
 import PlaceField from '@/components/places/picker/PlaceField.vue'
 import { fitsWorkSite, type SiteChoice } from '@/components/places/picker/pickerModel'
 import { useClients } from '@/composables/useClients'
-import { useWorkSites, type WorkSiteFields } from '@/composables/useWorkSites'
+import { useWorkSites } from '@/composables/useWorkSites'
 import { extractErrorMessage } from '@/utils/errors'
 
 const props = withDefaults(
@@ -44,7 +45,7 @@ const clients = useClients()
 const { placeOf } = useWorkSites()
 const sites = useAggregate<SiteRow>('site')
 
-const row = useEntity<WorkSiteFields & { client_id?: number | null }>('user', () => props.uuid)
+const row = computed(() => readPerson(props.uuid))
 const place = computed(() => placeOf(row.value))
 const parts = computed(() => (place.value ? place.value.choice.label.split(' › ').map((name) => ({ name })) : []))
 const placePage = computed(() => {

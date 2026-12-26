@@ -1544,7 +1544,7 @@ admin-nav-categories-title = Catégories
 admin-nav-categories-description = Configurez les catégories de tickets et leur visibilité par groupe
 # MACHINE TRANSLATION, pending native review
 admin-nav-rules-title = Règles
-admin-nav-rules-description = Des étapes que les agents appliquent à un ticket en une fois, depuis son bouton Actions
+admin-nav-rules-description = Des étapes qui s'exécutent sur les tickets, d'elles-mêmes ou quand un agent les applique
 admin-nav-workflow-title = Workflow
 admin-nav-workflow-description = Ajoutez des états de ticket nommés dans les catégories de workflow standard
 admin-nav-sla-title = SLA
@@ -6862,6 +6862,8 @@ ticket-activity-show-less = Afficher moins
 ticket-activity-actor-someone = Quelqu'un
 ticket-activity-actor-system = Système
 # MT: pending native review
+actor-via-mcp = via MCP
+actor-via-mcp-title = Effectué par un agent IA connecté à Nosdesk avec l'accès de cette personne
 ticket-activity-actor-support = Support Nosdesk
 ticket-activity-actor-sender = Expéditeur
 ticket-activity-actor-email-aria = Expéditeur de l'e-mail
@@ -8943,7 +8945,9 @@ gantt-dependencies-failed = Le chargement des dépendances a échoué ; les flè
 gantt-retry = Réessayer
 user-cell-missing-tooltip = Cet utilisateur n'existe plus
 user-cell-unknown = Inconnu
-user-settings-managing-for = Gestion des paramètres pour
+# $name and $email are placed by the page, which styles them.
+user-settings-managing = Gestion des paramètres pour { $name } ({ $email })
+user-settings-managing-no-email = Gestion des paramètres pour { $name }
 user-settings-groups-title = Groupes
 user-settings-role-management-title = Gestion des rôles
 # user-settings-cp-managed-* (machine, à relire par un locuteur natif).
@@ -9387,7 +9391,7 @@ route-title-admin-rules-edit = Modifier la règle
 
 # Règles et boîte de dialogue Actions des tickets, textes revus (machine, à relire par un locuteur natif).
 admin-rules-title = Règles
-admin-rules-help-intro = Une règle est un ensemble d'étapes, comme une réponse et un changement de priorité, que les agents appliquent à un ticket en une fois depuis son bouton Actions.
+admin-rules-help-intro = Une règle est un ensemble d'étapes, comme une réponse et un changement de priorité. Elle peut s'exécuter d'elle-même quand quelque chose se passe sur un ticket, ou un agent peut l'appliquer à la main.
 admin-rules-new-cta = Nouvelle règle
 admin-rules-activity-cta = Activité récente
 admin-rules-search-placeholder = Rechercher une règle par nom
@@ -9411,7 +9415,7 @@ admin-rules-col-fire-count = Exécutions
 admin-rules-last-fired-never = Jamais
 admin-rules-empty-title = Aucune règle pour le moment
 admin-rules-empty-archived = Aucune règle archivée.
-admin-rules-empty-hint = Partez d'une règle toute faite ou créez la vôtre. Les agents appliquent les règles aux tickets depuis le bouton Actions.
+admin-rules-empty-hint = Partez d'une règle toute faite ou créez la vôtre, puis choisissez quand elle s'exécute.
 admin-rules-error-load = Impossible de charger la liste des règles.
 admin-rules-error-archive = Impossible d'archiver cette règle.
 admin-rules-error-restore = Impossible de restaurer cette règle.
@@ -9424,11 +9428,11 @@ admin-rules-archive-confirm-body = { $name } n'apparaîtra plus dans Actions sur
 admin-rules-archive-confirm-button = Archiver
 
 admin-rules-activity-title = Activité des règles
-admin-rules-activity-help = Chaque fois qu'un agent applique une règle, une ligne s'ajoute ici. Ouvrez une ligne pour voir ce que la règle a fait.
+admin-rules-activity-help = Chaque fois qu'une règle s'exécute, une ligne s'ajoute ici. Ouvrez une ligne pour voir ce que la règle a fait.
 admin-rules-activity-back = Retour aux règles
 admin-rules-activity-error-load = Impossible de charger le journal d'activité.
 admin-rules-activity-empty-title = Aucune activité pour le moment
-admin-rules-activity-empty-hint = Les exécutions apparaissent ici dès qu'un agent applique une règle.
+admin-rules-activity-empty-hint = Les exécutions apparaissent ici dès qu'une règle s'est exécutée.
 admin-rules-activity-filter-all = Tous les statuts
 admin-rules-activity-limit = Dernier { $n }
 admin-rules-activity-inspector-empty = Rien n'a été enregistré pour cette exécution.

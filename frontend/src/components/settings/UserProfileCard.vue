@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import AssetImg from "@/components/common/AssetImg.vue";
 import { ref, computed, watch } from "vue";
 import { RouterLink } from "vue-router";
@@ -757,7 +758,7 @@ const getRoleDisplayName = (role: string) => {
                         <!-- Name with pronouns inline -->
                         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                             <h2 class="text-2xl font-semibold text-primary">
-                                {{ displayUser?.name || $t('settings-profile-unknown-user') }}
+                                {{ personName(displayUser, $t('settings-profile-unknown-user')) }}
                             </h2>
                             <span
                                 v-if="showPronouns && displayUser?.pronouns"

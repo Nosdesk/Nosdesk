@@ -5,6 +5,7 @@
  * (rendered from the user-field schema via DynamicAttributeForm). Directory-
  * synced fields render read-only. Phones + addresses are separate cards.
  */
+import { personName } from '@nosdesk/core/utils/personName';
 import { computed, onMounted, ref } from 'vue';
 import { useFluent } from 'fluent-vue';
 
@@ -188,7 +189,7 @@ async function save(): Promise<void> {
           :placeholder="t('user-contact-manager-placeholder')"
           @update:model-value="saveManager"
         />
-        <span v-else class="text-sm text-secondary">{{ manager?.name }}</span>
+        <span v-else class="text-sm text-secondary">{{ personName(manager) }}</span>
       </div>
 
       <!-- Synced custom fields (read-only) -->

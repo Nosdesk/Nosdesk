@@ -15,7 +15,7 @@ once the workspace has a client.
 import { computed, ref } from 'vue'
 import { useFluent } from 'fluent-vue'
 import * as pool from '@nosdesk/core/sync/pool'
-import { useEntity } from '@nosdesk/core/sync/composables'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { clientsKeys, clientsService } from '@nosdesk/core/services/clientsService'
 import type { ClientSource } from '@nosdesk/core/types/clients'
 import AlertMessage from '@/components/common/AlertMessage.vue'
@@ -30,7 +30,7 @@ const { $t } = useFluent()
 const queryCache = useWorkspaceQueryCache()
 const { nameOf } = useClients()
 
-const row = useEntity<{ uuid: string; client_id?: number | null }>('user', () => props.uuid)
+const row = computed(() => readPerson(props.uuid))
 const clientId = computed(() => row.value?.client_id ?? null)
 
 /** How they came to belong, once this page has changed it. The pool

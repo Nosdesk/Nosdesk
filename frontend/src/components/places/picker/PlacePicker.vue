@@ -20,7 +20,8 @@ the list also says whether that is someone's home.
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
-import { useAggregate, useEntity } from '@nosdesk/core/sync/composables'
+import { useAggregate } from '@nosdesk/core/sync/composables'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { locationService, type LocationSearchResult } from '@nosdesk/core/services/locationService'
 import { placesService } from '@nosdesk/core/services/placesService'
 import { listUserAddresses, type UserAddress } from '@nosdesk/core/services/userContactService'
@@ -156,10 +157,7 @@ const addresses = computed<UserAddress[]>(() =>
 
 /** Where the requester works, from their row in the pool: staff are sent
  *  it, so it leads the requester's group with no request of its own. */
-const requesterRow = useEntity<{ work_site_id?: number | null; work_location_id?: number | null }>(
-  'user',
-  () => props.requester?.uuid ?? null,
-)
+const requesterRow = computed(() => readPerson(props.requester?.uuid))
 const workSite = computed(() => {
   const siteId = requesterRow.value?.work_site_id
   return siteId == null ? null : { siteId, locationId: requesterRow.value?.work_location_id ?? null }

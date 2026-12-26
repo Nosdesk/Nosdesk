@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /// <reference types="node" />
+import { isErased } from '@nosdesk/core/utils/personName';
 import LinkButton from '@/components/common/LinkButton.vue'
 import Button from '@/components/common/Button.vue'
 import { computed, onMounted, onUnmounted, watch, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useFluent } from "fluent-vue";
 import { useAuthStore } from "@/stores/auth";
+import { provideCurrentTicketId } from '@/composables/currentTicket';
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
 import { PRIORITY_OPTIONS } from "@nosdesk/core/constants/ticketOptions";
 import { categoryService } from "@nosdesk/core/services/categoryService";
@@ -173,6 +175,9 @@ const {
     removeDevice,
     recordView,
 } = useTicketDetail(ticketId, categories);
+
+// So the `#` pickers below don't offer the ticket being written on.
+provideCurrentTicketId(ticketId);
 
 // `error` is set when a subscribed ticket never lands in the pool
 // (deleted, or no read access — the bootstrap silently streams
@@ -417,7 +422,8 @@ const brandingStore = useBrandingStore();
 const templateVars = computed<TemplateVars>(() => ({
     ticket_id: ticket.value?.number,
     ticket_title: ticket.value?.title ?? '',
-    customer_name: ticket.value?.requester_user?.name ?? '',
+    // "Erased person" is a label, not a name to greet someone by.
+    customer_name: isErased(ticket.value?.requester_user) ? '' : (ticket.value?.requester_user?.name ?? ''),
     tech_name: authStore.user?.name ?? '',
     app_name: brandingStore.appName,
 }));

@@ -1,3 +1,4 @@
+import type { UserInfo } from '../types/user';
 import { logger } from '../utils/logger';
 import apiClient from '../apiClient';
 
@@ -37,12 +38,7 @@ export interface Collection {
   updated_at: string;
 }
 
-export interface VisibleUser {
-  uuid: string;
-  name: string;
-  avatar_url?: string | null;
-  avatar_thumb?: string | null;
-}
+export type VisibleUser = UserInfo;
 
 export interface CollectionWithDetails extends Collection {
   visible_to_groups: Array<{ id: number; name: string }>;

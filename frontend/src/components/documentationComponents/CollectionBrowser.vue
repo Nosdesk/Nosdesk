@@ -11,6 +11,8 @@ import { RouterLink } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { reorderCollections } from '@nosdesk/core/services/collectionService'
 import * as pool from '@nosdesk/core/sync/pool'
+import { readPerson } from '@nosdesk/core/sync/people'
+import { isErased } from '@nosdesk/core/utils/personName'
 import {
   useSyncDocsStore,
   isActivePage,
@@ -80,15 +82,15 @@ function pageCount(collection: DocCollectionRow): number {
 
 /**
  * Who a restricted collection is open to. People are named from the pool;
- * one it no longer holds (their account was erased) is left out.
+ * one it doesn't hold, or who was erased, is left out.
  */
 function audienceLabel(collection: DocCollectionRow): string {
   // A server older than this client (mid rolling deploy) sends no grants;
   // the row still shows, as plainly restricted.
   const groups = collection.grants?.groups ?? []
   const users = (collection.grants?.users ?? [])
-    .map((uuid) => pool.get<{ name: string }>('user', uuid))
-    .filter((u) => u != null)
+    .map((uuid) => readPerson(uuid))
+    .filter((u) => u != null && !isErased(u))
 
   if (groups.length === 0 && users.length === 0) {
     return t('docs-collection-browser-restricted-badge')

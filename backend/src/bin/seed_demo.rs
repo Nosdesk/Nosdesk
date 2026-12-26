@@ -553,6 +553,7 @@ fn seed(
                     raw_source_uri: None,
                     render_kind: None,
                     client_id: None,
+                    via: None,
                 },
                 None,
             )?;

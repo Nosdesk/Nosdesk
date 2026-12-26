@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
@@ -292,7 +293,7 @@ const groupAxes: GroupAxisDef<Asset>[] = [
       const uuid = asset.primary_user?.uuid ?? '__unassigned'
       return {
         key: `user:${uuid}`,
-        label: asset.primary_user?.name ?? t('assets-list-unassigned'),
+        label: personName(asset.primary_user, t('assets-list-unassigned')),
       }
     },
   },

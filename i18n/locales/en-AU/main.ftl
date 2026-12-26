@@ -4554,7 +4554,6 @@ gantt-today = Today
 gantt-title = Gantt
 user-cell-missing-tooltip = This user is no longer around
 user-cell-unknown = Unknown
-user-settings-managing-for = Managing settings for
 user-settings-groups-title = Groups
 user-settings-role-management-title = Role management
 user-settings-account-setup-title = Account setup

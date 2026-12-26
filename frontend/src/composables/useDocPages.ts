@@ -13,7 +13,7 @@
  * showed it (the old REST mappers passed `content: ''` too).
  */
 import { computed, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue'
-import * as pool from '@nosdesk/core/sync/pool'
+import { readPerson } from '@nosdesk/core/sync/people'
 import {
   useSyncDocsStore,
   buildPageTree,
@@ -22,33 +22,11 @@ import {
   type DocPageNode,
 } from '@nosdesk/core/sync/stores/documentation'
 import type { Page } from '@nosdesk/core/services/documentationService'
-import type { UserInfo, PlatformRole } from '@nosdesk/core/types/user'
-import type { WorkspaceRole } from '@nosdesk/core/types/workspace'
-
-interface PoolUser {
-  uuid: string
-  name: string
-  email: string
-  platform_role: PlatformRole
-  workspace_role?: WorkspaceRole | null
-  avatar_url?: string | null
-  avatar_thumb?: string | null
-}
+import type { UserInfo } from '@nosdesk/core/types/user'
 
 /** Resolve a user uuid against the user pool into a `UserInfo`. */
 function resolveUser(uuid: string | null | undefined): UserInfo | undefined {
-  if (!uuid) return undefined
-  const u = pool.get<PoolUser>('user', uuid)
-  if (!u) return undefined
-  return {
-    uuid: u.uuid,
-    name: u.name,
-    email: u.email,
-    platform_role: u.platform_role,
-    workspace_role: u.workspace_role ?? null,
-    avatar_url: u.avatar_url ?? null,
-    avatar_thumb: u.avatar_thumb ?? null,
-  }
+  return readPerson(uuid) ?? undefined
 }
 
 /** Adapt a pool page row (+ optional children) to the `Page` DTO. */

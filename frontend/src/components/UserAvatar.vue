@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { erasedPersonLabel, isErased, unseenPersonLabel } from '@nosdesk/core/utils/personName'
+import { unseenPersonLabel } from '@nosdesk/core/utils/personName'
 import { isUnresolvedUser } from '@/sync/unresolvedUsers'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useReference } from '@nosdesk/core/sync/composables'
+import { usePerson } from '@nosdesk/core/sync/people'
 import { assetUrl } from '@nosdesk/core/transport'
-import type { User } from '@nosdesk/core/types/user'
+import { isErased } from '@nosdesk/core/utils/personName'
+import Icon from '@/components/common/Icon.vue'
 
 interface Props {
   /** UUID of the user to render. When set, the user's name and
@@ -42,19 +43,22 @@ const props = withDefaults(defineProps<Props>(), {
 const router = useRouter()
 
 // Live row from the sync pool. Null while the row hasn't loaded
-// or when uuid is unset; useReference batches and dispatches the
+// or when uuid is unset; usePerson batches and dispatches the
 // lazy fetch when a referenced uuid isn't already in the pool.
-const liveUser = useReference<User>('user', () => props.uuid ?? null)
+const liveUser = usePerson(() => props.uuid)
 
-// "Erased person" for an erased row only. A key the server won't resolve
+// An erased person's name is already "Erased person". A key the server won't resolve
 // for this viewer (someone a requester may not know of, a former colleague
 // named only by key) reads "Someone", never a blank name and "?".
 const displayName = computed<string>(() => {
-  if (isErased(liveUser.value)) return erasedPersonLabel()
   const name = liveUser.value?.name || props.fallbackName || ''
   if (name) return name
   return isUnresolvedUser(props.uuid) ? unseenPersonLabel() : ''
 })
+
+// "Erased person" is a label, not a name, so it has no initials: the circle
+// shows a plain person instead of what would read as someone called E.P.
+const erased = computed(() => isErased(liveUser.value))
 
 // Pick between the 48x48 `avatar_thumb` and the 200x200
 // `avatar_url`. Small chips upscale the thumb cleanly; the
@@ -131,6 +135,11 @@ const sizeClasses = computed(() => {
     xl: { base: 'h-14 w-14', text: 'text-2xl' },
     full: { base: 'w-full h-full', text: 'text-4xl' }
   }
+  return sizes[props.size] || sizes.md
+})
+
+const erasedIconSize = computed(() => {
+  const sizes = { xxs: 'xs', xs: 'xs', sm: 'sm', md: 'sm', lg: 'md', xl: 'xl', full: '2xl' } as const
   return sizes[props.size] || sizes.md
 })
 
@@ -220,6 +229,13 @@ const onImgMount = (el: unknown) => {
           class="w-full h-full rounded-full bg-surface-alt animate-pulse"
           aria-hidden="true"
         />
+        <div
+          v-else-if="erased"
+          key="erased"
+          class="w-full h-full rounded-full bg-surface-alt text-secondary flex items-center justify-center"
+        >
+          <Icon name="user" :size="erasedIconSize" />
+        </div>
         <!-- Initials: the base layer under a photo, and all there is without
              one. With a photo, screen readers get its alt text instead, and
              the initials go once it has faded in. -->

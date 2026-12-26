@@ -388,9 +388,28 @@ pub struct TicketActivityRow {
     pub groups: Vec<Option<String>>,
 }
 
+/// A timeline entry as sent: the history row, and how its actor made the
+/// change when not in the app themselves, worked out here so the client never
+/// parses `actor_ref`.
+#[derive(Debug, Serialize)]
+pub struct TicketActivityEvent {
+    #[serde(flatten)]
+    pub row: TicketActivityRow,
+    pub via: Option<crate::sync::actor::ActorVia>,
+}
+
+impl From<TicketActivityRow> for TicketActivityEvent {
+    fn from(row: TicketActivityRow) -> Self {
+        Self {
+            via: crate::sync::actor::ActorVia::of_reference(row.actor_ref.as_deref()),
+            row,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct TicketActivityResponse {
-    pub events: Vec<TicketActivityRow>,
+    pub events: Vec<TicketActivityEvent>,
     /// Cursor for the next page — pass back as `?before=`. `None`
     /// when the current page is the last.
     pub next_cursor: Option<i64>,
@@ -520,7 +539,7 @@ pub async fn get_ticket_activity(
     };
 
     HttpResponse::Ok().json(TicketActivityResponse {
-        events,
+        events: events.into_iter().map(Into::into).collect(),
         next_cursor,
     })
 }

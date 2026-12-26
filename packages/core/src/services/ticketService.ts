@@ -13,6 +13,7 @@ import type {
   MergeHistory,
 } from '../types/ticket';
 import type { UserInfo } from '../types/user';
+import type { ActorVia } from '../types/actor';
 import type { PaginatedResponse } from '../types/pagination';
 import type { CommentWithAttachments } from '../types/comment';
 import { isCancellation } from '../utils/cancellation';
@@ -372,7 +373,7 @@ export const bulkAction = async (request: BulkActionRequest): Promise<{ affected
 // `next_cursor` as `before` to fetch the next page.
 
 /** One row from the ticket activity timeline. Mirrors the
- *  Rust-side `TicketActivityRow` shape — keep these in lockstep
+ *  Rust-side `TicketActivityEvent` shape — keep these in lockstep
  *  when fields are added on either side. */
 export interface TicketActivityEvent {
   sync_id: number
@@ -384,6 +385,8 @@ export interface TicketActivityEvent {
   actor_uuid: string | null
   actor_kind: string
   actor_ref: string | null
+  /** How the actor made the change, when not in the app themselves. */
+  via: ActorVia | null
   occurred_at: string
 }
 

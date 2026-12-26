@@ -27,6 +27,7 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEntity, useReference, useAggregate } from '@nosdesk/core/sync/composables'
+import { readPerson, usePerson } from '@nosdesk/core/sync/people'
 import * as pool from '@nosdesk/core/sync/pool'
 import { dispatchOptimistic } from '@/sync/queue'
 import { planPatchEffects } from '@nosdesk/core/utils/ticketPlan'
@@ -48,13 +49,12 @@ import { htmlHasText } from '@nosdesk/core/utils/inertHtml'
 import { activeWorkspaceSlug } from '@/services/activeWorkspace'
 import { translate } from '@/i18n'
 import { isNotFoundError } from '@/utils/errors'
+import type { ActorVia } from '@nosdesk/core/types/actor'
 import type { TicketPriority } from '@nosdesk/core/constants/ticketOptions'
 import type { CardWorkflowState } from '@nosdesk/core/sync/views/types'
 import type { Asset } from '@nosdesk/core/types/asset'
 import type { Project } from '@nosdesk/core/types/project'
 import type { CommentWithAttachments, Attachment } from '@nosdesk/core/types/comment'
-import type { PlatformRole } from '@nosdesk/core/types/user'
-import type { WorkspaceRole } from '@nosdesk/core/types/workspace'
 import type { TicketCategory } from '@nosdesk/core/types/category'
 import { DEFAULT_TICKET_VIEW, ticketListLink } from '@/utils/ticketListLink'
 
@@ -119,6 +119,7 @@ interface PoolComment {
   // CommentContent picks inline vs iframe without a REST round-trip;
   // absent on legacy rows, where the renderer falls back to format.
   render_kind?: string | null
+  via?: ActorVia | null
   // Backend quote split (email comments): the visible reply and the
   // collapsed prior thread. Absent on UI-authored comments and rows
   // synced before the fields joined the emit/bootstrap payloads —
@@ -148,16 +149,6 @@ interface LinkedTicketRow {
 interface ProjectTicketRow {
   project_id: number
   ticket_id: number
-}
-
-interface PoolUser {
-  uuid: string
-  name: string
-  email?: string
-  platform_role?: string
-  workspace_role?: string | null
-  avatar_url?: string | null
-  avatar_thumb?: string | null
 }
 
 /**
@@ -270,8 +261,8 @@ export function useTicketDetail(
   })
 
   const row = useEntity<SyncTicketDetail>('ticket', () => id.value)
-  const requesterUser = useReference<PoolUser>('user', () => row.value?.requester_uuid ?? null)
-  const assigneeUser = useReference<PoolUser>('user', () => row.value?.assignee_uuid ?? null)
+  const requesterUser = usePerson(() => row.value?.requester_uuid)
+  const assigneeUser = usePerson(() => row.value?.assignee_uuid)
   const cycle = useReference<{ id: number; uuid: string; project_id: number; name: string; state: string }>(
     'cycle',
     () => row.value?.cycle_id ?? null,
@@ -372,7 +363,6 @@ export function useTicketDetail(
       .filter((c) => c.ticket_id === id.value)
       .filter((c) => !isEchoSuppressed(c.id))
       .map((c) => {
-        const author = pool.get<PoolUser>('user', c.user_uuid)
         const attachments = attachmentAgg.value
           .filter((a) => a.comment_id === c.id)
           .map(
@@ -390,6 +380,7 @@ export function useTicketDetail(
           content: c.content,
           content_format: c.content_format as CommentWithAttachments['content_format'],
           render_kind: c.render_kind as CommentWithAttachments['render_kind'],
+          via: c.via ?? null,
           new_content: c.new_content ?? null,
           quoted_content: c.quoted_content ?? null,
           user_uuid: c.user_uuid,
@@ -398,17 +389,7 @@ export function useTicketDetail(
           ticket_id: c.ticket_id,
           is_internal: c.is_internal,
           attachments,
-          user: author
-            ? {
-                uuid: author.uuid,
-                name: author.name,
-                email: author.email ?? '',
-                platform_role: (author.platform_role ?? 'user') as PlatformRole,
-                workspace_role: (author.workspace_role ?? null) as WorkspaceRole | null,
-                avatar_url: author.avatar_url ?? null,
-                avatar_thumb: author.avatar_thumb ?? null,
-              }
-            : undefined,
+          user: readPerson(c.user_uuid) ?? undefined,
         } as CommentWithAttachments
       })
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
@@ -900,6 +881,7 @@ export function useTicketDetail(
           is_internal: c.is_internal === true,
           content_format: c.content_format,
           render_kind: c.render_kind,
+          via: c.via ?? null,
           created_at: c.created_at,
         })
         for (const a of c.attachments ?? []) {

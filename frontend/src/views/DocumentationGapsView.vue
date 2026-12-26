@@ -12,6 +12,7 @@
   at the row's end, and every dismissal offers Undo in its toast.
 -->
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import { numberForTicketId } from '@/composables/useTicketNumberLookup'
 import { ticketPath, ticketPathForId } from '@/utils/ticketNumbers'
 import { computed, watch, ref } from 'vue'
@@ -685,7 +686,7 @@ function signalLabel(signal: Pick<KnowledgeGapSignal, 'signal_type'>): string {
                     v-if="signal.detected_by_user"
                     class="text-2xs text-tertiary mt-1"
                   >
-                    {{ $t('docs-gaps-flagged-by', { name: signal.detected_by_user.name }) }}
+                    {{ $t('docs-gaps-flagged-by', { name: personName(signal.detected_by_user) }) }}
                   </p>
                   <p
                     v-if="signal.payload?.reason"

@@ -325,12 +325,7 @@ pub async fn add_comment_to_ticket(
     };
 
     // Extract user info for the response
-    let user_info = Some(crate::models::UserInfoWithAvatar {
-        uuid: commenter_user.uuid,
-        name: commenter_user.name.clone(),
-        avatar_url: commenter_user.avatar_url.clone(),
-        avatar_thumb: commenter_user.avatar_thumb.clone(),
-    });
+    let user_info = Some(crate::models::UserInfoWithAvatar::from(&commenter_user));
 
     // Get ticket info for notifications
     let ticket = tc

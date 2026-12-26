@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { UserInfo } from '@nosdesk/core/types/user';
+import { personName } from '@nosdesk/core/utils/personName';
 import AssetImg from '@/components/common/AssetImg.vue'
 import IconButton from '@/components/common/IconButton.vue'
 import { computed, ref, watchEffect, onMounted, useId } from 'vue';
@@ -102,13 +104,6 @@ const slaExplainOpen = ref(false);
 // Branding for print header
 const brandingStore = useBrandingStore();
 const customLogoUrl = computed(() => brandingStore.getLogoUrl(false)); // Light mode logo for print
-
-interface UserInfo {
-  uuid: string;
-  name: string;
-  avatar_url?: string | null;
-  avatar_thumb?: string | null;
-}
 
 interface CategoryInfo {
   id: number;
@@ -767,12 +762,12 @@ watchEffect(async () => {
 
         <div class="print-field">
           <span class="print-meta-label">{{ t('ticket-detail-print-requester') }}</span>
-          <span v-if="ticket.requester_user" class="print-meta-value">{{ ticket.requester_user.name }}</span>
+          <span v-if="ticket.requester_user" class="print-meta-value">{{ personName(ticket.requester_user) }}</span>
           <span v-else class="print-meta-empty">{{ t('ticket-detail-print-unassigned') }}</span>
         </div>
         <div class="print-field">
           <span class="print-meta-label">{{ t('ticket-detail-print-assignee') }}</span>
-          <span v-if="ticket.assignee_user" class="print-meta-value">{{ ticket.assignee_user.name }}</span>
+          <span v-if="ticket.assignee_user" class="print-meta-value">{{ personName(ticket.assignee_user) }}</span>
           <span v-else class="print-meta-empty">{{ t('ticket-detail-print-unassigned') }}</span>
         </div>
 

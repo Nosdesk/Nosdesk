@@ -18,7 +18,7 @@ visit draws at once.
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
-import * as pool from '@nosdesk/core/sync/pool'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { clientsKeys, clientsService } from '@nosdesk/core/services/clientsService'
 import type { Client, ClientBrief } from '@nosdesk/core/types/clients'
 import type { Site } from '@nosdesk/core/types/places'
@@ -118,7 +118,7 @@ const tickets = computed(() =>
       id: ticket.id,
       number: ticket.number,
       title: ticket.title,
-      who: ticket.assignee_uuid ? (pool.get<{ name?: string }>('user', ticket.assignee_uuid)?.name ?? '') : '',
+      who: readPerson(ticket.assignee_uuid)?.name ?? '',
     })),
 )
 

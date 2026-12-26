@@ -21,7 +21,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useWorkspaceQuery, useWorkspaceQueryCache } from '@/queries/workspaceQuery'
-import * as pool from '@nosdesk/core/sync/pool'
+import { readPerson } from '@nosdesk/core/sync/people'
 import { placesKeys, placesService } from '@nosdesk/core/services/placesService'
 import type { PlaceBrief, Site } from '@nosdesk/core/types/places'
 import { MAX_DATA_ZOOM, type LatLon } from '@nosdesk/core/utils/mapTiles'
@@ -275,7 +275,7 @@ const hereTickets = computed(() => {
     .filter((p) => inScope(p) && openTickets.value.has(p.ticket_id))
     .map((p) => {
       const ticket = openTickets.value.get(p.ticket_id)!
-      const assignee = ticket.assignee_uuid ? pool.get<{ name?: string }>('user', ticket.assignee_uuid)?.name : null
+      const assignee = readPerson(ticket.assignee_uuid)?.name
       return { id: ticket.id, number: ticket.number, title: ticket.title, where: whereName(p.location_id), who: assignee ?? '' }
     })
     .sort((a, b) => b.number - a.number)
@@ -386,7 +386,7 @@ const facts = computed(() => {
   const zone = brief.value?.where.time_zone ?? siteRow.value?.time_zone
   if (zone) out.push({ key: 'zone', label: t('places-fact-time-zone'), value: zone.split('/').pop()!.replace(/_/g, ' ') })
   const contacts = (contactsQuery.data.value ?? [])
-    .map((c) => pool.get<{ name?: string }>('user', c.user_uuid)?.name)
+    .map((c) => readPerson(c.user_uuid)?.name)
     .filter((n): n is string => !!n)
   if (contacts.length) out.push({ key: 'contact', label: t('places-fact-contact'), value: contacts.join(', ') })
   return out

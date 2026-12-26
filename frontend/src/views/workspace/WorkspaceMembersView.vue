@@ -49,14 +49,13 @@ import {
   type WorkspaceMember,
   type WorkspaceRole,
 } from '@nosdesk/core/types/workspace';
-import type { User } from '@nosdesk/core/types/user';
 import {
   isHostedDeploymentRef,
   isRoleExternallyManaged,
 } from '@nosdesk/core/services/instanceConfig';
 import { openControlPlaneSeats } from '@/services/activeWorkspace';
 import { extractErrorMessage } from '@/utils/errors';
-import * as syncPool from '@nosdesk/core/sync/pool';
+import { readPerson } from '@nosdesk/core/sync/people';
 
 defineOptions({ name: 'WorkspaceMembersView' });
 
@@ -143,9 +142,7 @@ const assignableRoles = computed(() =>
  */
 const rows = computed<WorkspaceMemberRow[]>(() =>
   members.value.map((member) => {
-    const cached = syncPool.get('user', member.user_uuid) as
-      | Pick<User, 'name' | 'email' | 'avatar_url' | 'avatar_thumb'>
-      | undefined;
+    const cached = readPerson(member.user_uuid);
     // Nobody may demote or remove the last owner, whatever their tier.
     const isSoleOwner = member.role === 'owner' && ownerCount.value === 1;
     const status = member.accepted_at ? 'active' : 'pending';
@@ -155,7 +152,7 @@ const rows = computed<WorkspaceMemberRow[]>(() =>
       role: member.role,
       invited_at: member.invited_at,
       accepted_at: member.accepted_at,
-      name: cached?.name ?? cached?.email ?? member.user_uuid.slice(0, 8),
+      name: cached?.name || cached?.email || member.user_uuid.slice(0, 8),
       email: cached?.email ?? '',
       avatar: cached?.avatar_thumb ?? cached?.avatar_url ?? null,
       isYou: member.user_uuid === myUuid.value,

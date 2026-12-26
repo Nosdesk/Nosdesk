@@ -3,6 +3,7 @@
  * Canonical definitions for ticket comments and file attachments
  */
 
+import type { ActorVia } from './actor'
 import type { UserInfo } from './user'
 
 export interface Attachment {
@@ -81,6 +82,8 @@ export interface Comment {
    * rendering.
    */
   render_kind?: CommentRenderKind | null
+  /** How it was posted, when its author didn't write it themselves. */
+  via?: ActorVia | null
   /**
    * Whether the backend has an archived .eml available at
    * `/api/comments/{id}/raw.eml`. The frontend uses this flag to

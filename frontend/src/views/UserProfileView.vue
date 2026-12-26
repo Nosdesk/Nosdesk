@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import LinkButton from '@/components/common/LinkButton.vue'
 import Button from '@/components/common/Button.vue'
 import { effectiveRole, type UserRole } from '@nosdesk/core/types/user';
@@ -193,7 +194,7 @@ const manageInControlPlane = () => void openControlPlaneSeats(userProfile.value?
 // Update document title when user profile changes
 watch(userProfile, (newProfile) => {
     if (newProfile) {
-        document.title = t('user-profile-document-title', { name: newProfile.name });
+        document.title = t('user-profile-document-title', { name: personName(newProfile) });
     }
 });
 

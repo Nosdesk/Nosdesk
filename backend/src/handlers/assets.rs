@@ -621,6 +621,8 @@ pub struct UserInfo {
     pub role: String,
     pub avatar_url: Option<String>,
     pub avatar_thumb: Option<String>,
+    /// Set when the person was erased (`name` is then empty).
+    pub erased_at: Option<chrono::NaiveDateTime>,
 }
 
 #[derive(Debug, Serialize)]
@@ -733,6 +735,7 @@ fn asset_user_info(u: &User, role: String, email: String) -> UserInfo {
         role,
         avatar_url: u.avatar_url.clone(),
         avatar_thumb: u.avatar_thumb.clone(),
+        erased_at: u.erased_at,
     }
 }
 

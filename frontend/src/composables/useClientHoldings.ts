@@ -7,21 +7,14 @@
  */
 import { computed, type ComputedRef } from 'vue'
 import { useAggregate } from '@nosdesk/core/sync/composables'
+import { usePeople, type Person } from '@nosdesk/core/sync/people'
 import type { SiteRow } from '@nosdesk/core/types/places'
 import { coarseStatusBucket } from '@nosdesk/core/types/workflow'
 import type { SyncTicket } from '@/sync/stores/tickets'
 import { countClients, type ClientCount } from '@/components/clients/clientsModel'
 
-/** A person as the pool holds them, as far as clients read them. */
-export interface ClientPerson {
-  uuid: string
-  name: string
-  email?: string | null
-  avatar_thumb?: string | null
-  workspace_role?: string | null
-  client_id?: number | null
-  deleted_at?: string | null
-}
+/** A person as clients read them: named the one way, erased included. */
+export type ClientPerson = Person
 
 /** An asset as the pool holds it, as far as clients read it. */
 export interface ClientAsset {
@@ -48,7 +41,7 @@ export interface UseClientHoldings {
 
 export function useClientHoldings(): UseClientHoldings {
   const sites = useAggregate<SiteRow>('site')
-  const people = useAggregate<ClientPerson>('user')
+  const people = usePeople()
   const assets = useAggregate<ClientAsset>('asset')
   const tickets = useAggregate<SyncTicket>('ticket')
   const openTickets = computed(() => tickets.value.filter(isOpenTicket))

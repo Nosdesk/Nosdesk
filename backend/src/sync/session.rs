@@ -167,6 +167,25 @@ where
     Ok(out)
 }
 
+/// The current actor's reference, as the transaction's writes record it.
+fn actor_reference(conn: &mut DbConnection) -> QueryResult<CurrentSettingRow> {
+    diesel::sql_query(
+        "SELECT COALESCE(current_setting('app.actor_ref', true), '') AS current_setting",
+    )
+    .get_result(conn)
+}
+
+/// How the current actor is making their changes, when not in the app
+/// themselves. Read from the session the write runs in, the same setting
+/// `sync_actions` and the audit log record, so a row that keeps it can't
+/// disagree with the history.
+pub fn current_via(conn: &mut DbConnection) -> QueryResult<Option<crate::sync::actor::ActorVia>> {
+    let reference = actor_reference(conn)?;
+    Ok(crate::sync::actor::ActorVia::of_reference(
+        reference.current_setting.as_deref(),
+    ))
+}
+
 /// Run `f` as an import run's writes: the connection's actor stays (the admin
 /// who committed it keeps the audit attribution), and `app.actor_ref` becomes
 /// the run's import reference ([`crate::sync::actor::import_reference`]), so
@@ -181,10 +200,7 @@ pub fn as_import<T, E>(
 where
     E: From<diesel::result::Error>,
 {
-    let previous: CurrentSettingRow = diesel::sql_query(
-        "SELECT COALESCE(current_setting('app.actor_ref', true), '') AS current_setting",
-    )
-    .get_result(conn)?;
+    let previous: CurrentSettingRow = actor_reference(conn)?;
     set_config(
         conn,
         "app.actor_ref",
