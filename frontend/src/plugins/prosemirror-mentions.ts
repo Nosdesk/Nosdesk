@@ -3,7 +3,7 @@
  *
  * Provides trigger-character pickers (`@` for people, `#` for tickets):
  * - Detects the trigger and tracks query text
- * - Provides position info for dropdown placement
+ * - Says where the trigger is in the document; the picker places itself
  * - Handles keyboard navigation (must be before baseKeymap)
  * - Replaces the typed trigger + query with the chosen node
  */
@@ -31,10 +31,9 @@ export interface MentionState {
   query: string;
   from: number;
   to: number;
-  position: { top: number; left: number } | null;
 }
 
-const INACTIVE: MentionState = { active: false, trigger: '@', query: '', from: 0, to: 0, position: null };
+const INACTIVE: MentionState = { active: false, trigger: '@', query: '', from: 0, to: 0 };
 
 export type MentionKey = 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Tab' | 'Escape';
 
@@ -93,18 +92,6 @@ function findMentionTrigger(
 }
 
 /**
- * Get cursor position in screen coordinates
- */
-function getCursorPosition(view: EditorView, pos: number): { top: number; left: number } | null {
-  try {
-    const coords = view.coordsAtPos(pos);
-    return { top: coords.bottom, left: coords.left };
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Create the mention state tracking plugin
  */
 function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
@@ -159,7 +146,6 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
           query: trigger.query,
           from: blockStart + trigger.start,
           to: $from.pos,
-          position: null, // Set in view update
         };
       },
     },
@@ -179,8 +165,7 @@ function createMentionStatePlugin(options: MentionPluginOptions): Plugin {
               if (prev.active) options.onStateChange?.(INACTIVE);
               return;
             }
-            const position = getCursorPosition(view, next.to);
-            options.onStateChange?.({ ...next, position });
+            options.onStateChange?.(next);
           }
         },
         destroy() {},

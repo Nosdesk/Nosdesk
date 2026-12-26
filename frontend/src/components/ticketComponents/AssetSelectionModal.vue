@@ -1,5 +1,6 @@
 <!-- components/ticketComponents/DeviceSelectionModal.vue -->
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName'
 import Button from '@/components/common/Button.vue'
 import { ref, watch, computed, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
@@ -487,7 +488,7 @@ const formatLastUpdated = (dateString: string): string => {
               <div v-if="device.primary_user" class="flex items-center gap-2">
                 <UserAvatar
                   :uuid="device.primary_user.uuid"
-                  :fallbackName="device.primary_user.name"
+                  :fallbackName="personName(device.primary_user)"
                   :fallbackAvatar="device.primary_user.avatar_thumb || device.primary_user.avatar_url"
                   size="xs"
                   :showName="true"
@@ -548,7 +549,7 @@ const formatLastUpdated = (dateString: string): string => {
                   <UserAvatar
                     v-if="device.primary_user"
                     :uuid="device.primary_user.uuid"
-                    :fallbackName="device.primary_user.name"
+                    :fallbackName="personName(device.primary_user)"
                     :fallbackAvatar="device.primary_user.avatar_thumb || device.primary_user.avatar_url"
                     size="sm"
                     :showName="true"

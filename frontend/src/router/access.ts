@@ -13,6 +13,8 @@ export interface RouteViewer {
   isAdmin: boolean
   isAuditReviewer: boolean
   isPlatformAdmin: boolean
+  /** Staff: an agent or an admin. Absent reads as not staff. */
+  isTechnician?: boolean
   workspaceRole?: string | null
 }
 
@@ -21,9 +23,11 @@ export function routeViewer(auth: {
   isAdmin: boolean
   isAuditReviewer: boolean
   isPlatformAdmin: boolean
+  isTechnician?: boolean
   user?: { workspace_role?: string | null } | null
 }): RouteViewer {
   return {
+    isTechnician: auth.isTechnician ?? false,
     isAdmin: auth.isAdmin,
     isAuditReviewer: auth.isAuditReviewer,
     isPlatformAdmin: auth.isPlatformAdmin,
@@ -34,7 +38,11 @@ export function routeViewer(auth: {
 /** True when any matched record restricts who may open the route. */
 export function isGatedRoute(matched: readonly { meta: RouteMeta }[]): boolean {
   return matched.some(
-    (r) => r.meta.adminRequired || r.meta.workspaceAdminRequired || r.meta.platformAdminRequired,
+    (r) =>
+      r.meta.adminRequired ||
+      r.meta.workspaceAdminRequired ||
+      r.meta.platformAdminRequired ||
+      r.meta.staffRequired,
   )
 }
 
@@ -51,6 +59,8 @@ export function canOpenRoute(matched: readonly { meta: RouteMeta }[], viewer: Ro
   if (has('workspaceAdminRequired') && viewer.workspaceRole !== 'owner' && viewer.workspaceRole !== 'admin') {
     return false
   }
+  // Staff pages (Places): agents and admins. A requester sees no place.
+  if (has('staffRequired') && !viewer.isTechnician) return false
   // Operator pages: platform admins only.
   if (has('platformAdminRequired') && !viewer.isPlatformAdmin) return false
   return true

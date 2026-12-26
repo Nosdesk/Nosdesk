@@ -1,3 +1,4 @@
+import { personName } from '@nosdesk/core/utils/personName'
 import { Plugin, PluginKey } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import type { NodeView } from 'prosemirror-view'
@@ -67,8 +68,8 @@ async function fetchTicketData(ticketId: number): Promise<TicketCardData> {
       title: ticket.title,
       category: ticket.workflow_state?.category,
       priority: ticket.priority,
-      requester: ticket.requester_user?.name || ticket.requester || undefined,
-      assignee: ticket.assignee_user?.name || ticket.assignee || undefined,
+      requester: personName(ticket.requester_user) || undefined,
+      assignee: personName(ticket.assignee_user) || undefined,
       loading: false
     }
     ticketCache.set(ticketId, data)

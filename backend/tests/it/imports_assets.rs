@@ -564,7 +564,8 @@ fn a_synced_asset_takes_no_column_from_the_file() {
     let csv = backend::services::imports::assets::write_assets_csv(
         &exported,
         &Default::default(),
-        &backend::services::imports::assets::cost_headers(&[]),
+        &backend::services::imports::assets::ExportHeaders::of(&[]),
+        &Default::default(),
     )
     .expect("export");
     let file = tempfile::NamedTempFile::new().expect("temp csv");
@@ -694,7 +695,8 @@ fn an_export_imports_back_through_the_formula_guard() {
     let csv = backend::services::imports::assets::write_assets_csv(
         &exported,
         &Default::default(),
-        &backend::services::imports::assets::cost_headers(&[]),
+        &backend::services::imports::assets::ExportHeaders::of(&[]),
+        &Default::default(),
     )
     .expect("export");
     let text = String::from_utf8(csv).expect("utf-8");

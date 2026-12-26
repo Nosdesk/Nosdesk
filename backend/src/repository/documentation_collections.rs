@@ -814,25 +814,8 @@ pub fn get_visible_users_for_collection(
                 .nullable()
                 .eq(documentation_collection_visibility::user_uuid)),
         )
-        .select((
-            users::uuid,
-            users::name,
-            users::avatar_url,
-            users::avatar_thumb,
-        ))
-        .load::<(Uuid, String, Option<String>, Option<String>)>(conn)
-        .map(|rows| {
-            rows.into_iter()
-                .map(
-                    |(uuid, name, avatar_url, avatar_thumb)| UserInfoWithAvatar {
-                        uuid,
-                        name,
-                        avatar_url,
-                        avatar_thumb,
-                    },
-                )
-                .collect()
-        })
+        .select(UserInfoWithAvatar::as_select())
+        .load(conn)
 }
 
 /// Set a collection's rules from grants alone: some grants restrict it to
@@ -1006,34 +989,23 @@ pub fn get_visible_users_for_collections(
     conn: &mut DbConnection,
     collection_ids: &[i32],
 ) -> QueryResult<std::collections::HashMap<i32, Vec<UserInfoWithAvatar>>> {
-    let rows: Vec<(i32, Uuid, String, Option<String>, Option<String>)> =
-        documentation_collection_visibility::table
-            .filter(documentation_collection_visibility::collection_id.eq_any(collection_ids))
-            .filter(documentation_collection_visibility::user_uuid.is_not_null())
-            .inner_join(
-                users::table.on(users::uuid
-                    .nullable()
-                    .eq(documentation_collection_visibility::user_uuid)),
-            )
-            .select((
-                documentation_collection_visibility::collection_id,
-                users::uuid,
-                users::name,
-                users::avatar_url,
-                users::avatar_thumb,
-            ))
-            .load(conn)?;
+    let rows: Vec<(i32, UserInfoWithAvatar)> = documentation_collection_visibility::table
+        .filter(documentation_collection_visibility::collection_id.eq_any(collection_ids))
+        .filter(documentation_collection_visibility::user_uuid.is_not_null())
+        .inner_join(
+            users::table.on(users::uuid
+                .nullable()
+                .eq(documentation_collection_visibility::user_uuid)),
+        )
+        .select((
+            documentation_collection_visibility::collection_id,
+            UserInfoWithAvatar::as_select(),
+        ))
+        .load(conn)?;
     let mut map: std::collections::HashMap<i32, Vec<UserInfoWithAvatar>> =
         std::collections::HashMap::new();
-    for (collection_id, uuid, name, avatar_url, avatar_thumb) in rows {
-        map.entry(collection_id)
-            .or_default()
-            .push(UserInfoWithAvatar {
-                uuid,
-                name,
-                avatar_url,
-                avatar_thumb,
-            });
+    for (collection_id, person) in rows {
+        map.entry(collection_id).or_default().push(person);
     }
     Ok(map)
 }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { UserInfo } from '@nosdesk/core/types/user';
+import { personName } from '@nosdesk/core/utils/personName';
 import AssetImg from '@/components/common/AssetImg.vue'
 import IconButton from '@/components/common/IconButton.vue'
 import { computed, ref, watchEffect, onMounted, useId } from 'vue';
@@ -25,6 +27,7 @@ import UserAvatar from "@/components/UserAvatar.vue";
 import TicketTagsField from "@/components/ticketComponents/TicketTagsField.vue";
 import TicketWatchersField from "@/components/ticketComponents/TicketWatchersField.vue";
 import TicketDevicesField from "@/components/ticketComponents/TicketAssetsField.vue";
+import PropertyChipRow from "@/components/ticketComponents/PropertyChipRow.vue";
 import TicketAssetUsage from "@/components/ticketComponents/TicketAssetUsage.vue";
 import TicketLinkedTicketsField from "@/components/ticketComponents/TicketLinkedTicketsField.vue";
 import TicketProjectsField from "@/components/ticketComponents/TicketProjectsField.vue";
@@ -44,6 +47,7 @@ import { useTagsStore } from "@nosdesk/core/stores/tags";
 import type { Tag } from "@nosdesk/core/types/tag";
 import { useAuthStore } from "@/stores/auth";
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
+import { useClients } from "@/composables/useClients";
 import { deriveSlaState, type SlaPayload } from "@/composables/useSlaState";
 import { formatCompactDate, formatCompactRelativeTime, formatRelativeTime } from "@nosdesk/core/utils/dateUtils";
 import { dueDay, formatDay, startDay } from "@nosdesk/core/utils/ticketDates";
@@ -64,6 +68,19 @@ const assigneeRef = ref<InstanceType<typeof UserPicker> | null>(null);
 const authStore = useAuthStore();
 // A requester in a workspace that shows requesters no assets has none here.
 const { assetsVisible, slaEnabled } = useWorkspaceCapabilities();
+// Client UI appears once the workspace has a client, and for staff only.
+// Live clients are offered; one archived since it was chosen still names
+// itself while the ticket holds it.
+const clients = useClients();
+const clientOptions = computed(() => {
+  const out = [
+    { value: '', label: t('clients-picker-none') },
+    ...clients.live.value.map((c) => ({ value: String(c.id), label: c.name })),
+  ];
+  const held = props.ticket.client_id != null ? clients.byId.value.get(props.ticket.client_id) : null;
+  if (held?.archived_at) out.push({ value: String(held.id), label: t('clients-picker-archived', { name: held.name }) });
+  return out;
+});
 const canSelfAssign = computed(() => authStore.isTechnician);
 const isAssignedToMe = computed(
   () => !!authStore.user && selectedAssignee.value === authStore.user.uuid,
@@ -81,18 +98,12 @@ const qrCodeDataUrl = ref<string | null>(null);
 // its data lazily the first time and caches per ticket id (see
 // SlaExplainPopover for the cache rule).
 const slaPillRef = ref<HTMLElement | null>(null);
+const placeRowEl = ref<HTMLElement | null>(null);
 const slaExplainOpen = ref(false);
 
 // Branding for print header
 const brandingStore = useBrandingStore();
 const customLogoUrl = computed(() => brandingStore.getLogoUrl(false)); // Light mode logo for print
-
-interface UserInfo {
-  uuid: string;
-  name: string;
-  avatar_url?: string | null;
-  avatar_thumb?: string | null;
-}
 
 interface CategoryInfo {
   id: number;
@@ -115,6 +126,8 @@ const props = defineProps<{
     assignee_user?: UserInfo | null;
     category_id?: number | null;
     category?: CategoryInfo | null;
+    /** Who the job is for (`ClientRow.id`), staff only. */
+    client_id?: number | null;
     /** Opened via a channel (email_imap, ...); drives the "via email" header pill. */
     origin_channel_id?: number | null;
     /** Provider string mirrored from the channel. */
@@ -197,12 +210,17 @@ const props = defineProps<{
   /** Show the ticket without offering to change it: a merged ticket, whose
    *  work goes on in the ticket it was merged into. */
   readonly?: boolean;
+  /** No place and nothing to suggest, so no place card is drawn: Place
+   *  sits here with the other add actions (02-experience.md 6.1). */
+  placeAddable?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "update:selectedWorkflowStateId", value: number): void;
   (e: "update:selectedPriority", value: TicketPriority): void;
   (e: "update:selectedCategory", value: string): void;
+  /** Who the job is for: a client's id, or null for none. */
+  (e: "update:client", value: number | null): void;
   (e: "update:requester", value: string): void;
   (e: "update:assignee", value: string): void;
   /** ISO string (start-of-day in user TZ) or null when cleared. */
@@ -229,6 +247,7 @@ const emit = defineEmits<{
   /** Open the device-attach modal. Modal state lives in the
    *  parent (TicketView) since the modal renders at page scope. */
   (e: "add-device"): void;
+  (e: "add-place", anchor: HTMLElement | null): void;
   /** Detach a device from the ticket. */
   (e: "remove-device", deviceId: number): void;
   /** Fired after a usage row lands; the parent should refresh
@@ -736,15 +755,19 @@ watchEffect(async () => {
           <span class="print-meta-label">{{ t('ticket-detail-print-category') }}</span>
           <span class="print-meta-value">{{ categoryLabel }}</span>
         </div>
+        <div v-if="clients.shown.value && clients.nameOf(ticket.client_id)" class="print-field">
+          <span class="print-meta-label">{{ t('ticket-detail-prop-client') }}</span>
+          <span class="print-meta-value">{{ clients.nameOf(ticket.client_id) }}</span>
+        </div>
 
         <div class="print-field">
           <span class="print-meta-label">{{ t('ticket-detail-print-requester') }}</span>
-          <span v-if="ticket.requester_user" class="print-meta-value">{{ ticket.requester_user.name }}</span>
+          <span v-if="ticket.requester_user" class="print-meta-value">{{ personName(ticket.requester_user) }}</span>
           <span v-else class="print-meta-empty">{{ t('ticket-detail-print-unassigned') }}</span>
         </div>
         <div class="print-field">
           <span class="print-meta-label">{{ t('ticket-detail-print-assignee') }}</span>
-          <span v-if="ticket.assignee_user" class="print-meta-value">{{ ticket.assignee_user.name }}</span>
+          <span v-if="ticket.assignee_user" class="print-meta-value">{{ personName(ticket.assignee_user) }}</span>
           <span v-else class="print-meta-empty">{{ t('ticket-detail-print-unassigned') }}</span>
         </div>
 
@@ -1261,6 +1284,21 @@ watchEffect(async () => {
           <!-- Cluster C — Classification. How the ticket is bucketed. -->
           <div class="flex flex-col gap-2">
 
+          <!-- Client: who the job is for. Once the workspace has a
+               client, for staff; a ticket that names one keeps the row. -->
+          <div v-if="clients.fieldShown(ticket.client_id != null)" class="flex flex-col gap-1" data-testid="ticket-client">
+            <h3 class="text-xs font-medium text-tertiary min-h-6 flex items-center">{{ t('ticket-detail-prop-client') }}</h3>
+            <CustomDropdown
+              :value="ticket.client_id != null ? String(ticket.client_id) : ''"
+              :options="clientOptions"
+              type="category"
+              :disabled="readonly || !authStore.isTechnician"
+              class="w-full"
+              :placeholder="t('ticket-detail-prop-client')"
+              @update:value="emit('update:client', $event ? Number($event) : null)"
+            />
+          </div>
+
           <!-- Category Section -->
           <div v-if="categoryOptions && categoryOptions.length > 0" class="flex flex-col gap-1">
             <h3 class="text-xs font-medium text-tertiary min-h-6 flex items-center">{{ t('ticket-detail-prop-category') }}</h3>
@@ -1325,6 +1363,14 @@ watchEffect(async () => {
                Tags and Watchers above so the sidebar reads as one
                cohesive property list. Modals for picking new
                attachments live in the parent. -->
+          <div v-if="placeAddable && !readonly" ref="placeRowEl" data-testid="ticket-details-place">
+            <PropertyChipRow
+              :label="$t('ticket-place-heading')"
+              :add-label="$t('ticket-place-add')"
+              @add="emit('add-place', placeRowEl)"
+            />
+          </div>
+
           <TicketDevicesField
             v-if="assetsVisible"
             :devices="devices ?? []"

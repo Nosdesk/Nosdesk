@@ -31,7 +31,7 @@ pub async fn list_groups(
 ) -> impl Responder {
     let include_archived = query.include_archived;
     match tc.run(|conn| {
-        if crate::handlers::assets::assets_hidden_from(conn, &auth) {
+        if crate::handlers::assets::asset_sight_for(conn, &auth).sees_none() {
             return Ok(Vec::new());
         }
         repo::list_groups(conn, include_archived)

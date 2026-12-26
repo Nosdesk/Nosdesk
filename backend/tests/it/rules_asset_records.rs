@@ -959,6 +959,7 @@ fn the_replacement_a_carry_over_links_gets_no_record() {
                 PlatformRole::User,
                 Some(WorkspaceRole::Admin),
             ),
+            &backend::repository::places::PlaceReader::Staff,
             Some(s.ws.admin_uuid),
         )
         .map_err(|e| diesel::result::Error::QueryBuilderError(format!("{e:?}").into()))

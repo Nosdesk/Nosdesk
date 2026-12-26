@@ -11,6 +11,7 @@ const service = vi.hoisted(() => ({
   followNotice: vi.fn(),
   signOut: vi.fn(async () => {}),
   listRequestTypes: vi.fn(async () => []),
+  listPlaces: vi.fn(async () => []),
   searchHelpArticles: vi.fn(async () => []),
   createMyTicket: vi.fn(),
   getAccount: vi.fn(),

@@ -9,8 +9,8 @@ import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { isAllowedImageSrc } from '@/composables/useSanitise';
 import { assetUrl } from '@nosdesk/core/transport';
-import * as pool from '@nosdesk/core/sync/pool';
-import { personName, unseenPersonLabel, type NamedPerson } from '@nosdesk/core/utils/personName';
+import { readPerson } from '@nosdesk/core/sync/people';
+import { unseenPersonLabel } from '@nosdesk/core/utils/personName';
 
 // Navigation handler for mention clicks
 let mentionNavigationHandler: ((uuid: string) => void) | null = null;
@@ -58,11 +58,6 @@ function stringToColor(str: string): string {
   return colors[Math.abs(hash) % colors.length];
 }
 
-interface MentionedPerson extends NamedPerson {
-  avatar_url?: string | null
-  avatar_thumb?: string | null
-}
-
 /**
  * Who a mention names, as they are now. A mention stores only the person's
  * key; their name and photo come from the workspace's people in the sync
@@ -76,11 +71,11 @@ export function mentionDisplay(
   storedName: string | null,
   storedAvatarUrl: string | null,
 ): { name: string; avatarUrl: string | null } {
-  const person = pool.get<MentionedPerson>('user', uuid);
+  const person = readPerson(uuid);
   if (person) {
     return {
-      name: personName(person, storedName ?? ''),
-      avatarUrl: person.erased_at ? null : person.avatar_thumb || person.avatar_url || null,
+      name: person.name || storedName || '',
+      avatarUrl: person.avatar_thumb || person.avatar_url || null,
     };
   }
   return { name: storedName || unseenPersonLabel(), avatarUrl: storedAvatarUrl };

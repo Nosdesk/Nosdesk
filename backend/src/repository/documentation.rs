@@ -1402,25 +1402,8 @@ pub fn get_visible_users_for_page(
                 .nullable()
                 .eq(documentation_page_visibility::user_uuid)),
         )
-        .select((
-            users::uuid,
-            users::name,
-            users::avatar_url,
-            users::avatar_thumb,
-        ))
-        .load::<(uuid::Uuid, String, Option<String>, Option<String>)>(conn)
-        .map(|rows| {
-            rows.into_iter()
-                .map(
-                    |(uuid, name, avatar_url, avatar_thumb)| UserInfoWithAvatar {
-                        uuid,
-                        name,
-                        avatar_url,
-                        avatar_thumb,
-                    },
-                )
-                .collect()
-        })
+        .select(UserInfoWithAvatar::as_select())
+        .load(conn)
 }
 
 /// Set page-level visibility from grants alone: some grants give the page

@@ -57,6 +57,12 @@ pub fn sla_running(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bo
     Ok(state(conn, workspace_id, Feature::Sla)? != FeatureState::Off)
 }
 
+/// Whether the workspace's map runs: geocoding and tile requests. Off
+/// unless location is on for the server and an admin turned the map on.
+pub fn maps_on(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bool> {
+    Ok(state(conn, workspace_id, Feature::Maps)? != FeatureState::Off)
+}
+
 /// The SLA's one clock: the database's, as UTC. `on_since` is stamped from
 /// it, so a ticket timed from it (turned back on by hand, or released after
 /// confirmation) is never earlier than the switch-on that made it untimed.

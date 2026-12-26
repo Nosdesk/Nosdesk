@@ -141,9 +141,19 @@ pub const WORKSPACE_TABLES: &[Table] = &[
     t("asset_loans", Move),
     t("asset_media", Move),
     t("asset_models", Move),
+    t("asset_moves", Move),
     t("asset_records", Move),
+    t("asset_standins", Move),
     t("asset_usage_log", Move),
     t("manufacturers", Move),
+    // Places, and the clients they belong to.
+    t("clients", Move),
+    t("client_domains", Move),
+    t("sites", Move),
+    t("site_locations", Move),
+    t("site_contacts", Move),
+    // A ticket's place: its link to a site and its copy of the address.
+    t("ticket_places", Move),
     // Groups.
     t("groups", Move),
     t("group_includes", Move),

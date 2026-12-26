@@ -45,5 +45,12 @@ pub fn schema_version_for(aggregate: SyncAggregate) -> i16 {
         SyncAggregate::AssetAudit => 1,
         SyncAggregate::AssetLoan => 1,
         SyncAggregate::AssetRecord => 1,
+        SyncAggregate::AssetMove => 1,
+        SyncAggregate::AssetStandin => 1,
+        SyncAggregate::Site => 1,
+        SyncAggregate::SiteLocation => 1,
+        SyncAggregate::SiteContact => 1,
+        SyncAggregate::TicketPlace => 1,
+        SyncAggregate::Client => 1,
     }
 }
