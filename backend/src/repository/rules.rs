@@ -837,15 +837,9 @@ pub fn run_rule_on_ticket(
     };
     let mut progress = RunProgress::default();
     let error = match with_actor_context(conn, ctx.actor, |conn| {
-        let bound = ctx
-            .lock_timeout
-            .map(|timeout| LockBound::set(conn, timeout))
-            .transpose()?;
-        let outcome = run_locked(conn, &ctx, workspace_id, &mut progress)?;
-        if let Some(bound) = bound {
-            bound.lift(conn)?;
-        }
-        Ok::<_, ApplyError>(outcome)
+        under_lock_bound(conn, ctx.lock_timeout, |conn| {
+            run_locked(conn, &ctx, workspace_id, &mut progress)
+        })
     }) {
         Ok(outcome) => return Ok(outcome),
         Err(error) => error,
@@ -915,10 +909,12 @@ fn record_failure(
     let holds_slot = matches!(error, ApplyError::AutomatedSource | ApplyError::ChainCap)
         || status == RuleApplicationStatus::Failed;
     match with_actor_context(conn, ctx.actor, |conn| {
-        if let (Some(budget), true) = (ctx.budget, holds_slot) {
-            hold_slot(conn, workspace_id, budget, ctx.ticket_id, ctx.rule_id)?;
-        }
-        record_application(conn, new)
+        under_lock_bound(conn, ctx.lock_timeout, |conn| {
+            if let (Some(budget), true) = (ctx.budget, holds_slot) {
+                hold_slot(conn, workspace_id, budget, ctx.ticket_id, ctx.rule_id)?;
+            }
+            record_application(conn, new)
+        })
     }) {
         Ok(row) => Some(Box::new(row)),
         Err(e) => {
@@ -1250,6 +1246,22 @@ fn set_lock_timeout(conn: &mut DbConnection, value: &str) -> QueryResult<()> {
         .bind::<diesel::sql_types::Text, _>(value)
         .execute(conn)
         .map(drop)
+}
+
+/// Run `f` in the current transaction under a run's lock bound, lifted for
+/// the commit as [`LockBound`] is. A run's failed row is written this way,
+/// so a holder that outlasts every attempt can't stall the dispatcher on it.
+pub(crate) fn under_lock_bound<T, E: From<diesel::result::Error>>(
+    conn: &mut DbConnection,
+    timeout: Option<std::time::Duration>,
+    f: impl FnOnce(&mut DbConnection) -> Result<T, E>,
+) -> Result<T, E> {
+    let bound = timeout.map(|t| LockBound::set(conn, t)).transpose()?;
+    let out = f(conn)?;
+    if let Some(bound) = bound {
+        bound.lift(conn)?;
+    }
+    Ok(out)
 }
 
 /// The body of [`run_rule_on_ticket`], inside its transaction.

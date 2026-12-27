@@ -719,6 +719,7 @@ impl Dispatcher {
                         RuleApplicationStatus::Failed,
                         None,
                         Some(reason),
+                        self.lock_timeout,
                     ) {
                         return again(run, "record", &e);
                     }
@@ -748,6 +749,7 @@ impl Dispatcher {
                         RuleApplicationStatus::SkippedConditionUnmet,
                         Some(evaluation),
                         None,
+                        self.lock_timeout,
                     )
                 } else {
                     with_actor_context(conn, &reader, |c| {
@@ -821,6 +823,7 @@ impl Dispatcher {
                                 RuleApplicationStatus::Failed,
                                 Some(evaluation),
                                 Some(e.to_string()),
+                                self.lock_timeout,
                             ) {
                                 warn!(rule_id = rule.id, error = %e, "rules engine: failed row not written");
                             }
@@ -1039,29 +1042,32 @@ fn record(
     status: RuleApplicationStatus,
     condition_evaluation: Option<Value>,
     failure_reason: Option<String>,
+    lock_timeout: Duration,
 ) -> QueryResult<()> {
     with_actor_context(conn, actor, |c| {
-        let rule_version = repo::current_version(c, rule.id)?;
-        repo::record_application(
-            c,
-            NewRuleApplication {
-                workspace_id: run.workspace_id,
-                rule_id: rule.id,
-                rule_version,
-                ticket_id,
-                status,
-                correlation_id: actor.correlation_id,
-                actor_uuid: None,
-                actor_kind: "system".to_string(),
-                originating_event_id: Some(run.event_uuid),
-                originating_event_kind: Some(run.event_type.to_string()),
-                condition_evaluation,
-                actions_taken: None,
-                actions_skipped: None,
-                failure_reason,
-            },
-        )
-        .map(|_| ())
+        repo::under_lock_bound(c, Some(lock_timeout), |c| {
+            let rule_version = repo::current_version(c, rule.id)?;
+            repo::record_application(
+                c,
+                NewRuleApplication {
+                    workspace_id: run.workspace_id,
+                    rule_id: rule.id,
+                    rule_version,
+                    ticket_id,
+                    status,
+                    correlation_id: actor.correlation_id,
+                    actor_uuid: None,
+                    actor_kind: "system".to_string(),
+                    originating_event_id: Some(run.event_uuid),
+                    originating_event_kind: Some(run.event_type.to_string()),
+                    condition_evaluation,
+                    actions_taken: None,
+                    actions_skipped: None,
+                    failure_reason,
+                },
+            )
+            .map(|_| ())
+        })
     })
 }
 

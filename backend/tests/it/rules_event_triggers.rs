@@ -837,7 +837,7 @@ async fn a_run_held_up_on_the_tickets_row_past_its_bound_is_retried() {
     let ticket = h.ticket(a, "Printer offline");
 
     let row = h.hold_ticket_row(ticket);
-    h.drain().await;
+    h.drain_leaving_retries().await;
     assert!(
         h.applications(a, rule).is_empty(),
         "no row for a transient error"
@@ -854,6 +854,40 @@ async fn a_run_held_up_on_the_tickets_row_past_its_bound_is_retried() {
     h.drain().await;
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
     assert_eq!(h.priority(a, ticket), TicketPriority::High);
+}
+
+/// A holder that outlasts every attempt can't stall the dispatcher: the last
+/// attempt's failed row is written under the same lock bound, so when it
+/// can't be written either, the event is given up on and the dispatcher
+/// moves on.
+#[actix_rt::test]
+async fn a_holder_that_outlasts_every_attempt_leaves_the_event_dead() {
+    let h = Harness::new();
+    let a = &h.seeded.a;
+    let rule = h.rule(
+        a,
+        Spec::live(
+            Trigger::TicketCreated,
+            json!([{ "kind": "set_priority", "config": { "priority": "high" } }]),
+        ),
+    );
+    let ticket = h.ticket(a, "Printer offline");
+
+    let row = h.hold_ticket_row(ticket);
+    h.drain().await;
+    let dead: Option<chrono::DateTime<chrono::Utc>> = h.bypass(|c| {
+        rule_event_outbox::table
+            .select(rule_event_outbox::dead_at)
+            .first(c)
+    });
+    assert!(dead.is_some(), "given up on after the last attempt");
+    drop(row);
+
+    assert!(
+        h.statuses(a, rule).iter().all(|s| *s == Status::Failed),
+        "nothing but a failed row, if one could be written"
+    );
+    assert_ne!(h.priority(a, ticket), TicketPriority::High);
 }
 
 /// A rule that already ran on an earlier attempt at the event is skipped
