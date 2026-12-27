@@ -230,9 +230,10 @@ fn a_call_blocked_past_the_deadline_returns() {
     );
 }
 
-/// A test that is only slow keeps its sessions past its deadline: with no
-/// session waiting on a lock or holding a transaction, the watchdog names
-/// the test and leaves the connection alone.
+/// A test that is only slow keeps its sessions past its deadline, even with
+/// a long statement running in an open transaction: nothing is blocked on a
+/// lock or idle in a transaction, so the watchdog names the test and leaves
+/// the connection alone.
 #[test]
 fn a_slow_test_past_its_deadline_keeps_its_sessions() {
     use diesel::connection::SimpleConnection;
@@ -240,7 +241,9 @@ fn a_slow_test_past_its_deadline_keeps_its_sessions() {
     let db = TestDb::with_deadline(Duration::from_secs(1));
     let mut conn = backend::db::establish(db.url()).expect("connect");
     conn.batch_execute("SELECT 1").expect("a first query");
-    thread::sleep(Duration::from_secs(3));
+    // Spans two watchdog checks, with its transaction open past five seconds.
+    conn.batch_execute("BEGIN; SELECT pg_sleep(12); COMMIT;")
+        .expect("a long statement outlives the deadline");
     conn.batch_execute("SELECT 1")
         .expect("the connection outlives the deadline");
 }

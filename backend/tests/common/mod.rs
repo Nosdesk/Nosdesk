@@ -372,11 +372,12 @@ fn test_deadline() -> std::time::Duration {
 /// Each one carries a deadline (see [`TEST_DEADLINE`]). A `tokio` timeout
 /// can't end a test blocked in a synchronous Diesel call, so a watchdog
 /// thread does. Past the deadline it names the test on stderr with the
-/// sandbox's sessions and the horizon holders. While a sandbox session
-/// waits on a lock or keeps a transaction open, the watchdog terminates the
-/// sandbox's sessions: the blocked call returns an error and the test fails
-/// by name while the rest of the run goes on. A test that is only slow keeps
-/// its sessions. A test still running [`ABORT_AFTER_DEADLINES`] deadlines
+/// sandbox's sessions and the horizon holders. When the same sandbox session
+/// is blocked on a lock, or idle in a transaction, at two checks in a row,
+/// the watchdog terminates the sandbox's sessions: the blocked call returns
+/// an error and the test fails by name while the rest of the run goes on. A
+/// test that is only slow, even one running a long statement, keeps its
+/// sessions. A test still running [`ABORT_AFTER_DEADLINES`] deadlines
 /// after it started is slow or stuck outside Postgres, and the watchdog
 /// aborts the process.
 pub struct TestDb {
@@ -523,16 +524,22 @@ fn arm_deadline(db: String, deadline: std::time::Duration) -> std::sync::mpsc::S
                 sandbox_sessions(&db),
                 horizon_holders()
             ));
-            let abort_at = deadline * ABORT_AFTER_DEADLINES;
+            // Room for two checks past the deadline, so a short test deadline
+            // still sees a session stuck twice before the abort.
+            let abort_at = (deadline * ABORT_AFTER_DEADLINES).max(deadline + DEADLINE_RECHECK * 2);
             let mut waited = deadline;
+            let mut stuck_before = Vec::new();
             loop {
-                if holds_something(&db) {
+                let stuck = stuck_sessions(&db);
+                if stuck.iter().any(|s| stuck_before.contains(s)) {
                     deadline_report(&format!(
-                        "test {test}: a session waits on a lock or holds a transaction past \
-                         the deadline; ending its database sessions"
+                        "test {test}: a session stayed blocked on a lock or idle in a \
+                         transaction across two checks past the deadline; ending its \
+                         database sessions"
                     ));
                     terminate_sessions(&db);
                 }
+                stuck_before = stuck;
                 if armed.recv_timeout(DEADLINE_RECHECK) != Err(RecvTimeoutError::Timeout) {
                     return;
                 }
@@ -557,26 +564,31 @@ fn deadline_report(message: &str) {
     let _ = writeln!(std::io::stderr(), "\n{message}\n");
 }
 
-/// Whether a session on database `db` waits on a lock or has had a
-/// transaction open for over five seconds: something that ending the
-/// sessions would unblock.
-fn holds_something(db: &str) -> bool {
+/// The sessions on database `db` that ending the sessions would unblock: one
+/// blocked on a lock another session holds, or one idle in a transaction for
+/// over five seconds. A session running a statement, however long, is not
+/// stuck. Each is keyed by pid and start time, so the watchdog can tell the
+/// same session seen twice from a new one that reused the pid.
+fn stuck_sessions(db: &str) -> Vec<String> {
     #[derive(diesel::QueryableByName)]
-    struct Held {
-        #[diesel(sql_type = diesel::sql_types::Bool)]
-        held: bool,
+    struct Stuck {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        key: String,
     }
     let Ok(mut admin) = backend::db::establish(&admin_url()) else {
-        return false;
+        return Vec::new();
     };
     diesel::sql_query(
-        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = $1 \
-             AND (wait_event_type = 'Lock' OR xact_start < now() - interval '5 seconds')) \
-             AS held",
+        "SELECT pid::text || '@' || backend_start::text AS key FROM pg_stat_activity \
+         WHERE datname = $1 AND pid <> pg_backend_pid() \
+           AND ((wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0) \
+             OR (state LIKE 'idle in transaction%' \
+                 AND state_change < now() - interval '5 seconds'))",
     )
     .bind::<diesel::sql_types::Text, _>(db)
-    .get_result::<Held>(&mut admin)
-    .is_ok_and(|h| h.held)
+    .load::<Stuck>(&mut admin)
+    .map(|rows| rows.into_iter().map(|r| r.key).collect())
+    .unwrap_or_default()
 }
 
 /// End every session on database `db` but this one.
