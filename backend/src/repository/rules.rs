@@ -909,7 +909,11 @@ fn record_failure(
     let holds_slot = matches!(error, ApplyError::AutomatedSource | ApplyError::ChainCap)
         || status == RuleApplicationStatus::Failed;
     match with_actor_context(conn, ctx.actor, |conn| {
-        under_lock_bound(conn, ctx.lock_timeout, |conn| {
+        // Bounded only after a transient failure on the last attempt: a
+        // holder that outlasted every attempt can't stall the dispatcher on
+        // the row. Any other failure waits, so its row and slot are kept.
+        let bound = ctx.lock_timeout.filter(|_| error.is_transient());
+        under_lock_bound(conn, bound, |conn| {
             if let (Some(budget), true) = (ctx.budget, holds_slot) {
                 hold_slot(conn, workspace_id, budget, ctx.ticket_id, ctx.rule_id)?;
             }

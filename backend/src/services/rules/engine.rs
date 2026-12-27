@@ -719,7 +719,7 @@ impl Dispatcher {
                         RuleApplicationStatus::Failed,
                         None,
                         Some(reason),
-                        self.lock_timeout,
+                        None,
                     ) {
                         return again(run, "record", &e);
                     }
@@ -749,7 +749,7 @@ impl Dispatcher {
                         RuleApplicationStatus::SkippedConditionUnmet,
                         Some(evaluation),
                         None,
-                        self.lock_timeout,
+                        None,
                     )
                 } else {
                     with_actor_context(conn, &reader, |c| {
@@ -823,7 +823,7 @@ impl Dispatcher {
                                 RuleApplicationStatus::Failed,
                                 Some(evaluation),
                                 Some(e.to_string()),
-                                self.lock_timeout,
+                                Some(self.lock_timeout),
                             ) {
                                 warn!(rule_id = rule.id, error = %e, "rules engine: failed row not written");
                             }
@@ -1032,6 +1032,8 @@ fn prepare(
 
 /// An application row the engine writes itself, outside a rule's run: a dry
 /// run's condition skip, a rule whose conditions can't be evaluated.
+/// `lock_timeout` bounds the write only for a run that failed transiently on
+/// its last attempt; other rows wait so they are kept.
 #[allow(clippy::too_many_arguments)]
 fn record(
     conn: &mut DbConnection,
@@ -1042,10 +1044,10 @@ fn record(
     status: RuleApplicationStatus,
     condition_evaluation: Option<Value>,
     failure_reason: Option<String>,
-    lock_timeout: Duration,
+    lock_timeout: Option<Duration>,
 ) -> QueryResult<()> {
     with_actor_context(conn, actor, |c| {
-        repo::under_lock_bound(c, Some(lock_timeout), |c| {
+        repo::under_lock_bound(c, lock_timeout, |c| {
             let rule_version = repo::current_version(c, rule.id)?;
             repo::record_application(
                 c,
