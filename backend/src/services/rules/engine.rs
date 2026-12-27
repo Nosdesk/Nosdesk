@@ -719,6 +719,7 @@ impl Dispatcher {
                         RuleApplicationStatus::Failed,
                         None,
                         Some(reason),
+                        None,
                     ) {
                         return again(run, "record", &e);
                     }
@@ -747,6 +748,7 @@ impl Dispatcher {
                         event.ticket_id,
                         RuleApplicationStatus::SkippedConditionUnmet,
                         Some(evaluation),
+                        None,
                         None,
                     )
                 } else {
@@ -821,6 +823,7 @@ impl Dispatcher {
                                 RuleApplicationStatus::Failed,
                                 Some(evaluation),
                                 Some(e.to_string()),
+                                Some(self.lock_timeout),
                             ) {
                                 warn!(rule_id = rule.id, error = %e, "rules engine: failed row not written");
                             }
@@ -1029,6 +1032,8 @@ fn prepare(
 
 /// An application row the engine writes itself, outside a rule's run: a dry
 /// run's condition skip, a rule whose conditions can't be evaluated.
+/// `lock_timeout` bounds the write only for a run that failed transiently on
+/// its last attempt; other rows wait so they are kept.
 #[allow(clippy::too_many_arguments)]
 fn record(
     conn: &mut DbConnection,
@@ -1039,29 +1044,32 @@ fn record(
     status: RuleApplicationStatus,
     condition_evaluation: Option<Value>,
     failure_reason: Option<String>,
+    lock_timeout: Option<Duration>,
 ) -> QueryResult<()> {
     with_actor_context(conn, actor, |c| {
-        let rule_version = repo::current_version(c, rule.id)?;
-        repo::record_application(
-            c,
-            NewRuleApplication {
-                workspace_id: run.workspace_id,
-                rule_id: rule.id,
-                rule_version,
-                ticket_id,
-                status,
-                correlation_id: actor.correlation_id,
-                actor_uuid: None,
-                actor_kind: "system".to_string(),
-                originating_event_id: Some(run.event_uuid),
-                originating_event_kind: Some(run.event_type.to_string()),
-                condition_evaluation,
-                actions_taken: None,
-                actions_skipped: None,
-                failure_reason,
-            },
-        )
-        .map(|_| ())
+        repo::under_lock_bound(c, lock_timeout, |c| {
+            let rule_version = repo::current_version(c, rule.id)?;
+            repo::record_application(
+                c,
+                NewRuleApplication {
+                    workspace_id: run.workspace_id,
+                    rule_id: rule.id,
+                    rule_version,
+                    ticket_id,
+                    status,
+                    correlation_id: actor.correlation_id,
+                    actor_uuid: None,
+                    actor_kind: "system".to_string(),
+                    originating_event_id: Some(run.event_uuid),
+                    originating_event_kind: Some(run.event_type.to_string()),
+                    condition_evaluation,
+                    actions_taken: None,
+                    actions_skipped: None,
+                    failure_reason,
+                },
+            )
+            .map(|_| ())
+        })
     })
 }
 
