@@ -155,9 +155,15 @@ impl Fixture {
         });
     }
 
-    /// Run the rules engine until it has nothing left to do.
+    /// Run the rules engine until it claims nothing, in at most 50 batches.
+    /// An event a transient error put back stays where its backoff put it.
     async fn dispatch(&self) {
-        while self.engine.dispatch_batch().await.expect("dispatch") > 0 {}
+        for _ in 0..50 {
+            if self.engine.dispatch_batch().await.expect("dispatch") == 0 {
+                return;
+            }
+        }
+        panic!("the rules engine never ran out of work");
     }
 
     /// A new ticket, made the way the app makes one, once the rules engine

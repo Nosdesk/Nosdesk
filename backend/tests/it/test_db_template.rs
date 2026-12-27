@@ -1,6 +1,7 @@
 //! Integration tests clone their databases from a template built for this
 //! build's migrations, concurrent first use builds it once, and a template
-//! another process is using is never dropped as stale.
+//! another process is using is never dropped as stale. A test past its
+//! deadline has its database sessions ended.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -189,4 +190,50 @@ fn a_template_in_use_survives_a_stale_pass() {
         "(held, unheld, half-built): a held template is kept, an unheld one is dropped, \
          and a half-built one whose DROP failed stays unfinished"
     );
+}
+
+/// A test blocked on a row lock past its deadline gets an error back from
+/// the blocked call, once the watchdog ends the sandbox's sessions, so it
+/// fails by name instead of waiting on the lock until the run times out.
+#[test]
+fn a_call_blocked_past_the_deadline_gets_an_error() {
+    use diesel::connection::SimpleConnection;
+
+    let db = TestDb::with_deadline(Duration::from_secs(2));
+    let mut holder = backend::db::establish(db.url()).expect("connect the holder");
+    holder
+        .batch_execute("CREATE TABLE held (id int); INSERT INTO held VALUES (1);")
+        .expect("make the row");
+    holder
+        .batch_execute("BEGIN; SELECT id FROM held FOR UPDATE;")
+        .expect("hold the row");
+
+    let mut waiter = backend::db::establish(db.url()).expect("connect the waiter");
+    let started = std::time::Instant::now();
+    let blocked = waiter.batch_execute("SELECT id FROM held FOR UPDATE");
+    let err = blocked.expect_err("the watchdog ends the blocked call");
+    assert!(
+        err.to_string().contains("terminat"),
+        "ended by the watchdog, not a timeout of its own: {err}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A test that is only slow keeps its sessions past its deadline: with no
+/// session waiting on a lock or holding a transaction, the watchdog names
+/// the test and leaves the connection alone.
+#[test]
+fn a_slow_test_past_its_deadline_keeps_its_sessions() {
+    use diesel::connection::SimpleConnection;
+
+    let db = TestDb::with_deadline(Duration::from_secs(1));
+    let mut conn = backend::db::establish(db.url()).expect("connect");
+    conn.batch_execute("SELECT 1").expect("a first query");
+    thread::sleep(Duration::from_secs(3));
+    conn.batch_execute("SELECT 1")
+        .expect("the connection outlives the deadline");
 }
