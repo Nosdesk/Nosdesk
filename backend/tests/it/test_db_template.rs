@@ -192,11 +192,13 @@ fn a_template_in_use_survives_a_stale_pass() {
     );
 }
 
-/// A test blocked on a row lock past its deadline gets an error back from
-/// the blocked call, once the watchdog ends the sandbox's sessions, so it
-/// fails by name instead of waiting on the lock until the run times out.
+/// A call blocked on a row lock past its test's deadline returns once the
+/// watchdog ends the sandbox's sessions, instead of waiting on the lock until
+/// the run times out. Termination is asynchronous: the waiter either gets an
+/// error or, when the holder's session ends first, the row. Either way the
+/// holder's session is gone.
 #[test]
-fn a_call_blocked_past_the_deadline_gets_an_error() {
+fn a_call_blocked_past_the_deadline_returns() {
     use diesel::connection::SimpleConnection;
 
     let db = TestDb::with_deadline(Duration::from_secs(2));
@@ -211,10 +213,15 @@ fn a_call_blocked_past_the_deadline_gets_an_error() {
     let mut waiter = backend::db::establish(db.url()).expect("connect the waiter");
     let started = std::time::Instant::now();
     let blocked = waiter.batch_execute("SELECT id FROM held FOR UPDATE");
-    let err = blocked.expect_err("the watchdog ends the blocked call");
+    if let Err(err) = &blocked {
+        assert!(
+            err.to_string().contains("terminat"),
+            "ended by the watchdog, not a timeout of its own: {err}"
+        );
+    }
     assert!(
-        err.to_string().contains("terminat"),
-        "ended by the watchdog, not a timeout of its own: {err}"
+        holder.batch_execute("SELECT 1").is_err(),
+        "the watchdog ended the holder's session"
     );
     assert!(
         started.elapsed() < Duration::from_secs(20),
