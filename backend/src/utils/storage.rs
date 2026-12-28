@@ -1153,6 +1153,26 @@ pub fn upload_dir() -> PathBuf {
     )
 }
 
+/// Whether the upload root comes from the legacy `UPLOAD_DIR` alone: it is
+/// set and `NOSDESK_UPLOAD_DIR` is not (empty or whitespace counts as
+/// unset, as in [`upload_dir_from`]). Startup warns then, so an install
+/// that still uses the old name hears about the new one.
+pub fn upload_dir_set_only_by_legacy_name(
+    nosdesk_upload_dir: Option<&str>,
+    legacy_upload_dir: Option<&str>,
+) -> bool {
+    let set = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
+    !set(nosdesk_upload_dir) && set(legacy_upload_dir)
+}
+
+/// [`upload_dir_set_only_by_legacy_name`], read from the process env.
+pub fn upload_dir_uses_legacy_name() -> bool {
+    upload_dir_set_only_by_legacy_name(
+        std::env::var("NOSDESK_UPLOAD_DIR").ok().as_deref(),
+        std::env::var("UPLOAD_DIR").ok().as_deref(),
+    )
+}
+
 /// Process-wide base storage handle.
 ///
 /// User profile images (avatars / banners / thumbnails) are GLOBAL, not
@@ -1531,6 +1551,25 @@ mod tests {
             upload_dir_from(Some(" /srv/nosdesk \n"), None),
             PathBuf::from("/srv/nosdesk")
         );
+    }
+
+    #[test]
+    fn only_the_legacy_name_alone_is_flagged() {
+        assert!(upload_dir_set_only_by_legacy_name(None, Some("/legacy")));
+        assert!(upload_dir_set_only_by_legacy_name(
+            Some(" "),
+            Some("/legacy")
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(
+            Some("/srv/nosdesk"),
+            Some("/legacy")
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(
+            Some("/srv/nosdesk"),
+            None
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(None, None));
+        assert!(!upload_dir_set_only_by_legacy_name(None, Some("")));
     }
 
     // ── get_content_type ─────────────────────────────────────────

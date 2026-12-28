@@ -1958,6 +1958,12 @@ pub async fn build_server(
     // `NOSDESK_UPLOAD_DIR`, else the legacy `UPLOAD_DIR`, else `/app/uploads`,
     // the container image's volume).
     let uploads_dir = crate::utils::storage::upload_dir();
+    if crate::utils::storage::upload_dir_uses_legacy_name() {
+        warn!(
+            upload_dir = %uploads_dir.display(),
+            "UPLOAD_DIR is an older name for NOSDESK_UPLOAD_DIR; set NOSDESK_UPLOAD_DIR to the same folder instead"
+        );
+    }
     let directories = [
         "",
         "temp",
