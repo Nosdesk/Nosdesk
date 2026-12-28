@@ -344,16 +344,57 @@ pub fn allow_fixture_accounts(conn: &mut PgConnection) {
     .expect("allow fixture accounts");
 }
 
+/// How long a test may keep its [`TestDb`] before the deadline watchdog ends
+/// it. `NOSDESK_TEST_DEADLINE_SECS` overrides it. It stays below
+/// [`FEED_SETTLE_TIMEOUT`], so a test holding the commit horizon is ended
+/// before a neighbour's feed wait gives up on it.
+pub const TEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// A test still running this many deadlines after it started is aborted with
+/// the whole process: 6 minutes at the default, inside CI's 10 minute step.
+const ABORT_AFTER_DEADLINES: u32 = 4;
+
+/// How often the watchdog looks at a test past its deadline.
+const DEADLINE_RECHECK: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn test_deadline() -> std::time::Duration {
+    std::env::var("NOSDESK_TEST_DEADLINE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(std::time::Duration::from_secs)
+        .unwrap_or(TEST_DEADLINE)
+}
+
 /// Per-test sandbox DB. Cloned from the template on construct,
 /// dropped on Drop. Holds the URL so callers can establish their
 /// own connections inside the test body.
+///
+/// Each one carries a deadline (see [`TEST_DEADLINE`]). A `tokio` timeout
+/// can't end a test blocked in a synchronous Diesel call, so a watchdog
+/// thread does. Past the deadline it names the test on stderr with the
+/// sandbox's sessions and the horizon holders. When the same sandbox session
+/// is blocked on a lock, or idle in a transaction, at two checks in a row,
+/// the watchdog terminates the sandbox's sessions: the blocked call returns
+/// an error and the test fails by name while the rest of the run goes on. A
+/// test that is only slow, even one running a long statement, keeps its
+/// sessions. A test still running [`ABORT_AFTER_DEADLINES`] deadlines
+/// after it started is slow or stuck outside Postgres, and the watchdog
+/// aborts the process.
 pub struct TestDb {
     name: String,
     url: String,
+    /// Dropping it disarms the watchdog.
+    deadline: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl TestDb {
     pub fn new() -> Self {
+        Self::with_deadline(test_deadline())
+    }
+
+    /// [`Self::new`] with a deadline of its own, for a test that runs longer
+    /// than [`TEST_DEADLINE`] by design.
+    pub fn with_deadline(deadline: std::time::Duration) -> Self {
         ensure_template_ready();
         // JWT_SECRET keys the erasure ledger, which a test of any
         // repository may reach. Only the variable: a test that boots the
@@ -378,7 +419,12 @@ impl TestDb {
         .execute(&mut admin)
         .expect("CREATE sandbox DB from template");
 
-        Self { name, url }
+        let deadline = Some(arm_deadline(name.clone(), deadline));
+        Self {
+            name,
+            url,
+            deadline,
+        }
     }
 
     pub fn url(&self) -> &str {
@@ -439,6 +485,8 @@ impl TestDb {
 
 impl Drop for TestDb {
     fn drop(&mut self) {
+        // Disarm first: the DROP DATABASE below can wait on a checkpoint.
+        self.deadline.take();
         // PG refuses DROP DATABASE while sessions are connected;
         // terminate first. If admin connect fails (shutdown race),
         // we silently leak — better than panicking out of Drop.
@@ -453,6 +501,135 @@ impl Drop for TestDb {
                 .execute(&mut admin);
         }
     }
+}
+
+/// Start the deadline watchdog for sandbox `db`, created by the test on the
+/// current thread. Dropping the returned sender disarms it.
+fn arm_deadline(db: String, deadline: std::time::Duration) -> std::sync::mpsc::Sender<()> {
+    use std::sync::mpsc::RecvTimeoutError;
+    // libtest names each test's thread after the test.
+    let test = match std::thread::current().name() {
+        Some(name) if name != "main" => name.to_string(),
+        _ => format!("the test using {db}"),
+    };
+    let (disarm, armed) = std::sync::mpsc::channel::<()>();
+    std::thread::Builder::new()
+        .name(format!("deadline {db}"))
+        .spawn(move || {
+            if armed.recv_timeout(deadline) != Err(RecvTimeoutError::Timeout) {
+                return;
+            }
+            deadline_report(&format!(
+                "test {test} ran past its {deadline:?} deadline.\nits sessions:\n{}\n{}",
+                sandbox_sessions(&db),
+                horizon_holders()
+            ));
+            // Room for two checks past the deadline, so a short test deadline
+            // still sees a session stuck twice before the abort.
+            let abort_at = (deadline * ABORT_AFTER_DEADLINES).max(deadline + DEADLINE_RECHECK * 2);
+            let mut waited = deadline;
+            let mut stuck_before = Vec::new();
+            loop {
+                let stuck = stuck_sessions(&db);
+                if stuck.iter().any(|s| stuck_before.contains(s)) {
+                    deadline_report(&format!(
+                        "test {test}: a session stayed blocked on a lock or idle in a \
+                         transaction across two checks past the deadline; ending its \
+                         database sessions"
+                    ));
+                    terminate_sessions(&db);
+                }
+                stuck_before = stuck;
+                if armed.recv_timeout(DEADLINE_RECHECK) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+                waited += DEADLINE_RECHECK;
+                if waited >= abort_at {
+                    deadline_report(&format!(
+                        "test {test} still runs {waited:?} after it started, slow or stuck \
+                         outside Postgres; aborting the test process"
+                    ));
+                    std::process::abort();
+                }
+            }
+        })
+        .expect("spawn the test deadline watchdog");
+    disarm
+}
+
+/// Write straight to stderr: `eprintln!` from a thread a test spawned goes
+/// to the test's captured output, which an abort never prints.
+fn deadline_report(message: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "\n{message}\n");
+}
+
+/// The sessions on database `db` that ending the sessions would unblock: one
+/// blocked on a lock another session holds, or one idle in a transaction for
+/// over five seconds. A session running a statement, however long, is not
+/// stuck. Each is keyed by pid and start time, so the watchdog can tell the
+/// same session seen twice from a new one that reused the pid.
+fn stuck_sessions(db: &str) -> Vec<String> {
+    #[derive(diesel::QueryableByName)]
+    struct Stuck {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        key: String,
+    }
+    let Ok(mut admin) = backend::db::establish(&admin_url()) else {
+        return Vec::new();
+    };
+    diesel::sql_query(
+        "SELECT pid::text || '@' || backend_start::text AS key FROM pg_stat_activity \
+         WHERE datname = $1 AND pid <> pg_backend_pid() \
+           AND ((wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0) \
+             OR (state LIKE 'idle in transaction%' \
+                 AND state_change < now() - interval '5 seconds'))",
+    )
+    .bind::<diesel::sql_types::Text, _>(db)
+    .load::<Stuck>(&mut admin)
+    .map(|rows| rows.into_iter().map(|r| r.key).collect())
+    .unwrap_or_default()
+}
+
+/// End every session on database `db` but this one.
+fn terminate_sessions(db: &str) {
+    if let Ok(mut admin) = backend::db::establish(&admin_url()) {
+        let _ = diesel::sql_query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = $1 AND pid <> pg_backend_pid()",
+        )
+        .bind::<diesel::sql_types::Text, _>(db)
+        .execute(&mut admin);
+    }
+}
+
+/// The sessions on database `db`, one line each: what each waits on, how
+/// long its transaction has been open, and its query.
+fn sandbox_sessions(db: &str) -> String {
+    use diesel::sql_types::Text;
+    #[derive(diesel::QueryableByName)]
+    struct Session {
+        #[diesel(sql_type = Text)]
+        line: String,
+    }
+    let Ok(mut admin) = backend::db::establish(&admin_url()) else {
+        return "(could not connect to read pg_stat_activity)".to_string();
+    };
+    diesel::sql_query(
+        "SELECT format('pid %s state=%s wait=%s/%s blocked_by=%s xid=%s open=%s query=%s', \
+                pid, state, wait_event_type, wait_event, pg_blocking_pids(pid), backend_xid, \
+                date_trunc('millisecond', now() - xact_start), left(query, 160)) AS line \
+         FROM pg_stat_activity WHERE datname = $1 ORDER BY xact_start NULLS LAST",
+    )
+    .bind::<Text, _>(db)
+    .load::<Session>(&mut admin)
+    .map(|rows| {
+        rows.into_iter()
+            .map(|r| r.line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+    .unwrap_or_else(|e| format!("(could not read pg_stat_activity: {e})"))
 }
 
 /// Hash a table's row content for round-trip equality. Uses
