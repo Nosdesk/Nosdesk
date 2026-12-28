@@ -353,6 +353,7 @@ const router = createRouter({
         const sectionTitleKeys: Record<string, string> = {
           profile: 'route-title-user-settings-profile',
           appearance: 'route-title-user-settings-appearance',
+          language: 'route-title-user-settings-language',
           notifications: 'route-title-user-settings-notifications',
           security: 'route-title-user-settings-security'
         };
@@ -712,6 +713,7 @@ const router = createRouter({
         const sectionTitleKeys: Record<string, string> = {
           profile: 'route-title-profile-settings-profile',
           appearance: 'route-title-profile-settings-appearance',
+          language: 'route-title-profile-settings-language',
           notifications: 'route-title-profile-settings-notifications',
           security: 'route-title-profile-settings-security'
         };
