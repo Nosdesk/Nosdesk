@@ -34,7 +34,6 @@ import { TICKET_LIST_PATH } from "@/utils/ticketListLink";
 import { useTriageCount } from "@/composables/useTriageCount";
 import TriageNavBadge from "@/components/TriageNavBadge.vue";
 import { HELP_PATH, helpLocation } from "@/router/helpRoute";
-import { useAuthStore } from "@/stores/auth";
 
 /** Setup, which admins reach from the More sheet. */
 const SETUP_PATH = "/admin/setup";
@@ -226,7 +225,6 @@ const PLACES_LINK: NavLink = { to: "/places", icon: "mapPin", text: "nav-places"
 const CLIENTS_LINK: NavLink = { to: "/clients", icon: "building", text: "nav-clients" };
 const clients = useClients();
 const { stateOf } = useWorkspaceFeatures();
-const authStore = useAuthStore();
 const placesNav = computed<"shown" | "tucked" | null>(() => {
     if (!authStore.isTechnician) return null;
     const state = stateOf("places");
