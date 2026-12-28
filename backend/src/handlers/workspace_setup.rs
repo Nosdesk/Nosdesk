@@ -168,8 +168,8 @@ pub struct EmailSection {
 
 #[derive(Debug, Serialize)]
 pub struct NotificationsSection {
-    /// The ways a new request reaches a staff member who has made no choice
-    /// of their own: `in_app`, `email`, `push` (push once they have the app
+    /// The ways a new request reaches an owner or admin who has made no
+    /// choice of their own: `in_app`, `email`, `push` (push once they have the app
     /// on a phone).
     pub new_request_delivery: Vec<&'static str>,
     /// Staff the defaults apply to.

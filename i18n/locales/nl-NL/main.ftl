@@ -6163,7 +6163,7 @@ settings-notifications-type-approval-decided-description = Wanneer uw aanvraag i
 # MACHINE TRANSLATION, pending native review
 settings-notifications-type-ticket-awaiting-triage-name = Nieuwe aanvraag
 # MACHINE TRANSLATION, pending native review
-settings-notifications-type-ticket-awaiting-triage-description = Wanneer er een nieuwe aanvraag binnenkomt en nog niemand is toegewezen
+settings-notifications-type-ticket-awaiting-triage-description = Wanneer er een nieuwe aanvraag binnenkomt en nog niemand is toegewezen. Voor eigenaren en beheerders.
 admin-notification-defaults-title = Standaard meldingsinstellingen
 # Herziene teksten voor standaard meldingsinstellingen (machine, na te kijken door een moedertaalspreker).
 admin-notification-defaults-description = Stel in hoe leden van deze werkruimte standaard meldingen krijgen.
@@ -14712,7 +14712,7 @@ setup-email-sent-from = Antwoorden worden verstuurd vanaf
 setup-email-no-sender = Nog geen verzendadres, dus antwoorden wachten
 setup-email-new-mail = Nieuwe verzoeken wachten in
 setup-email-new-mail-triage = Triage, niet toegewezen
-setup-email-new-mail-triage-team = Het hele team krijgt een melding. Wie er een oppakt, wijst die toe.
+setup-email-new-mail-triage-team = Eigenaren en beheerders krijgen een melding. Wie er een oppakt, wijst die toe.
 setup-email-new-mail-triage-solo = U krijgt van elk verzoek een melding.
 setup-email-route-link = Verzoeken automatisch verdelen
 setup-email-new-requests = Nieuwe verzoeken
@@ -14734,7 +14734,7 @@ setup-email-not-set-up = Er kan nog geen e-mail binnenkomen.
 setup-email-last-message = Laatste bericht { $when }.
 setup-email-last-reply = Laatste antwoord verstuurd { $when }.
 setup-notifications-title = Meldingen
-setup-notifications-new-requests = Nieuwe verzoeken bereiken medewerkers
+setup-notifications-new-requests = Nieuwe verzoeken bereiken eigenaren en beheerders
 setup-notifications-by-push = op hun telefoon
 setup-notifications-by-email = per e-mail
 setup-notifications-by-in-app = in Nosdesk
@@ -14804,6 +14804,9 @@ setup-flow-look-body = Volg je apparaat, of kies licht of donker. Meer thema's e
 setup-flow-notifications-title = Hoor het als er een verzoek binnenkomt
 setup-flow-notifications-body = Laat deze browser je waarschuwen als er een verzoek binnenkomt of iemand je nodig heeft, ook als Nosdesk niet het tabblad is waar je bent.
 setup-flow-notifications-pending = Zet meldingen aan zodat een nieuw verzoek je bereikt
+setup-flow-notifications-title-agent = Hoor het als iemand je nodig heeft
+setup-flow-notifications-body-agent = Laat deze browser je waarschuwen als er een ticket aan je wordt toegewezen of iemand je nodig heeft, ook als Nosdesk niet het tabblad is waar je bent.
+setup-flow-notifications-pending-agent = Zet meldingen aan zodat je tickets je bereiken
 setup-flow-notifications-allow = Meldingen toestaan
 setup-flow-notifications-on = Meldingen staan aan in deze browser.
 setup-flow-notifications-blocked = Deze browser blokkeert de meldingen van Nosdesk. Je kunt ze toestaan in de site-instellingen van de browser.

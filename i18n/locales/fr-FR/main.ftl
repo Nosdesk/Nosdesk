@@ -6173,7 +6173,7 @@ settings-notifications-type-approval-decided-description = Lorsque votre demande
 # MACHINE TRANSLATION, pending native review
 settings-notifications-type-ticket-awaiting-triage-name = Nouvelle demande
 # MACHINE TRANSLATION, pending native review
-settings-notifications-type-ticket-awaiting-triage-description = Lorsqu'une nouvelle demande arrive et que personne n'est encore assigné
+settings-notifications-type-ticket-awaiting-triage-description = Lorsqu'une nouvelle demande arrive et que personne n'est encore assigné. Pour les propriétaires et les administrateurs.
 admin-notification-defaults-title = Paramètres de notification par défaut
 # Textes revus des paramètres de notification par défaut (machine, à relire par un locuteur natif).
 admin-notification-defaults-description = Définissez comment les membres de cet espace de travail sont notifiés par défaut.
@@ -14721,7 +14721,7 @@ setup-email-sent-from = Les réponses partent de
 setup-email-no-sender = Pas encore d'adresse d'envoi, les réponses attendent donc
 setup-email-new-mail = Les nouvelles demandes attendent dans
 setup-email-new-mail-triage = Tri, sans responsable
-setup-email-new-mail-triage-team = Toute l'équipe est prévenue. La personne qui en prend une se l'attribue.
+setup-email-new-mail-triage-team = Les propriétaires et les administrateurs sont prévenus. La personne qui en prend une se l'attribue.
 setup-email-new-mail-triage-solo = Vous êtes prévenu de chacune.
 setup-email-route-link = Répartir les demandes automatiquement
 setup-email-new-requests = Nouvelles demandes
@@ -14743,7 +14743,7 @@ setup-email-not-set-up = Aucun e-mail ne peut encore arriver.
 setup-email-last-message = Dernier message { $when }.
 setup-email-last-reply = Dernière réponse envoyée { $when }.
 setup-notifications-title = Notifications
-setup-notifications-new-requests = Les nouvelles demandes parviennent à l'équipe
+setup-notifications-new-requests = Les nouvelles demandes parviennent aux propriétaires et aux administrateurs
 setup-notifications-by-push = sur leur téléphone
 setup-notifications-by-email = par e-mail
 setup-notifications-by-in-app = dans Nosdesk
@@ -14813,6 +14813,9 @@ setup-flow-look-body = Suivez votre appareil, ou choisissez clair ou sombre. D'a
 setup-flow-notifications-title = Soyez averti des nouvelles demandes
 setup-flow-notifications-body = Laissez ce navigateur vous prévenir quand une demande arrive ou qu'on a besoin de vous, même si Nosdesk n'est pas l'onglet ouvert.
 setup-flow-notifications-pending = Activez les notifications pour être averti des nouvelles demandes
+setup-flow-notifications-title-agent = Soyez averti quand on a besoin de vous
+setup-flow-notifications-body-agent = Laissez ce navigateur vous prévenir quand un ticket vous est attribué ou qu'on a besoin de vous, même si Nosdesk n'est pas l'onglet ouvert.
+setup-flow-notifications-pending-agent = Activez les notifications pour être averti de vos tickets
 setup-flow-notifications-allow = Autoriser les notifications
 setup-flow-notifications-on = Les notifications sont activées dans ce navigateur.
 setup-flow-notifications-blocked = Ce navigateur bloque les notifications de Nosdesk. Vous pouvez les autoriser dans les paramètres du site du navigateur.

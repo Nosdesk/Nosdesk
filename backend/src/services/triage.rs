@@ -188,8 +188,13 @@ fn actor_triages(conn: &mut DbConnection, workspace_id: i32) -> QueryResult<bool
     }
 }
 
-/// The people a new request pages: the workspace's current staff (owners,
-/// admins and agents), other than `actor`.
+/// Who answers for the workspace's new requests: the roles a new request
+/// pages. Agents see each one in Triage and pick it up from there, but
+/// aren't told about every request that arrives.
+pub const PAGED_ROLES: [&str; 2] = ["owner", "admin"];
+
+/// The people a new request pages: the workspace's current owners and
+/// admins ([`PAGED_ROLES`]), other than `actor`.
 pub fn staff_to_page(
     conn: &mut DbConnection,
     workspace_id: i32,
@@ -200,7 +205,7 @@ pub fn staff_to_page(
         .inner_join(users::table.on(users::uuid.eq(workspace_members::user_uuid)))
         .filter(workspace_members::workspace_id.eq(workspace_id))
         .filter(workspace_members::removed_at.is_null())
-        .filter(workspace_members::role.eq_any(["owner", "admin", "agent"]))
+        .filter(workspace_members::role.eq_any(PAGED_ROLES))
         .filter(users::deleted_at.is_null())
         .select(users::uuid)
         .load(conn)?;
@@ -210,13 +215,14 @@ pub fn staff_to_page(
     Ok(staff)
 }
 
-/// Who among `staff` (every staff member, from [`staff_to_page`] with no
+/// Who among `staff` (every owner and admin, from [`staff_to_page`] with no
 /// actor) a new request pages: all of them but whoever opened it in the app
 /// (`actor`) and whoever sent it in (`requester`), who need no telling.
-/// Unless the requester is the workspace's only staff member and didn't open
-/// it themselves: a request never pages nobody because the one person there
-/// sent it. In a workspace of one, the owner's own test email to their
-/// address still tells them it arrived, as a customer's would.
+/// Unless the requester is the workspace's only owner or admin and didn't
+/// open it themselves: a request never pages nobody because the one person
+/// who answers for it sent it. In a workspace of one, the owner's own test
+/// email to their address still tells them it arrived, as a customer's
+/// would.
 pub fn pages_among(
     mut staff: Vec<Uuid>,
     actor: Option<Uuid>,
@@ -237,6 +243,8 @@ mod tests {
 
     #[test]
     fn a_request_pages_everyone_but_its_requester_unless_nobody_else_is_there() {
+        // `agent` here stands for a second owner or admin: agents are never
+        // in `staff` (`staff_to_page`).
         let (owner, agent) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let guest = Some(Uuid::from_u128(9));
         assert_eq!(
@@ -248,7 +256,7 @@ mod tests {
             vec![owner, agent]
         );
         assert_eq!(pages_among(vec![owner], None, guest), vec![owner]);
-        // The one staff member sent it: they are still told.
+        // The one owner or admin sent it: they are still told.
         assert_eq!(pages_among(vec![owner], None, Some(owner)), vec![owner]);
         // Whoever opened it in the app is never told, nor is the sender
         // when someone else is there: an agent releasing the owner's held

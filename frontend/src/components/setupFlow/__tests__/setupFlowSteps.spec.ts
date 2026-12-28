@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SetupState } from '@nosdesk/core/services/setupService'
-import { bodyKeyOf, pendingKeyOf, pendingSteps, stepById, stepsFor, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
+import { bodyKeyOf, pendingKeyOf, pendingSteps, stepById, stepsFor, titleKeyOf, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
 
 function setupState(over: Partial<{ untouched: boolean; devices: string[]; received: string | null; staff: number; invites: number }> = {}): SetupState {
   return {
@@ -114,5 +114,23 @@ describe('where requests arrive', () => {
     const f = facts({ isAdmin: true, setup: setupState() })
     expect(bodyKeyOf(requests, f)).toBe('setup-flow-requests-body-no-address')
     expect(pendingKeyOf(requests, f)).toBe('setup-flow-requests-pending-no-address')
+  })
+})
+
+describe('hearing about things', () => {
+  const notifications = stepById('notifications')!
+
+  it('tells an admin about new requests, which page owners and admins', () => {
+    const f = facts({ isAdmin: true, setup: setupState() })
+    expect(titleKeyOf(notifications, f)).toBe('setup-flow-notifications-title')
+    expect(bodyKeyOf(notifications, f)).toBe('setup-flow-notifications-body')
+    expect(pendingKeyOf(notifications, f)).toBe('setup-flow-notifications-pending')
+  })
+
+  it('tells an agent about their own tickets, since new requests page owners and admins only', () => {
+    const f = facts()
+    expect(titleKeyOf(notifications, f)).toBe('setup-flow-notifications-title-agent')
+    expect(bodyKeyOf(notifications, f)).toBe('setup-flow-notifications-body-agent')
+    expect(pendingKeyOf(notifications, f)).toBe('setup-flow-notifications-pending-agent')
   })
 })

@@ -21,6 +21,7 @@ import {
   stepsFor,
   stepById,
   bodyKeyOf,
+  titleKeyOf,
   type SetupFlowFacts,
   type SetupFlowStep,
   type SetupFlowStepId,
@@ -199,7 +200,7 @@ function refreshPermission() {
             <Icon :name="step.icon" size="xl" />
           </span>
           <h1 ref="heading" tabindex="-1" class="text-2xl font-semibold tracking-tight text-primary outline-none sm:text-3xl">
-            {{ $t(step.titleKey) }}
+            {{ $t(titleKeyOf(step, facts)) }}
           </h1>
           <p class="text-base text-secondary">{{ $t(bodyKeyOf(step, facts)) }}</p>
         </div>

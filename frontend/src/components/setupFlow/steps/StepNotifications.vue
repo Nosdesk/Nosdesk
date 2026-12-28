@@ -1,5 +1,5 @@
 <!--
-Hear about new requests: this browser's notifications. The bell and email
+This browser's notifications. The bell and email
 reach the person whatever they choose here; this is what interrupts them.
 What interrupts, and for which kinds of event, stays in Settings >
 Notifications.

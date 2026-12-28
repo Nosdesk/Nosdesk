@@ -109,7 +109,7 @@ describe('where new requests go', () => {
       undo: 'Turn a rule off and new requests wait in Triage again.',
     })
     s.team.staff_count = 3
-    expect(routingDetail(s, t).told).toBe('Everyone on the team is told. Whoever picks one up assigns it.')
+    expect(routingDetail(s, t).told).toBe('Owners and admins are told. Whoever picks one up assigns it.')
   })
 
   it("doesn't say anyone is told when new requests tell nobody", () => {

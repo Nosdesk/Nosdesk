@@ -372,9 +372,9 @@ fn actor_for(conn: &mut DbConnection, row: &SyncActionRow) -> NotificationActor 
     }
 }
 
-/// A new request waiting for triage, for each of the workspace's staff but
-/// whoever opened it and whoever sent it in, unless whoever sent it in is the
-/// only staff member and didn't open it (`triage::pages_among`). Read again as it stands now: a
+/// A new request waiting for triage, for each of the workspace's owners and
+/// admins but whoever opened it and whoever sent it in, unless whoever sent
+/// it in is the only one of them and didn't open it (`triage::pages_among`). Read again as it stands now: a
 /// rule may have assigned it, or the workspace hold it for approval, since
 /// the row was written, and then it pages nobody. Nor does a ticket flagged
 /// as suspected spam, which still waits in triage.
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(
             crate::services::triage::staff_to_page(&mut conn, 1, None).unwrap(),
             vec![owner.uuid],
-            "the owner is the workspace's only staff"
+            "the owner is the workspace's only owner or admin"
         );
         let ticket = TestFixtures::create_ticket(&mut conn, "Testing", Some(owner.uuid), None);
         let ticket: crate::models::Ticket = diesel::update(tickets::table.find(ticket.id))
@@ -1040,19 +1040,27 @@ mod tests {
         assert_eq!(to, vec![owner.uuid]);
         assert_eq!(payloads[0].title, "New request");
 
-        // With a second staff member, the owner's own request pages only them.
-        let agent = TestFixtures::create_user(&mut conn, "Agent", "technician");
-        let payloads = resolve(
-            &mut conn,
-            &r,
-            Intent::AwaitingTriage {
-                ticket_id: ticket.id,
-                ticket_title: ticket.title.clone(),
-            },
-        )
-        .unwrap();
-        let to: Vec<Uuid> = payloads.iter().map(|p| p.recipient_uuid).collect();
-        assert_eq!(to, vec![agent.uuid]);
+        // An agent isn't told about new requests: the owner still is.
+        TestFixtures::create_user(&mut conn, "Agent", "technician");
+        let page = |conn: &mut DbConnection| -> Vec<Uuid> {
+            resolve(
+                conn,
+                &r,
+                Intent::AwaitingTriage {
+                    ticket_id: ticket.id,
+                    ticket_title: ticket.title.clone(),
+                },
+            )
+            .unwrap()
+            .iter()
+            .map(|p| p.recipient_uuid)
+            .collect()
+        };
+        assert_eq!(page(&mut conn), vec![owner.uuid]);
+
+        // With an admin there too, the owner's own request pages only them.
+        let admin = TestFixtures::create_user(&mut conn, "Admin", "admin");
+        assert_eq!(page(&mut conn), vec![admin.uuid]);
     }
 
     #[test]

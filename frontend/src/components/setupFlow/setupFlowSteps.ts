@@ -48,8 +48,10 @@ export interface SetupFlowStep {
   titleKey: string
   bodyKey: string
   pendingKey?: string
-  /** Replaces `bodyKey` / `pendingKey` when the facts call for other words
-   *  (an address to write to, or none yet). */
+  /** Replace `titleKey` / `bodyKey` / `pendingKey` when the facts call for
+   *  other words (an address to write to, or none yet; an agent, who isn't
+   *  told about every new request). */
+  titleKeyFor?: (facts: SetupFlowFacts) => string | undefined
   bodyKeyFor?: (facts: SetupFlowFacts) => string | undefined
   pendingKeyFor?: (facts: SetupFlowFacts) => string | undefined
   /** Where the same setting lives in Settings, for search and for "Set up
@@ -105,9 +107,14 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
     ...keys('notifications', true),
     settingsTo: '/profile/settings/notifications',
     keywords: ['notifications', 'alerts', 'desktop notifications', 'browser', 'push'],
+    // New requests page owners and admins only; an agent hears about the
+    // tickets given to them and the people who need them.
+    titleKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-title-agent'),
+    bodyKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-body-agent'),
+    pendingKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-pending-agent'),
     applies: (f) => !f.inApp && f.notificationPermission !== 'unsupported',
     // A phone with the app already reaches them; otherwise this browser is
-    // the only way a new request interrupts.
+    // the only way a notification interrupts.
     pending: (f) => f.notificationPermission !== 'granted' && !hasPhone(f),
   },
   {
@@ -195,6 +202,10 @@ export function pendingSteps(f: SetupFlowFacts): SetupFlowStep[] {
       (s.applies?.(f) ?? true) &&
       s.pending(f),
   )
+}
+
+export function titleKeyOf(s: SetupFlowStep, f: SetupFlowFacts): string {
+  return s.titleKeyFor?.(f) ?? s.titleKey
 }
 
 export function bodyKeyOf(s: SetupFlowStep, f: SetupFlowFacts): string {
