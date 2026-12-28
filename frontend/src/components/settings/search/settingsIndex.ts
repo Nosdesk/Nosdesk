@@ -174,7 +174,7 @@ export function setupStepEntries(steps: readonly SetupFlowStep[]): SettingsSearc
         scope: personal ? ('personal' as const) : ('workspace' as const),
         route,
         anchor: anchor || undefined,
-        titleKey: s.titleKey,
+        titleKey: s.searchTitleKey ?? s.titleKey,
         areaKey: personal ? 'settings-sidebar-heading' : 'admin-heading',
         placeKey: 'settings-finish-setting-up',
         icon: s.icon,

@@ -46,6 +46,9 @@ export interface SetupFlowStep {
   /** Fluent keys: `setup-flow-<id>-title`, `-body`, and the row's line in
    *  Finish setting up, `-pending`. */
   titleKey: string
+  /** The step's name in Settings search, which shows the same result to
+   *  everyone, when `titleKeyFor` would name it differently by role. */
+  searchTitleKey?: string
   bodyKey: string
   pendingKey?: string
   /** Replace `titleKey` / `bodyKey` / `pendingKey` when the facts call for
@@ -110,6 +113,8 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
     // New requests page owners and admins only; an agent hears about the
     // tickets given to them and the people who need them.
     titleKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-title-agent'),
+    // True for an admin as well: a new request is when they're needed.
+    searchTitleKey: 'setup-flow-notifications-title-agent',
     bodyKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-body-agent'),
     pendingKeyFor: (f) => (f.isAdmin ? undefined : 'setup-flow-notifications-pending-agent'),
     applies: (f) => !f.inApp && f.notificationPermission !== 'unsupported',

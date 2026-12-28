@@ -231,4 +231,9 @@ describe('setup flow steps in the index', () => {
     expect(searchSettings(staff, 'qr', titles).map((r) => r.entry.id)).toContain('step:phone')
     expect(staff.some((e) => e.id === 'step:requests')).toBe(false)
   })
+
+  it("names the notifications step in words that hold for everyone, since new requests page owners and admins only", () => {
+    const real = buildSettingsIndex().find((e) => e.id === 'step:notifications') as SettingsSearchEntry
+    expect(real.titleKey).toBe('setup-flow-notifications-title-agent')
+  })
 })
