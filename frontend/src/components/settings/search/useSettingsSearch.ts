@@ -6,8 +6,12 @@
  *
  * The input is a combobox over a listbox (WAI-ARIA 1.2): focus stays in the
  * input, `aria-activedescendant` names the active result.
+ *
+ * `/` focuses the search, as it does on the ticket list, unless the person is
+ * typing somewhere already. With more than one surface mounted (the sidebar
+ * and the admin index), the first one on screen takes it.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -34,6 +38,31 @@ import {
 } from './settingsIndex'
 
 let uid = 0
+
+/** Marks a settings search input, for the `/` shortcut to find. */
+const SEARCH_INPUT_ATTR = 'data-settings-search'
+
+function typingSomewhere(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null
+  if (!t) return false
+  const tag = t.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable
+}
+
+/** `/` from anywhere on a settings page, not while typing: focus the first
+ *  settings search on screen. Returns whether it did. */
+export function focusSettingsSearchOnSlash(event: KeyboardEvent, root: ParentNode = document): boolean {
+  if (event.key !== '/' || event.defaultPrevented) return false
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  if (typingSomewhere(event.target)) return false
+  const input = Array.from(root.querySelectorAll<HTMLInputElement>(`input[${SEARCH_INPUT_ATTR}]`)).find(
+    (el) => el.getClientRects().length > 0,
+  )
+  if (!input) return false
+  event.preventDefault()
+  input.focus()
+  return true
+}
 
 export function useSettingsSearch() {
   const fluent = useFluent()
@@ -122,7 +151,14 @@ export function useSettingsSearch() {
     'aria-expanded': hasQuery.value,
     'aria-controls': listId,
     'aria-activedescendant': activeDescendant.value,
+    [SEARCH_INPUT_ATTR]: '',
   }))
+
+  const onSlash = (event: KeyboardEvent) => {
+    focusSettingsSearchOnSlash(event)
+  }
+  onMounted(() => window.addEventListener('keydown', onSlash))
+  onBeforeUnmount(() => window.removeEventListener('keydown', onSlash))
 
   return {
     query,
