@@ -95,6 +95,14 @@ const shown = computed<Record<Row, string | null>>(() => {
   }
 })
 
+/** Where settings search lands on each row (`settingsIndex.ts`). */
+const ROW_ANCHORS: Record<Row, string> = {
+  timeZone: 'regional-time-zone',
+  country: 'regional-country',
+  language: 'regional-language',
+  currency: 'regional-currency',
+}
+
 const rows: { row: Row; labelKey: string }[] = [
   { row: 'timeZone', labelKey: 'admin-regional-time-zone' },
   { row: 'country', labelKey: 'admin-regional-country' },
@@ -113,6 +121,7 @@ const rows: { row: Row; labelKey: string }[] = [
       :key="row"
       class="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
       :data-test="`regional-row-${row}`"
+      :data-setting-anchor="ROW_ANCHORS[row]"
     >
       <div class="flex items-center gap-3">
         <div class="flex min-w-0 flex-1 flex-col gap-0.5 @sm:flex-row @sm:items-center @sm:gap-3">

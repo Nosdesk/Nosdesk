@@ -13008,3 +13008,66 @@ home-welcome-area-docs-act = Write a page
 home-welcome-area-docs-label = Page title
 home-welcome-area-docs-finish = Start page
 home-welcome-area-docs-bring = Bring pages from Confluence, BookStack, Notion or Obsidian
+
+## Settings search: one search over personal and workspace settings, down to
+## single rows (frontend/src/components/settings/search/settingsIndex.ts).
+## A `-words` message is a comma-separated list of extra search words in this
+## language; it is never shown.
+
+settings-search-placeholder = Search settings
+settings-search-results-label = Settings found
+settings-search-count = { $count ->
+    [0] No settings found
+    [one] 1 setting found
+   *[other] { $count } settings found
+}
+settings-search-none = No settings match “{ $query }”.
+settings-search-everything = Search everything for “{ $query }”
+settings-search-ask = Ask for it, or get help
+settings-finish-setting-up-all = See all of Setup
+
+settings-find-profile-details = Name and photo
+settings-find-profile-emails = Email addresses
+settings-find-time-zone = Time zone
+settings-find-display-currency = Currency for totals
+settings-find-notification-channels = How you are notified
+settings-find-two-factor = Two-factor authentication
+settings-find-sign-in-methods = Sign-in methods
+settings-find-setup-email = Where requests arrive
+settings-find-setup-notifications = Who is told about new requests
+settings-find-branding-app-name = Name and colour
+settings-find-guest-request-form = Request form
+settings-find-guest-org-domains = Organisation email domains
+
+settings-find-profile-details-words = full name, profile picture, headshot
+settings-find-profile-pronouns-words = pronoun
+settings-find-profile-signature-words = email footer, sign-off
+settings-find-profile-emails-words = extra address, work email, personal email
+settings-find-appearance-theme-words = night mode, colour scheme, color scheme
+settings-find-appearance-text-size-words = font, readability, small text
+settings-find-appearance-color-blind-words = colour vision, protanopia, tritanopia
+settings-find-language-language-words = English, French, Dutch
+settings-find-language-time-zone-words = local time, hours
+settings-find-language-currency-words = dollars, euros, pounds
+settings-find-notifications-channels-words = notify, email me, phone alerts
+settings-find-notifications-interruptions-words = do not disturb, popups, banners
+settings-find-security-password-words = new password, forgot password
+settings-find-security-two-factor-words = two-step, authenticator app, one-time code
+settings-find-security-passkeys-words = fingerprint, biometrics
+settings-find-security-sign-in-methods-words = connected accounts, single sign-on
+settings-find-security-sessions-words = signed in, other devices, log out
+settings-find-setup-email-words = support email, forward mail, mailbox
+settings-find-setup-notifications-words = new tickets, alert admins
+settings-find-regional-time-zone-words = working hours, office hours
+settings-find-regional-country-words = nation, location
+settings-find-regional-language-words = workspace language
+settings-find-regional-currency-words = dollars, euros, pounds
+settings-find-regional-exchange-rates-words = convert currency, rates
+settings-find-branding-app-name-words = company name, brand name, accent colour
+settings-find-branding-logo-words = company logo, picture
+settings-find-branding-favicon-words = icon, bookmark icon
+settings-find-guest-request-form-words = web form, submit a request, anonymous tickets
+settings-find-guest-public-docs-words = help articles, faq
+settings-find-guest-org-domains-words = company domain, staff domain
+settings-find-notification-push-detail-words = notification preview, hide content
+settings-find-system-export-words = archive, my data

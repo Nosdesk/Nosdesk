@@ -13,7 +13,7 @@
  * when it has something in it. The welcome (release decision 22) is Home, not
  * this page; nothing here links to it or depends on it.
  */
-import { computed, nextTick, watch } from 'vue'
+import { computed } from 'vue'
 import { useFluent } from 'fluent-vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useWorkspaceQuery } from '@/queries/workspaceQuery'
@@ -55,18 +55,11 @@ const rows = computed(() =>
 const checked = computed(() => (state.value ? formatRelativeTime(state.value.checked_at) : ''))
 
 // A link into one section (`/admin/setup#setup-email`, from the first-ticket
-// screen) lands on it and marks it, once the rows are drawn.
+// screen or settings search) lands on it through AdminLayout's
+// `useSettingTarget`, which waits for the rows; this page only keeps the
+// section marked while the address names it.
 const route = useRoute()
 const target = computed(() => route.hash.replace(/^#/, ''))
-watch(
-  [state, target],
-  async ([s, id]) => {
-    if (!s || !id) return
-    await nextTick()
-    document.getElementById(id)?.scrollIntoView?.({ block: 'start' })
-  },
-  { immediate: true },
-)
 const marked = (id: string) => (target.value === id ? 'border-strong' : 'border-default')
 
 const CARD = 'rounded-xl border bg-surface'

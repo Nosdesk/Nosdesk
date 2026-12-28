@@ -9,7 +9,7 @@
       <SystemInfoCard />
 
       <!-- Workspace data export (owner-only, self-serve DSAR return) -->
-      <WorkspaceDataExportCard v-if="authStore.isOwner" />
+      <WorkspaceDataExportCard v-if="authStore.isOwner" data-setting-anchor="system-export" />
 
       <!-- Storage Management Section. Instance-wide storage maintenance is a
            platform-operator action (backend requires platform_admin); hidden

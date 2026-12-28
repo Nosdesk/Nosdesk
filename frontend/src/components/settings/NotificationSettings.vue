@@ -395,7 +395,7 @@ const gridColumns = computed(
 
       <!-- Interruption origin: only human-originated events interrupt (toast /
            desktop); system/automation triggers stay in the bell. Self-only. -->
-      <SectionCard v-if="!isManagingOtherUser" content-padding="p-4 sm:p-6">
+      <SectionCard v-if="!isManagingOtherUser" content-padding="p-4 sm:p-6" data-setting-anchor="notifications-interruptions">
         <template #leading>
           <span class="text-accent inline-flex"><Icon name="bell" /></span>
         </template>
@@ -413,7 +413,7 @@ const gridColumns = computed(
       </SectionCard>
 
       <!-- Quick Settings: bulk-apply one frequency to every type on a channel. -->
-      <SectionCard content-padding="p-4 sm:p-6">
+      <SectionCard content-padding="p-4 sm:p-6" data-setting-anchor="notifications-channels">
         <template #leading>
           <span class="text-accent inline-flex"><Icon name="settings" /></span>
         </template>
