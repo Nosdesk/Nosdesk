@@ -13026,7 +13026,6 @@ settings-search-count = { $count ->
 settings-search-none = No settings match “{ $query }”.
 settings-search-everything = Search everything for “{ $query }”
 settings-search-ask = Ask for it, or get help
-settings-finish-setting-up-all = See all of Setup
 
 settings-find-profile-details = Name and photo
 settings-find-profile-emails = Email addresses

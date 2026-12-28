@@ -14944,7 +14944,6 @@ settings-search-count = { $count ->
 settings-search-none = Geen instellingen gevonden voor ‘{ $query }’.
 settings-search-everything = Overal zoeken naar ‘{ $query }’
 settings-search-ask = Erom vragen, of hulp krijgen
-settings-finish-setting-up-all = Alles van Instellen bekijken
 
 settings-find-profile-details = Naam en foto
 settings-find-profile-emails = E-mailadressen

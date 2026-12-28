@@ -14953,7 +14953,6 @@ settings-search-count = { $count ->
 settings-search-none = Aucun paramètre ne correspond à « { $query } ».
 settings-search-everything = Rechercher « { $query } » partout
 settings-search-ask = Le demander, ou obtenir de l'aide
-settings-finish-setting-up-all = Voir toute la configuration
 
 settings-find-profile-details = Nom et photo
 settings-find-profile-emails = Adresses e-mail
