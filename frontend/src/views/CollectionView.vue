@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { personName } from '@nosdesk/core/utils/personName';
 import Button from '@/components/common/Button.vue'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -387,7 +388,7 @@ const deleteModalTitle = computed(() =>
               :key="'u-' + user.uuid"
               class="text-xs px-2 py-0.5 rounded-full bg-status-info-muted text-status-info"
             >
-              {{ user.name }}
+              {{ personName(user) }}
             </span>
           </div>
         </div>
@@ -449,7 +450,7 @@ const deleteModalTitle = computed(() =>
                 :key="'u-' + user.uuid"
                 class="text-3xs px-1.5 py-0.5 rounded-full bg-status-info-muted text-status-info flex-shrink-0"
               >
-                {{ user.name }}
+                {{ personName(user) }}
               </span>
             </RouterLink>
           </div>

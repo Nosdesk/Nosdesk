@@ -68,6 +68,10 @@ pub enum Message {
     Response,
 }
 
+/// The most messages one batch may hold. The per-token quota counts
+/// requests, so this bounds what one request can ask for.
+pub const MAX_BATCH: usize = 10;
+
 /// A POST body: one message, or a batch of them (2025-03-26 and earlier).
 #[derive(Debug)]
 pub enum Body {
@@ -86,6 +90,11 @@ pub fn parse(body: &[u8]) -> Result<Body, Value> {
             Value::Null,
             code::INVALID_REQUEST,
             "An empty batch",
+        )),
+        Value::Array(items) if items.len() > MAX_BATCH => Err(error_response(
+            Value::Null,
+            code::INVALID_REQUEST,
+            "A batch holds at most 10 messages",
         )),
         Value::Array(items) => Ok(Body::Batch(items.into_iter().map(parse_one).collect())),
         other => parse_one(other).map(Body::One),
@@ -331,6 +340,14 @@ mod tests {
         let err = parse(b"not json").unwrap_err();
         assert_eq!(err["error"]["code"], code::PARSE_ERROR);
         let err = parse(b"[]").unwrap_err();
+        assert_eq!(err["error"]["code"], code::INVALID_REQUEST);
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let batch = |n: usize| format!("[{}]", vec![ping; n].join(","));
+        assert!(matches!(
+            parse(batch(MAX_BATCH).as_bytes()),
+            Ok(Body::Batch(_))
+        ));
+        let err = parse(batch(MAX_BATCH + 1).as_bytes()).unwrap_err();
         assert_eq!(err["error"]["code"], code::INVALID_REQUEST);
         match parse(br#"[{"jsonrpc":"2.0","id":1,"method":"ping"}, 7]"#).unwrap() {
             Body::Batch(items) => {

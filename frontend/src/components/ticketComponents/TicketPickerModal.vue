@@ -6,6 +6,7 @@
  * single ticket picker app-wide: linking tickets to a ticket/document,
  * and attaching a ticket to a device loan.
  */
+import { personName } from '@nosdesk/core/utils/personName'
 import { ref, watch, watchEffect } from 'vue'
 import { useFluent } from 'fluent-vue'
 import type { TicketPriority } from '@nosdesk/core/constants/ticketOptions'
@@ -242,7 +243,7 @@ function priorityClass(priority: TicketPriority) {
                 <UserAvatar
                   v-if="ticket.requester_user"
                   :uuid="ticket.requester_user.uuid"
-                  :fallback-name="ticket.requester_user.name"
+                  :fallback-name="personName(ticket.requester_user)"
                   :fallback-avatar="ticket.requester_user.avatar_thumb || ticket.requester_user.avatar_url"
                   size="xs"
                   :show-name="true"

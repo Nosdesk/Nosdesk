@@ -85,8 +85,9 @@ pub struct Context {
     pub sole_pack_country: Option<String>,
 }
 
-/// The workspace's regional settings. Location packs are not part of this
-/// build, so no pack names a country; see [`resolve_in`].
+/// The workspace's regional settings alone. An address search falls back to
+/// the only loaded location pack itself (`services::location`); what a
+/// server has loaded sets no workspace's currency.
 pub fn resolve(settings: &SiteSettings) -> Regional {
     resolve_in(settings, &Context::default())
 }

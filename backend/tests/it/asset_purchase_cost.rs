@@ -293,7 +293,7 @@ async fn a_stock_tracked_assets_cost_is_one_units() {
         .lines()
         .find(|l| l.contains("SSD-1"))
         .unwrap_or_else(|| panic!("no SSD row: {csv}"));
-    assert!(row.ends_with(",80.00,AUD"), "{row}");
+    assert!(row.ends_with(",80.00,AUD,,,,"), "{row}");
 }
 
 /// The sync owns a synced asset's columns, not its purchase cost: a PUT
@@ -488,7 +488,10 @@ async fn the_exports_purchase_cost_reads_back_unchanged() {
     let csv = csv.as_str().expect("csv text").to_string();
     let header = csv.lines().next().expect("header");
     assert!(
-        header.ends_with(",status,attributes,status_label,purchase_cost,purchase_currency"),
+        header.ends_with(
+            ",status,attributes,status_label,purchase_cost,purchase_currency,\
+             site,site_location,usual_site,usual_site_location"
+        ),
         "{header}"
     );
     let line = |tag: &str| {
@@ -497,8 +500,9 @@ async fn the_exports_purchase_cost_reads_back_unchanged() {
             .unwrap_or_else(|| panic!("no {tag}: {csv}"))
             .to_string()
     };
-    assert!(line("E-1").ends_with(",1250.50,AUD"), "{}", line("E-1"));
-    assert!(line("E-2").ends_with(",3000,JPY"), "{}", line("E-2"));
+    // The place columns follow, blank for an asset at no site.
+    assert!(line("E-1").ends_with(",1250.50,AUD,,,,"), "{}", line("E-1"));
+    assert!(line("E-2").ends_with(",3000,JPY,,,,"), "{}", line("E-2"));
 
     // The JSON snapshot gives the cost as the API does, not as columns.
     let (status, rows) = call(&f, Method::GET, "/api/assets/export?format=json", None).await;

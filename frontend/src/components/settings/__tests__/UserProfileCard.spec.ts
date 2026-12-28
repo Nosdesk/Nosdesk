@@ -46,6 +46,12 @@ describe('UserProfileCard', () => {
     expect(card.emitted('updated')).toEqual([[{ name: 'QA renamed' }]])
   })
 
+  it('names an erased person as erased, not as unknown', () => {
+    const erased = { ...person, name: '', erased_at: '2026-12-09T00:00:00Z' } as User
+    wrapper = mountWithProviders(UserProfileCard, { user: erased, canEdit: false, showEditableFields: false })
+    expect(wrapper.get('h2').text()).toBe('Erased person')
+  })
+
   describe('picture upload', () => {
     /** Pick `file` with the avatar's file input. */
     async function pickAvatar(file: File) {

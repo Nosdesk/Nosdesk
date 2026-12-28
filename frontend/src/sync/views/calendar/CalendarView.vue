@@ -58,6 +58,7 @@ import type { CalendarOverlay } from './calendarTypes'
 import DayList from './DayList.vue'
 import MonthCompact from './MonthCompact.vue'
 import MonthGrid from './MonthGrid.vue'
+import { provideJobPlaces, useJobPlaceWords } from '@/composables/useJobPlaceWords'
 import { useDayDrag } from './useDayDrag'
 
 const props = withDefaults(
@@ -83,6 +84,9 @@ const range = defineModel<CalendarRange>('range', { default: 'month' })
 
 const fluent = useFluent()
 const today = useToday()
+
+// Where each job is, read once here for every day list below.
+provideJobPlaces(useJobPlaceWords(() => props.cards.map((c) => c.id)))
 const dateStore = useDateStore()
 const locale = computed(() => dateStore.locale)
 

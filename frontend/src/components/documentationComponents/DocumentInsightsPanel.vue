@@ -20,8 +20,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ResponsivePanel from '@/components/common/ResponsivePanel.vue'
-import * as syncPool from '@nosdesk/core/sync/pool'
-import type { User } from '@nosdesk/core/types/user'
+import { readPerson } from '@nosdesk/core/sync/people'
 import apiClient from '@nosdesk/core/apiClient'
 
 const fluent = useFluent()
@@ -117,12 +116,12 @@ async function loadContributors() {
     // Workspace:1 user bootstrap means every contributor uuid is
     // already in the sync pool. Map directly rather than rounding
     // through a fetch the pool would dedupe to a no-op anyway.
-    const users = idList.map((uuid) => syncPool.get<User>('user', uuid) ?? null)
+    const users = idList.map((uuid) => readPerson(uuid))
     contributors.value = idList.map((uuid, i) => {
       const u = users[i]
       return {
         uuid,
-        name: u?.name ?? t('docs-insights-unknown-user'),
+        name: u?.name || t('docs-insights-unknown-user'),
         avatar: u?.avatar_thumb ?? u?.avatar_url ?? null,
       }
     })

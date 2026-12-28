@@ -23,6 +23,7 @@
  * not a primary scan target, and explicit pagination keeps the
  * hot DOM small.
  */
+import ActorViaLabel from '@/components/common/ActorViaLabel.vue'
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useFluent } from 'fluent-vue'
 import {
@@ -384,6 +385,15 @@ function phraseFor(ev: TicketActivityEvent, ctx: PhraseContext): string {
       return data.returned_at
         ? t('ticket-activity-phrase-loan-returned')
         : t('ticket-activity-phrase-generic')
+    // A ticket's place: the record names ids only, so the line says a place
+    // was chosen, never which. A pin following its site, the site's move and
+    // an erasure never reach the feed.
+    case 'ticket_place.added':
+      return t('ticket-activity-phrase-place-set')
+    case 'ticket_place.changed':
+      return t('ticket-activity-phrase-place-changed')
+    case 'ticket_place.removed':
+      return t('ticket-activity-phrase-place-removed')
     case 'ticket_reference.added':
       // The source ticket renders as a trailing link (`sourceTicketFor`);
       // an internal note gets its own phrasing so the row reads as staff-only.
@@ -540,9 +550,11 @@ function sourceTicketLabel(src: { number: number; title: string | null }): strin
 }
 
 // Stable "same actor" key for run detection. Groupable events are
-// always agent/system actions, so uuid + kind fully identifies them.
+// always agent/system actions, so uuid + kind identifies them, along with
+// how they were made: what an AI agent changed with someone's access is
+// never folded in with what they changed themselves.
 function actorKey(ev: TicketActivityEvent): string {
-  return `${ev.actor_kind}:${ev.actor_uuid ?? ''}`
+  return `${ev.actor_kind}:${ev.actor_uuid ?? ''}:${ev.via ?? ''}`
 }
 
 // One shape for both row kinds (a single row carries a one-element
@@ -680,7 +692,7 @@ const hiddenRowCount = computed(() =>
               <span
                 class="font-medium text-primary"
                 :title="actorFor(item.events[0]).title ?? undefined"
-              >{{ actorFor(item.events[0]).name }}</span>
+              >{{ actorFor(item.events[0]).name }}</span> <ActorViaLabel :via="item.events[0].via" />
               {{ t('ticket-activity-made-changes', { count: item.events.length }) }}
               <span class="text-tertiary tabular-nums">
                 · {{ formatCompactRelativeTime(item.events[0].occurred_at) }}
@@ -762,7 +774,7 @@ const hiddenRowCount = computed(() =>
             <span
               class="font-medium text-primary"
               :title="actorFor(item.events[0]).title ?? undefined"
-            >{{ actorFor(item.events[0]).name }}</span>
+            >{{ actorFor(item.events[0]).name }}</span> <ActorViaLabel :via="item.events[0].via" />
             {{ phraseFor(item.events[0], ctx) }}
             <span v-if="assigneeNameFor(item.events[0])" class="font-medium text-primary">
               {{ t('ticket-activity-to-assignee', { name: assigneeNameFor(item.events[0]) ?? '' }) }}

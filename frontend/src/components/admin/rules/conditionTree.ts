@@ -37,6 +37,9 @@ export interface ConditionFieldDef {
   triggerOnly?: RuleTriggerKind
   /** An enum field's values. */
   values?: string[]
+  /** Offered only once the workspace has a client (location 1.2): before
+   *  then nothing could match. A rule that names one keeps showing it. */
+  needsClients?: boolean
 }
 
 export const CONDITION_FIELDS: ConditionFieldDef[] = [
@@ -55,6 +58,8 @@ export const CONDITION_FIELDS: ConditionFieldDef[] = [
   { name: 'ticket.requester_uuid', kind: 'uuid', nullable: true },
   { name: 'ticket.requester.email', kind: 'string', nullable: true },
   { name: 'ticket.requester.organization', kind: 'string', nullable: true },
+  { name: 'ticket.client', kind: 'int_id', nullable: true, needsClients: true },
+  { name: 'ticket.requester.client', kind: 'int_id', nullable: true, needsClients: true },
   { name: 'ticket.created_at', kind: 'timestamp', nullable: false },
   { name: 'ticket.updated_at', kind: 'timestamp', nullable: false },
   { name: 'ticket.first_response_at', kind: 'timestamp', nullable: true },
@@ -104,6 +109,7 @@ export const CHANGEABLE_FIELDS = [
   'ticket.tag_ids',
   'ticket.title',
   'ticket.due_date',
+  'ticket.client_id',
 ]
 
 export function fieldDef(name: string): ConditionFieldDef | undefined {
@@ -120,9 +126,19 @@ function fitsClock(field: string, clock: string | undefined): boolean {
 }
 
 /** The fields a rule with this trigger (and, for a time-elapsed rule, this
- *  clock) can check. */
-export function fieldsFor(trigger: RuleTriggerKind, clock?: string): ConditionFieldDef[] {
-  return CONDITION_FIELDS.filter((f) => (!f.triggerOnly || f.triggerOnly === trigger) && fitsClock(f.name, clock))
+ *  clock) can check. The client fields wait for the workspace's first
+ *  client. */
+export function fieldsFor(trigger: RuleTriggerKind, clock?: string, hasClients = true): ConditionFieldDef[] {
+  return CONDITION_FIELDS.filter(
+    (f) =>
+      (!f.triggerOnly || f.triggerOnly === trigger) && fitsClock(f.name, clock) && (hasClients || !f.needsClients),
+  )
+}
+
+/** The changed fields an updated trigger can name: the client's waits for
+ *  the workspace's first client. */
+export function changeableFields(hasClients = true): string[] {
+  return CHANGEABLE_FIELDS.filter((name) => hasClients || name !== 'ticket.client_id')
 }
 
 /** The operators a field takes: its kind's, less the empty checks on a field

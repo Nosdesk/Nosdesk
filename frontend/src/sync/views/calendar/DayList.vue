@@ -12,6 +12,7 @@ import type { DayJobs } from '@nosdesk/core/sync/views/calendar'
 import type { Day } from '@nosdesk/core/utils/ticketDates'
 import type { CardData } from '@nosdesk/core/sync/views/types'
 import type { CalendarOverlay } from './calendarTypes'
+import { injectJobPlaces } from '@/composables/useJobPlaceWords'
 import DayJobRow from './DayJobRow.vue'
 
 const props = withDefaults(
@@ -41,6 +42,9 @@ const emit = defineEmits<{
   (e: 'patch', id: number, patch: Partial<CardData>): void
   (e: 'row-down', id: number, event: PointerEvent): void
 }>()
+
+/** Where each job is, read once by the calendar for every list in it. */
+const places = injectJobPlaces()
 
 const hasGutter = computed(() => props.gutter ?? props.day.timed > 0)
 
@@ -74,6 +78,7 @@ async function showMore(): Promise<void> {
         :gutter="hasGutter"
         :lifted="draggedId === card.id"
         :holdable="holdable"
+        :place="places.get(card.id)?.town"
         @row-down="(event) => emit('row-down', card.id, event)"
         @open="emit('open', card.id)"
         @size="(minutes) => emit('patch', card.id, { estimate_minutes: minutes })"

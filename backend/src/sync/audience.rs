@@ -28,6 +28,9 @@ pub enum Audience {
     Addressee,
     /// Staff, and the person the record is addressed to.
     StaffAndAddressee,
+    /// Whoever the place is open to: the reader's
+    /// `repository::places::PlaceReader` decides, row by row.
+    Place,
 }
 
 impl Audience {
@@ -41,6 +44,7 @@ impl Audience {
             Audience::Docs => "docs",
             Audience::Addressee => "self",
             Audience::StaffAndAddressee => "staff+self",
+            Audience::Place => "place",
         }
     }
 }
@@ -70,6 +74,11 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::AssetMedia => Audience::Staff,
         // Vendor, cost and RMA are internal: records stay with staff.
         SyncAggregate::AssetRecord => Audience::Staff,
+        // Where assets went is staff's in 1.2: a requester sees no place.
+        SyncAggregate::AssetMove => Audience::Staff,
+        // Which asset stood in for which, and where: staff's in 1.2, as
+        // moves are.
+        SyncAggregate::AssetStandin => Audience::Staff,
         // Nothing records it yet; staff until something does.
         SyncAggregate::Assignment => Audience::Staff,
         SyncAggregate::GroupMembership => Audience::Staff,
@@ -100,5 +109,19 @@ pub fn audience(aggregate: SyncAggregate) -> Audience {
         SyncAggregate::Notification => Audience::Addressee,
         // The borrower follows their own loan.
         SyncAggregate::AssetLoan => Audience::StaffAndAddressee,
+
+        // Sites and the locations inside them reach whoever the place is
+        // open to (`repository::places::access`): staff, and a requester
+        // their client's. Who to contact at a site is staff only whatever
+        // the place.
+        SyncAggregate::Site => Audience::Place,
+        SyncAggregate::SiteLocation => Audience::Place,
+        SyncAggregate::SiteContact => Audience::Staff,
+        // A ticket's place reaches whoever the places rule opens it to:
+        // staff, and no requester until the portal shows places. The
+        // payload names ids only.
+        SyncAggregate::TicketPlace => Audience::Place,
+        // A client reaches staff, and a requester their own.
+        SyncAggregate::Client => Audience::Place,
     }
 }

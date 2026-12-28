@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /// <reference types="node" />
+import { isErased } from '@nosdesk/core/utils/personName';
 import LinkButton from '@/components/common/LinkButton.vue'
 import Button from '@/components/common/Button.vue'
 import { computed, onMounted, onUnmounted, watch, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useFluent } from "fluent-vue";
 import { useAuthStore } from "@/stores/auth";
+import { provideCurrentTicketId } from '@/composables/currentTicket';
 import { useWorkspaceCapabilities } from "@/composables/useWorkspaceCapabilities";
 import { PRIORITY_OPTIONS } from "@nosdesk/core/constants/ticketOptions";
 import { categoryService } from "@nosdesk/core/services/categoryService";
@@ -38,6 +40,9 @@ import TicketPickerModal from "@/components/ticketComponents/TicketPickerModal.v
 import ProjectSelectionModal from "@/components/ticketComponents/ProjectSelectionModal.vue";
 import TicketGapFlag from "@/components/ticketComponents/TicketGapFlag.vue";
 import TicketLoansCard from "@/components/ticketComponents/TicketLoansCard.vue";
+import TicketPlaceCard from "@/components/ticketComponents/TicketPlaceCard.vue";
+import { useWorkspaceFeatures } from "@/composables/useWorkspaceFeatures";
+import { useMobileDetection } from "@/composables/useMobileDetection";
 import documentationService from "@nosdesk/core/services/documentationService";
 import { docUrl } from "@nosdesk/core/utils/docUrl";
 import { pageTicketLinkKeys } from "@/composables/usePageTicketLinks";
@@ -74,6 +79,14 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const { assetsVisible } = useWorkspaceCapabilities();
+
+// The ticket's place: staff only, and nothing while the Places area is off.
+// A requester's ticket never mounts the card (the API answers them as it
+// would for a ticket with no place).
+const { isOff: featureOff } = useWorkspaceFeatures();
+const placeVisible = computed(() => authStore.isTechnician && !featureOff('places'));
+const placeCard = ref<InstanceType<typeof TicketPlaceCard> | null>(null);
+const { isMobile: placeOnPhone } = useMobileDetection('md');
 const fluent = useFluent();
 const t = (k: string, args?: Record<string, string | number>) => fluent.$t(k, args);
 
@@ -133,6 +146,7 @@ const {
     updatePriority,
     updateSlaOverride,
     updateCategory,
+    updateClient,
     updateRequester,
     updateAssignee,
     updateTitle,
@@ -161,6 +175,9 @@ const {
     removeDevice,
     recordView,
 } = useTicketDetail(ticketId, categories);
+
+// So the `#` pickers below don't offer the ticket being written on.
+provideCurrentTicketId(ticketId);
 
 // `error` is set when a subscribed ticket never lands in the pool
 // (deleted, or no read access — the bootstrap silently streams
@@ -265,6 +282,11 @@ const overflowAnchor = computed(() => ({
 }));
 const showDeleteConfirm = ref(false);
 
+/** A closed or merged ticket's place is what was true on the day. */
+const placeReadonly = computed(
+    () => !!ticket.value && (ticket.value.merged_into_ticket_id != null || !!ticket.value.closed_at),
+);
+
 const overflowMenuItems = computed<MenuItem[]>(() => {
     const items: MenuItem[] = [
         {
@@ -280,6 +302,17 @@ const overflowMenuItems = computed<MenuItem[]>(() => {
             label: t('tickets-menu-known-issue'),
             icon: 'info',
         });
+    }
+
+    // The place: added from here while the ticket has none (no card is
+    // drawn then), and taken off from here on a phone, where the place block
+    // has no card header to hold the control.
+    if (placeVisible.value && ticket.value && !placeReadonly.value) {
+        if (!placeCard.value?.hasPlace) {
+            items.push({ id: 'place-add', label: t('ticket-place-add'), icon: 'mapPin' });
+        } else if (placeOnPhone.value) {
+            items.push({ id: 'place-remove', label: t('ticket-place-remove'), icon: 'mapPin' });
+        }
     }
 
     // Both action kinds share the plugin group; divider above the first one.
@@ -389,7 +422,8 @@ const brandingStore = useBrandingStore();
 const templateVars = computed<TemplateVars>(() => ({
     ticket_id: ticket.value?.number,
     ticket_title: ticket.value?.title ?? '',
-    customer_name: ticket.value?.requester_user?.name ?? '',
+    // "Erased person" is a label, not a name to greet someone by.
+    customer_name: isErased(ticket.value?.requester_user) ? '' : (ticket.value?.requester_user?.name ?? ''),
     tech_name: authStore.user?.name ?? '',
     app_name: brandingStore.appName,
 }));
@@ -400,6 +434,10 @@ const handleOverflowSelect = (itemId: string) => {
         handleFlagForDocs();
     } else if (itemId === 'known-issue') {
         void openNoticeDialog();
+    } else if (itemId === 'place-add') {
+        placeCard.value?.openPicker(overflowTriggerRef.value);
+    } else if (itemId === 'place-remove') {
+        placeCard.value?.remove();
     } else if (itemId === 'delete') {
         // Two-step destructive flow: opening the modal is the
         // first click, the modal's confirm button is the second.
@@ -808,9 +846,12 @@ const rootEl = ref<HTMLElement | null>(null);
                                 :link-drop-drag-label="dragState.ticket ? (dragState.ticket.number !== undefined ? `#${dragState.ticket.number} ${dragState.ticket.title}` : dragState.ticket.title) : null"
                                 :internal-comments="internalComments"
                                 :readonly="ticket.merged_into_ticket_id != null"
+                                :place-addable="placeVisible && !placeReadonly && !!placeCard?.addable"
+                                @add-place="(anchor: HTMLElement | null) => placeCard?.openPicker(anchor)"
                                 @update:selectedWorkflowStateId="updateWorkflowState"
                                 @update:selectedPriority="updatePriority"
                                 @update:selectedCategory="updateCategory"
+                                @update:client="updateClient"
                                 @update:requester="updateRequester"
                                 @update:assignee="updateAssignee"
                                 @update:dueDate="updateDueDate"
@@ -856,6 +897,20 @@ const rootEl = ref<HTMLElement | null>(null);
                              bottom, below the conversation — pure CSS, so
                              resizing never remounts it or refetches. Hidden on
                              print. -->
+                        <!-- The place: beside the loans on desktop, and
+                             directly under the title on a phone, above the
+                             details and the description (order, below). -->
+                        <div v-if="ticket && placeVisible" class="ticket-place">
+                            <TicketPlaceCard
+                                ref="placeCard"
+                                :ticket-id="ticket.id"
+                                :ticket-number="ticket.number"
+                                :requester-uuid="ticket.requester"
+                                :requester-name="ticket.requester_user?.name"
+                                :readonly="placeReadonly"
+                                :phone="placeOnPhone"
+                            />
+                        </div>
                         <div v-if="ticket" class="ticket-activity print:hidden">
                             <TicketActivity :ticket-id="ticket.id" />
                         </div>
@@ -1091,6 +1146,11 @@ const rootEl = ref<HTMLElement | null>(null);
     min-width: 0;
 }
 
+/* The place leads on a phone. With nothing to show the card draws nothing,
+ * and its wrapper takes no gap. */
+.ticket-place { order: 0; width: 100%; min-width: 0; }
+.ticket-place:not(:has(> *)) { display: none; }
+
 .ticket-details  { order: 1; }
 .ticket-article  { order: 2; }
 .ticket-comments { order: 3; }
@@ -1123,6 +1183,12 @@ const rootEl = ref<HTMLElement | null>(null);
      * the sidebar. `min-width: 0` so children that overflow (an
      * email body with a wide table, a `<pre>` with a long line)
      * scroll inside their container instead of pushing the column. */
+    /* Beside the details' own cards: the same 12 px as between them. */
+    .ticket-place {
+        order: 1;
+        margin-top: -0.75rem;
+    }
+
     .ticket-content-column {
         display: flex;
         flex-direction: column;

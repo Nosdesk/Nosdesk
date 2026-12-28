@@ -20,7 +20,12 @@
     "unit": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
     "low_stock_threshold": { "rust": "Option<BigDecimal>", "ts": "string | null", "class": "content" },
     "external_sync_source": { "rust": "Option<String>", "ts": "string | null", "class": "content" },
-    "purchase_cost": { "rust": "Option<serde_json::Value>", "ts": "{ amount: string; currency: string; amount_minor: number } | null", "class": "content" }
+    "purchase_cost": { "rust": "Option<serde_json::Value>", "ts": "{ amount: string; currency: string; amount_minor: number } | null", "class": "content" },
+    "site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "home_site_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "home_location_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" },
+    "client_id": { "rust": "Option<i32>", "ts": "number | null", "class": "content" }
   },
   "event_fields": {
     "added": { "class": "content" },

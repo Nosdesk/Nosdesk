@@ -70,9 +70,9 @@ export default defineConfigWithVueTs(
 
       // A component used in a template must be imported. An unresolved one
       // renders as an unknown element with no warning in a production build
-      // (the PDF viewer lost its back button that way). The router's
-      // components are registered globally.
-      'vue/no-undef-components': ['error', { ignorePatterns: ['^Router(Link|View)$'] }],
+      // (the PDF viewer lost its back button that way). The router's and
+      // fluent-vue's components are registered globally.
+      'vue/no-undef-components': ['error', { ignorePatterns: ['^Router(Link|View)$', '^i18n$'] }],
 
       // Auto-strip unused imports. Pairs with no-unused-vars below
       // (which keeps reporting unused locals/args/caught errors).
