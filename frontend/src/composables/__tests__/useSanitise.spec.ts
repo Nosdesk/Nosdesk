@@ -69,3 +69,14 @@ describe('svg icons', () => {
     expect(out).not.toContain('evil.test')
   })
 })
+
+// 1.1.15 shipped DOMPurify 3.5.1. Every sanitised path in the app runs on this
+// one copy, so the floor is held here.
+describe('the DOMPurify the sanitiser runs on', () => {
+  it('is at least 3.5.1, the version 1.1.15 shipped', async () => {
+    const { default: DOMPurify } = await import('dompurify')
+    const [major, minor, patch] = DOMPurify.version.split('.').map(Number)
+    const atLeast = major > 3 || (major === 3 && (minor > 5 || (minor === 5 && patch >= 1)))
+    expect(atLeast, `DOMPurify ${DOMPurify.version}`).toBe(true)
+  })
+})
