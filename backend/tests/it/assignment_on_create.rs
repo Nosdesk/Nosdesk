@@ -79,7 +79,7 @@ async fn a_new_ticket_is_assigned_once_its_event_is_dispatched() {
         None,
         "not in the write that made it"
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, ticket), Some(a.admin_uuid));
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
 
@@ -155,7 +155,7 @@ async fn a_ticket_made_with_an_assignee_keeps_them() {
             },
         )
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, ticket.id), Some(a.admin_uuid));
     assert!(h.statuses(a, rule).is_empty(), "the rule didn't run");
     assert_eq!(h.rule_row(a, rule).skipped_condition_unmet_count, 1);
@@ -192,7 +192,7 @@ async fn a_category_change_assigns_an_unassigned_ticket() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for ticket in [unassigned, taken] {
         h.update(
             a,
@@ -204,7 +204,7 @@ async fn a_category_change_assigns_an_unassigned_ticket() {
         );
     }
     assert_eq!(assignee(&h, a, unassigned), None);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, unassigned), Some(a.admin_uuid));
     assert_eq!(assignee(&h, a, taken), Some(a.admin_uuid));
     let applications = h.applications(a, rule);
@@ -312,7 +312,7 @@ async fn a_ticket_added_from_a_board_is_assigned_after_its_response() {
     );
     let id = created["id"].as_i64().expect("ticket id") as i32;
 
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         assignee(&h, a, id),
         Some(a.admin_uuid),
@@ -374,7 +374,7 @@ async fn a_held_request_is_assigned_once_it_goes_ahead() {
     let approved = request(&h, a, laptops, "New laptop for Sam");
     let skipped = request(&h, a, laptops, "New laptop for Jo");
 
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for ticket in [approved, skipped] {
         assert_eq!(assignee(&h, a, ticket), None, "held while it waits");
     }
@@ -397,7 +397,7 @@ async fn a_held_request_is_assigned_once_it_goes_ahead() {
         assert_eq!(status, StatusCode::OK, "{action}: {body}");
     }
 
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for ticket in [approved, skipped] {
         assert_eq!(assignee(&h, a, ticket), Some(a.admin_uuid));
     }
@@ -430,7 +430,7 @@ async fn a_request_approved_before_its_creation_is_dispatched_runs_its_rules_onc
     assert!(approved);
 
     // Both events are queued: the creation first, then the release.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, ticket), Some(a.admin_uuid));
     assert_eq!(h.statuses(a, tag), vec![Status::Succeeded]);
     assert_eq!(h.statuses(a, assign), vec![Status::Succeeded]);
@@ -494,7 +494,7 @@ async fn a_held_request_moved_by_import_is_assigned_once_approved() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, ticket), Some(a.admin_uuid));
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
 }
@@ -532,7 +532,7 @@ async fn an_imported_ticket_starts_no_approval_and_runs_no_rules() {
             .get_result(c)
     });
     assert_eq!(approvals, 0);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(assignee(&h, a, ticket.id), None);
     assert!(h.statuses(a, rule).is_empty());
     let row = h.rule_row(a, rule);
