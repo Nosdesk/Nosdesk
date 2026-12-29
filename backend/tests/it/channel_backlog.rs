@@ -509,7 +509,7 @@ async fn old_mail_opens_an_imported_ticket_that_runs_no_rules_while_new_mail_doe
 
     inbox.wait_for_ack(new).await;
     assert_eq!(inbox.acks(old), 0, "no acknowledgement for old mail");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         ran_on(&h, a, rule),
         vec![new],
@@ -584,7 +584,7 @@ async fn an_old_reply_reopens_nothing_and_runs_no_reply_rules() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let rule = h.rule(
         a,
         Spec {
@@ -621,7 +621,7 @@ async fn an_old_reply_reopens_nothing_and_runs_no_reply_rules() {
             .map(|rows| rows.into_iter().map(|d| d["created_via"].clone()).collect())
     });
     assert_eq!(created_via.last().unwrap()["imported"], json!(true));
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.statuses(a, rule).is_empty(), "no reply rule for old mail");
 
     let new = inbox
@@ -632,6 +632,6 @@ async fn an_old_reply_reopens_nothing_and_runs_no_reply_rules() {
         "{new:?}"
     );
     assert_ne!(inbox.ticket(ticket).workflow_state_id, done.id, "reopened");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(ran_on(&h, a, rule), vec![ticket]);
 }

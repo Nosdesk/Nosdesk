@@ -114,7 +114,7 @@ async fn notify_emails_the_requester_and_a_named_member() {
         ),
     );
     let ticket = h.ticket(a, "Printer & scanner");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, rule);
     assert_eq!(rows.len(), 1);
@@ -171,7 +171,7 @@ async fn notify_without_an_address_sends_nothing_and_the_rule_runs_on() {
         ),
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, rule);
     assert_eq!(rows[0].status, Status::Succeeded);
@@ -230,7 +230,7 @@ async fn an_automated_email_gets_no_notify_and_no_public_reply() {
             },
         )
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(h.statuses(a, notifies), vec![Status::SuppressedLoopGuard]);
     assert_eq!(h.statuses(a, replies), vec![Status::SuppressedLoopGuard]);
@@ -285,7 +285,7 @@ async fn a_spam_ticket_gets_no_email_and_the_other_steps_run() {
     );
     let ticket = h.ticket(a, "You have won a prize");
     flag_spam(&h, ticket);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, rule);
     assert_eq!(rows.len(), 1);
@@ -374,7 +374,7 @@ async fn an_event_reply_posts_as_its_agent_and_goes_to_the_relay() {
     );
     let ticket = h.ticket(a, "Printer offline");
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
     let (id, author, metadata, content): (i32, Uuid, Option<Value>, String) = h.as_admin(a, |c| {
@@ -439,7 +439,7 @@ async fn an_inactive_send_as_agent_fails_the_run() {
     deactivate(&h, agent);
     let ticket = h.ticket(a, "Printer offline");
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, rule);
     assert_eq!(rows.len(), 1);
@@ -606,7 +606,7 @@ async fn rule_mail_names_the_ticket_once_proven(via: &str) {
     let number: i32 = h.as_admin(a, |c| {
         backend::repository::tickets::get_ticket_by_id(c, ticket).map(|t| t.number)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let sent = mail_settled(&h, a, ticket, 2).await;
     assert_eq!(sent.len(), 2, "the notify and the relayed reply: {sent:?}");
@@ -649,7 +649,7 @@ async fn rule_mail_names_the_ticket_once_proven(via: &str) {
     .expect("add a participant");
     h.reply(a, ticket, a.member_uuid);
     h.set_priority(a, ticket, backend::models::TicketPriority::High);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let sent = mail_settled(&h, a, ticket, 5).await;
     assert!(sent.len() >= 5, "{sent:?}");
     let mut participant_copies = 0;
