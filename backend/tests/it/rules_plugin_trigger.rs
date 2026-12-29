@@ -226,7 +226,7 @@ async fn a_plugin_event_naming_a_ticket_runs_its_rules() {
         StatusCode::CREATED
     );
     assert_eq!(queued(&h), 1);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let fired = h.applications(a, fires);
     assert_eq!(fired.len(), 1);
@@ -268,7 +268,7 @@ async fn a_requesters_plugin_event_runs_no_rules() {
             .get_result(c)
     });
     assert_eq!(recorded, 1, "the event is still recorded");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     untouched(&h, a, rule);
     assert_ne!(h.priority(a, ticket), TicketPriority::High);
 }
@@ -307,7 +307,7 @@ async fn an_event_no_rule_names_is_not_queued() {
         json!({ "ticket_id": ticket.to_string() }),
     );
     assert_eq!(queued(&h), 0);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for rule in [other_event, other_plugin, paused] {
         untouched(&h, a, rule);
     }
@@ -333,7 +333,7 @@ async fn a_ticket_the_plugin_cannot_read_runs_nothing() {
         json!({ "ticket_id": ticket }),
     );
     assert_eq!(queued(&h), 1);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     untouched(&h, a, rule);
     assert_ne!(h.priority(a, ticket), TicketPriority::High);
 
@@ -346,7 +346,7 @@ async fn a_ticket_the_plugin_cannot_read_runs_nothing() {
         &failed(a),
         json!({ "ticket_id": ticket }),
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
     assert_eq!(h.priority(a, ticket), TicketPriority::High);
 }
@@ -373,7 +373,7 @@ async fn plugin_events_stay_in_their_workspace() {
         &failed(b),
         json!({ "ticket_id": ticket_a }),
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     untouched(&h, b, b_own);
     untouched(&h, a, in_a);
     assert_ne!(h.priority(a, ticket_a), TicketPriority::High);
@@ -386,7 +386,7 @@ async fn plugin_events_stay_in_their_workspace() {
         &failed(a),
         json!({ "ticket_id": ticket_a }),
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, in_a), vec![Status::Succeeded]);
     untouched(&h, b, in_b);
     let row = &h.applications(a, in_a)[0];
@@ -414,7 +414,7 @@ async fn a_disabled_or_uninstalled_plugins_events_run_nothing() {
         );
         set_state(&h, a, state);
         assert_eq!(queued(&h), 1, "{state:?}");
-        h.drain().await;
+        h.drain_through_every_retry().await;
         assert_eq!(queued(&h), 0, "{state:?}");
         untouched(&h, a, rule);
     }
@@ -432,7 +432,7 @@ async fn a_disabled_or_uninstalled_plugins_events_run_nothing() {
     h.as_admin(a, |c| {
         diesel::delete(plugins::table.filter(plugins::uuid.eq(a.plugin_uuid))).execute(c)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     untouched(&h, a, rule);
 }
 

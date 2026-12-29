@@ -179,7 +179,7 @@ async fn backdated_replies_start_the_clocks_and_each_fires_once() {
 
     // The writes' events reach the consumer; nothing fires again, and
     // neither does a rebuild of the queue.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for rule in [customer, waiting, later] {
         h.requeue(a, rule);
     }
@@ -198,13 +198,13 @@ async fn an_agent_reply_restarts_the_clock() {
     let ticket = h.ticket(a, "VPN drops");
     let first = h.reply_at(a, ticket, a.admin_uuid, 3);
     let rule = h.time_rule(a, "since_last_agent_reply", 60, set_priority("high"));
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let row = h.row(a, ticket, rule).expect("a clock");
     assert_eq!(row.3, first);
     assert!(row.4 <= Utc::now(), "due");
 
     h.reply(a, ticket, a.admin_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let row = h.row(a, ticket, rule).expect("the clock again");
     assert!(row.3 > first, "restarted from the new reply");
     assert!(row.4 > Utc::now(), "not due for an hour");
@@ -221,7 +221,7 @@ async fn closing_a_ticket_removes_its_rows() {
     let a = &h.seeded.a;
     let ticket = h.ticket(a, "Monitor flickers");
     let rule = h.time_rule(a, "since_created", 600, set_priority("high"));
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.row(a, ticket, rule).is_some());
 
     let done = h.state_in(a, WorkflowStateCategory::Done);
@@ -233,7 +233,7 @@ async fn closing_a_ticket_removes_its_rows() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.row(a, ticket, rule).is_none(), "closed");
 
     let open = h.state_in(a, WorkflowStateCategory::Active);
@@ -245,7 +245,7 @@ async fn closing_a_ticket_removes_its_rows() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.row(a, ticket, rule).is_some(), "reopened");
 }
 
@@ -337,7 +337,7 @@ async fn two_concurrent_fires_fire_once() {
     assert_eq!(claimed.len(), 1);
     let row = claimed[0].clone();
 
-    let lock = h.hold_ticket_lock(a, ticket);
+    let lock = h.hold_ticket_advisory_lock(a, ticket);
     let fires: Vec<_> = (0..2)
         .map(|_| {
             let pool = h.pool.clone();
@@ -386,7 +386,7 @@ async fn tickets_from_a_mailbox_backlog_wait_on_nothing() {
 
     let created = h.time_rule(a, "since_created", 60, set_priority("high"));
     let customer = h.time_rule(a, "since_last_customer_reply", 60, set_priority("high"));
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.rows(a).iter().all(|r| r.0 != backlog), "{:?}", h.rows(a));
     assert!(h.row(a, current, created).is_some());
 
@@ -450,7 +450,7 @@ async fn a_rules_own_warning_does_not_restart_awaiting_requester() {
 
     // The warning's event reaches the consumer and the clocks are read
     // again: the close still counts from the agent's reply.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let row = h.row(a, ticket, close).expect("the close still waits");
     assert_eq!(row.3, answered);
     assert_eq!(row.4, answered + chrono::Duration::days(30));
@@ -458,7 +458,7 @@ async fn a_rules_own_warning_does_not_restart_awaiting_requester() {
 
     // A requester's answer stops both clocks.
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.row(a, ticket, close).is_none());
 
     // A condition the ticket doesn't meet keeps a due clock out of the queue.
@@ -700,7 +700,7 @@ async fn an_old_message_threaded_onto_a_live_ticket_moves_no_clock() {
             .first(c)
     });
     assert_eq!(metadata.expect("metadata")["imported"], json!(true));
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.row(a, ticket, customer).expect("customer clock").3, asked);
     assert_eq!(
         h.row(a, ticket, waiting).expect("still waiting").3,
@@ -710,7 +710,7 @@ async fn an_old_message_threaded_onto_a_live_ticket_moves_no_clock() {
     inbox
         .receive_with(&reply("reply-new-e"), Utc::now(), &PipelineContext::bare())
         .await;
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.row(a, ticket, customer).expect("customer clock").3 > asked);
     assert!(h.row(a, ticket, waiting).is_none(), "answered");
 }
@@ -735,7 +735,7 @@ async fn a_ticket_that_leaves_the_conditions_under_the_lock_is_not_acted_on() {
     h.requeue(a, rule);
     let row = h.bypass(|c| queue::claim_due(c, 10, 10, 300.0)).remove(0);
 
-    let lock = h.hold_ticket_lock(a, ticket);
+    let lock = h.hold_ticket_advisory_lock(a, ticket);
     let fire = {
         let pool = h.pool.clone();
         std::thread::spawn(move || elapsed::fire_claimed(&pool, None, &row))
@@ -879,7 +879,7 @@ async fn a_removed_agents_reply_stays_staff_and_list_mail_is_no_customer_reply()
         matches!(outcome, PipelineOutcome::ReplyAppended { ticket_id, .. } if ticket_id == ticket),
         "{outcome:?}"
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.row(a, ticket, customer).expect("customer clock").3, asked);
     assert_eq!(
         h.row(a, ticket, waiting).expect("still waiting").3,
@@ -962,7 +962,7 @@ async fn a_due_time_moves_the_countdown() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let booked = Utc.with_ymd_and_hms(2036, 11, 21, 3, 30, 0).unwrap();
     let row = h.row(a, ticket, rule).expect("a countdown");
     assert_eq!(
@@ -978,6 +978,6 @@ async fn a_due_time_moves_the_countdown() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.row(a, ticket, rule).expect("a countdown").3, end_of_day);
 }
