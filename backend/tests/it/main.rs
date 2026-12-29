@@ -277,6 +277,7 @@ mod scheduler_status;
 mod search_by_ticket_number;
 mod session_csrf_lifetime;
 mod setup_admin_owner;
+mod setup_flow_at;
 mod setup_status;
 mod signout_others_self_hosted;
 mod site_settings_per_workspace;

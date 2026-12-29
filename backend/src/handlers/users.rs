@@ -2570,6 +2570,7 @@ pub async fn update_user_by_uuid(
         if user_data.password.is_some()
             || user_data.signature.is_some()
             || user_data.dashboard_layout.is_some()
+            || user_data.setup_flow_done.is_some()
         {
             return errors::forbidden("Only they can change this.");
         }
@@ -2858,6 +2859,12 @@ pub async fn update_user_by_uuid(
     // (matches the textarea-emptied semantic for signature, and
     // gives the settings UI a way to revert to site defaults
     // without a separate API call).
+    // Finishing or leaving the setup flow is the person's own, recorded once
+    // with the server's clock; nobody else records it for them (a platform
+    // admin's update leaves it alone).
+    let setup_flow_at = (user_data.setup_flow_done == Some(true)
+        && claims.sub == user_uuid_parsed.to_string())
+    .then(chrono::Utc::now);
     let empty_to_none = |s: &String| -> Option<String> {
         if s.trim().is_empty() {
             None
@@ -2872,13 +2879,15 @@ pub async fn update_user_by_uuid(
         locale: user_data.locale.as_ref().map(empty_to_none),
         timezone: user_data.timezone.as_ref().map(empty_to_none),
         currency_code: currency_code.clone(),
+        setup_flow_at: setup_flow_at.map(Some),
     };
     let prefs_changed = user_data.theme.is_some()
         || user_data.signature.is_some()
         || user_data.dashboard_layout.is_some()
         || user_data.locale.is_some()
         || user_data.timezone.is_some()
-        || currency_code.is_some();
+        || currency_code.is_some()
+        || setup_flow_at.is_some();
 
     // Apply preference changes (if any) BEFORE the core-user update so
     // the `user.updated` sync action that `update_user` emits reads the

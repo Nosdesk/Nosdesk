@@ -280,6 +280,10 @@ pub struct UserUpdateWithPassword {
     /// semantics as `locale`; empty follows the workspace currency.
     #[serde(default)]
     pub currency_code: Option<String>,
+    /// `true`: the person has finished or left the setup flow, recorded as
+    /// now. Only a person's own update records it; it can't be unset.
+    #[serde(default)]
+    pub setup_flow_done: Option<bool>,
 }
 
 /// Who owns a person's identity: the workspace (product) or, for hosted staff,
@@ -344,6 +348,12 @@ pub struct UserResponse {
     /// currency. Display only: amounts are entered and stored in their own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency_code: Option<String>,
+    /// True while the person hasn't finished or left the setup flow
+    /// (`user_preferences.setup_flow_at` is null), so the app offers it.
+    /// Absent when the response wasn't built from their own preferences
+    /// row, which never offers it: only `true` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_flow_pending: Option<bool>,
     /// Resolved locale after walking user pref -> site default ->
     /// hardcoded fallback. Populated only by /auth/me; admin user
     /// listings leave it None to avoid the extra site_settings
@@ -399,6 +409,9 @@ pub struct UserPreferences {
     pub interrupt_human_only: bool,
     /// The currency the person reads totals in; None follows the workspace.
     pub currency_code: Option<String>,
+    /// When they finished or left the setup flow; None while it's still to
+    /// be offered.
+    pub setup_flow_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 // ============================================================================
@@ -496,6 +509,7 @@ pub struct UpdateUserPreferences {
     pub locale: Option<Option<String>>,
     pub timezone: Option<Option<String>>,
     pub currency_code: Option<Option<String>>,
+    pub setup_flow_at: Option<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
 // User info for comments - minimal user data to include with comments
@@ -562,6 +576,7 @@ impl From<User> for UserResponse {
             locale: None,
             timezone: None,
             currency_code: None,
+            setup_flow_pending: None,
             effective_locale: None,
             effective_timezone: None,
             workspace_currency: None,
