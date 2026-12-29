@@ -160,7 +160,7 @@ const handleDeviceLocalThemeToggle = () => {
 
     <div class="flex flex-col gap-6">
       <!-- Theme Selection -->
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-4" data-setting-anchor="appearance-theme">
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-sm font-medium text-primary">{{ t('settings-appearance-theme-heading') }}</h3>
@@ -240,7 +240,7 @@ const handleDeviceLocalThemeToggle = () => {
       </div>
 
       <!-- Text size (self mode only): kept on this device. -->
-      <div v-if="!isAdminMode" class="pt-4 border-t border-default">
+      <div v-if="!isAdminMode" class="pt-4 border-t border-default" data-setting-anchor="appearance-text-size">
         <TextSizeSetting />
       </div>
 
@@ -253,6 +253,7 @@ const handleDeviceLocalThemeToggle = () => {
 
         <!-- Color Blind Friendly Mode Toggle -->
         <ToggleSwitch
+          data-setting-anchor="appearance-color-blind"
           v-model="colorBlindMode"
           :label="t('settings-appearance-colorblind-label')"
           :description="isMonochromaticTheme

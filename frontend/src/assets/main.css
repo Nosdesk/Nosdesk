@@ -2636,3 +2636,24 @@ html[data-theme="red-horizon"] body,
 .plan-size-empty[aria-expanded='true'] {
   opacity: 1;
 }
+
+/* The row a settings link landed on (`useSettingTarget`): a ring that holds
+   for a moment, then fades. With reduced motion it stays still and goes when
+   the class does. */
+@keyframes setting-target-fade {
+  0%, 70% { box-shadow: 0 0 0 2px var(--color-accent), 0 0 0 6px var(--color-accent-muted); }
+  100% { box-shadow: 0 0 0 2px transparent, 0 0 0 6px transparent; }
+}
+.setting-target {
+  border-radius: 0.75rem;
+  animation: setting-target-fade 2.4s ease-out forwards;
+}
+[data-setting-anchor]:focus:not(:focus-visible) {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .setting-target {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-accent);
+  }
+}

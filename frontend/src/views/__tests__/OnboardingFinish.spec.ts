@@ -214,6 +214,19 @@ describe('the region on the setup form', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 
+  it('goes straight to the second factor without claiming the admin is signed in', async () => {
+    post.mockResolvedValue({
+      data: { success: false, mfa_setup_required: true, user_uuid: admin.uuid },
+    })
+    const view = await createAdministrator()
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(view.text()).not.toContain('onboarding-complete-subtitle')
+    expect(view.find('[data-test="onboarding-open"]').exists()).toBe(false)
+    expect(view.text()).toContain('onboarding-progress-second-factor-title')
+    expect(push).toHaveBeenCalledWith({ name: 'mfa-setup' })
+  })
+
   it('sends what the admin changed', async () => {
     const view = await openForm()
     const rows = view.findComponent({ name: 'RegionalRows' })

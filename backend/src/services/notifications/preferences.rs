@@ -369,6 +369,44 @@ impl PreferenceService {
             .collect()
     }
 
+    /// The channels a type reaches a staff member on when they have made no
+    /// choice of their own and have the app on a phone: the workspace's
+    /// defaults through the same resolution as everyone's settings. Quiet
+    /// (bell only) counts as reaching them in the app.
+    pub fn workspace_default_delivery(
+        type_code: &str,
+        type_interrupts: bool,
+        default_channels: &serde_json::Value,
+        workspace_rows: Vec<(String, String, bool)>,
+    ) -> Vec<NotificationChannel> {
+        let system_defaults: Vec<NotificationChannel> = default_channels
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter_map(NotificationChannel::from_str)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ws_map = Self::ws_default_map(workspace_rows);
+        let user_map = HashMap::new();
+        RESOLVED_CHANNELS
+            .into_iter()
+            .filter(|ch| {
+                let (freq, _) = Self::resolve_channel(
+                    ch,
+                    type_code,
+                    type_interrupts,
+                    true,
+                    &system_defaults,
+                    &ws_map,
+                    &user_map,
+                );
+                freq != NotificationFrequency::Off
+            })
+            .collect()
+    }
+
     /// Parse default channels from the type's JSONB array.
     fn parse_default_channels(&self, defaults: &serde_json::Value) -> Vec<NotificationChannel> {
         defaults

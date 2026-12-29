@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures::Stream;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use tracing::{error, warn};
@@ -1093,8 +1093,8 @@ impl Storage for WorkspaceScopedStorage {
 pub fn create_storage(config: StorageConfig) -> Arc<dyn Storage> {
     match config {
         StorageConfig::Local { base_path } => {
-            // In Docker, uploads are mounted at /app/uploads via the backend_uploads volume
-            // The public_url_base should match the route pattern used in main.rs: /uploads/users/{path:.*}
+            // `base_path` is the disk root (see `upload_dir`); the public URL
+            // base is the app-relative `/uploads` the serve routes match.
             Arc::new(LocalStorage::new(base_path, "/uploads".to_string()))
         }
         StorageConfig::S3 {
@@ -1116,6 +1116,61 @@ pub fn create_storage(config: StorageConfig) -> Arc<dyn Storage> {
             "/uploads".to_string(),
         )),
     }
+}
+
+/// Where local uploads live when nothing says otherwise: the container
+/// image's upload volume (`compose.yaml` mounts `backend_uploads` here).
+pub const DEFAULT_UPLOAD_DIR: &str = "/app/uploads";
+
+/// The root of the local upload tree, from `NOSDESK_UPLOAD_DIR`, else the
+/// legacy `UPLOAD_DIR`, else [`DEFAULT_UPLOAD_DIR`]. A value that is empty or
+/// only whitespace counts as unset.
+///
+/// Pure so the precedence is testable without touching process env; read the
+/// env through [`upload_dir`].
+pub fn upload_dir_from(
+    nosdesk_upload_dir: Option<&str>,
+    legacy_upload_dir: Option<&str>,
+) -> PathBuf {
+    [nosdesk_upload_dir, legacy_upload_dir]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_UPLOAD_DIR))
+}
+
+/// The root of the local upload tree, read from the process env on every
+/// call (see [`upload_dir_from`] for the precedence). Everything that touches
+/// the local upload tree on disk resolves it here: the `local` storage
+/// backend, the folders startup creates, backups, and the stale profile
+/// image sweep. Not cached, because tests point it at their own folders.
+pub fn upload_dir() -> PathBuf {
+    upload_dir_from(
+        std::env::var("NOSDESK_UPLOAD_DIR").ok().as_deref(),
+        std::env::var("UPLOAD_DIR").ok().as_deref(),
+    )
+}
+
+/// Whether the upload root comes from the legacy `UPLOAD_DIR` alone: it is
+/// set and `NOSDESK_UPLOAD_DIR` is not (empty or whitespace counts as
+/// unset, as in [`upload_dir_from`]). Startup warns then, so an install
+/// that still uses the old name hears about the new one.
+pub fn upload_dir_set_only_by_legacy_name(
+    nosdesk_upload_dir: Option<&str>,
+    legacy_upload_dir: Option<&str>,
+) -> bool {
+    let set = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
+    !set(nosdesk_upload_dir) && set(legacy_upload_dir)
+}
+
+/// [`upload_dir_set_only_by_legacy_name`], read from the process env.
+pub fn upload_dir_uses_legacy_name() -> bool {
+    upload_dir_set_only_by_legacy_name(
+        std::env::var("NOSDESK_UPLOAD_DIR").ok().as_deref(),
+        std::env::var("UPLOAD_DIR").ok().as_deref(),
+    )
 }
 
 /// Process-wide base storage handle.
@@ -1153,7 +1208,8 @@ pub fn process_storage() -> Arc<dyn Storage> {
 
 /// Get storage configuration from environment variables.
 ///
-/// `local` (default) writes to `/app/uploads`. `s3` reads the env that
+/// `local` (default) writes under [`upload_dir`] (`NOSDESK_UPLOAD_DIR`, else
+/// the legacy `UPLOAD_DIR`, else `/app/uploads`). `s3` reads the env that
 /// fly.io `fly storage create` (Tigris) sets, `BUCKET_NAME`,
 /// `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`,
 /// `AWS_REGION`, with `STORAGE_S3_*` overrides for other S3-compatible
@@ -1164,7 +1220,7 @@ pub fn process_storage() -> Arc<dyn Storage> {
 pub fn get_storage_config() -> StorageConfig {
     match std::env::var("STORAGE_TYPE").as_deref() {
         Ok("local") | Err(_) => StorageConfig::Local {
-            base_path: "/app/uploads".to_string(),
+            base_path: upload_dir().to_string_lossy().into_owned(),
         },
         Ok("s3") => {
             // Prefer the AWS_* / BUCKET_NAME names fly's Tigris integration
@@ -1453,6 +1509,68 @@ fn get_content_type(filename: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_dir_prefers_nosdesk_upload_dir() {
+        assert_eq!(
+            upload_dir_from(Some("/srv/nosdesk"), Some("/legacy")),
+            PathBuf::from("/srv/nosdesk")
+        );
+        assert_eq!(
+            upload_dir_from(Some("/srv/nosdesk"), None),
+            PathBuf::from("/srv/nosdesk")
+        );
+    }
+
+    #[test]
+    fn upload_dir_falls_back_to_legacy_upload_dir() {
+        assert_eq!(
+            upload_dir_from(None, Some("/legacy")),
+            PathBuf::from("/legacy")
+        );
+        // An empty NOSDESK_UPLOAD_DIR (`NOSDESK_UPLOAD_DIR=` in an env file)
+        // is unset, not the current directory.
+        assert_eq!(
+            upload_dir_from(Some("  "), Some("/legacy")),
+            PathBuf::from("/legacy")
+        );
+    }
+
+    #[test]
+    fn upload_dir_defaults_to_the_container_volume() {
+        assert_eq!(upload_dir_from(None, None), PathBuf::from("/app/uploads"));
+        assert_eq!(
+            upload_dir_from(Some(""), Some(" ")),
+            PathBuf::from(DEFAULT_UPLOAD_DIR)
+        );
+    }
+
+    #[test]
+    fn upload_dir_trims_the_value() {
+        assert_eq!(
+            upload_dir_from(Some(" /srv/nosdesk \n"), None),
+            PathBuf::from("/srv/nosdesk")
+        );
+    }
+
+    #[test]
+    fn only_the_legacy_name_alone_is_flagged() {
+        assert!(upload_dir_set_only_by_legacy_name(None, Some("/legacy")));
+        assert!(upload_dir_set_only_by_legacy_name(
+            Some(" "),
+            Some("/legacy")
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(
+            Some("/srv/nosdesk"),
+            Some("/legacy")
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(
+            Some("/srv/nosdesk"),
+            None
+        ));
+        assert!(!upload_dir_set_only_by_legacy_name(None, None));
+        assert!(!upload_dir_set_only_by_legacy_name(None, Some("")));
+    }
 
     // ── get_content_type ─────────────────────────────────────────
 

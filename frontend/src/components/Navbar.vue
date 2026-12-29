@@ -35,6 +35,9 @@ import { useTriageCount } from "@/composables/useTriageCount";
 import TriageNavBadge from "@/components/TriageNavBadge.vue";
 import { HELP_PATH, helpLocation } from "@/router/helpRoute";
 
+/** Setup, which admins reach from the More sheet. */
+const SETUP_PATH = "/admin/setup";
+
 // Global search
 const { openSearch } = useGlobalSearch();
 
@@ -65,6 +68,7 @@ const logoUrl = computed(() => {
 });
 
 const route = useRoute();
+const authStore = useAuthStore();
 
 // Use centralized navbar state composable
 const {
@@ -221,7 +225,6 @@ const PLACES_LINK: NavLink = { to: "/places", icon: "mapPin", text: "nav-places"
 const CLIENTS_LINK: NavLink = { to: "/clients", icon: "building", text: "nav-clients" };
 const clients = useClients();
 const { stateOf } = useWorkspaceFeatures();
-const authStore = useAuthStore();
 const placesNav = computed<"shown" | "tucked" | null>(() => {
     if (!authStore.isTechnician) return null;
     const state = stateOf("places");
@@ -417,7 +420,8 @@ const isRouteActive = (path: string, exact = false) => {
 const isOverflowRouteActive = computed(
     () =>
         overflowMobileLinks.value.some((l) => isRouteActive(l.to, l.exact)) ||
-        isRouteActive(HELP_PATH),
+        isRouteActive(HELP_PATH) ||
+        (authStore.isAdmin && isRouteActive(SETUP_PATH)),
 );
 </script>
 
@@ -895,6 +899,24 @@ const isOverflowRouteActive = computed(
                         >
                             <Icon :name="isPinned(link.to) ? 'starFilled' : 'star'" size="md" />
                         </button>
+                    </li>
+                    <!-- Setup, for admins: on a phone the avatar menu is the only
+                         other way into admin, and it isn't always on screen. -->
+                    <li v-if="!isPinEditMode && authStore.isAdmin" class="flex items-center gap-1">
+                        <RouterLink
+                            :to="SETUP_PATH"
+                            class="flex flex-1 items-center gap-3 px-3 py-3 rounded-lg min-h-[44px] transition-colors motion-safe:active:scale-[0.98]"
+                            :class="
+                                isRouteActive(SETUP_PATH)
+                                    ? 'bg-accent/10 text-accent-on-tint'
+                                    : 'text-primary hover:bg-surface-hover'
+                            "
+                            data-testid="nav-more-setup"
+                            @click="closeMobileMore"
+                        >
+                            <Icon name="clipboardCheck" size="md" class="flex-shrink-0" />
+                            <span class="min-w-0 text-sm font-medium break-words">{{ $t('nav-setup') }}</span>
+                        </RouterLink>
                     </li>
                     <!-- Help: always here, never pinned to the bar. -->
                     <li v-if="!isPinEditMode" class="flex items-center gap-1">

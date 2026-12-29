@@ -2079,7 +2079,7 @@ admin-data-import-status-new = New
 admin-data-import-docs-title = Documentation
 admin-data-import-docs-description = Markdown files, or an export from BookStack, Confluence, Notion, Obsidian, GitBook or Nosdesk.
 admin-data-import-microsoft-title = Microsoft Entra ID
-admin-data-import-microsoft-description = Users, groups and devices from Microsoft Entra ID and Intune.
+admin-data-import-microsoft-description = Users, groups and devices from Microsoft Entra ID.
 admin-data-import-csv-title = Spreadsheet
 admin-data-import-csv-description = Assets, users, tickets and sites from a .csv or .xlsx file.
 admin-data-import-ad-title = LDAP / Active Directory
@@ -5490,7 +5490,7 @@ settings-notifications-type-approval-requested-description = When a request wait
 settings-notifications-type-approval-decided-name = Approval decided
 settings-notifications-type-approval-decided-description = When your request is approved or declined
 settings-notifications-type-ticket-awaiting-triage-name = New request
-settings-notifications-type-ticket-awaiting-triage-description = When a new request comes in and nobody is assigned yet
+settings-notifications-type-ticket-awaiting-triage-description = When a new request comes in and nobody is assigned yet. Owners and admins get it.
 admin-notification-defaults-title = Notification defaults
 admin-notification-defaults-description = Set how members of this workspace are notified by default.
 admin-notification-defaults-back-label = Back to admin
@@ -7622,6 +7622,7 @@ route-title-user-profile = User profile
 route-title-user-settings = User settings
 route-title-user-settings-profile = User profile settings
 route-title-user-settings-appearance = User appearance settings
+route-title-user-settings-language = User language settings
 route-title-user-settings-notifications = User notification settings
 route-title-user-settings-security = User security settings
 route-title-projects = Projects
@@ -7643,6 +7644,7 @@ route-title-profile = Profile
 route-title-profile-settings = Settings
 route-title-profile-settings-profile = Profile settings
 route-title-profile-settings-appearance = Appearance settings
+route-title-profile-settings-language = Language settings
 route-title-profile-settings-notifications = Notification settings
 route-title-profile-settings-security = Security settings
 route-title-administration = Administration
@@ -8623,7 +8625,7 @@ admin-rules-col-fire-count = Runs
 admin-rules-last-fired-never = Never
 admin-rules-empty-title = No rules yet
 admin-rules-empty-archived = No archived rules.
-admin-rules-empty-hint = Start from a ready-made rule or build your own, then choose when it runs.
+admin-rules-empty-hint = Rules can answer, tag and route requests as they arrive, or be applied by hand from a ticket's Actions button. Start from a ready-made rule or build your own, then choose when it runs.
 admin-rules-error-load = Couldn't load the rules list.
 admin-rules-error-archive = Couldn't archive that rule.
 admin-rules-error-restore = Couldn't restore that rule.
@@ -8807,7 +8809,7 @@ admin-rule-editor-reply-placeholder = Hi {"{{"}customer_name{"}}"}, ...
 admin-rule-editor-status-placeholder = Pick a status
 admin-rule-editor-assign-to = Assign to
 admin-rule-editor-assign-person = A person
-admin-rule-editor-assign-team = A team
+admin-rule-editor-assign-team = A team: whoever has the fewest open tickets
 admin-rule-editor-person-placeholder = Pick a person
 admin-rule-editor-team-placeholder = Pick a team
 admin-rule-editor-team-hint = The ticket goes to whoever on the team has the fewest open tickets.
@@ -12770,3 +12772,304 @@ admin-exchange-rates-rate-removed = Rate removed
 admin-exchange-rates-save-error = Exchange rates were not saved
 admin-exchange-rates-source-default = This server's default ({ $source })
 admin-exchange-rates-effect-ecb-stale = Totals in other currencies also show an approximate total. Nosdesk fetches the public reference rates once a day and sends nothing about this workspace. Latest rates: { $date }, not updated since.
+
+## Setup: how the workspace is set up, as label and value rows, each with a
+## way in. Values name themselves (an address, a name, a count).
+admin-nav-setup-title = Setup
+nav-setup = Setup
+ticket-list-first-turn-on-form = Turn on the request form
+onboarding-progress-second-factor-title = Next, your second factor
+onboarding-progress-second-factor-subtitle = Your administrator account is created. Set up a second factor to sign in.
+admin-nav-setup-description = How the workspace is set up, at a glance
+route-title-admin-setup = Setup
+setup-title = Setup
+setup-load-error = Setup couldn't be loaded. Try again in a moment.
+setup-switching = Coming from another helpdesk?
+setup-switching-link = Bring it with you.
+setup-checked = Checked { $when }
+setup-email-title = Email
+setup-email-write-to = Customers write to
+setup-email-no-address = No address set up yet
+setup-email-sent-from = Replies are sent from
+setup-email-no-sender = No sending address yet, so replies wait
+setup-email-new-mail = New requests wait in
+setup-email-new-mail-triage = Triage, unassigned
+setup-email-new-mail-triage-team = Owners and admins are told. Whoever picks one up assigns it.
+setup-email-new-mail-triage-solo = You're told about each one.
+setup-email-route-link = Route requests automatically
+setup-email-new-requests = New requests
+setup-email-new-mail-rules = Routed by { $count ->
+    [one] a rule
+   *[other] { $count } rules
+}. Anything they don't assign waits in Triage.
+setup-email-rule-failed = { $rule } couldn't assign { $count ->
+    [one] a request
+   *[other] { $count } requests
+} in the last week: { $reason }
+setup-email-rule-failed-no-team-member = the team has no one who can work tickets.
+setup-email-rule-failed-ineligible = the person it names can't be assigned tickets.
+setup-email-rule-failed-other = Rule activity says why.
+setup-email-rule-trying-out = Trying out { $rule }: it records what it would do and assigns nothing.
+setup-email-routing-undo = Turn a rule off and new requests wait in Triage again.
+setup-email-nothing-yet = Nothing has arrived yet.
+setup-email-not-set-up = No mail can arrive yet.
+setup-email-last-message = Last message { $when }.
+setup-email-last-reply = Last reply sent { $when }.
+setup-notifications-title = Notifications
+setup-notifications-new-requests = New requests reach owners and admins
+setup-notifications-by-push = on their phone
+setup-notifications-by-email = by email
+setup-notifications-by-in-app = inside Nosdesk
+setup-notifications-nobody = Nobody is told
+setup-app-title = Mobile app
+setup-app-in-use = In use on this phone
+setup-app-none = Not installed on a phone
+setup-app-installed = Installed on { $phones }
+setup-app-iphone = an iPhone
+setup-app-android = an Android phone
+setup-team-title = Team
+setup-team-only = { $name } only
+setup-team-staff = { $count ->
+    [one] 1 staff member
+   *[other] { $count } staff
+}
+setup-team-with-invites = { $team }, { $count ->
+    [one] 1 invite
+   *[other] { $count } invites
+} waiting since { $since }
+setup-regional-title = Region
+setup-regional-never-set = { $values }. Never confirmed
+setup-features-title = Features
+setup-features-sla-on = SLA timing on
+setup-features-sla-off = SLA timing off
+setup-features-all-shown = All features shown, { $sla }
+setup-features-tucked = { $names } tucked away, { $sla }
+setup-feature-projects = Projects
+setup-feature-assets = Assets
+setup-feature-docs = Documentation
+setup-feature-sizes = Sizes
+setup-feature-recurrence = Repeating tickets
+setup-feature-costs = Costs
+setup-form-title = Request form
+setup-form-off = Public form off
+setup-form-on = On, open to anyone with the link
+setup-form-on-confirmed = On, senders confirm their address first
+setup-sign-in-title = Portal sign-in
+setup-sign-in-email-link = Email link
+setup-sign-in-with = Email link and { $providers }
+setup-imports-title = Bring your data
+setup-imports-none = Nothing imported
+setup-imports-done = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+}, the last on { $last }
+
+## Setup flow: a new staff member's essentials, once, on first sign-in
+## (docs/plans/onboarding-1.2/10-setup-flow.md). Every step can be left for
+## later; Finish setting up in Settings lists what is still open.
+
+route-title-setup-flow = Set up Nosdesk
+setup-flow-back = Back
+setup-flow-skip = Skip setup
+setup-flow-continue = Continue
+setup-flow-later = Set up later in Settings
+setup-flow-start = Start using Nosdesk
+setup-flow-done = Done
+setup-flow-copy = Copy
+setup-flow-copied = Copied
+setup-flow-save-failed = That didn't save. Try again, or set it up later in Settings.
+
+setup-flow-language-title = Language and time
+setup-flow-language-body = Nosdesk shows dates, due times and reminders in your time zone, in your language.
+
+setup-flow-look-title = Choose a look
+setup-flow-look-body = Follow your device, or pick light or dark. There are more themes and a text size setting in Settings.
+
+setup-flow-notifications-title = Hear about new requests
+setup-flow-notifications-body = Let this browser tell you when a request arrives or someone needs you, even when Nosdesk isn't the tab you're on.
+setup-flow-notifications-pending = Turn on notifications so a new request reaches you
+setup-flow-notifications-title-agent = Hear when you're needed
+setup-flow-notifications-body-agent = Let this browser tell you when a ticket is assigned to you or someone needs you, even when Nosdesk isn't the tab you're on.
+setup-flow-notifications-pending-agent = Turn on notifications so your tickets reach you
+setup-flow-notifications-allow = Allow notifications
+setup-flow-notifications-on = Notifications are on in this browser.
+setup-flow-notifications-blocked = This browser is blocking Nosdesk's notifications. You can allow them in the browser's site settings.
+setup-flow-notifications-anyway = The bell and email reach you either way. You choose what interrupts you, and for what, in Settings.
+
+setup-flow-phone-title = Nosdesk on your phone
+setup-flow-phone-body = Answer requests, add photos from a job and get notified on the go.
+setup-flow-phone-pending = Get the app on your phone
+setup-flow-phone-app-store = App Store
+setup-flow-phone-play-store = Google Play
+setup-flow-phone-qr-alt = QR code for { $store }
+setup-flow-phone-server = Server address
+setup-flow-phone-server-note = Type this into the app when it asks which Nosdesk to sign in to.
+
+setup-flow-requests-title = Where requests arrive
+setup-flow-requests-body = Customers email this address and each message becomes a ticket. Try it: send yourself one.
+setup-flow-requests-pending = Send yourself a first ticket
+setup-flow-requests-pending-no-address = Choose where customers email you
+setup-flow-requests-body-no-address = Customers email your support address and each message becomes a ticket. Connect a mailbox or forward one, and requests start arriving.
+setup-flow-requests-address = Your support address
+setup-flow-requests-send-yourself = Send yourself a ticket
+setup-flow-requests-send-yourself-note = It opens your mail app. Your message arrives as a ticket from you.
+setup-flow-requests-no-address = No address receives mail yet. You can connect a mailbox or forward one from Setup at any time.
+setup-flow-requests-form-on = People can also ask through your request form, which is on.
+setup-flow-requests-form-off = A request form people can fill in without an account is ready when you want it. It's off for now.
+setup-flow-requests-write = A request that arrives some other way, by phone or in person, you write as a ticket yourself.
+
+setup-flow-team-title = Your team
+setup-flow-team-body = Invite the people who answer requests with you. They get an email to set their password.
+setup-flow-team-pending = Invite your team
+setup-flow-team-name = Name
+setup-flow-team-email = Email
+setup-flow-team-invite = Send invite
+setup-flow-team-invited = Invited { $name } ({ $email })
+setup-flow-team-failed = The invite didn't send.
+setup-flow-team-note = Everyone you invite here joins as staff. You can change roles and add groups on People.
+
+setup-flow-bring-data-title = Coming from somewhere else?
+setup-flow-bring-data-body = Bring your people, devices and history with you, now or whenever you're ready.
+setup-flow-bring-data-sheet = A spreadsheet
+setup-flow-bring-data-sheet-note = People, assets or tickets from a CSV or Excel file
+setup-flow-bring-data-entra = Microsoft Entra ID
+setup-flow-bring-data-entra-note = Users, groups and devices from your Microsoft tenant
+setup-flow-bring-data-nosdesk = Another Nosdesk
+setup-flow-bring-data-nosdesk-note = A whole workspace, from its export
+setup-flow-bring-data-fresh = I'm starting fresh
+
+setup-flow-areas-title = Your helpdesk
+setup-flow-areas-body = Here's what's in it. Everything stays in the sidebar, so it's there when you need it.
+setup-flow-areas-body-set-up = Your team has already set up this workspace. Here's what's in it, and it all stays in the sidebar for when you need it.
+setup-flow-areas-home = Your day: what needs you, what's due and what's new
+setup-flow-areas-tickets = Every request, from email, the form or written in
+setup-flow-areas-projects = Bigger pieces of work, broken into tickets
+setup-flow-areas-assets = Devices and equipment, who has them and where
+setup-flow-areas-people = Your customers and your team
+setup-flow-areas-docs = Guides for your team and answers for your customers
+
+settings-finish-setting-up = Finish setting up
+settings-finish-see-setup = See everything on Setup
+## Home as the welcome: a workspace that has never had a ticket.
+home-welcome-tickets = Tickets
+home-welcome-send-title = Send yourself the first ticket
+home-welcome-send-body = Email { $address } from your own address. It arrives here as the workspace's first ticket, asked by you.
+home-welcome-send-body-no-reply = Email { $address } from your own address. It arrives here as the workspace's first ticket, asked by you. Replies to customers stay inside Nosdesk until outgoing mail is set up.
+home-welcome-send-action = Email { $address }
+home-welcome-copy-address = Copy address
+home-welcome-copy-link = Copy link
+home-welcome-copied = Copied
+home-welcome-write-instead = Write the ticket here instead
+home-welcome-send-instead = Send it by email instead
+home-welcome-set-up-sending = Set up outgoing mail
+home-welcome-write-body-admin = This workspace has no mailbox yet, so the first ticket is written here. Once a mailbox is connected, mail sent to it arrives as tickets.
+home-welcome-write-body = Write down a request that reached you another way, by phone or in person.
+home-welcome-title-placeholder = What does someone need?
+home-welcome-write-opens = Opens on its own page, asked by
+home-welcome-create = Create ticket
+home-welcome-untitled = Untitled ticket
+home-welcome-arrived = Ticket #{ $number } is here
+home-welcome-arrived-reply = Open it to reply. A reply to a customer is emailed to them; an internal note stays inside Nosdesk.
+home-welcome-arrived-reply-inside = Open it to reply. Until outgoing mail is set up, replies stay inside Nosdesk.
+home-welcome-ways = Ways a ticket arrives
+home-welcome-way-email = By email to
+home-welcome-way-email-none = No address yet
+home-welcome-email-none = Nosdesk reads no mailbox for this workspace yet.
+home-welcome-email-waiting = Receiving.
+home-welcome-connect-mailbox = Connect a mailbox
+home-welcome-own-address = Use an address at your own domain
+home-welcome-way-form = Through the request form at
+home-welcome-form-open = Open to anyone with the link.
+home-welcome-form-closed = Closed. Nobody can send a request through it.
+home-welcome-form-open-action = Open the form
+home-welcome-form-close = Close the form
+home-welcome-form-error = The request form was not changed
+home-welcome-way-import = From a spreadsheet
+home-welcome-way-import-what = Tickets, people and assets from a .csv or .xlsx file
+home-welcome-way-import-quiet = Brought in quietly. Nobody is emailed.
+home-welcome-bring-tickets = Bring tickets
+home-welcome-ticket-error = The ticket was not created
+home-welcome-project-error = The project was not created
+home-welcome-page-error = The page was not created
+home-welcome-asset-error = The asset was not created
+home-welcome-area-projects = Projects
+home-welcome-area-projects-holds = Tickets grouped toward one outcome, as a list, a board or a timeline.
+home-welcome-area-projects-act = Start a project
+home-welcome-area-projects-label = Project name
+home-welcome-area-projects-finish = Start project
+home-welcome-area-assets = Assets
+home-welcome-area-assets-holds = Laptops, phones and equipment, each with who holds it and the tickets about it.
+home-welcome-area-assets-act = Add an asset
+home-welcome-area-assets-bring = Bring assets from a spreadsheet
+home-welcome-area-people = People
+home-welcome-area-people-holds = The staff who answer tickets, and the people who ask.
+home-welcome-area-people-act = Add a staff member
+home-welcome-area-people-bring = Bring people from a spreadsheet or a directory
+home-welcome-area-docs = Documentation
+home-welcome-area-docs-holds = Pages your team writes once and links from tickets.
+home-welcome-area-docs-act = Write a page
+home-welcome-area-docs-label = Page title
+home-welcome-area-docs-finish = Start page
+home-welcome-area-docs-bring = Bring pages from Confluence, BookStack, Notion or Obsidian
+
+## Settings search: one search over personal and workspace settings, down to
+## single rows (frontend/src/components/settings/search/settingsIndex.ts).
+## A `-words` message is a comma-separated list of extra search words in this
+## language; it is never shown.
+
+settings-search-placeholder = Search settings
+settings-search-results-label = Settings found
+settings-search-count = { $count ->
+    [0] No settings found
+    [one] 1 setting found
+   *[other] { $count } settings found
+}
+settings-search-none = No settings match “{ $query }”.
+settings-search-everything = Search everything for “{ $query }”
+settings-search-ask = Ask for it, or get help
+
+settings-find-profile-details = Name and photo
+settings-find-profile-emails = Email addresses
+settings-find-time-zone = Time zone
+settings-find-display-currency = Currency for totals
+settings-find-notification-channels = How you are notified
+settings-find-two-factor = Two-factor authentication
+settings-find-sign-in-methods = Sign-in methods
+settings-find-setup-email = Where requests arrive
+settings-find-setup-notifications = Who is told about new requests
+settings-find-branding-app-name = Name and colour
+settings-find-guest-request-form = Request form
+settings-find-guest-org-domains = Organisation email domains
+
+settings-find-profile-details-words = full name, profile picture, headshot
+settings-find-profile-pronouns-words = pronoun
+settings-find-profile-signature-words = email footer, sign-off
+settings-find-profile-emails-words = extra address, work email, personal email
+settings-find-appearance-theme-words = night mode, colour scheme, color scheme
+settings-find-appearance-text-size-words = font, readability, small text
+settings-find-appearance-color-blind-words = colour vision, protanopia, tritanopia
+settings-find-language-language-words = English, French, Dutch
+settings-find-language-time-zone-words = local time, hours
+settings-find-language-currency-words = dollars, euros, pounds
+settings-find-notifications-channels-words = notify, email me, phone alerts
+settings-find-notifications-interruptions-words = do not disturb, popups, banners
+settings-find-security-password-words = new password, forgot password
+settings-find-security-two-factor-words = two-step, authenticator app, one-time code
+settings-find-security-passkeys-words = fingerprint, biometrics
+settings-find-security-sign-in-methods-words = connected accounts, single sign-on
+settings-find-security-sessions-words = signed in, other devices, log out
+settings-find-setup-email-words = support email, forward mail, mailbox
+settings-find-setup-notifications-words = new tickets, alert admins
+settings-find-regional-time-zone-words = working hours, office hours
+settings-find-regional-country-words = nation, location
+settings-find-regional-language-words = workspace language
+settings-find-regional-currency-words = dollars, euros, pounds
+settings-find-regional-exchange-rates-words = convert currency, rates
+settings-find-branding-app-name-words = company name, brand name, accent colour
+settings-find-branding-logo-words = company logo, picture
+settings-find-branding-favicon-words = icon, bookmark icon
+settings-find-guest-request-form-words = web form, submit a request, anonymous tickets
+settings-find-guest-public-docs-words = help articles, faq
+settings-find-guest-org-domains-words = company domain, staff domain
+settings-find-notification-push-detail-words = notification preview, hide content
+settings-find-system-export-words = archive, my data

@@ -1,25 +1,28 @@
 <script setup lang="ts">
 import IconButton from '@/components/common/IconButton.vue'
-import { ref, computed } from 'vue';
+import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
-import { useFluent } from 'fluent-vue';
 import {
   adminNavGroups,
   adminNavItemHref,
   type AdminNavItem,
-  filterAdminNavGroups,
   filterAdminNavGroupsForRole
 } from '@/components/admin/adminNavData';
 import { useAuthStore } from '@/stores/auth';
 import { getControlPlaneUrl, isHostedDeployment } from '@nosdesk/core/services/instanceConfig';
 import { openExternalUrl } from '@/platform';
 import Icon from '@/components/common/Icon.vue';
+import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
+import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
+import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
 
-const fluent = useFluent();
 const authStore = useAuthStore();
-const searchQuery = ref('');
-// Role-filter first (so platform-operator-only tiles stay hidden from
-// per-workspace admins), then apply the search filter.
+// One search over every setting this person may reach, personal and
+// workspace, down to single rows; a result opens its page at the row.
+const search = useSettingsSearch();
+const searchQuery = search.query;
+// Role-filter first, so platform-operator-only tiles stay hidden from
+// per-workspace admins.
 const roleGroups = computed(() =>
   filterAdminNavGroupsForRole(adminNavGroups, {
     isAdmin: authStore.isAdmin,
@@ -39,9 +42,6 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
   event.preventDefault();
   void openExternalUrl(hrefOf(item));
 }
-const filteredGroups = computed(() =>
-  filterAdminNavGroups(roleGroups.value, searchQuery.value, (key) => fluent.$t(key))
-);
 </script>
 
 <template>
@@ -63,8 +63,11 @@ const filteredGroups = computed(() =>
               <input
                 v-model="searchQuery"
                 type="text"
+                v-bind="search.inputAttrs.value"
+                :aria-label="$t('admin-search-placeholder')"
                 :placeholder="$t('admin-search-placeholder')"
                 class="w-full pl-9 pr-9 py-2 text-sm bg-surface-alt text-primary rounded-lg border border-default focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+                @keydown="search.onKeydown"
               />
               <IconButton
             v-if="searchQuery"
@@ -79,9 +82,14 @@ const filteredGroups = computed(() =>
         </div>
       </div>
 
+      <!-- Searching: settings and pages, best first. -->
+      <SettingsSearchResults v-if="search.hasQuery.value" :search="search" />
+
       <!-- Grouped sections -->
-      <div class="flex flex-col gap-5">
-        <div v-for="group in filteredGroups" :key="group.labelKey">
+      <div v-else class="flex flex-col gap-5">
+        <!-- Setup steps whose real state is still open (setup flow). -->
+        <FinishSettingUp />
+        <div v-for="group in roleGroups" :key="group.labelKey">
           <h2 class="text-2xs font-semibold uppercase tracking-wider text-tertiary mb-2 px-1">
             {{ $t(group.labelKey) }}
           </h2>
@@ -109,12 +117,6 @@ const filteredGroups = computed(() =>
             </component>
           </div>
         </div>
-
-        <!-- No results -->
-        <div v-if="filteredGroups.length === 0" class="py-8 text-center">
-          <p class="text-sm text-tertiary">{{ $t('admin-search-empty', { query: searchQuery }) }}</p>
-          <button type="button" @click="searchQuery = ''" class="mt-2 text-sm text-accent hover:underline">{{ $t('admin-clear-search') }}</button>
-        </div>
       </div>
     </div>
 
@@ -127,8 +129,11 @@ const filteredGroups = computed(() =>
         <input
           v-model="searchQuery"
           type="text"
+          v-bind="search.inputAttrs.value"
+          :aria-label="$t('admin-search-placeholder')"
           :placeholder="$t('admin-search-placeholder')"
           class="w-full pl-9 pr-9 py-2.5 text-sm bg-surface text-primary rounded-xl border border-field focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+          @keydown="search.onKeydown"
         />
         <IconButton
             v-if="searchQuery"

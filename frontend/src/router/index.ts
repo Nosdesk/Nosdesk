@@ -198,6 +198,14 @@ const router = createRouter({
       meta: { layout: 'blank', requiresAuth: false, titleKey: 'route-title-help' }
     },
     {
+      // The setup flow: a new staff member's essentials, once, on first
+      // sign-in; any single step again from Finish setting up.
+      path: '/welcome/:step?',
+      name: 'setup-flow',
+      component: () => import('@/views/SetupFlowView.vue'),
+      meta: { layout: 'blank', requiresAuth: true, titleKey: 'route-title-setup-flow' },
+    },
+    {
       path: '/',
       name: 'home',
       component: DashboardView,
@@ -345,6 +353,7 @@ const router = createRouter({
         const sectionTitleKeys: Record<string, string> = {
           profile: 'route-title-user-settings-profile',
           appearance: 'route-title-user-settings-appearance',
+          language: 'route-title-user-settings-language',
           notifications: 'route-title-user-settings-notifications',
           security: 'route-title-user-settings-security'
         };
@@ -704,6 +713,7 @@ const router = createRouter({
         const sectionTitleKeys: Record<string, string> = {
           profile: 'route-title-profile-settings-profile',
           appearance: 'route-title-profile-settings-appearance',
+          language: 'route-title-profile-settings-language',
           notifications: 'route-title-profile-settings-notifications',
           security: 'route-title-profile-settings-security'
         };
@@ -731,6 +741,12 @@ const router = createRouter({
           meta: { titleKey: 'route-title-administration' }
         },
         { path: 'settings', redirect: '/admin' },
+        {
+          path: 'setup',
+          name: 'admin-setup',
+          component: () => import('../views/admin/SetupView.vue'),
+          meta: { titleKey: 'route-title-admin-setup' }
+        },
         {
           path: 'regional',
           name: 'admin-regional',
@@ -1520,10 +1536,35 @@ async function checkRouteAccess(to: RouteLocationNormalized) {
   return { name: 'home' };
 }
 
+/**
+ * A new staff member's first landing opens the setup flow instead of Home,
+ * once per part (`components/setupFlow/setupFlowState.ts`). Only Home is redirected:
+ * a link into a ticket or anywhere else is honoured as it is.
+ */
+async function offerSetupFlow(to: RouteLocationNormalized) {
+  if (to.name !== 'home') return
+  const { useAuthStore } = await import('@/stores/auth')
+  const authStore = useAuthStore()
+  const user = authStore.user
+  if (!user) return
+  const { carryOverLegacySetupFlowMark, shouldOfferSetupFlow, workspacePartOffered } = await import(
+    '@/components/setupFlow/setupFlowState'
+  )
+  carryOverLegacySetupFlowMark(user)
+  // Their own part, once per account; or, for an admin who has done theirs,
+  // the workspace's part alone while nobody has walked it.
+  const offered =
+    shouldOfferSetupFlow(user) ||
+    (authStore.isAdmin && (await workspacePartOffered(activeWorkspaceSlug())))
+  if (!offered) return
+  return { name: 'setup-flow', params: { ...to.params } }
+}
+
 // Register middleware in order of execution
 router.beforeEach(checkOnboarding);
 router.beforeEach(checkAuthentication);
 router.beforeEach(checkRouteAccess);
+router.beforeEach(offerSetupFlow);
 // A bare /tickets opens the default view, in place when the list already shows.
 router.beforeEach(canonicalTicketListEntry);
 

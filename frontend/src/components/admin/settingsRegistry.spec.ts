@@ -34,8 +34,8 @@ describe('the settings registry', () => {
     }
   })
 
-  it('puts Regional settings first, in Workspace', () => {
-    expect(adminNavGroups[0].items[0].route).toBe('/admin/regional')
+  it('puts Setup first, in Workspace, then Regional settings', () => {
+    expect(adminNavGroups[0].items.slice(0, 2).map((i) => i.route)).toEqual(['/admin/setup', '/admin/regional'])
   })
 
   it('finds the one entry a sub-page belongs to', () => {

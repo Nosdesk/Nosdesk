@@ -1,6 +1,6 @@
 //! Triage, end to end: an emailed request opens untriaged and pages the
-//! workspace's staff (not whoever opened it, nor whoever sent it), each by
-//! their own notification preferences; and a ticket leaves triage the moment
+//! workspace's owners and admins (not its agents, whoever opened it, nor
+//! whoever sent it), each by their own notification preferences; and a ticket leaves triage the moment
 //! someone on the team assigns it, moves it or marks it triaged, through the
 //! one sync action that write records, while a requester's reply that
 //! reopens it leaves it waiting.
@@ -142,14 +142,15 @@ fn state_in(inbox: &Inbox, category: WorkflowStateCategory) -> i32 {
 }
 
 #[actix_web::test]
-async fn an_emailed_request_pages_each_staff_member_by_their_own_preferences() {
+async fn an_emailed_request_pages_each_owner_and_admin_by_their_own_preferences() {
     let inbox = Inbox::new();
     let ws = inbox.ws.workspace_id;
     let owner = staff(&inbox, "Owner", "owner");
-    let agent = staff(&inbox, "Agent", "agent");
-    let no_email = staff(&inbox, "No email", "agent");
-    let no_bell = staff(&inbox, "No bell", "agent");
-    let removed = staff(&inbox, "Removed", "agent");
+    let admin = staff(&inbox, "Admin", "admin");
+    staff(&inbox, "Agent", "agent");
+    let no_email = staff(&inbox, "No email", "admin");
+    let no_bell = staff(&inbox, "No bell", "admin");
+    let removed = staff(&inbox, "Removed", "admin");
     diesel::update(
         backend::schema::workspace_members::table
             .filter(backend::schema::workspace_members::user_uuid.eq(removed)),
@@ -191,12 +192,12 @@ async fn an_emailed_request_pages_each_staff_member_by_their_own_preferences() {
 
     let row = created(&inbox, ticket);
     assert!(enqueued(&inbox, row.sync_id), "the new request is enqueued");
-    let mut expected = vec![inbox.ws.admin_uuid, owner, agent, no_email, no_bell];
+    let mut expected = vec![inbox.ws.admin_uuid, owner, admin, no_email, no_bell];
     expected.sort();
     assert_eq!(
         paged(&inbox, &row),
         expected,
-        "the workspace's current staff, not the requester, a plain member or someone removed"
+        "the workspace's current owners and admins, not an agent, the requester, a plain member or someone removed"
     );
 
     let channels = |user: Uuid| {
@@ -213,15 +214,16 @@ async fn an_emailed_request_pages_each_staff_member_by_their_own_preferences() {
     use NotificationChannel::{Email, InApp};
     // No device is registered, so push has nowhere to go yet; it defaults on
     // (PUSH_DEFAULT_TYPES) once one is.
-    assert_eq!(channels(agent).await, vec![Email, InApp], "the defaults");
+    assert_eq!(channels(admin).await, vec![Email, InApp], "the defaults");
     assert_eq!(channels(no_email).await, vec![InApp], "email turned off");
     assert_eq!(channels(no_bell).await, vec![Email], "in-app turned off");
 }
 
 #[actix_web::test]
-async fn a_request_a_team_member_files_pages_everyone_else() {
+async fn a_request_a_team_member_files_pages_the_other_admins() {
     let inbox = Inbox::new();
-    let agent = staff(&inbox, "Agent", "agent");
+    let other_admin = staff(&inbox, "Other admin", "admin");
+    staff(&inbox, "Agent", "agent");
     // A ticket an API token opened as the admin, for a requester.
     let mut conn = inbox.pool.get().expect("conn");
     let actor = ActorContext::user(inbox.ws.admin_uuid, None).with_workspace(inbox.ws.workspace_id);
@@ -242,8 +244,8 @@ async fn a_request_a_team_member_files_pages_everyone_else() {
     assert_eq!(ticket.triage_state.as_deref(), Some("untriaged"));
     assert_eq!(
         paged(&inbox, &created(&inbox, ticket.id)),
-        vec![agent],
-        "not the actor"
+        vec![other_admin],
+        "not the actor, nor an agent"
     );
 }
 
@@ -274,7 +276,7 @@ async fn a_request_assigned_before_the_page_goes_out_pages_nobody() {
 #[actix_web::test]
 async fn old_mail_a_newly_connected_inbox_brings_in_waits_untriaged_and_pages_nobody() {
     let inbox = Inbox::new();
-    let agent = staff(&inbox, "Agent", "agent");
+    staff(&inbox, "Agent", "agent");
     let old = opened(
         inbox
             .receive(
@@ -292,7 +294,8 @@ async fn old_mail_a_newly_connected_inbox_brings_in_waits_untriaged_and_pages_no
         "the mailbox's history pages nobody"
     );
 
-    // New mail on the same inbox is a request and pages the team.
+    // New mail on the same inbox is a request and pages the admin, not the
+    // agent.
     let new = opened(
         inbox
             .receive(
@@ -305,9 +308,10 @@ async fn old_mail_a_newly_connected_inbox_brings_in_waits_untriaged_and_pages_no
         inbox.ticket(new).submitted_via.as_deref(),
         Some("email_imap")
     );
-    let mut expected = vec![inbox.ws.admin_uuid, agent];
-    expected.sort();
-    assert_eq!(paged(&inbox, &created(&inbox, new)), expected);
+    assert_eq!(
+        paged(&inbox, &created(&inbox, new)),
+        vec![inbox.ws.admin_uuid]
+    );
 }
 
 #[actix_web::test]

@@ -304,6 +304,7 @@ pub async fn update_account(
         locale: body.locale,
         timezone: body.timezone,
         currency_code: body.currency_code,
+        setup_flow_done: None,
     };
     Ok(crate::handlers::users::update_user_by_uuid(
         tc,

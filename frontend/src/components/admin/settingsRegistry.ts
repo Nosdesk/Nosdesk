@@ -86,6 +86,15 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   {
     ...tenant,
     group: 'workspace',
+    titleKey: 'admin-nav-setup-title',
+    descriptionKey: 'admin-nav-setup-description',
+    icon: 'clipboardCheck',
+    route: '/admin/setup',
+    keywords: ['setup', 'set up', 'getting started', 'onboarding', 'overview', 'summary', 'email', 'notifications', 'team', 'mobile app']
+  },
+  {
+    ...tenant,
+    group: 'workspace',
     titleKey: 'admin-nav-regional-title',
     descriptionKey: 'admin-nav-regional-description',
     icon: 'language',

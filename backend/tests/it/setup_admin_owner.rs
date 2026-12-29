@@ -148,3 +148,39 @@ async fn the_region_on_the_setup_form_is_saved_and_confirmed_by_the_administrato
         .is_err()
     );
 }
+
+#[test]
+fn setup_seeds_the_getting_started_page_without_a_restart() {
+    let db = TestDb::new();
+    let pool = db.pool_with_size(2);
+    let (admin, _) = create_initial_admin(
+        &mut pool.get().expect("conn"),
+        InitialAdminInput {
+            name: "Ada Admin",
+            email: "ada@example.com",
+            password_hash: "$2b$12$abcdefghijklmnopqrstuuv0123456789abcdefghijklmnopqrstu",
+            regional: None,
+        },
+    )
+    .expect("create the first administrator");
+
+    let pages = backend::sync::session::run_in_workspace(
+        &pool,
+        "test:setup_getting_started",
+        BOOTSTRAP_WORKSPACE_ID,
+        |c| {
+            let collection =
+                backend::repository::documentation_collections::get_collection_by_slug(
+                    c,
+                    "getting-started",
+                )?;
+            backend::repository::documentation_collections::get_pages_in_collection(
+                c,
+                collection.id,
+            )
+        },
+    )
+    .expect("read Getting Started");
+    assert_eq!(pages.len(), 1, "the welcome page is there at once");
+    assert_eq!(pages[0].created_by, admin.uuid);
+}

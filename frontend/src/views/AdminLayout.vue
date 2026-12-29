@@ -6,6 +6,7 @@ import { useFluent } from 'fluent-vue';
 import AdminSidebar from '@/components/admin/AdminSidebar.vue';
 import Icon from '@/components/common/Icon.vue';
 import { allAdminNavItems, isAdminRouteActive } from '@/components/admin/adminNavData';
+import { useSettingTarget } from '@/composables/useSettingTarget';
 
 const route = useRoute();
 const fluent = useFluent();
@@ -24,6 +25,14 @@ const activeItem = computed(() => {
 const activeItemTitle = computed(() =>
   activeItem.value ? fluent.$t(activeItem.value.titleKey) : ''
 );
+
+// A settings link with a row in its hash (`/admin/regional#regional-currency`)
+// lands on that row and marks it.
+useSettingTarget();
+
+// The page is keyed without its hash: moving to another row on the same page
+// scrolls there instead of mounting the page again (and losing a draft).
+const pageKey = (fullPath: string) => fullPath.split('#')[0];
 </script>
 
 <template>
@@ -58,7 +67,7 @@ const activeItemTitle = computed(() =>
         <Transition name="page" mode="out-in">
           <component
             :is="Component"
-            :key="childRoute.fullPath"
+            :key="pageKey(childRoute.fullPath)"
           />
         </Transition>
       </RouterView>

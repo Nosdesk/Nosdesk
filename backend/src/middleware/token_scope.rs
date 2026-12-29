@@ -564,6 +564,7 @@ mod tests {
             "/api/admin/backup/export",
             "/api/admin/channels",
             "/api/admin/regional",
+            "/api/admin/setup",
             "/api/webhooks",
             "/api/sla/workspace-summary",
             "/api/plugins",

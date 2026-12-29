@@ -501,7 +501,8 @@ pub fn find_verified_user_by_email(
 /// [`get_user_with_primary_email`] for the person themselves (their own
 /// session, their sign-in): when the workspace holds no mail address for them
 /// (their address became the workspace's own, or they hold no seat there),
-/// their own address.
+/// their own address. It alone says whether the setup flow is still to be
+/// offered to them (`setup_flow_pending`).
 pub fn get_self_with_primary_email(
     user: crate::models::User,
     conn: &mut DbConnection,
@@ -513,6 +514,9 @@ pub fn get_self_with_primary_email(
             .ok()
             .flatten();
     }
+    response.setup_flow_pending = crate::repository::user_preferences::get(conn, uuid)
+        .ok()
+        .map(|p| p.setup_flow_at.is_none());
     response
 }
 
@@ -579,6 +583,8 @@ pub fn get_user_with_primary_email(
         locale: prefs.as_ref().and_then(|p| p.locale.clone()),
         timezone: prefs.as_ref().and_then(|p| p.timezone.clone()),
         currency_code: prefs.as_ref().and_then(|p| p.currency_code.clone()),
+        // Their own business: only `get_self_with_primary_email` says.
+        setup_flow_pending: None,
         effective_locale: None,
         effective_timezone: None,
         workspace_currency: None,
@@ -675,6 +681,9 @@ pub fn get_users_with_primary_emails(
                 locale: prefs.and_then(|p| p.locale.clone()),
                 timezone: prefs.and_then(|p| p.timezone.clone()),
                 currency_code: prefs.and_then(|p| p.currency_code.clone()),
+                // A list names other people: whether they've been through
+                // the setup flow is theirs to know, not the reader's.
+                setup_flow_pending: None,
                 effective_locale: None,
                 effective_timezone: None,
                 workspace_currency: None,

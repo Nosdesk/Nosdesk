@@ -298,6 +298,18 @@ async fn regional_config_routes_registered() {
 }
 
 #[actix_web::test]
+async fn workspace_setup_config_routes_registered() {
+    assert_config_registers(
+        crate::handlers::workspace_setup::config,
+        &[
+            ("GET", "/admin/setup"),
+            ("POST", "/admin/setup/workspace-done"),
+        ],
+    )
+    .await;
+}
+
+#[actix_web::test]
 async fn exchange_rates_config_routes_registered() {
     assert_config_registers(
         crate::handlers::exchange_rates::config,

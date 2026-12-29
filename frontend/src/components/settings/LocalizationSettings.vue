@@ -196,7 +196,7 @@ const dirty = computed(
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <!-- Locale picker -->
-        <div class="flex flex-col gap-2">
+        <div class="flex flex-col gap-2" data-setting-anchor="language-language">
           <label class="text-sm font-medium text-primary">
             {{ $t('settings-language-label') }}
           </label>
@@ -210,7 +210,7 @@ const dirty = computed(
         </div>
 
         <!-- Timezone picker -->
-        <div class="flex flex-col gap-2">
+        <div class="flex flex-col gap-2" data-setting-anchor="language-time-zone">
           <label class="text-sm font-medium text-primary">
             {{ $t('settings-timezone-label') }}
           </label>

@@ -200,7 +200,7 @@ const gridColumns = computed(
       </Callout>
 
       <!-- Push content level: detailed context vs private "tap to view". -->
-      <SectionCard content-padding="p-4 sm:p-6">
+      <SectionCard content-padding="p-4 sm:p-6" data-setting-anchor="notification-push-detail">
         <template #leading>
           <span class="text-accent inline-flex"><Icon name="bell" /></span>
         </template>

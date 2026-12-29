@@ -75,8 +75,18 @@ function clearPersistedBootstrapToken() {
 // Auto-login composable. The onboarding view drives its own step
 // state, so only `attemptLogin` is consumed here.
 // No redirect: the finished screen offers the workspace, or bringing one
-// over from another Nosdesk while this one is still empty.
-const { attemptLogin } = useAutoLogin({ source: 'onboarding', redirect: false });
+// over from another Nosdesk while this one is still empty. When the server
+// asks for a second factor first, the admin isn't signed in yet: they go
+// straight to its setup, and the finished screen never claims otherwise.
+const secondFactorNext = ref(false);
+const { attemptLogin } = useAutoLogin({
+  source: 'onboarding',
+  redirect: false,
+  redirectDelay: 0,
+  onMfaSetupRequired: () => {
+    secondFactorNext.value = true;
+  },
+});
 
 const isLoading = ref(false);
 const errorMessage = ref('');
@@ -300,8 +310,12 @@ const handleSetup = async () => {
 
       const loginSuccess = await attemptLogin(adminData.value.email, adminData.value.password);
 
-      if (loginSuccess) {
+      if (loginSuccess && !secondFactorNext.value) {
         currentStep.value = 'complete';
+        clearFormSecrets();
+      } else if (secondFactorNext.value) {
+        // On the way to the second factor's setup; the password stays with
+        // the MFA setup store, not this form.
         clearFormSecrets();
       } else {
         handleLoginFallback();
@@ -564,8 +578,12 @@ onUnmounted(() => {
           <Spinner size="lg" class="text-accent" />
         </div>
         <div class="flex flex-col gap-2">
-          <h2 class="text-lg font-semibold text-primary">{{ $t('onboarding-progress-title') }}</h2>
-          <p class="text-secondary">{{ $t('onboarding-progress-subtitle') }}</p>
+          <h2 class="text-lg font-semibold text-primary">
+            {{ secondFactorNext ? $t('onboarding-progress-second-factor-title') : $t('onboarding-progress-title') }}
+          </h2>
+          <p class="text-secondary">
+            {{ secondFactorNext ? $t('onboarding-progress-second-factor-subtitle') : $t('onboarding-progress-subtitle') }}
+          </p>
         </div>
       </div>
     </div>

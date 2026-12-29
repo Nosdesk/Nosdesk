@@ -2103,7 +2103,7 @@ admin-data-import-docs-description = Markdown-bestanden, of een export uit BookS
 # MT: pending native review (nl-NL)
 admin-data-import-microsoft-title = Microsoft Entra ID
 # MT: pending native review (nl-NL)
-admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit Microsoft Entra ID en Intune.
+admin-data-import-microsoft-description = Gebruikers, groepen en apparaten uit Microsoft Entra ID.
 # MT: pending native review (nl-NL)
 admin-data-import-csv-title = Spreadsheet
 # MT: pending native review (nl-NL)
@@ -6163,7 +6163,7 @@ settings-notifications-type-approval-decided-description = Wanneer uw aanvraag i
 # MACHINE TRANSLATION, pending native review
 settings-notifications-type-ticket-awaiting-triage-name = Nieuwe aanvraag
 # MACHINE TRANSLATION, pending native review
-settings-notifications-type-ticket-awaiting-triage-description = Wanneer er een nieuwe aanvraag binnenkomt en nog niemand is toegewezen
+settings-notifications-type-ticket-awaiting-triage-description = Wanneer er een nieuwe aanvraag binnenkomt en nog niemand is toegewezen. Voor eigenaren en beheerders.
 admin-notification-defaults-title = Standaard meldingsinstellingen
 # Herziene teksten voor standaard meldingsinstellingen (machine, na te kijken door een moedertaalspreker).
 admin-notification-defaults-description = Stel in hoe leden van deze werkruimte standaard meldingen krijgen.
@@ -8300,6 +8300,7 @@ route-title-user-profile = Gebruikersprofiel
 route-title-user-settings = Gebruikersinstellingen
 route-title-user-settings-profile = Instellingen gebruikersprofiel
 route-title-user-settings-appearance = Instellingen weergave gebruiker
+route-title-user-settings-language = Taalinstellingen gebruiker
 route-title-user-settings-notifications = Meldingsinstellingen gebruiker
 route-title-user-settings-security = Beveiligingsinstellingen gebruiker
 route-title-projects = Projecten
@@ -8321,6 +8322,7 @@ route-title-profile = Profiel
 route-title-profile-settings = Instellingen
 route-title-profile-settings-profile = Profielinstellingen
 route-title-profile-settings-appearance = Weergave-instellingen
+route-title-profile-settings-language = Taalinstellingen
 route-title-profile-settings-notifications = Meldingsinstellingen
 route-title-profile-settings-security = Beveiligingsinstellingen
 route-title-administration = Beheer
@@ -9406,7 +9408,7 @@ admin-rules-col-fire-count = Uitvoeringen
 admin-rules-last-fired-never = Nooit
 admin-rules-empty-title = Nog geen regels
 admin-rules-empty-archived = Geen gearchiveerde regels.
-admin-rules-empty-hint = Begin met een kant-en-klare regel of maak je eigen regel en kies daarna wanneer die wordt uitgevoerd.
+admin-rules-empty-hint = Regels kunnen verzoeken bij binnenkomst beantwoorden, taggen en verdelen, of met de hand worden toegepast via de knop Acties van een ticket. Begin met een kant-en-klare regel of maak je eigen regel en kies daarna wanneer die wordt uitgevoerd.
 admin-rules-error-load = Kan de regelslijst niet laden.
 admin-rules-error-archive = Kan deze regel niet archiveren.
 admin-rules-error-restore = Kan deze regel niet herstellen.
@@ -9586,7 +9588,7 @@ admin-rule-editor-reply-placeholder = Hallo {"{{"}customer_name{"}}"}, ...
 admin-rule-editor-status-placeholder = Kies een status
 admin-rule-editor-assign-to = Toewijzen aan
 admin-rule-editor-assign-person = Een persoon
-admin-rule-editor-assign-team = Een team
+admin-rule-editor-assign-team = Een team: wie de minste open tickets heeft
 admin-rule-editor-person-placeholder = Kies een persoon
 admin-rule-editor-team-placeholder = Kies een team
 admin-rule-editor-team-hint = Het ticket gaat naar het teamlid met de minste open tickets.
@@ -14690,3 +14692,302 @@ admin-bug-reports-answer-save = Opslaan
 admin-bug-reports-answer-error = Het antwoord kon niet worden opgeslagen.
 admin-bug-reports-send-to-nosdesk = Naar Nosdesk sturen
 admin-bug-reports-send-to-nosdesk-hint = Naar Nosdesk sturen opent een nieuwe openbare issue op GitHub met de woorden van het verzoek en uw Nosdesk-versie, verder niets. Lees het na en plaats het daarna met uw eigen account. Deze server verstuurt niets.
+
+# MACHINE TRANSLATION, pending native review
+## Inrichting: de stand van de werkruimte, als regels met label en waarde.
+admin-nav-setup-title = Inrichting
+nav-setup = Inrichting
+ticket-list-first-turn-on-form = Zet het aanvraagformulier aan
+onboarding-progress-second-factor-title = Nu uw tweede factor
+onboarding-progress-second-factor-subtitle = Uw beheerdersaccount is aangemaakt. Stel een tweede factor in om aan te melden.
+admin-nav-setup-description = Hoe de werkruimte is ingericht, in één oogopslag
+route-title-admin-setup = Inrichting
+setup-title = Inrichting
+setup-load-error = De inrichting kon niet worden geladen. Probeer het zo opnieuw.
+setup-switching = Komt u van een andere helpdesk?
+setup-switching-link = Neem uw gegevens mee.
+setup-checked = Gecontroleerd { $when }
+setup-email-title = E-mail
+setup-email-write-to = Klanten schrijven naar
+setup-email-no-address = Nog geen adres ingesteld
+setup-email-sent-from = Antwoorden worden verstuurd vanaf
+setup-email-no-sender = Nog geen verzendadres, dus antwoorden wachten
+setup-email-new-mail = Nieuwe verzoeken wachten in
+setup-email-new-mail-triage = Triage, niet toegewezen
+setup-email-new-mail-triage-team = Eigenaren en beheerders krijgen een melding. Wie er een oppakt, wijst die toe.
+setup-email-new-mail-triage-solo = U krijgt van elk verzoek een melding.
+setup-email-route-link = Verzoeken automatisch verdelen
+setup-email-new-requests = Nieuwe verzoeken
+setup-email-new-mail-rules = Verdeeld door { $count ->
+    [one] een regel
+   *[other] { $count } regels
+}. Wat ze niet toewijzen, wacht in Triage.
+setup-email-rule-failed = { $rule } kon { $count ->
+    [one] een verzoek
+   *[other] { $count } verzoeken
+} in de afgelopen week niet toewijzen: { $reason }
+setup-email-rule-failed-no-team-member = niemand in het team kan tickets behandelen.
+setup-email-rule-failed-ineligible = de genoemde persoon kan geen tickets toegewezen krijgen.
+setup-email-rule-failed-other = de regelactiviteit vermeldt waarom.
+setup-email-rule-trying-out = { $rule } wordt uitgeprobeerd: de regel legt vast wat hij zou doen en wijst niets toe.
+setup-email-routing-undo = Zet een regel uit en nieuwe verzoeken wachten weer in Triage.
+setup-email-nothing-yet = Er is nog niets binnengekomen.
+setup-email-not-set-up = Er kan nog geen e-mail binnenkomen.
+setup-email-last-message = Laatste bericht { $when }.
+setup-email-last-reply = Laatste antwoord verstuurd { $when }.
+setup-notifications-title = Meldingen
+setup-notifications-new-requests = Nieuwe verzoeken bereiken eigenaren en beheerders
+setup-notifications-by-push = op hun telefoon
+setup-notifications-by-email = per e-mail
+setup-notifications-by-in-app = in Nosdesk
+setup-notifications-nobody = Niemand krijgt een melding
+setup-app-title = Mobiele app
+setup-app-in-use = In gebruik op deze telefoon
+setup-app-none = Op geen enkele telefoon geïnstalleerd
+setup-app-installed = Geïnstalleerd op { $phones }
+setup-app-iphone = een iPhone
+setup-app-android = een Android-telefoon
+setup-team-title = Team
+setup-team-only = Alleen { $name }
+setup-team-staff = { $count ->
+    [one] 1 medewerker
+   *[other] { $count } medewerkers
+}
+setup-team-with-invites = { $team }, { $count ->
+    [one] 1 uitnodiging wacht
+   *[other] { $count } uitnodigingen wachten
+} sinds { $since }
+setup-regional-title = Regio
+setup-regional-never-set = { $values }. Nooit bevestigd
+setup-features-title = Functies
+setup-features-sla-on = SLA-tijdmeting aan
+setup-features-sla-off = SLA-tijdmeting uit
+setup-features-all-shown = Alle functies zichtbaar, { $sla }
+setup-features-tucked = { $names } weggezet, { $sla }
+setup-feature-projects = Projecten
+setup-feature-assets = Activa
+setup-feature-docs = Documentatie
+setup-feature-sizes = Groottes
+setup-feature-recurrence = Terugkerende tickets
+setup-feature-costs = Kosten
+setup-form-title = Aanvraagformulier
+setup-form-off = Openbaar formulier uit
+setup-form-on = Aan, open voor iedereen met de link
+setup-form-on-confirmed = Aan, afzenders bevestigen eerst hun adres
+setup-sign-in-title = Aanmelden bij het portaal
+setup-sign-in-email-link = Link per e-mail
+setup-sign-in-with = Link per e-mail en { $providers }
+setup-imports-title = Neem uw gegevens mee
+setup-imports-none = Niets geïmporteerd
+setup-imports-done = { $count ->
+    [one] 1 import
+   *[other] { $count } imports
+}, de laatste op { $last }
+
+## Setup flow
+
+route-title-setup-flow = Nosdesk instellen
+setup-flow-back = Terug
+setup-flow-skip = Instellen overslaan
+setup-flow-continue = Doorgaan
+setup-flow-later = Later instellen in Instellingen
+setup-flow-start = Aan de slag met Nosdesk
+setup-flow-done = Klaar
+setup-flow-copy = Kopiëren
+setup-flow-copied = Gekopieerd
+setup-flow-save-failed = Dat is niet opgeslagen. Probeer het opnieuw, of stel het later in bij Instellingen.
+
+setup-flow-language-title = Taal en tijd
+setup-flow-language-body = Nosdesk toont datums, deadlines en herinneringen in jouw tijdzone en jouw taal.
+
+setup-flow-look-title = Kies een weergave
+setup-flow-look-body = Volg je apparaat, of kies licht of donker. Meer thema's en de tekstgrootte vind je in Instellingen.
+
+setup-flow-notifications-title = Hoor het als er een verzoek binnenkomt
+setup-flow-notifications-body = Laat deze browser je waarschuwen als er een verzoek binnenkomt of iemand je nodig heeft, ook als Nosdesk niet het tabblad is waar je bent.
+setup-flow-notifications-pending = Zet meldingen aan zodat een nieuw verzoek je bereikt
+setup-flow-notifications-title-agent = Hoor het als iemand je nodig heeft
+setup-flow-notifications-body-agent = Laat deze browser je waarschuwen als er een ticket aan je wordt toegewezen of iemand je nodig heeft, ook als Nosdesk niet het tabblad is waar je bent.
+setup-flow-notifications-pending-agent = Zet meldingen aan zodat je tickets je bereiken
+setup-flow-notifications-allow = Meldingen toestaan
+setup-flow-notifications-on = Meldingen staan aan in deze browser.
+setup-flow-notifications-blocked = Deze browser blokkeert de meldingen van Nosdesk. Je kunt ze toestaan in de site-instellingen van de browser.
+setup-flow-notifications-anyway = De bel en e-mail bereiken je hoe dan ook. Wat je onderbreekt, en waarvoor, kies je in Instellingen.
+
+setup-flow-phone-title = Nosdesk op je telefoon
+setup-flow-phone-body = Beantwoord verzoeken, voeg foto's van een klus toe en krijg meldingen onderweg.
+setup-flow-phone-pending = Zet de app op je telefoon
+setup-flow-phone-app-store = App Store
+setup-flow-phone-play-store = Google Play
+setup-flow-phone-qr-alt = QR-code voor { $store }
+setup-flow-phone-server = Serveradres
+setup-flow-phone-server-note = Typ dit in de app als die vraagt bij welke Nosdesk je wilt inloggen.
+
+setup-flow-requests-title = Waar verzoeken binnenkomen
+setup-flow-requests-body = Klanten mailen naar dit adres en elk bericht wordt een ticket. Probeer het: stuur jezelf er een.
+setup-flow-requests-pending = Stuur jezelf een eerste ticket
+setup-flow-requests-pending-no-address = Kies waar klanten je mailen
+setup-flow-requests-body-no-address = Klanten mailen naar je supportadres en elk bericht wordt een ticket. Koppel een mailbox of stuur er een door, en de verzoeken komen binnen.
+setup-flow-requests-address = Je supportadres
+setup-flow-requests-send-yourself = Stuur jezelf een ticket
+setup-flow-requests-send-yourself-note = Je mailprogramma opent. Je bericht komt binnen als een ticket van jou.
+setup-flow-requests-no-address = Er ontvangt nog geen adres mail. Je kunt op elk moment een mailbox koppelen of doorsturen vanuit Inrichting.
+setup-flow-requests-form-on = Mensen kunnen het ook via je aanvraagformulier vragen, dat aan staat.
+setup-flow-requests-form-off = Een aanvraagformulier dat mensen zonder account kunnen invullen, staat klaar wanneer je wilt. Het staat nu uit.
+setup-flow-requests-write = Een verzoek dat op een andere manier binnenkomt, telefonisch of persoonlijk, schrijf je zelf als ticket.
+
+setup-flow-team-title = Je team
+setup-flow-team-body = Nodig de mensen uit die samen met jou verzoeken beantwoorden. Ze krijgen een e-mail om hun wachtwoord in te stellen.
+setup-flow-team-pending = Nodig je team uit
+setup-flow-team-name = Naam
+setup-flow-team-email = E-mail
+setup-flow-team-invite = Uitnodiging sturen
+setup-flow-team-invited = { $name } ({ $email }) uitgenodigd
+setup-flow-team-failed = De uitnodiging is niet verstuurd.
+setup-flow-team-note = Iedereen die je hier uitnodigt, komt bij het team. Rollen en groepen pas je aan bij Personen.
+
+setup-flow-bring-data-title = Kom je ergens anders vandaan?
+setup-flow-bring-data-body = Neem je mensen, apparaten en geschiedenis mee, nu of wanneer je er klaar voor bent.
+setup-flow-bring-data-sheet = Een spreadsheet
+setup-flow-bring-data-sheet-note = Mensen, assets of tickets uit een CSV- of Excelbestand
+setup-flow-bring-data-entra = Microsoft Entra ID
+setup-flow-bring-data-entra-note = Gebruikers, groepen en apparaten uit je Microsoft-tenant
+setup-flow-bring-data-nosdesk = Een andere Nosdesk
+setup-flow-bring-data-nosdesk-note = Een hele werkruimte, uit de export
+setup-flow-bring-data-fresh = Ik begin opnieuw
+
+setup-flow-areas-title = Je helpdesk
+setup-flow-areas-body = Dit zit erin. Alles blijft in de zijbalk staan, zodat het er is wanneer je het nodig hebt.
+setup-flow-areas-body-set-up = Je team heeft deze werkruimte al ingericht. Dit zit erin, en alles blijft in de zijbalk staan voor als je het nodig hebt.
+setup-flow-areas-home = Je dag: wat op je wacht, wat moet en wat nieuw is
+setup-flow-areas-tickets = Elk verzoek, via e-mail, het formulier of zelf geschreven
+setup-flow-areas-projects = Grotere klussen, opgedeeld in tickets
+setup-flow-areas-assets = Apparaten en uitrusting, wie ze heeft en waar
+setup-flow-areas-people = Je klanten en je team
+setup-flow-areas-docs = Handleidingen voor je team en antwoorden voor je klanten
+
+settings-finish-setting-up = Instellen afronden
+settings-finish-see-setup = Alles bekijken in Inrichting
+## Home als welkom: een werkruimte die nog nooit een ticket heeft gehad.
+home-welcome-tickets = Tickets
+home-welcome-send-title = Stuur uzelf het eerste ticket
+home-welcome-send-body = Mail { $address } vanaf uw eigen adres. Het komt hier binnen als het eerste ticket van de werkruimte, gevraagd door u.
+home-welcome-send-body-no-reply = Mail { $address } vanaf uw eigen adres. Het komt hier binnen als het eerste ticket van de werkruimte, gevraagd door u. Antwoorden aan klanten blijven in Nosdesk tot uitgaande mail is ingesteld.
+home-welcome-send-action = { $address } mailen
+home-welcome-copy-address = Adres kopiëren
+home-welcome-copy-link = Link kopiëren
+home-welcome-copied = Gekopieerd
+home-welcome-write-instead = Het ticket liever hier schrijven
+home-welcome-send-instead = Het liever per e-mail sturen
+home-welcome-set-up-sending = Uitgaande mail instellen
+home-welcome-write-body-admin = Deze werkruimte heeft nog geen mailbox, dus het eerste ticket schrijft u hier. Zodra er een mailbox is gekoppeld, komt mail naar die mailbox binnen als tickets.
+home-welcome-write-body = Leg een verzoek vast dat u op een andere manier bereikte, telefonisch of persoonlijk.
+home-welcome-title-placeholder = Wat heeft iemand nodig?
+home-welcome-write-opens = Opent op een eigen pagina, gevraagd door
+home-welcome-create = Ticket aanmaken
+home-welcome-untitled = Ticket zonder titel
+home-welcome-arrived = Ticket #{ $number } is binnen
+home-welcome-arrived-reply = Open het om te antwoorden. Een antwoord aan een klant gaat per e-mail naar die klant; een interne notitie blijft in Nosdesk.
+home-welcome-arrived-reply-inside = Open het om te antwoorden. Tot uitgaande mail is ingesteld, blijven antwoorden in Nosdesk.
+home-welcome-ways = Hoe een ticket binnenkomt
+home-welcome-way-email = Per e-mail naar
+home-welcome-way-email-none = Nog geen adres
+home-welcome-email-none = Nosdesk leest nog geen mailbox voor deze werkruimte.
+home-welcome-email-waiting = Ontvangt.
+home-welcome-connect-mailbox = Een mailbox koppelen
+home-welcome-own-address = Een adres op uw eigen domein gebruiken
+home-welcome-way-form = Via het aanvraagformulier op
+home-welcome-form-open = Open voor iedereen met de link.
+home-welcome-form-closed = Gesloten. Niemand kan er een verzoek mee sturen.
+home-welcome-form-open-action = Het formulier openen
+home-welcome-form-close = Het formulier sluiten
+home-welcome-form-error = Het aanvraagformulier is niet gewijzigd
+home-welcome-way-import = Uit een spreadsheet
+home-welcome-way-import-what = Tickets, personen en assets uit een .csv- of .xlsx-bestand
+home-welcome-way-import-quiet = Stil binnengehaald. Niemand krijgt een e-mail.
+home-welcome-bring-tickets = Tickets binnenhalen
+home-welcome-ticket-error = Het ticket is niet aangemaakt
+home-welcome-project-error = Het project is niet aangemaakt
+home-welcome-page-error = De pagina is niet aangemaakt
+home-welcome-asset-error = De asset is niet aangemaakt
+home-welcome-area-projects = Projecten
+home-welcome-area-projects-holds = Tickets gebundeld rond één doel, als lijst, bord of tijdlijn.
+home-welcome-area-projects-act = Een project starten
+home-welcome-area-projects-label = Projectnaam
+home-welcome-area-projects-finish = Project starten
+home-welcome-area-assets = Assets
+home-welcome-area-assets-holds = Laptops, telefoons en apparatuur, elk met wie het in gebruik heeft en de tickets erover.
+home-welcome-area-assets-act = Een asset toevoegen
+home-welcome-area-assets-bring = Assets binnenhalen uit een spreadsheet
+home-welcome-area-people = Personen
+home-welcome-area-people-holds = Het team dat tickets beantwoordt, en de mensen die iets vragen.
+home-welcome-area-people-act = Een teamlid toevoegen
+home-welcome-area-people-bring = Personen binnenhalen uit een spreadsheet of een directory
+home-welcome-area-docs = Documentatie
+home-welcome-area-docs-holds = Pagina's die uw team eenmaal schrijft en vanuit tickets koppelt.
+home-welcome-area-docs-act = Een pagina schrijven
+home-welcome-area-docs-label = Paginatitel
+home-welcome-area-docs-finish = Pagina starten
+home-welcome-area-docs-bring = Pagina's binnenhalen uit Confluence, BookStack, Notion of Obsidian
+
+## Settings search: one search over personal and workspace settings, down to
+## single rows (frontend/src/components/settings/search/settingsIndex.ts).
+## A `-words` message is a comma-separated list of extra search words in this
+## language; it is never shown.
+
+settings-search-placeholder = Instellingen zoeken
+settings-search-results-label = Gevonden instellingen
+settings-search-count = { $count ->
+    [0] Geen instellingen gevonden
+    [one] 1 instelling gevonden
+   *[other] { $count } instellingen gevonden
+}
+settings-search-none = Geen instellingen gevonden voor ‘{ $query }’.
+settings-search-everything = Overal zoeken naar ‘{ $query }’
+settings-search-ask = Erom vragen, of hulp krijgen
+
+settings-find-profile-details = Naam en foto
+settings-find-profile-emails = E-mailadressen
+settings-find-time-zone = Tijdzone
+settings-find-display-currency = Valuta voor totalen
+settings-find-notification-channels = Hoe u een melding krijgt
+settings-find-two-factor = Tweestapsverificatie
+settings-find-sign-in-methods = Aanmeldmethoden
+settings-find-setup-email = Waar verzoeken binnenkomen
+settings-find-setup-notifications = Wie over nieuwe verzoeken hoort
+settings-find-branding-app-name = Naam en kleur
+settings-find-guest-request-form = Verzoekformulier
+settings-find-guest-org-domains = E-maildomeinen van de organisatie
+
+settings-find-profile-details-words = naam, voornaam, profielfoto, avatar
+settings-find-profile-pronouns-words = voornaamwoorden, voornaamwoord
+settings-find-profile-signature-words = handtekening, ondertekening
+settings-find-profile-emails-words = e-mailadres, mail, tweede adres
+settings-find-appearance-theme-words = thema, donkere modus, lichte modus, kleuren
+settings-find-appearance-text-size-words = tekstgrootte, lettergrootte, groter, leesbaarheid
+settings-find-appearance-color-blind-words = kleurenblind, kleurenblindheid, toegankelijkheid, contrast
+settings-find-language-language-words = taal, Nederlands, Engels, Frans
+settings-find-language-time-zone-words = tijdzone, lokale tijd, klok
+settings-find-language-currency-words = valuta, munteenheid, euro, totalen
+settings-find-notifications-channels-words = meldingen, notificaties, waarschuwingen, frequentie, samenvatting
+settings-find-notifications-interruptions-words = onderbrekingen, niet storen, pop-ups, banners
+settings-find-security-password-words = wachtwoord, wachtwoord wijzigen, vergeten
+settings-find-security-two-factor-words = tweestaps, 2FA, authenticator-app, code
+settings-find-security-passkeys-words = toegangssleutel, vingerafdruk, biometrie, beveiligingssleutel
+settings-find-security-sign-in-methods-words = aanmelden, inloggen, gekoppelde accounts, eenmalige aanmelding
+settings-find-security-sessions-words = sessies, apparaten, overal afmelden
+settings-find-setup-email-words = supportadres, doorsturen, mailbox, e-mail
+settings-find-setup-notifications-words = nieuwe verzoeken, nieuwe tickets, wie hoort het
+settings-find-regional-time-zone-words = tijdzone, werktijden, deadlines
+settings-find-regional-country-words = land, regio, locatie
+settings-find-regional-language-words = taal, standaardtaal
+settings-find-regional-currency-words = valuta, munteenheid, kosten, prijzen
+settings-find-regional-exchange-rates-words = wisselkoersen, omrekenen, ECB
+settings-find-branding-app-name-words = bedrijfsnaam, hoofdkleur, merk
+settings-find-branding-logo-words = logo, afbeelding, merk
+settings-find-branding-favicon-words = tabbladpictogram, pictogram
+settings-find-guest-request-form-words = formulier, webformulier, verzoek indienen, gasten
+settings-find-guest-public-docs-words = openbare documentatie, kennisbank, helpcentrum, FAQ
+settings-find-guest-org-domains-words = domeinen, bedrijfsdomein, organisatie
+settings-find-notification-push-detail-words = voorbeeld, vergrendelscherm, inhoud verbergen, privé
+settings-find-system-export-words = exporteren, downloaden, back-up, mijn gegevens

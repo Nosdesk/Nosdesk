@@ -2328,7 +2328,7 @@ pub async fn cleanup_stale_images(
 
     // Clean up avatar directory
     if let Err(e) = cleanup_directory_stale_files(
-        "uploads/users/avatars",
+        "users/avatars",
         &users,
         &["avatar", "48x48", "120x120", "default"],
         &mut cleanup_stats,
@@ -2341,13 +2341,9 @@ pub async fn cleanup_stale_images(
     }
 
     // Clean up banner directory
-    if let Err(e) = cleanup_directory_stale_files(
-        "uploads/users/banners",
-        &users,
-        &["banner"],
-        &mut cleanup_stats,
-    )
-    .await
+    if let Err(e) =
+        cleanup_directory_stale_files("users/banners", &users, &["banner"], &mut cleanup_stats)
+            .await
     {
         cleanup_stats
             .errors
@@ -2355,13 +2351,8 @@ pub async fn cleanup_stale_images(
     }
 
     // Clean up thumbnail directory
-    if let Err(e) = cleanup_directory_stale_files(
-        "uploads/users/thumbs",
-        &users,
-        &["thumb"],
-        &mut cleanup_stats,
-    )
-    .await
+    if let Err(e) =
+        cleanup_directory_stale_files("users/thumbs", &users, &["thumb"], &mut cleanup_stats).await
     {
         cleanup_stats
             .errors
@@ -2429,7 +2420,8 @@ struct CleanupStats {
     errors: Vec<String>,
 }
 
-/// Clean up stale files in a specific directory
+/// Clean up stale files in one profile image folder, given relative to the
+/// upload root (`users/avatars`, `users/banners` or `users/thumbs`).
 async fn cleanup_directory_stale_files(
     dir_path: &str,
     users: &[crate::models::User],
@@ -2445,8 +2437,10 @@ async fn cleanup_directory_stale_files(
         .map(|u| utils::uuid_to_string(&u.uuid))
         .collect();
 
-    // Read the directory
-    let mut dir = match fs::read_dir(dir_path).await {
+    // Read the directory, under the same root the local storage backend
+    // writes to. It used to be read relative to the working directory, which
+    // only matched the upload tree in the container (`WORKDIR /app`).
+    let mut dir = match fs::read_dir(crate::utils::storage::upload_dir().join(dir_path)).await {
         Ok(dir) => dir,
         Err(_) => return Ok(()), // Directory doesn't exist, nothing to clean
     };
@@ -2463,15 +2457,12 @@ async fn cleanup_directory_stale_files(
                 debug!(file_path = ?file_path, "Removing stale image file");
 
                 match fs::remove_file(&file_path).await {
-                    Ok(_) => {
-                        if dir_path.contains("avatars") {
-                            stats.avatars_removed += 1;
-                        } else if dir_path.contains("banners") {
-                            stats.banners_removed += 1;
-                        } else if dir_path.contains("thumbs") {
-                            stats.thumbnails_removed += 1;
-                        }
-                    }
+                    Ok(_) => match dir_path {
+                        "users/avatars" => stats.avatars_removed += 1,
+                        "users/banners" => stats.banners_removed += 1,
+                        "users/thumbs" => stats.thumbnails_removed += 1,
+                        _ => {}
+                    },
                     Err(e) => {
                         let error_msg = format!("Failed to remove {file_path:?}: {e}");
                         warn!(file_path = ?file_path, error = %e, "Failed to remove file");
@@ -2579,6 +2570,7 @@ pub async fn update_user_by_uuid(
         if user_data.password.is_some()
             || user_data.signature.is_some()
             || user_data.dashboard_layout.is_some()
+            || user_data.setup_flow_done.is_some()
         {
             return errors::forbidden("Only they can change this.");
         }
@@ -2867,6 +2859,12 @@ pub async fn update_user_by_uuid(
     // (matches the textarea-emptied semantic for signature, and
     // gives the settings UI a way to revert to site defaults
     // without a separate API call).
+    // Finishing or leaving the setup flow is the person's own, recorded once
+    // with the server's clock; nobody else records it for them (a platform
+    // admin's update leaves it alone).
+    let setup_flow_at = (user_data.setup_flow_done == Some(true)
+        && claims.sub == user_uuid_parsed.to_string())
+    .then(chrono::Utc::now);
     let empty_to_none = |s: &String| -> Option<String> {
         if s.trim().is_empty() {
             None
@@ -2881,13 +2879,15 @@ pub async fn update_user_by_uuid(
         locale: user_data.locale.as_ref().map(empty_to_none),
         timezone: user_data.timezone.as_ref().map(empty_to_none),
         currency_code: currency_code.clone(),
+        setup_flow_at: setup_flow_at.map(Some),
     };
     let prefs_changed = user_data.theme.is_some()
         || user_data.signature.is_some()
         || user_data.dashboard_layout.is_some()
         || user_data.locale.is_some()
         || user_data.timezone.is_some()
-        || currency_code.is_some();
+        || currency_code.is_some()
+        || setup_flow_at.is_some();
 
     // Apply preference changes (if any) BEFORE the core-user update so
     // the `user.updated` sync action that `update_user` emits reads the

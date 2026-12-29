@@ -346,8 +346,11 @@ impl OutboundEmailResolver {
                 }
             }
         }
+        // A disabled env identity (`SMTP_ENABLED` unset, self-host's default)
+        // still loads, with no address: it sends nothing, so it names none.
         Ok(self
             .workspace_safe_fallback()
+            .filter(|svc| svc.config().enabled)
             .map(|svc| svc.config().from_email.clone()))
     }
 
@@ -672,6 +675,27 @@ mod tests {
             address(resolver_hosted_managed(), &mut conn).as_deref(),
             Some("support@acme.test")
         );
+    }
+
+    /// Self-host with outgoing mail off loads a disabled env identity with
+    /// an empty address. Setup must read that as "no sending address", not
+    /// show a blank one.
+    #[test]
+    fn a_disabled_env_identity_names_no_from_address() {
+        let mut conn = setup_test_connection();
+        let disabled = Arc::new(EmailService::new(EmailConfig {
+            smtp_host: String::new(),
+            smtp_port: 587,
+            smtp_username: String::new(),
+            smtp_password: String::new(),
+            from_name: String::new(),
+            from_email: String::new(),
+            enabled: false,
+            security: SmtpSecurity::StartTls,
+        }));
+        let resolver =
+            OutboundEmailResolver::with_policy(setup_test_pool(), Some(disabled), true, None);
+        assert_eq!(resolver.workspace_from_address(&mut conn, 1).unwrap(), None);
     }
 
     #[test]

@@ -123,6 +123,7 @@ pub mod workspace_export;
 pub mod workspace_features;
 pub mod workspace_import;
 pub mod workspace_members;
+pub mod workspace_setup;
 
 // Import all handlers from modules
 #[allow(ambiguous_glob_reexports)] // `config` accessed via full path (see projects)

@@ -1992,6 +1992,7 @@ diesel::table! {
         regional_confirmed_at -> Nullable<Timestamptz>,
         regional_confirmed_by -> Nullable<Uuid>,
         exchange_rates -> Nullable<Text>,
+        workspace_setup_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -2574,6 +2575,7 @@ diesel::table! {
         interrupt_human_only -> Bool,
         #[max_length = 3]
         currency_code -> Nullable<Bpchar>,
+        setup_flow_at -> Nullable<Timestamptz>,
     }
 }
 

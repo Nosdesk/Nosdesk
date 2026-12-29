@@ -38,7 +38,12 @@
           <h2 class="text-lg font-semibold text-primary">{{ $t('admin-guest-features-title') }}</h2>
 
           <div class="flex flex-col divide-y divide-default">
-            <div v-for="toggle in toggles" :key="toggle.key" class="py-3 first:pt-0 last:pb-0">
+            <div
+              v-for="toggle in toggles"
+              :key="toggle.key"
+              class="py-3 first:pt-0 last:pb-0"
+              :data-setting-anchor="TOGGLE_ANCHORS[toggle.key]"
+            >
               <ToggleSwitch
                 :label="toggle.label"
                 :description="toggle.description"
@@ -51,7 +56,7 @@
 
           <!-- Organisation domains: one per line. The sign-in provider's
                domains count too and are edited on its own page. -->
-          <div class="flex flex-col gap-2 pt-4 border-t border-default">
+          <div class="flex flex-col gap-2 pt-4 border-t border-default" data-setting-anchor="guest-org-domains">
             <label for="guest-organisation-domains" class="text-sm font-medium text-primary">
               {{ $t('admin-guest-org-domains-label') }}
             </label>
@@ -247,6 +252,12 @@ const errorMessage = ref('');
 
 // Full portal URLs, since on hosted the portal is not this page's origin.
 const { portalUrl } = useWorkspacePortal();
+
+/** Where settings search lands on a toggle (`settingsIndex.ts`). */
+const TOGGLE_ANCHORS: Partial<Record<ToggleKey, string>> = {
+  guest_tickets_enabled: 'guest-request-form',
+  guest_public_docs_enabled: 'guest-public-docs',
+}
 
 // `requires`: the toggle that must be on for this one to apply.
 const toggles = computed<

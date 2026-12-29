@@ -43,6 +43,11 @@ import { workspaceSlugOf } from '@/router/workspaceRouting';
 import apiClient from '@nosdesk/core/apiClient';
 import ConfirmIdentity from '@/components/auth/ConfirmIdentity.vue';
 import PersonErasureSection from '@/components/settings/PersonErasureSection.vue';
+import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
+import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
+import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
+import { settingTargetRequests, useSettingTarget } from '@/composables/useSettingTarget';
+import { useMobileDetection } from '@/composables/useMobileDetection';
 import { useColorFilter } from '@/composables/useColorFilter';
 import { errorCode, extractErrorMessage } from '@/utils/errors';
 
@@ -196,6 +201,26 @@ const updateURL = (section: string) => {
 watch(activeTab, (newTab) => {
   updateURL(newTab);
 });
+
+// A navigation to another tab of this page (a search result for a setting on
+// Security while Appearance is open) arrives as a route change on the same
+// mounted page, since tab clicks only replace the address. Follow it.
+watch(
+  () => [route.params.section, route.hash, settingTargetRequests.value] as const,
+  ([section]) => {
+    const next = typeof section === 'string' && validTabs.includes(section) ? section : 'profile';
+    if (next !== activeTab.value) activeTab.value = next;
+  },
+);
+
+// Search over everything this person may change: their own settings and,
+// for an admin, the workspace's. Own settings only, not someone managed.
+const search = useSettingsSearch();
+// One results list at a time (the sidebar's or the phone's), so the
+// listbox ids the input points at are never doubled.
+const { isMobile: narrow } = useMobileDetection('lg');
+// `#<anchor>` in the address lands on that row (search results, links).
+useSettingTarget();
 
 // Settings tabs. Language is its own top-level tab rather than
 // being buried inside Appearance — locale + timezone aren't a
@@ -470,6 +495,24 @@ const cancelDelete = () => {
     <!-- Narrow-width tabs. They wrap rather than scroll, so every tab, Security
          included, shows without scrolling the strip. -->
     <div class="lg:hidden bg-app border-b border-default">
+      <div v-if="!isAdminMode" class="px-4 sm:px-6 pt-3 flex flex-col gap-3">
+        <div class="relative">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
+            <Icon name="search" />
+          </span>
+          <input
+            v-model="search.query.value"
+            type="text"
+            v-bind="search.inputAttrs.value"
+            :aria-label="$t('settings-search-placeholder')"
+            :placeholder="$t('settings-search-placeholder')"
+            class="w-full pl-9 pr-3 py-2.5 text-sm bg-surface text-primary rounded-xl border border-field focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+            data-test="settings-search-input"
+            @keydown="search.onKeydown"
+          />
+        </div>
+        <SettingsSearchResults v-if="narrow" :search="search" />
+      </div>
       <div class="flex flex-wrap gap-2 px-4 sm:px-6 py-2">
         <button
           type="button"
@@ -518,6 +561,10 @@ const cancelDelete = () => {
         </div>
       </div>
 
+      <!-- Setup steps whose real state is still open (setup flow). Your own
+           settings only, not someone you manage. -->
+      <FinishSettingUp v-if="!isAdminMode && !search.hasQuery.value" />
+
       <!-- Error messages only -->
       <div v-if="error" class="p-3 sm:p-4 bg-status-error-muted text-status-error rounded-lg text-sm sm:text-base border border-status-error/50">
         {{ error }}
@@ -530,7 +577,26 @@ const cancelDelete = () => {
           <div class="sticky top-4">
             <SectionCard content-padding="p-2">
               <template #title>{{ $t('settings-sidebar-heading') }}</template>
-              <nav class="flex flex-col gap-1">
+              <div v-if="!isAdminMode" class="px-1 pb-2">
+                <div class="relative">
+                  <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
+                    <Icon name="search" />
+                  </span>
+                  <input
+                    v-model="search.query.value"
+                    type="text"
+                    v-bind="search.inputAttrs.value"
+                    :aria-label="$t('settings-search-placeholder')"
+                    :placeholder="$t('settings-search-placeholder')"
+                    class="w-full pl-8 pr-3 py-1.5 text-sm bg-surface-alt text-primary rounded-lg border border-default focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+                    @keydown="search.onKeydown"
+                  />
+                </div>
+              </div>
+              <div v-if="!isAdminMode && search.hasQuery.value && !narrow" class="px-1 pb-1">
+                <SettingsSearchResults :search="search" compact />
+              </div>
+              <nav v-else class="flex flex-col gap-1">
               <button
                 type="button"
                 v-for="tab in settingsTabs"
@@ -583,6 +649,7 @@ const cancelDelete = () => {
               {{ t('user-settings-account-administrator', { name: currentUser?.name ?? '' }) }}
             </Callout>
             <UserProfileCard
+              data-setting-anchor="profile-details"
               :user="currentUser ?? undefined"
               :can-edit="!isAdminMode || !!editable?.name"
               :show-editable-fields="true"
@@ -602,6 +669,7 @@ const cancelDelete = () => {
 
             <!-- Email Addresses Management -->
             <UserEmailsCard
+              data-setting-anchor="profile-emails"
               v-if="currentUser?.uuid && (isAdminMode ? editable?.emails : !identityManaged)"
               :user-uuid="currentUser.uuid"
               :can-edit="true"
@@ -785,6 +853,7 @@ const cancelDelete = () => {
             <!-- One's own: it shapes how this person reads totals. -->
             <DisplayCurrencySettings
               v-if="!isAdminMode"
+              data-setting-anchor="language-currency"
               @success="handleSuccess"
               @error="handleError"
             />
@@ -809,36 +878,45 @@ const cancelDelete = () => {
             <!-- Someone else's sign-in: only for an admin who may recover it
                  (self-hosted, and only for someone in no other workspace). -->
             <template v-else-if="!isAdminMode || editable?.credentials">
-            <SecuritySettings
-              :target-user-uuid="targetUserUuid"
-              @success="handleSuccess"
-              @error="handleError"
-            />
-            <MFASettings
-              :target-user-uuid="targetUserUuid"
-              @success="handleSuccess"
-              @error="handleError"
-            />
-            <PasskeySettings
-              :target-user-uuid="targetUserUuid"
-              @success="handleSuccess"
-              @error="handleError"
-            />
-            <AuthMethodsSettings
-              :target-user-uuid="targetUserUuid"
-              @success="handleSuccess"
-              @error="handleError"
-            />
+            <div data-setting-anchor="security-password">
+              <SecuritySettings
+                :target-user-uuid="targetUserUuid"
+                @success="handleSuccess"
+                @error="handleError"
+              />
+            </div>
+            <div data-setting-anchor="security-two-factor">
+              <MFASettings
+                :target-user-uuid="targetUserUuid"
+                @success="handleSuccess"
+                @error="handleError"
+              />
+            </div>
+            <div data-setting-anchor="security-passkeys">
+              <PasskeySettings
+                :target-user-uuid="targetUserUuid"
+                @success="handleSuccess"
+                @error="handleError"
+              />
+            </div>
+            <div data-setting-anchor="security-sign-in-methods">
+              <AuthMethodsSettings
+                :target-user-uuid="targetUserUuid"
+                @success="handleSuccess"
+                @error="handleError"
+              />
+            </div>
             </template>
 
             <!-- Active sessions: self-only. The /auth/sessions
                  endpoints resolve the user from the JWT, so this card
                  can't show another user's sessions in admin mode. -->
-            <SessionsSettings
-              v-if="!isAdminMode"
-              @success="handleSuccess"
-              @error="handleError"
-            />
+            <div v-if="!isAdminMode" data-setting-anchor="security-sessions">
+              <SessionsSettings
+                @success="handleSuccess"
+                @error="handleError"
+              />
+            </div>
 
             <!-- Delete user: admins only. Self-service deletion goes through
                  an administrator; hosted staff use their Nosdesk account. The
