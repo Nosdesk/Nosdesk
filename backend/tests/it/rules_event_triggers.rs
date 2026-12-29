@@ -193,10 +193,12 @@ impl Harness {
     /// Run the dispatcher until every event has run or gone dead. An event a
     /// transient error put back (a lock timeout on a loaded test database)
     /// is made due and runs again, so a test reads what its rules did, not
-    /// whether a retry had come due yet.
-    pub async fn drain(&self) {
+    /// whether a retry had come due yet. Up to `MAX_ATTEMPTS` rounds, so an
+    /// event that keeps failing goes dead: never call it while holding a lock
+    /// the engine needs; use [`Self::drain_one_attempt`] there.
+    pub async fn drain_through_every_retry(&self) {
         for _ in 0..MAX_ATTEMPTS {
-            self.drain_leaving_retries().await;
+            self.drain_one_attempt().await;
             let waiting: i64 = self.bypass(|c| {
                 rule_event_outbox::table
                     .filter(rule_event_outbox::dead_at.is_null())
@@ -206,13 +208,14 @@ impl Harness {
             if waiting == 0 {
                 return;
             }
-            self.due_now();
+            self.make_all_due_and_unclaimed();
         }
     }
 
-    /// Run the dispatcher until it claims nothing, leaving an event a
-    /// transient error rescheduled where the backoff put it.
-    pub async fn drain_leaving_retries(&self) {
+    /// Run the dispatcher until it claims nothing, up to 50 batches: one
+    /// attempt per due event, leaving an event a transient error rescheduled
+    /// where the backoff put it.
+    pub async fn drain_one_attempt(&self) {
         for _ in 0..50 {
             if self.engine.dispatch_batch().await.expect("dispatch") == 0 {
                 return;
@@ -258,8 +261,8 @@ impl Harness {
         })
     }
 
-    /// Make every waiting outbox row due now.
-    pub fn due_now(&self) {
+    /// Make every waiting outbox row due now and clear every claim.
+    pub fn make_all_due_and_unclaimed(&self) {
         self.bypass(|c| {
             diesel::update(rule_event_outbox::table.filter(rule_event_outbox::dead_at.is_null()))
                 .set((
@@ -270,9 +273,10 @@ impl Harness {
         });
     }
 
-    /// Hold `ticket`'s lock, the one a rule run takes, on a connection of
-    /// its own until the guard drops.
-    pub fn hold_ticket_lock(&self, ws: &WorkspaceSeed, ticket: i32) -> TicketLock {
+    /// Hold `ticket`'s advisory lock, the one a rule run takes, on a
+    /// connection of its own until the guard drops. A session lock with no
+    /// transaction, so it doesn't hold back the sync horizon.
+    pub fn hold_ticket_advisory_lock(&self, ws: &WorkspaceSeed, ticket: i32) -> TicketLock {
         let key = ((ws.workspace_id as i64) << 32) | (ticket as i64 & 0xffff_ffff);
         let mut conn = self.db.conn();
         diesel::sql_query("SELECT pg_advisory_lock($1)")
@@ -295,7 +299,10 @@ pub struct TicketRow {
 
 impl Harness {
     /// Hold `ticket`'s row `FOR UPDATE` in an open transaction of its own, so
-    /// a write to the ticket waits until the guard drops.
+    /// a write to the ticket waits until the guard drops. The transaction
+    /// holds back the sync horizon for every test running, so pair it with
+    /// [`Self::drain_one_attempt`], never with
+    /// [`Self::drain_through_every_retry`].
     pub fn hold_ticket_row(&self, ticket: i32) -> TicketRow {
         let mut conn = self.db.conn();
         diesel::sql_query("BEGIN")
@@ -348,7 +355,7 @@ async fn a_new_ticket_runs_the_created_rules_it_meets() {
         },
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let fired = h.applications(a, meets);
     assert_eq!(fired.len(), 1);
@@ -416,7 +423,7 @@ async fn an_update_runs_the_rules_whose_fields_changed() {
     );
     let ticket = h.ticket(a, "Printer offline");
     h.set_priority(a, ticket, TicketPriority::Urgent);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(h.statuses(a, on_priority), vec![Status::Succeeded]);
     assert!(h.statuses(a, on_title).is_empty());
@@ -436,7 +443,7 @@ async fn an_update_runs_the_rules_whose_fields_changed() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, on_priority).len(), 1);
     assert_eq!(h.statuses(a, on_title), vec![Status::Succeeded]);
     assert_eq!(h.statuses(a, on_any).len(), 2);
@@ -463,7 +470,7 @@ async fn a_reply_runs_the_rules_of_its_kind() {
     let ticket = h.ticket(a, "Printer offline");
 
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, customer), vec![Status::Succeeded]);
     assert!(h.statuses(a, agent).is_empty());
     assert_eq!(h.statuses(a, any), vec![Status::Succeeded]);
@@ -474,7 +481,7 @@ async fn a_reply_runs_the_rules_of_its_kind() {
     );
 
     h.reply(a, ticket, a.admin_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, customer).len(), 1);
     assert_eq!(h.statuses(a, agent), vec![Status::Succeeded]);
     assert_eq!(h.statuses(a, any).len(), 2);
@@ -516,7 +523,7 @@ async fn a_reply_runs_the_rules_of_its_kind() {
             None,
         )
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, customer).len(), 1);
     assert_eq!(h.statuses(a, agent).len(), 1);
     assert_eq!(h.statuses(a, any).len(), 2);
@@ -553,7 +560,7 @@ async fn a_held_ticket_runs_nothing_until_it_is_approved() {
             ))
             .execute(c)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert!(
         h.applications(a, created).is_empty(),
@@ -569,7 +576,7 @@ async fn a_held_ticket_runs_nothing_until_it_is_approved() {
         backend::repository::ticket_approvals::auto_approve(c, ticket)
     });
     assert!(approved);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, created), vec![Status::Succeeded]);
     assert_eq!(h.priority(a, ticket), TicketPriority::High);
     assert_eq!(h.rule_row(a, created).skipped_preflight_count, 1);
@@ -594,7 +601,7 @@ async fn a_merged_ticket_runs_nothing() {
             ))
             .execute(c)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert!(h.applications(a, updated).is_empty());
     assert_eq!(h.rule_row(a, updated).skipped_preflight_count, 1);
@@ -625,7 +632,7 @@ async fn a_dry_run_writes_a_shadow_row_only() {
         },
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, shadow);
     assert_eq!(rows.len(), 1);
@@ -683,7 +690,7 @@ async fn a_dry_run_stop_does_not_stop_the_live_rules_after_it() {
         },
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, shadow);
     assert_eq!(rows.len(), 1);
@@ -722,7 +729,7 @@ async fn a_live_stop_stops_the_rules_after_it() {
         },
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(h.statuses(a, first), vec![Status::Succeeded]);
     assert!(h.statuses(a, second).is_empty());
@@ -756,7 +763,7 @@ async fn a_deterministic_failure_writes_a_failed_row_and_the_next_rule_runs() {
         },
     );
     let ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let failed = h.applications(a, refused);
     assert_eq!(failed.len(), 1);
@@ -791,8 +798,8 @@ async fn a_transient_error_retries_the_event_without_a_failed_row() {
     );
     let ticket = h.ticket(a, "Printer offline");
 
-    let lock = h.hold_ticket_lock(a, ticket);
-    h.drain_leaving_retries().await;
+    let lock = h.hold_ticket_advisory_lock(a, ticket);
+    h.drain_one_attempt().await;
     assert!(
         h.applications(a, first).is_empty(),
         "no row for a transient error"
@@ -813,8 +820,8 @@ async fn a_transient_error_retries_the_event_without_a_failed_row() {
     );
     drop(lock);
 
-    h.due_now();
-    h.drain().await;
+    h.make_all_due_and_unclaimed();
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, first), vec![Status::Succeeded]);
     let left: i64 = h.bypass(|c| rule_event_outbox::table.count().get_result(c));
     assert_eq!(left, 0);
@@ -837,7 +844,7 @@ async fn a_run_held_up_on_the_tickets_row_past_its_bound_is_retried() {
     let ticket = h.ticket(a, "Printer offline");
 
     let row = h.hold_ticket_row(ticket);
-    h.drain_leaving_retries().await;
+    h.drain_one_attempt().await;
     assert!(
         h.applications(a, rule).is_empty(),
         "no row for a transient error"
@@ -850,8 +857,8 @@ async fn a_run_held_up_on_the_tickets_row_past_its_bound_is_retried() {
     assert_eq!((attempts, last_error.as_deref()), (1, Some("transient")));
     drop(row);
 
-    h.due_now();
-    h.drain().await;
+    h.make_all_due_and_unclaimed();
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
     assert_eq!(h.priority(a, ticket), TicketPriority::High);
 }
@@ -874,7 +881,7 @@ async fn a_holder_that_outlasts_every_attempt_leaves_the_event_dead() {
     let ticket = h.ticket(a, "Printer offline");
 
     let row = h.hold_ticket_row(ticket);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let dead: Option<chrono::DateTime<chrono::Utc>> = h.bypass(|c| {
         rule_event_outbox::table
             .select(rule_event_outbox::dead_at)
@@ -906,7 +913,7 @@ async fn a_retried_event_runs_each_rule_once() {
     let ticket = h.ticket(a, "Printer offline");
     // A run of `before` on this event already committed, as on an attempt
     // that went on to fail at a later rule.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, before), vec![Status::Succeeded]);
     let sync_id = h
         .as_admin(a, |c| rules::created_event(c, ticket))
@@ -920,7 +927,7 @@ async fn a_retried_event_runs_each_rule_once() {
             ))
             .execute(c)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         h.statuses(a, before),
         vec![Status::Succeeded],
@@ -950,7 +957,7 @@ async fn a_retried_event_stops_only_where_a_run_stopped() {
         },
     );
     let failed_ticket = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, failing), vec![Status::Failed]);
 
     // An attempt at the event that went on to fail later: the rule after the
@@ -977,7 +984,7 @@ async fn a_retried_event_stops_only_where_a_run_stopped() {
         });
     };
     requeue(failed_ticket);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         h.statuses(a, failing),
         vec![Status::Failed],
@@ -1004,11 +1011,11 @@ async fn a_retried_event_stops_only_where_a_run_stopped() {
         },
     );
     let stopped_ticket = h.ticket(a, "Monitor flickers");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, stopping), vec![Status::Succeeded]);
     let after_runs = h.statuses(a, after).len();
     requeue(stopped_ticket);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, stopping), vec![Status::Succeeded]);
     assert_eq!(h.statuses(a, after).len(), after_runs, "still stopped");
 }
@@ -1027,8 +1034,8 @@ async fn the_last_attempt_records_the_failure_and_dead_letters_the_event() {
             .execute(c)
     });
 
-    let lock = h.hold_ticket_lock(a, ticket);
-    h.drain_leaving_retries().await;
+    let lock = h.hold_ticket_advisory_lock(a, ticket);
+    h.drain_one_attempt().await;
     drop(lock);
 
     let failed = h.applications(a, rule);
@@ -1098,7 +1105,7 @@ async fn a_reply_to_an_automated_email_is_suppressed() {
             },
         )
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, answers);
     assert_eq!(rows.len(), 1);
@@ -1124,13 +1131,13 @@ async fn rules_run_only_in_their_own_workspace() {
     let in_b = h.rule(b, Spec::live(Trigger::TicketCreated, marker()));
 
     let ticket_a = h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.statuses(a, in_a), vec![Status::Succeeded]);
     assert!(h.statuses(b, in_b).is_empty());
     assert_eq!(h.rule_row(b, in_b).fire_count, 0);
 
     let ticket_b = h.ticket(b, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let rows_a = h.applications(a, in_a);
     let rows_b = h.applications(b, in_b);
     assert_eq!((rows_a.len(), rows_b.len()), (1, 1));
@@ -1195,7 +1202,7 @@ async fn an_event_rule_runs_asset_steps() {
         Ok(asset.id)
     });
     h.set_priority(a, ticket, TicketPriority::High);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(h.statuses(a, rule), vec![Status::Succeeded]);
     let (status, user): (String, Option<Uuid>) = h.as_admin(a, |c| {
@@ -1226,7 +1233,7 @@ async fn a_reply_step_posts_and_relays_the_reply() {
     );
     let ticket = h.ticket(a, "Printer offline");
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let rows = h.applications(a, answers);
     assert_eq!(rows.len(), 1);

@@ -46,7 +46,7 @@ async fn each_rule_runs_once_per_chain() {
     );
     let ticket = h.ticket(a, "Printer offline");
     h.set_priority(a, ticket, TicketPriority::Urgent);
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     assert_eq!(
         h.statuses(a, rule_a),
@@ -67,7 +67,7 @@ async fn each_rule_runs_once_per_chain() {
 
     // A new change is a new chain: A runs again.
     h.set_priority(a, ticket, TicketPriority::Urgent);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         h.statuses(a, rule_a)
             .iter()
@@ -95,7 +95,7 @@ async fn the_chain_cap_stops_runaway_rules() {
         })
         .collect();
     h.ticket(a, "Printer offline");
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     let (last, ran) = ids.split_last().expect("rules");
     for id in ran {

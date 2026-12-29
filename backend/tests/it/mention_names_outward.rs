@@ -172,7 +172,7 @@ async fn rule_mail_and_its_redacted_copy_name_mentions_as_they_are_now() {
             )
         })
         .id;
-    h.drain().await;
+    h.drain_through_every_retry().await;
 
     for ticket in [ordinary, stranger] {
         let sent = mail_settled(&h, a, ticket, 2).await;
