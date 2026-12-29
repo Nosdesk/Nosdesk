@@ -441,7 +441,7 @@ onMounted(() => {
         </button>
         <span v-else />
         <router-link
-          to="/profile/settings/notifications"
+          to="/settings/notifications"
           @click="close"
           class="text-xs font-medium text-tertiary hover:text-primary"
         >

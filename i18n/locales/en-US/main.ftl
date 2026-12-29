@@ -13148,3 +13148,11 @@ settings-topic-reason-your-notifications = What you are told, and how
 settings-topic-reason-your-sign-in = How you sign in
 settings-topic-reason-your-theme = How Nosdesk looks to you
 settings-topic-reason-your-time-zone = Your own time zone
+
+# Settings home: one place for the person's own settings and the workspace's.
+user-menu-settings = Settings
+settings-group-you = You
+settings-area-workspace = Workspace
+settings-home-subtitle = Your own settings, in one place.
+settings-home-subtitle-admin = Your own settings and the workspace’s, in one place.
+settings-home-you-summary = Profile, appearance, language, notifications, security

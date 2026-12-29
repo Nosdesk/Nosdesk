@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * The Settings layout: one sidebar for the person's own pages ("You",
+ * `/settings/<section>`) and the workspace's (`/admin/*`), the Settings home
+ * at `/settings`, and on phones a bar back to that home.
+ */
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { workspacePath } from '@/router/workspaceRouting';
@@ -7,6 +12,7 @@ import AdminSidebar from '@/components/admin/AdminSidebar.vue';
 import Icon from '@/components/common/Icon.vue';
 import { allAdminNavItems, isAdminRouteActive } from '@/components/admin/adminNavData';
 import { useSettingTarget } from '@/composables/useSettingTarget';
+import { PERSONAL_PAGES, personalRoute } from '@/components/settings/search/settingsIndex';
 
 const route = useRoute();
 const fluent = useFluent();
@@ -14,12 +20,18 @@ const fluent = useFluent();
 // Index-page check via the named route, not a string compare.
 // The router resolves trailing slashes, query strings, hashes, and
 // future path renames into the same `route.name`, so a name check
-// is more robust than `route.path === '/admin'`.
-const isIndexPage = computed(() => route.name === 'admin-index');
+// is more robust than a path compare.
+const isIndexPage = computed(() => route.name === 'settings-home');
+
+const personalItems = PERSONAL_PAGES.map((page) => ({
+  route: personalRoute(page.tab),
+  titleKey: `settings-tab-${page.tab}`,
+}));
 
 // Current active nav item for the mobile breadcrumb
 const activeItem = computed(() => {
-  return allAdminNavItems.find(item => isAdminRouteActive(workspacePath(route), item.route));
+  const here = workspacePath(route);
+  return [...personalItems, ...allAdminNavItems].find((item) => isAdminRouteActive(here, item.route));
 });
 
 const activeItemTitle = computed(() =>
@@ -39,15 +51,15 @@ const pageKey = (fullPath: string) => fullPath.split('#')[0];
   <div class="flex flex-col lg:flex-row h-full">
     <AdminSidebar />
 
-    <!-- Mobile: back-to-admin bar on sub-pages -->
+    <!-- Below desktop: a bar back to the Settings home on every other page -->
     <div v-if="!isIndexPage" class="lg:hidden border-b border-default bg-app">
       <div class="px-4 sm:px-6 py-2.5 flex items-center gap-2.5">
         <RouterLink
-          to="/admin"
+          to="/settings"
           class="flex items-center gap-1.5 text-sm text-secondary hover:text-primary transition-colors"
         >
           <Icon name="arrowLeft" />
-          {{ $t('admin-heading') }}
+          {{ $t('settings-sidebar-heading') }}
         </RouterLink>
         <template v-if="activeItem">
           <Icon name="chevronRight" size="xs" class="text-tertiary flex-shrink-0" />

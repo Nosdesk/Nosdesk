@@ -31,6 +31,9 @@ const DocumentationIndexView = () => import('@/views/DocumentationIndexView.vue'
 const DocumentView = () => import('@/views/DocumentView.vue')
 const ProfileSettingsView = () => import('@/views/ProfileSettingsView.vue')
 
+/** The personal Settings pages, each at `/settings/<section>`. */
+const PERSONAL_SETTINGS_SECTIONS = ['profile', 'appearance', 'language', 'notifications', 'security']
+
 /**
  * Load the views a signed-in person opens from inside other views (a ticket
  * from the list, a page from the docs), which the sidebar can't prefetch.
@@ -695,36 +698,49 @@ const router = createRouter({
           next(`/users/${authStore.user.uuid}`);
         } else {
           // Fallback to profile settings if no user UUID is available
-          next('/profile/settings');
+          next('/settings/profile');
         }
       }
     },
     {
+      // One Settings: the person's own settings ("You") and, for admins, the
+      // workspace's, in one sidebar (AdminLayout). The workspace pages keep
+      // their /admin/* addresses; the home and the personal pages live here.
+      path: '/settings',
+      component: () => import('../views/AdminLayout.vue'),
+      meta: { requiresAuth: true },
+      children: [
+        {
+          path: '',
+          name: 'settings-home',
+          component: () => import('../views/SettingsHomeView.vue'),
+          meta: { titleKey: 'route-title-profile-settings' }
+        },
+        {
+          path: `:section(${PERSONAL_SETTINGS_SECTIONS.join('|')})`,
+          name: 'settings-section',
+          component: ProfileSettingsView,
+          // Titled per section in the beforeResolve below: moving between
+          // sections reuses this record, so beforeEnter would not run.
+          meta: { titleKey: 'route-title-profile-settings' }
+        },
+      ]
+    },
+    {
+      // Earlier address of the personal pages, kept for links and bookmarks.
       path: '/profile/settings/:section?',
       name: 'profile-settings',
-      component: ProfileSettingsView,
-      meta: {
-        requiresAuth: true,
-        titleKey: 'route-title-profile-settings'
-      },
-      beforeEnter: (to) => {
-        // Update title based on section
-        const section = to.params.section as string;
-        const sectionTitleKeys: Record<string, string> = {
-          profile: 'route-title-profile-settings-profile',
-          appearance: 'route-title-profile-settings-appearance',
-          language: 'route-title-profile-settings-language',
-          notifications: 'route-title-profile-settings-notifications',
-          security: 'route-title-profile-settings-security'
-        };
-
-        if (section && sectionTitleKeys[section]) {
-          to.meta.titleKey = sectionTitleKeys[section];
-        } else {
-          // No section param means base /profile/settings URL = profile section
-          to.meta.titleKey = 'route-title-profile-settings-profile';
-        }
-      }
+      redirect: (to) => ({
+        name: 'settings-section',
+        params: {
+          ...to.params,
+          section: PERSONAL_SETTINGS_SECTIONS.includes(to.params.section as string)
+            ? (to.params.section as string)
+            : 'profile'
+        },
+        query: to.query,
+        hash: to.hash
+      })
     },
     {
       path: '/admin',
@@ -735,10 +751,10 @@ const router = createRouter({
       },
       children: [
         {
+          // The Administration home is the Settings home now.
           path: '',
           name: 'admin-index',
-          component: () => import('../views/AdminIndexView.vue'),
-          meta: { titleKey: 'route-title-administration' }
+          redirect: (to) => ({ name: 'settings-home', params: to.params, query: to.query, hash: to.hash })
         },
         { path: 'settings', redirect: '/admin' },
         {
@@ -1561,6 +1577,13 @@ async function offerSetupFlow(to: RouteLocationNormalized) {
 }
 
 // Register middleware in order of execution
+// Each personal Settings page has its own title.
+router.beforeResolve((to) => {
+  if (to.name === 'settings-section') {
+    to.meta.titleKey = `route-title-profile-settings-${to.params.section as string}`
+  }
+})
+
 router.beforeEach(checkOnboarding);
 router.beforeEach(checkAuthentication);
 router.beforeEach(checkRouteAccess);

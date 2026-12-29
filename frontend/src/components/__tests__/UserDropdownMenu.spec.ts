@@ -145,3 +145,15 @@ describe('Help', () => {
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ name: 'help' }))
   })
 })
+
+describe('Settings', () => {
+  it.each([true, false])('is one row that opens the Settings home (admin: %s)', async (isAdmin) => {
+    auth.isAdmin = isAdmin
+    await openMenu()
+    expect(row('user-menu-administration')).toBeUndefined()
+    row('user-menu-settings')!.click()
+    await settle()
+    expect(push).toHaveBeenCalledWith('/settings')
+    auth.isAdmin = true
+  })
+})

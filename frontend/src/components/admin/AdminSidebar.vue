@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * The Settings sidebar: the search, then "You" (the person's own pages), then
+ * the workspace's groups for those whose role reaches them. One sidebar for
+ * personal and workspace settings, so nobody has to guess which of two places
+ * holds a setting.
+ */
 import IconButton from '@/components/common/IconButton.vue'
 import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
@@ -16,6 +22,7 @@ import { openExternalUrl } from '@/platform';
 import Icon from '@/components/common/Icon.vue';
 import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
 import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
+import { PERSONAL_PAGES, personalRoute } from '@/components/settings/search/settingsIndex';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -37,6 +44,13 @@ const roleGroups = computed(() =>
 );
 
 
+// "You": everyone's own settings, first.
+const youItems = PERSONAL_PAGES.map((page) => ({
+  route: personalRoute(page.tab),
+  titleKey: `settings-tab-${page.tab}`,
+  icon: page.icon,
+}));
+
 // Nav items are bare app paths; on Cloud the route path starts with the
 // workspace slug, so compare the path inside the workspace.
 const isActive = (itemRoute: string | undefined) => isAdminRouteActive(workspacePath(route), itemRoute);
@@ -54,7 +68,7 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
 
 <template>
   <aside class="hidden lg:flex lg:flex-col lg:w-64 flex-shrink-0 h-full overflow-y-auto border-r border-default bg-surface">
-    <!-- Back to Dashboard -->
+    <!-- Back to the app -->
     <div class="px-4 pt-4 pb-2">
       <RouterLink
         to="/"
@@ -67,7 +81,7 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
 
     <!-- Heading -->
     <div class="px-4 pb-3">
-      <h2 class="text-lg font-bold text-primary">{{ $t('admin-heading') }}</h2>
+      <h2 class="text-lg font-bold text-primary">{{ $t('settings-sidebar-heading') }}</h2>
     </div>
 
     <!-- Search -->
@@ -80,8 +94,8 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
           v-model="searchQuery"
           type="text"
           v-bind="search.inputAttrs.value"
-          :aria-label="$t('admin-search-placeholder')"
-          :placeholder="$t('admin-search-placeholder')"
+          :aria-label="$t('settings-search-placeholder')"
+          :placeholder="$t('settings-search-placeholder')"
           class="w-full pl-8 pr-3 py-1.5 text-sm bg-surface-alt text-primary rounded-lg border border-default focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
           @keydown="search.onKeydown"
         />
@@ -103,6 +117,36 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
 
     <!-- Nav Groups -->
     <nav v-else class="flex-1 px-2 pb-4 flex flex-col gap-4 overflow-y-auto">
+      <div data-test="settings-nav-you">
+        <h3 class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider text-tertiary">
+          {{ $t('settings-group-you') }}
+        </h3>
+        <div class="flex flex-col gap-0.5">
+          <RouterLink
+            v-for="item in youItems"
+            :key="item.route"
+            :to="item.route"
+            class="flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-colors duration-150 relative overflow-hidden text-sm"
+            :class="[
+              isActive(item.route)
+                ? 'bg-accent/10 border border-accent text-accent-on-tint font-medium'
+                : 'text-secondary hover:bg-surface-hover hover:text-primary border border-transparent'
+            ]"
+          >
+            <div
+              v-if="isActive(item.route)"
+              class="absolute left-0 top-0 bottom-0 w-1 bg-accent rounded-r"
+            ></div>
+            <div
+              class="flex-shrink-0 h-6 w-6 rounded flex items-center justify-center"
+              :class="isActive(item.route) ? 'text-accent' : 'text-secondary'"
+            >
+              <Icon :name="item.icon" />
+            </div>
+            <span class="truncate">{{ $t(item.titleKey) }}</span>
+          </RouterLink>
+        </div>
+      </div>
       <div v-for="group in roleGroups" :key="group.labelKey">
         <h3 class="px-2 mb-1 text-2xs font-semibold uppercase tracking-wider text-tertiary">
           {{ $t(group.labelKey) }}

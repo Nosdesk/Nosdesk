@@ -224,7 +224,8 @@ describe('setup flow steps in the index', () => {
   it('indexes a step by its own words and opens where it lives in Settings', () => {
     const phone = index.find((e) => e.id === 'step:phone') as SettingsSearchEntry
     expect(phone).toBeDefined()
-    expect(entryLocation(phone)).toBe('/profile/settings/notifications')
+    // Given at its earlier address, it opens at the current one.
+    expect(entryLocation(phone)).toBe('/settings/notifications')
     const requests = index.find((e) => e.id === 'step:requests') as SettingsSearchEntry
     expect(entryLocation(requests)).toBe('/admin/setup#setup-email')
     expect(index.some((e) => e.id === 'step:areas')).toBe(false)

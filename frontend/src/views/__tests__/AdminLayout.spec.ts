@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 
-// The admin sidebar lights the open section and the mobile bar names it,
-// with and without the workspace slug in the path.
+// The Settings sidebar lights the open section and the mobile bar names it,
+// with and without the workspace slug in the path, for the workspace's pages
+// and the person's own.
 
 let routing: 'host' | 'path' = 'host'
 let slug: string | null = null
@@ -33,6 +34,15 @@ import { makeWorkspaceRouter, routingModes } from '@/test/workspaceRouter'
 
 const page = { template: '<div />' }
 const routes = [
+  {
+    path: '/settings',
+    component: page,
+    meta: { requiresAuth: true },
+    children: [
+      { path: '', name: 'settings-home', component: page },
+      { path: ':section', name: 'settings-section', component: page },
+    ],
+  },
   {
     path: '/admin',
     component: page,
@@ -70,6 +80,8 @@ describe.each(routingModes)('AdminLayout ($mode routing)', ({ mode, prefix }) =>
     ['/admin/categories', 'admin-nav-categories-title'],
     ['/admin/groups', 'admin-nav-groups-title'],
     ['/admin/groups/abc/configure', 'admin-nav-groups-title'],
+    ['/settings/language', 'settings-tab-language'],
+    ['/settings/security', 'settings-tab-security'],
   ])('lights and names the section on %s', async (path, title) => {
     const router = makeWorkspaceRouter(routes)
     await router.push(`${prefix}${path}`)
@@ -79,11 +91,29 @@ describe.each(routingModes)('AdminLayout ($mode routing)', ({ mode, prefix }) =>
     expect(breadcrumb().text()).toBe(title)
   })
 
-  it('lights nothing on the admin index', async () => {
+  it('lights nothing on the Settings home, and shows no bar back to it', async () => {
     const router = makeWorkspaceRouter(routes)
-    await router.push(`${prefix}/admin`)
+    await router.push(`${prefix}/settings`)
     wrapper = mountWithProviders(AdminLayout, {}, {}, [router])
     await flushPromises()
     expect(litLinks()).toEqual([])
+    expect(breadcrumb().exists()).toBe(false)
+  })
+
+  it('lists the person\'s own pages first, then the workspace groups', async () => {
+    const router = makeWorkspaceRouter(routes)
+    await router.push(`${prefix}/settings`)
+    wrapper = mountWithProviders(AdminLayout, {}, {}, [router])
+    await flushPromises()
+    const headings = wrapper.findAll('aside nav h3').map((h) => h.text())
+    expect(headings[0]).toBe('settings-group-you')
+    expect(headings[1]).toBe('settings-group-workspace')
+    expect(wrapper.findAll('[data-test="settings-nav-you"] a').map((a) => a.text())).toEqual([
+      'settings-tab-profile',
+      'settings-tab-appearance',
+      'settings-tab-language',
+      'settings-tab-notifications',
+      'settings-tab-security',
+    ])
   })
 })

@@ -15066,3 +15066,11 @@ settings-topic-reason-your-notifications = Waarover u een melding krijgt, en hoe
 settings-topic-reason-your-sign-in = Hoe u zich aanmeldt
 settings-topic-reason-your-theme = Hoe Nosdesk er voor u uitziet
 settings-topic-reason-your-time-zone = Uw eigen tijdzone
+
+# Settings home: one place for the person's own settings and the workspace's.
+user-menu-settings = Instellingen
+settings-group-you = U
+settings-area-workspace = Werkruimte
+settings-home-subtitle = Uw eigen instellingen, op één plek.
+settings-home-subtitle-admin = Uw eigen instellingen en die van de werkruimte, op één plek.
+settings-home-you-summary = Profiel, weergave, taal, meldingen, beveiliging

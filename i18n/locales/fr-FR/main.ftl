@@ -15075,3 +15075,11 @@ settings-topic-reason-your-notifications = Ce dont vous êtes prévenu, et comme
 settings-topic-reason-your-sign-in = Comment vous vous connectez
 settings-topic-reason-your-theme = L’apparence de Nosdesk pour vous
 settings-topic-reason-your-time-zone = Votre propre fuseau horaire
+
+# Settings home: one place for the person's own settings and the workspace's.
+user-menu-settings = Paramètres
+settings-group-you = Vous
+settings-area-workspace = Espace de travail
+settings-home-subtitle = Vos propres paramètres, au même endroit.
+settings-home-subtitle-admin = Vos propres paramètres et ceux de l’espace de travail, au même endroit.
+settings-home-you-summary = Profil, apparence, langue, notifications, sécurité

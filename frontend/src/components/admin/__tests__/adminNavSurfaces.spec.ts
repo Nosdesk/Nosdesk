@@ -38,7 +38,7 @@ const auth = vi.hoisted(() => ({
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 import AdminSidebar from '../AdminSidebar.vue'
-import AdminIndexView from '@/views/AdminIndexView.vue'
+import SettingsHomeView from '@/views/SettingsHomeView.vue'
 
 const REGISTRY_ROUTES = new Set(SETTINGS_ENTRIES.flatMap((e) => (e.route ? [e.route] : [])))
 
@@ -76,7 +76,7 @@ describe('the admin sidebar and index', () => {
     it(`list the same entries for ${who}`, () => {
       Object.assign(auth, role)
       const sidebar = listing(AdminSidebar)
-      const index = listing(AdminIndexView)
+      const index = listing(SettingsHomeView)
       expect(sidebar[1].length).toBeGreaterThan(0)
       expect(sidebar).toEqual(index)
     })
@@ -85,7 +85,7 @@ describe('the admin sidebar and index', () => {
   it('list the same entries on Cloud for the account owner', () => {
     hosted.value = true
     Object.assign(auth, { isOwner: true })
-    expect(listing(AdminSidebar)).toEqual(listing(AdminIndexView))
+    expect(listing(AdminSidebar)).toEqual(listing(SettingsHomeView))
   })
 
   it('list every workspace entry from the registry for a workspace admin', () => {
@@ -156,5 +156,45 @@ describe('searching settings from the sidebar', () => {
     await input.setValue('logo')
     await input.trigger('keydown', { key: 'Enter' })
     expect(router.push).toHaveBeenCalledWith('/admin/settings/branding#branding-logo')
+  })
+})
+
+describe('the Settings home', () => {
+  it('opens with the person\'s own settings, then the workspace for an admin', () => {
+    Object.assign(auth, { user: { uuid: 'u1', name: 'Dana Okafor' } })
+    const w = mountWithProviders(SettingsHomeView)
+    mounted.push(w)
+    const you = w.find('[data-test="settings-home-you"]')
+    expect(you.find('a').attributes('href')).toBe('/settings/profile')
+    expect(you.text()).toContain('Dana Okafor')
+    const headings = w.findAll('h2').map((e) => e.text())
+    expect(headings[0]).toBe('settings-group-you')
+    expect(headings).toContain('settings-group-workspace')
+  })
+
+  it('shows someone who is not an admin only their own settings', () => {
+    Object.assign(auth, { isAdmin: false, user: { uuid: 'u2', name: 'Sam Agent' } })
+    const w = mountWithProviders(SettingsHomeView)
+    mounted.push(w)
+    expect(w.find('[data-test="settings-home-you"]').exists()).toBe(true)
+    expect(w.findAll('h2').map((e) => e.text())).toEqual(['settings-group-you'])
+    expect(w.text()).toContain('settings-home-subtitle')
+    expect(w.text()).not.toContain('settings-home-subtitle-admin')
+  })
+})
+
+describe('the Settings sidebar', () => {
+  it('lists the person\'s own pages for someone who is not an admin, and no workspace group', () => {
+    Object.assign(auth, { isAdmin: false })
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    expect(w.findAll('[data-test="settings-nav-you"] a').map((a) => a.attributes('href'))).toEqual([
+      '/settings/profile',
+      '/settings/appearance',
+      '/settings/language',
+      '/settings/notifications',
+      '/settings/security',
+    ])
+    expect(w.findAll('nav h3').map((e) => e.text())).toEqual(['settings-group-you'])
   })
 })
