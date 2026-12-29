@@ -185,8 +185,16 @@ fn the_migration_marks_everyone_who_exists_as_done() {
 
     conn.batch_execute(backfill()).expect("run the backfill");
 
-    assert!(setup_flow_at(&mut conn, first.uuid).is_some());
-    assert!(setup_flow_at(&mut conn, second.uuid).is_some());
+    // The row's own creation time, never the clock: an upgrade in place and
+    // an upgrade restore of the same backup must give the same rows.
+    for who in [first.uuid, second.uuid] {
+        let created: chrono::DateTime<chrono::Utc> = backend::schema::user_preferences::table
+            .find(who)
+            .select(backend::schema::user_preferences::created_at)
+            .first(&mut conn)
+            .expect("preferences row");
+        assert_eq!(setup_flow_at(&mut conn, who), Some(created));
+    }
 
     // Someone created afterwards starts with the flow still to come.
     let later = person(&mut conn, "Later", "agent");
