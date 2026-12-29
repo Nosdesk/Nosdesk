@@ -1858,7 +1858,7 @@ workspace-members-empty-search-description = Probeer een andere naam of een ande
 
 admin-nav-guest-access-title = Gasttoegang
 admin-nav-guest-access-description = Bepaal wat niet-geauthenticeerde bezoekers kunnen zien en indienen
-admin-nav-auth-providers-title = Authenticatieproviders
+admin-nav-auth-providers-title = Aanmeldproviders
 admin-nav-auth-providers-description = Configureer SSO, Microsoft Entra en lokale authenticatie
 admin-nav-search-title = Zoeken
 admin-nav-search-description = Beheer de zoekindex en bekijk indexeringsstatistieken
@@ -2113,7 +2113,7 @@ admin-data-import-ad-title = LDAP / Active Directory
 admin-data-import-ad-description = Gebruikers en groepen uit Active Directory of een andere LDAP-directory.
 
 # Beheer: Authenticatieproviders.
-admin-auth-providers-title = Authenticatieproviders
+admin-auth-providers-title = Aanmeldproviders
 admin-auth-providers-env-notice-prefix = Authenticatieproviders worden geconfigureerd via omgevingsvariabelen in uw
 admin-auth-providers-env-notice-suffix = bestand. Gebruik de knop "Configuratie valideren" om te controleren of elke provider correct is geconfigureerd.
 admin-auth-providers-loading = Providers laden...
@@ -2224,7 +2224,7 @@ admin-api-tokens-modal-expires-preset-custom = Aangepast
 admin-canned-responses-title = Opgeslagen antwoorden
 admin-canned-responses-description = Herbruikbare antwoordsjablonen die agenten met één klik in de ticketsamensteller kunnen invoegen. {"{{"}variable{"}}"}-tokens worden bij het invoegen vervangen.
 admin-canned-responses-loading = Sjablonen laden...
-admin-canned-responses-create = Nieuw sjabloon
+admin-canned-responses-create = Nieuw opgeslagen antwoord
 admin-canned-responses-create-title = Nieuw opgeslagen antwoord
 admin-canned-responses-edit-title = Opgeslagen antwoord bewerken
 admin-canned-responses-create-submit = Aanmaken
@@ -2260,7 +2260,7 @@ admin-canned-responses-error-unknown-variables = Onbekende variabelen: { $names 
 admin-canned-responses-success-created = Opgeslagen antwoord aangemaakt
 admin-canned-responses-success-updated = Opgeslagen antwoord opgeslagen
 admin-canned-responses-success-deleted = Opgeslagen antwoord verwijderd
-admin-canned-responses-browse-starters = Sjablonen bekijken
+admin-canned-responses-browse-starters = Startantwoorden bekijken
 admin-canned-responses-editor-insert-label = Invoegen:
 admin-canned-responses-edit-back-label = Terug naar opgeslagen antwoorden
 admin-canned-responses-editor-variable-aria = Variabele: { $name }
@@ -5623,7 +5623,7 @@ pdf-viewer-password-open = Openen
 
 # Settings: MFA (MFASettings) - tweefactorauthenticatie instellen, verifiëren, back-upcodes en uitschakelen
 settings-mfa-title = Tweefactorauthenticatie
-settings-mfa-title-success = Installatie voltooid!
+settings-mfa-title-success = Tweefactorauthenticatie is ingesteld
 settings-mfa-toggle-label = Tweefactorauthenticatie inschakelen
 settings-mfa-toggle-description-enabled = Je account is beveiligd met 2FA
 settings-mfa-toggle-description-disabled = Beveilig je account met een authenticator-app
@@ -5669,12 +5669,12 @@ recovery-codes-file-warning = BELANGRIJK: bewaar deze herstelcodes op een veilig
 recovery-codes-file-usage = Elke code kan slechts één keer worden gebruikt om bij je account te komen als je je authenticator-apparaat of passkey verliest.
 recovery-codes-file-codes-heading = Herstelcodes:
 recovery-codes-file-generated = Gegenereerd op: { $date }
-settings-mfa-success-heading = Tweefactorauthenticatie ingeschakeld!
+settings-mfa-success-heading = Tweefactorauthenticatie staat aan
 settings-mfa-success-message = Je account is nu beveiligd met 2FA. Je moet een code uit je authenticator-app invoeren bij het inloggen.
 settings-mfa-success-cta = Aan de slag met Nosdesk!
 
 # Settings: auth methods (AuthMethodsSettings) - gekoppelde aanmeldingsproviders en beheer van actieve sessies
-settings-auth-methods-section-title = Aanmeldingsmethoden
+settings-auth-methods-section-title = Aanmeldmethoden
 settings-auth-methods-type-local = E-mail / Wachtwoord
 settings-auth-methods-type-microsoft = Microsoft
 settings-auth-methods-primary-badge = Primair
@@ -14950,7 +14950,7 @@ settings-find-profile-emails = E-mailadressen
 settings-find-time-zone = Tijdzone
 settings-find-display-currency = Valuta voor totalen
 settings-find-notification-channels = Hoe u een melding krijgt
-settings-find-two-factor = Tweestapsverificatie
+settings-find-two-factor = Tweefactorauthenticatie
 settings-find-sign-in-methods = Aanmeldmethoden
 settings-find-setup-email = Waar verzoeken binnenkomen
 settings-find-setup-notifications = Wie over nieuwe verzoeken hoort

@@ -1862,7 +1862,7 @@ workspace-members-empty-search-description = Essayez un autre nom ou une autre a
 
 admin-nav-guest-access-title = Accès invité
 admin-nav-guest-access-description = Contrôlez ce que les visiteurs non authentifiés peuvent voir et soumettre
-admin-nav-auth-providers-title = Fournisseurs d'authentification
+admin-nav-auth-providers-title = Fournisseurs de connexion
 admin-nav-auth-providers-description = Configurez le SSO, Microsoft Entra et l'authentification locale
 admin-nav-search-title = Recherche
 admin-nav-search-description = Gérez l'index de recherche et consultez les statistiques d'indexation
@@ -2117,7 +2117,7 @@ admin-data-import-ad-title = LDAP / Active Directory
 admin-data-import-ad-description = Des utilisateurs et des groupes depuis Active Directory ou un autre annuaire LDAP.
 
 # Admin : Fournisseurs d'authentification.
-admin-auth-providers-title = Fournisseurs d'authentification
+admin-auth-providers-title = Fournisseurs de connexion
 admin-auth-providers-env-notice-prefix = Les fournisseurs d'authentification se configurent via des variables d'environnement dans votre fichier
 admin-auth-providers-env-notice-suffix = . Utilisez le bouton « Valider la config » pour vérifier la configuration de chaque fournisseur.
 admin-auth-providers-loading = Chargement des fournisseurs...
@@ -2228,7 +2228,7 @@ admin-api-tokens-modal-expires-preset-custom = Personnalisé
 admin-canned-responses-title = Réponses enregistrées
 admin-canned-responses-description = Modèles de réponse réutilisables que les agents peuvent insérer dans le composeur de tickets. Les variables {"{{"}variable{"}}"} sont substituées au moment de l'insertion.
 admin-canned-responses-loading = Chargement des modèles...
-admin-canned-responses-create = Nouveau modèle
+admin-canned-responses-create = Nouvelle réponse enregistrée
 admin-canned-responses-create-title = Nouvelle réponse enregistrée
 admin-canned-responses-edit-title = Modifier la réponse enregistrée
 admin-canned-responses-create-submit = Créer
@@ -2264,7 +2264,7 @@ admin-canned-responses-error-unknown-variables = Variables inconnues : { $names 
 admin-canned-responses-success-created = Réponse enregistrée créée
 admin-canned-responses-success-updated = Réponse enregistrée enregistrée
 admin-canned-responses-success-deleted = Réponse enregistrée supprimée
-admin-canned-responses-browse-starters = Parcourir les modèles
+admin-canned-responses-browse-starters = Parcourir les réponses de départ
 admin-canned-responses-editor-insert-label = Insérer :
 admin-canned-responses-edit-back-label = Retour aux réponses enregistrées
 admin-canned-responses-editor-variable-aria = Variable : { $name }
@@ -5633,7 +5633,7 @@ pdf-viewer-password-open = Ouvrir
 
 # Settings: MFA (MFASettings) - configuration, vérification, codes de secours et désactivation de la double authentification
 settings-mfa-title = Authentification à deux facteurs
-settings-mfa-title-success = Configuration terminée !
+settings-mfa-title-success = L’authentification à deux facteurs est configurée
 settings-mfa-toggle-label = Activer l'authentification à deux facteurs
 settings-mfa-toggle-description-enabled = Votre compte est protégé par l'A2F
 settings-mfa-toggle-description-disabled = Sécurisez votre compte avec une application d'authentification
@@ -5679,12 +5679,12 @@ recovery-codes-file-warning = IMPORTANT : conservez ces codes de récupération 
 recovery-codes-file-usage = Chaque code ne peut être utilisé qu'une seule fois pour accéder à votre compte en cas de perte de votre appareil d'authentification ou de votre passkey.
 recovery-codes-file-codes-heading = Codes de récupération :
 recovery-codes-file-generated = Généré le : { $date }
-settings-mfa-success-heading = Authentification à deux facteurs activée !
+settings-mfa-success-heading = L’authentification à deux facteurs est activée
 settings-mfa-success-message = Votre compte est désormais protégé par l'A2F. Vous devrez saisir un code de votre application d'authentification à chaque connexion.
 settings-mfa-success-cta = Commencer à utiliser Nosdesk !
 
 # Settings: auth methods (AuthMethodsSettings) - fournisseurs de connexion liés et gestion des sessions actives
-settings-auth-methods-section-title = Méthodes d'authentification
+settings-auth-methods-section-title = Méthodes de connexion
 settings-auth-methods-type-local = E-mail / Mot de passe
 settings-auth-methods-type-microsoft = Microsoft
 settings-auth-methods-primary-badge = Principale
