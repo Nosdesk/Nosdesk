@@ -9806,6 +9806,8 @@ admin-nav-license-description = État de la licence, relais push Nosdesk Cloud e
 # MACHINE TRANSLATION, pending native review
 admin-nav-plan-billing-title = Offre et facturation
 admin-nav-plan-billing-description = Essai, moyen de paiement et factures. Ouvre votre compte Nosdesk.
+admin-nav-staff-seats-title = Places du personnel
+admin-nav-staff-seats-description = Ajoutez des membres du personnel et gérez leurs places. Ouvre votre compte Nosdesk.
 route-title-admin-license = Licence
 admin-license-title = Licence
 admin-license-description = Ce que couvre la licence de ce serveur, et comment les notifications push atteignent l'application mobile.
@@ -15075,3 +15077,11 @@ settings-topic-reason-your-notifications = Ce dont vous êtes prévenu, et comme
 settings-topic-reason-your-sign-in = Comment vous vous connectez
 settings-topic-reason-your-theme = L’apparence de Nosdesk pour vous
 settings-topic-reason-your-time-zone = Votre propre fuseau horaire
+
+# Settings home: one place for the person's own settings and the workspace's.
+user-menu-settings = Paramètres
+settings-group-you = Vous
+settings-area-workspace = Espace de travail
+settings-home-subtitle = Vos propres paramètres, au même endroit.
+settings-home-subtitle-admin = Vos propres paramètres et ceux de l’espace de travail, au même endroit.
+settings-home-you-summary = Profil, apparence, langue, notifications, sécurité

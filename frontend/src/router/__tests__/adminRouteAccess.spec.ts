@@ -62,11 +62,15 @@ function concrete(path: string): string {
     .replace(/:[A-Za-z]+/g, 'x')
 }
 
+// The Administration home and its old alias open the Settings home, which
+// everyone has; the pages under them are the admin's.
+const SETTINGS_HOME_ALIASES = ['/acme/admin', '/acme/admin/settings']
 const adminPaths = router
   .getRoutes()
   .map((r) => r.path)
   .filter((p) => p === '/:workspace?/admin' || p.startsWith('/:workspace?/admin/'))
   .map(concrete)
+  .filter((p) => !SETTINGS_HOME_ALIASES.includes(p))
 
 beforeAll(async () => {
   setActivePinia(createPinia())
@@ -93,9 +97,36 @@ describe('admin routes for a non-admin agent', () => {
   })
 })
 
+describe('one Settings home', () => {
+  it.each(SETTINGS_HOME_ALIASES)('%s opens the Settings home, for an agent too', async (path) => {
+    await router.push('/acme/tickets')
+    await router.push(path)
+    expect(router.currentRoute.value.name).toBe('settings-home')
+    expect(router.currentRoute.value.params.workspace).toBe('acme')
+  })
+
+  it.each([
+    ['/acme/profile/settings', '/acme/settings/profile'],
+    ['/acme/profile/settings/language', '/acme/settings/language'],
+    ['/acme/profile/settings/security?auth_success=true', '/acme/settings/security?auth_success=true'],
+    ['/acme/profile/settings/notifications#notifications-channels', '/acme/settings/notifications#notifications-channels'],
+    ['/acme/profile/settings/nonsense', '/acme/settings/profile'],
+  ])('%s, an earlier address, opens %s', async (from, to) => {
+    await router.push('/acme/tickets')
+    await router.push(from)
+    expect(router.currentRoute.value.name).toBe('settings-section')
+    expect(router.currentRoute.value.fullPath).toBe(to)
+  })
+
+  it('titles each personal page', async () => {
+    await router.push('/acme/settings/language')
+    expect(router.currentRoute.value.meta.titleKey).toBe('route-title-profile-settings-language')
+  })
+})
+
 describe('admin routes for an admin', () => {
   it('keeps the admin home and real pages ahead of the not-found page', () => {
-    expect(router.resolve('/acme/admin').name).toBe('admin-index')
+    expect(router.resolve('/acme/settings').name).toBe('settings-home')
     expect(router.resolve('/acme/admin/settings/branding').name).toBe('admin-branding')
   })
 

@@ -3,6 +3,7 @@
  * (`settingsRegistry.ts`): its entries in their groups, narrowed to what a
  * role on this deployment may see, and searched.
  */
+import { activeWorkspaceSlug } from '@/services/activeWorkspace'
 import { SETTINGS_ENTRIES, SETTINGS_GROUPS, type SettingsEntry, type SettingsGroupKey } from './settingsRegistry'
 
 export type AdminNavItem = SettingsEntry
@@ -85,9 +86,14 @@ export function isAdminRouteActive(currentPath: string, itemRoute: string | unde
 }
 
 /** The new-tab address of an item that leaves the app, or `''`. */
-export function adminNavItemHref(item: AdminNavItem, controlPlaneUrl: string): string {
+export function adminNavItemHref(
+  item: AdminNavItem,
+  controlPlaneUrl: string,
+  workspaceSlug: string | null = activeWorkspaceSlug(),
+): string {
   if (!item.controlPlanePath || !controlPlaneUrl) return '';
-  return `${controlPlaneUrl.replace(/\/$/, '')}${item.controlPlanePath}`;
+  const path = item.controlPlanePath.replace('{workspace}', encodeURIComponent(workspaceSlug ?? ''));
+  return `${controlPlaneUrl.replace(/\/$/, '')}${path}`;
 }
 
 /**

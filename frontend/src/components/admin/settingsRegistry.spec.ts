@@ -196,3 +196,31 @@ describe('search', () => {
     }
   })
 })
+
+describe('Staff seats', () => {
+  const cp = 'https://manage.example.test'
+  const groupsFor = (opts: { isHosted?: boolean; isOwner?: boolean; controlPlaneUrl?: string }) =>
+    filterAdminNavGroupsForRole(adminNavGroups, {
+      isAdmin: true,
+      isAuditReviewer: false,
+      isPlatformAdmin: false,
+      isHosted: opts.isHosted,
+      isOwner: opts.isOwner,
+      controlPlaneUrl: opts.controlPlaneUrl,
+    })
+
+  it('is offered to every Cloud admin under Nosdesk account, linking to the workspace seats', () => {
+    const account = groupsFor({ isHosted: true, isOwner: false, controlPlaneUrl: cp }).find(g => g.key === 'account')
+    expect(account?.labelKey).toBe('settings-group-account')
+    const item = account?.items.find(i => i.titleKey === 'admin-nav-staff-seats-title')
+    expect(item).toBeTruthy()
+    expect(adminNavItemHref(item!, cp, 'acme co')).toBe(`${cp}/workspaces?workspace=acme%20co`)
+  })
+
+  it('is not offered on self-hosted or while the account dashboard address is unknown', () => {
+    for (const opts of [{ isHosted: false, controlPlaneUrl: cp }, { isHosted: true }]) {
+      const keys = groupsFor(opts).flatMap(g => g.items).map(i => i.titleKey)
+      expect(keys).not.toContain('admin-nav-staff-seats-title')
+    }
+  })
+})

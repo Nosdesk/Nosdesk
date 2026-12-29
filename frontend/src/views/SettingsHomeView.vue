@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * The Settings home: Finish setting up while anything is open, then "You"
+ * (one row with the person's name, for their own pages), then the workspace's
+ * groups for those whose role reaches them. The search sits at the top below
+ * desktop, where the sidebar's isn't shown.
+ */
 import IconButton from '@/components/common/IconButton.vue'
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -15,6 +21,8 @@ import Icon from '@/components/common/Icon.vue';
 import FinishSettingUp from '@/components/setupFlow/FinishSettingUp.vue';
 import SettingsSearchResults from '@/components/settings/search/SettingsSearchResults.vue';
 import { useSettingsSearch } from '@/components/settings/search/useSettingsSearch';
+import UserAvatar from '@/components/UserAvatar.vue';
+import { personName } from '@nosdesk/core/utils/personName';
 
 const authStore = useAuthStore();
 // One search over every setting this person may reach, personal and
@@ -33,6 +41,9 @@ const roleGroups = computed(() =>
     controlPlaneUrl: getControlPlaneUrl()
   })
 );
+const me = computed(() => authStore.user);
+const myName = computed(() => (me.value ? personName(me.value) : ''));
+
 // An item that leaves the app (Plan and billing on Cloud) is a real link for
 // hover and copy, opened through the platform so the native shell hands it to
 // the system browser.
@@ -47,48 +58,73 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
 <template>
   <div class="flex-1 flex flex-col">
     <div class="flex-1 flex flex-col gap-4 px-4 sm:px-6 py-4 mx-auto w-full max-w-4xl">
-      <!-- Header -->
-      <div class="mb-2">
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div>
-            <h1 class="text-xl lg:text-2xl font-bold text-primary">{{ $t('admin-heading') }}</h1>
-            <p class="text-secondary text-sm lg:text-base mt-1">{{ $t('admin-index-subtitle') }}</p>
-          </div>
-          <!-- Tablet: inline search (hidden on phone where it's sticky-bottom, hidden on desktop where sidebar has it) -->
-          <div class="hidden md:block lg:hidden w-64 flex-shrink-0">
-            <div class="relative">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
-                <Icon name="search" />
-              </span>
-              <input
-                v-model="searchQuery"
-                type="text"
-                v-bind="search.inputAttrs.value"
-                :aria-label="$t('admin-search-placeholder')"
-                :placeholder="$t('admin-search-placeholder')"
-                class="w-full pl-9 pr-9 py-2 text-sm bg-surface-alt text-primary rounded-lg border border-default focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
-                @keydown="search.onKeydown"
-              />
-              <IconButton
-            v-if="searchQuery"
-            :label="$t('common-clear-search')"
-            icon="close"
-            size="xs"
-            class="absolute right-3 top-1/2 -translate-y-1/2"
-            @click="searchQuery = ''"
-          />
-            </div>
-          </div>
-        </div>
+      <div class="flex flex-col gap-1">
+        <h1 class="text-xl lg:text-2xl font-bold text-primary">{{ $t('settings-sidebar-heading') }}</h1>
+        <p class="text-secondary text-sm lg:text-base">
+          {{ roleGroups.length > 0 ? $t('settings-home-subtitle-admin') : $t('settings-home-subtitle') }}
+        </p>
+      </div>
+
+      <!-- Below desktop the sidebar is hidden, so the search is here, first. -->
+      <div class="relative lg:hidden">
+        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
+          <Icon name="search" />
+        </span>
+        <input
+          v-model="searchQuery"
+          type="text"
+          v-bind="search.inputAttrs.value"
+          :aria-label="$t('settings-search-placeholder')"
+          :placeholder="$t('settings-search-placeholder')"
+          class="w-full pl-9 pr-9 py-2.5 text-sm bg-surface text-primary rounded-xl border border-field focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
+          data-test="settings-home-search"
+          @keydown="search.onKeydown"
+        />
+        <IconButton
+          v-if="searchQuery"
+          :label="$t('common-clear-search')"
+          icon="close"
+          size="xs"
+          class="absolute right-3 top-1/2 -translate-y-1/2"
+          @click="searchQuery = ''"
+        />
       </div>
 
       <!-- Searching: settings and pages, best first. -->
       <SettingsSearchResults v-if="search.hasQuery.value" :search="search" />
 
-      <!-- Grouped sections -->
       <div v-else class="flex flex-col gap-5">
         <!-- Setup steps whose real state is still open (setup flow). -->
         <FinishSettingUp />
+
+        <!-- You: the person's own pages, as one row with their name. -->
+        <div data-test="settings-home-you">
+          <h2 class="text-2xs font-semibold uppercase tracking-wider text-tertiary mb-2 px-1">
+            {{ $t('settings-group-you') }}
+          </h2>
+          <RouterLink
+            to="/settings/profile"
+            class="flex items-center gap-3 px-4 py-3.5 bg-surface border border-default rounded-xl hover:bg-surface-hover transition-colors group"
+          >
+            <UserAvatar
+              v-if="me"
+              :uuid="me.uuid"
+              :fallback-name="myName"
+              :clickable="false"
+              :show-name="false"
+              size="md"
+            />
+            <div class="flex-1 min-w-0">
+              <h3 class="text-sm font-medium text-primary [overflow-wrap:anywhere]">{{ myName }}</h3>
+              <p class="text-xs text-secondary mt-0.5">{{ $t('settings-home-you-summary') }}</p>
+            </div>
+            <span class="text-tertiary group-hover:text-secondary transition-colors flex-shrink-0 inline-flex">
+              <Icon name="chevronRight" />
+            </span>
+          </RouterLink>
+        </div>
+
+        <!-- The workspace's groups, for those whose role reaches them. -->
         <div v-for="group in roleGroups" :key="group.labelKey">
           <h2 class="text-2xs font-semibold uppercase tracking-wider text-tertiary mb-2 px-1">
             {{ $t(group.labelKey) }}
@@ -117,32 +153,6 @@ function openIfExternal(item: AdminNavItem, event: MouseEvent) {
             </component>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- Search pinned to bottom on phone only; tablet has inline search, desktop has sidebar search -->
-    <div class="sticky bottom-0 bg-app border-t border-default px-4 sm:px-6 py-3 md:hidden">
-      <div class="relative max-w-4xl mx-auto">
-        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
-          <Icon name="search" />
-        </span>
-        <input
-          v-model="searchQuery"
-          type="text"
-          v-bind="search.inputAttrs.value"
-          :aria-label="$t('admin-search-placeholder')"
-          :placeholder="$t('admin-search-placeholder')"
-          class="w-full pl-9 pr-9 py-2.5 text-sm bg-surface text-primary rounded-xl border border-field focus:ring-1 focus:ring-accent focus:border-accent focus:outline-none placeholder:text-tertiary"
-          @keydown="search.onKeydown"
-        />
-        <IconButton
-            v-if="searchQuery"
-            :label="$t('common-clear-search')"
-            icon="close"
-            size="xs"
-            class="absolute right-3 top-1/2 -translate-y-1/2"
-            @click="searchQuery = ''"
-          />
       </div>
     </div>
   </div>

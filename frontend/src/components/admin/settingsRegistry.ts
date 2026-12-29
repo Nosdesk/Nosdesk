@@ -19,7 +19,7 @@
  * never silently reach a workspace admin.
  */
 import type { IconName } from '@/components/common/icons'
-import { CONTROL_PLANE_BILLING_PATH } from '@/services/nosdeskAccount'
+import { CONTROL_PLANE_BILLING_PATH, CONTROL_PLANE_SEATS_PATH } from '@/services/nosdeskAccount'
 
 export type SettingsGroupKey =
   | 'workspace'
@@ -393,6 +393,19 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     controlPlanePath: CONTROL_PLANE_BILLING_PATH,
     keywords: ['billing', 'plan', 'trial', 'cancel', 'payment', 'card', 'invoice', 'receipt', 'subscription', 'upgrade', 'pricing'],
     ownerOnly: true
+  },
+  {
+    // Every Cloud admin's way to the Nosdesk account: staff and their seats
+    // are added there, not in the workspace.
+    tier: 'tenant',
+    deployment: 'hosted',
+    owner: 'account',
+    group: 'account',
+    titleKey: 'admin-nav-staff-seats-title',
+    descriptionKey: 'admin-nav-staff-seats-description',
+    icon: 'userPlus',
+    controlPlanePath: CONTROL_PLANE_SEATS_PATH,
+    keywords: ['seats', 'staff', 'add', 'invite', 'agents', 'technicians', 'account', 'nosdesk', 'manage']
   },
   {
     ...platform,

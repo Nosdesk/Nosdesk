@@ -220,7 +220,7 @@ async function retry(): Promise<void> {
   <div class="flex-1">
     <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-4 sm:px-6">
       <div class="flex flex-col gap-2">
-        <BackButton fallback-route="/admin" :label="t('admin-heading')" compact />
+        <BackButton fallback-route="/settings" :label="t('settings-sidebar-heading')" compact />
         <div class="flex flex-col gap-1">
           <h1 class="text-xl font-bold text-primary sm:text-2xl">{{ t('admin-places-title') }}</h1>
           <p class="text-sm text-secondary sm:text-base">{{ t('admin-places-description') }}</p>

@@ -102,14 +102,15 @@ const workspaceItems = computed<MenuItem[]>(() => {
 const items = computed<MenuItem[]>(() => {
   const out: MenuItem[] = [...workspaceItems.value]
   out.push({
+    // One Settings: the person's own and, for an admin, the workspace's.
     id: 'settings',
-    label: fluent.$t('user-menu-account'),
-    icon: 'account',
+    label: fluent.$t('user-menu-settings'),
+    icon: 'settings',
     // Only when a workspace group precedes it.
     divider: workspaceItems.value.length > 0,
   })
   // Tenant self-serve: owners/admins of the current workspace get a
-  // Team entry. Distinct from the platform-admin console below.
+  // Team entry, beside Settings.
   const wsRole = authStore.user?.workspace_role
   if (wsRole === 'owner' || wsRole === 'admin') {
     out.push({ id: 'team', label: fluent.$t('user-menu-team'), icon: 'team' })
@@ -127,9 +128,6 @@ const items = computed<MenuItem[]>(() => {
       icon: 'openExternal',
       description: trial.value ? menuLine(trial.value, (k, a) => fluent.$t(k, a)) : undefined,
     })
-  }
-  if (authStore.isAdmin) {
-    out.push({ id: 'admin', label: fluent.$t('user-menu-administration'), icon: 'admin' })
   }
   // The Help page: documentation, problem reports, feature requests, help
   // and the person's own requests, in one place.
@@ -156,13 +154,10 @@ function handleSelect(id: string) {
   }
   switch (id) {
     case 'settings':
-      router.push('/profile/settings')
+      router.push('/settings')
       break
     case 'team':
       router.push('/workspace/members')
-      break
-    case 'admin':
-      router.push('/admin')
       break
     case 'billing':
       void openControlPlaneBilling()

@@ -4,8 +4,8 @@
  *
  * Pages come from two places. Workspace pages are the settings registry's
  * entries (`components/admin/settingsRegistry.ts`), so a new admin page is
- * searchable the day it is registered. Personal pages are the tabs of
- * `/profile/settings`, listed here.
+ * searchable the day it is registered. Personal pages are the "You" pages of
+ * Settings, at `/settings/<section>`, listed here.
  *
  * Single settings are listed here, each pointing at its page's route and an
  * anchor: an element on that page carrying `data-setting-anchor="<anchor>"`
@@ -52,7 +52,7 @@ export interface SettingsSearchEntry {
   /** Where on the page: a `data-setting-anchor` (or Setup's `id`). */
   anchor?: string
   titleKey: string
-  /** First crumb: "Settings" or "Administration". */
+  /** First crumb: "You" or "Workspace". */
   areaKey: string
   /** Second crumb: the page (for a setting) or the group (for a page). */
   placeKey: string
@@ -71,17 +71,31 @@ export interface SettingsSearchEntry {
   adminOnly?: boolean
 }
 
-// ── Personal pages: the tabs of /profile/settings ──────────────────────────
+// ── Personal pages: Settings › You, at /settings/<section> ──────────────────
 
 export type PersonalTab = 'profile' | 'appearance' | 'language' | 'notifications' | 'security'
 
 export const PERSONAL_TABS: readonly PersonalTab[] = ['profile', 'appearance', 'language', 'notifications', 'security']
 
 export function personalRoute(tab: PersonalTab): string {
-  return tab === 'profile' ? '/profile/settings' : `/profile/settings/${tab}`
+  return `/settings/${tab}`
 }
 
-const PERSONAL_PAGES: ReadonlyArray<{ tab: PersonalTab; icon: IconName; keywords: string[] }> = [
+/** Whether a route is one of the personal pages, at its address now or the
+ *  one before Settings was one place (`/profile/settings/...`). */
+export function isPersonalRoute(route: string): boolean {
+  return route.startsWith('/settings/') || route === '/profile/settings' || route.startsWith('/profile/settings/')
+}
+
+/** A personal page's address now: `/profile/settings/language` is
+ *  `/settings/language`, and a bare `/profile/settings` is Profile. */
+export function currentPersonalRoute(route: string): string {
+  if (route === '/profile/settings') return personalRoute('profile')
+  return route.replace(/^\/profile\/settings\//, '/settings/')
+}
+
+/** The "You" pages, in the order the Settings sidebar lists them. */
+export const PERSONAL_PAGES: ReadonlyArray<{ tab: PersonalTab; icon: IconName; keywords: string[] }> = [
   { tab: 'profile', icon: 'user', keywords: ['profile', 'account', 'me', 'name', 'photo', 'avatar'] },
   { tab: 'appearance', icon: 'paint', keywords: ['appearance', 'look', 'display', 'dark mode', 'light mode'] },
   { tab: 'language', icon: 'language', keywords: ['language', 'locale', 'region', 'time zone', 'currency'] },
@@ -245,7 +259,7 @@ function registryEntryFor(route: string): SettingsEntry | undefined {
 }
 
 function groupLabelKey(entry: SettingsEntry): string {
-  return SETTINGS_GROUPS.find((g) => g.key === entry.group)?.labelKey ?? 'admin-heading'
+  return SETTINGS_GROUPS.find((g) => g.key === entry.group)?.labelKey ?? 'settings-area-workspace'
 }
 
 /** A setup flow step as a search entry: its title and search words, opening
@@ -256,8 +270,9 @@ export function setupStepEntries(steps: readonly SetupFlowStep[]): SettingsSearc
   return steps
     .filter((s) => s.keywords.length > 0 && s.settingsTo !== '/')
     .map((s) => {
-      const [route, anchor] = s.settingsTo.split('#')
-      const personal = route.startsWith('/profile/settings')
+      const [given, anchor] = s.settingsTo.split('#')
+      const personal = isPersonalRoute(given)
+      const route = personal ? currentPersonalRoute(given) : given
       return {
         id: `step:${s.id}`,
         kind: 'step' as const,
@@ -265,7 +280,7 @@ export function setupStepEntries(steps: readonly SetupFlowStep[]): SettingsSearc
         route,
         anchor: anchor || undefined,
         titleKey: s.searchTitleKey ?? s.titleKey,
-        areaKey: personal ? 'settings-sidebar-heading' : 'admin-heading',
+        areaKey: personal ? 'settings-group-you' : 'settings-area-workspace',
         placeKey: 'settings-finish-setting-up',
         icon: s.icon,
         keywords: s.keywords,
@@ -288,8 +303,8 @@ export function buildSettingsIndex(steps: readonly SetupFlowStep[] = SETUP_FLOW_
       scope: 'personal',
       route,
       titleKey: `settings-tab-${page.tab}`,
-      areaKey: 'settings-sidebar-heading',
-      placeKey: 'settings-sidebar-heading',
+      areaKey: 'settings-group-you',
+      placeKey: 'settings-group-you',
       icon: page.icon,
       keywords: page.keywords,
     })
@@ -301,7 +316,7 @@ export function buildSettingsIndex(steps: readonly SetupFlowStep[] = SETUP_FLOW_
         route,
         anchor: s.anchor,
         titleKey: s.titleKey,
-        areaKey: 'settings-sidebar-heading',
+        areaKey: 'settings-group-you',
         placeKey: `settings-tab-${page.tab}`,
         icon: s.icon ?? page.icon,
         keywords: s.keywords,
@@ -320,7 +335,7 @@ export function buildSettingsIndex(steps: readonly SetupFlowStep[] = SETUP_FLOW_
       route: entry.route,
       controlPlanePath: entry.controlPlanePath,
       titleKey: entry.titleKey,
-      areaKey: 'admin-heading',
+      areaKey: 'settings-area-workspace',
       placeKey: groupLabelKey(entry),
       descriptionKey: entry.descriptionKey,
       icon: entry.icon,
@@ -337,7 +352,7 @@ export function buildSettingsIndex(steps: readonly SetupFlowStep[] = SETUP_FLOW_
         query: s.query,
         anchor: s.anchor,
         titleKey: s.titleKey,
-        areaKey: 'admin-heading',
+        areaKey: 'settings-area-workspace',
         placeKey: entry.titleKey,
         icon: entry.icon,
         keywords: s.keywords,

@@ -74,6 +74,11 @@ const isAdminMode = computed(() => {
   return !!targetUserUuid.value && targetUserUuid.value !== authStore.user?.uuid;
 });
 
+// One of the person's own pages inside Settings (`/settings/<section>`): the
+// Settings layout around it has the sidebar, the search and the way back, so
+// this page shows only its content.
+const inSettings = route.name === 'settings-section';
+
 // Initialize activeTab synchronously from route to avoid flash
 const routeSection = route.params.section as string | undefined;
 const validTabs = ['profile', 'appearance', 'language', 'notifications', 'security'];
@@ -168,6 +173,13 @@ const userGroups = computed<Group[]>(() => userProfileBundle.bundle.value?.group
 // Uses history.replaceState to avoid triggering Vue Router's reactivity,
 // which would destroy/recreate this component due to :key="viewRoute.path" in App.vue.
 const updateURL = (section: string) => {
+  // Inside Settings each page is its own route, so the sidebar follows.
+  if (inSettings) {
+    if (route.params.section !== section) {
+      void router.replace({ name: 'settings-section', params: { ...route.params, section } });
+    }
+    return;
+  }
   // Keep the workspace in the address, which replaceState would otherwise
   // drop, so a reload or a copied link opens the same workspace.
   const slug = workspaceSlugOf(route);
@@ -220,7 +232,8 @@ const search = useSettingsSearch();
 // listbox ids the input points at are never doubled.
 const { isMobile: narrow } = useMobileDetection('lg');
 // `#<anchor>` in the address lands on that row (search results, links).
-useSettingTarget();
+// Inside Settings the layout does it.
+if (!inSettings) useSettingTarget();
 
 // Settings tabs. Language is its own top-level tab rather than
 // being buried inside Appearance — locale + timezone aren't a
@@ -485,7 +498,7 @@ const cancelDelete = () => {
 <template>
   <div class="flex-1 flex flex-col">
     <!-- Navigation and actions bar -->
-    <div class="pt-4 px-4 sm:px-6 flex justify-between items-center">
+    <div v-if="!inSettings" class="pt-4 px-4 sm:px-6 flex justify-between items-center">
       <BackButton
         :fallbackRoute="isManagingOtherUser ? `/users/${targetUserUuid}` : '/'"
         :label="isManagingOtherUser ? 'Back to User Profile' : 'Back to Dashboard'"
@@ -495,7 +508,7 @@ const cancelDelete = () => {
     <!-- Narrow-width tabs. They wrap rather than scroll, so every tab, Security
          included, shows without scrolling the strip. -->
     <div class="lg:hidden bg-app border-b border-default">
-      <div v-if="!isAdminMode" class="px-4 sm:px-6 pt-3 flex flex-col gap-3">
+      <div v-if="!isAdminMode && !inSettings" class="px-4 sm:px-6 pt-3 flex flex-col gap-3">
         <div class="relative">
           <span class="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary inline-flex">
             <Icon name="search" />
@@ -553,6 +566,7 @@ const cancelDelete = () => {
             </div>
           </div>
         </div>
+        <h1 v-else-if="inSettings" class="text-xl sm:text-2xl font-bold text-primary">{{ $t(`settings-tab-${activeTab}`) }}</h1>
         <div v-else>
           <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ $t('settings-sidebar-heading') }}</h1>
           <p class="text-sm sm:text-base text-secondary mt-1 sm:mt-2">
@@ -563,7 +577,7 @@ const cancelDelete = () => {
 
       <!-- Setup steps whose real state is still open (setup flow). Your own
            settings only, not someone you manage. -->
-      <FinishSettingUp v-if="!isAdminMode && !search.hasQuery.value" />
+      <FinishSettingUp v-if="!isAdminMode && !inSettings && !search.hasQuery.value" />
 
       <!-- Error messages only -->
       <div v-if="error" class="p-3 sm:p-4 bg-status-error-muted text-status-error rounded-lg text-sm sm:text-base border border-status-error/50">
@@ -573,7 +587,7 @@ const cancelDelete = () => {
       <!-- Main content -->
       <div class="flex flex-col lg:flex-row gap-4 lg:gap-6">
         <!-- Desktop Sidebar Navigation -->
-        <aside class="hidden lg:block lg:w-64 flex-shrink-0">
+        <aside v-if="!inSettings" class="hidden lg:block lg:w-64 flex-shrink-0">
           <div class="sticky top-4">
             <SectionCard content-padding="p-2">
               <template #title>{{ $t('settings-sidebar-heading') }}</template>

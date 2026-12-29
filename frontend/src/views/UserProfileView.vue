@@ -390,7 +390,7 @@ watch(
                     <!-- Own Profile Settings Button -->
                     <LinkButton
                       v-if="isOwnProfile"
-                      to="/profile/settings"
+                      to="/settings/profile"
                       icon="settings"
                     >
                       {{ $t('user-profile-action-profile-settings') }}

@@ -8930,6 +8930,8 @@ admin-nav-license-title = License
 admin-nav-license-description = License status, the Nosdesk Cloud push relay, and plans.
 admin-nav-plan-billing-title = Plan and billing
 admin-nav-plan-billing-description = Trial, payment method and invoices. Opens your Nosdesk account.
+admin-nav-staff-seats-title = Staff seats
+admin-nav-staff-seats-description = Add staff and manage their seats. Opens your Nosdesk account.
 route-title-admin-license = License
 admin-license-title = License
 admin-license-description = What this server is licensed for, and how push notifications reach the mobile app.
@@ -13148,3 +13150,11 @@ settings-topic-reason-your-notifications = What you are told, and how
 settings-topic-reason-your-sign-in = How you sign in
 settings-topic-reason-your-theme = How Nosdesk looks to you
 settings-topic-reason-your-time-zone = Your own time zone
+
+# Settings home: one place for the person's own settings and the workspace's.
+user-menu-settings = Settings
+settings-group-you = You
+settings-area-workspace = Workspace
+settings-home-subtitle = Your own settings, in one place.
+settings-home-subtitle-admin = Your own settings and the workspace’s, in one place.
+settings-home-you-summary = Profile, appearance, language, notifications, security
