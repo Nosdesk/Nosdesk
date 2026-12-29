@@ -2,8 +2,10 @@
 The setup flow (docs/plans/onboarding-1.2/10-setup-flow.md): a new staff
 member's essentials, one screen each, the way a new iPhone sets up. Every
 step has "Set up later in Settings", and "Skip setup" leaves the whole flow.
-It runs once, before the workspace and never over it; Finish setting up in
-Settings opens any single step again (`/welcome/<step>?return=<path>`).
+It runs once per part, before the workspace and never over it: a person's
+own steps once per account, the workspace's steps once per workspace for the
+first admin to get there (`setupFlowSteps.ts`). Finish setting up in Settings
+opens any single step again (`/welcome/<step>?return=<path>`).
 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch, type Component } from 'vue'
@@ -12,6 +14,7 @@ import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
 import { setupService, type SetupState } from '@nosdesk/core/services/setupService'
 import { isTauriRuntime } from '@/platform/runtime'
+import { activeWorkspaceSlug } from '@/services/activeWorkspace'
 import Button from '@/components/common/Button.vue'
 import Icon from '@/components/common/Icon.vue'
 import LogoIcon from '@/components/icons/LogoIcon.vue'
@@ -19,13 +22,15 @@ import Spinner from '@/components/common/Spinner.vue'
 import {
   stepsFor,
   stepById,
+  personalSteps,
+  workspaceSteps,
   bodyKeyOf,
   titleKeyOf,
   type SetupFlowFacts,
   type SetupFlowStep,
   type SetupFlowStepId,
 } from '@/components/setupFlow/setupFlowSteps'
-import { recordSetupFlowDone } from '@/components/setupFlow/setupFlowState'
+import { recordSetupFlowDone, recordWorkspaceSetUp } from '@/components/setupFlow/setupFlowState'
 import StepLanguage from '@/components/setupFlow/steps/StepLanguage.vue'
 import StepLook from '@/components/setupFlow/steps/StepLook.vue'
 import StepNotifications from '@/components/setupFlow/steps/StepNotifications.vue'
@@ -59,6 +64,7 @@ const permission = ref<NotificationPermission | 'unsupported'>(
 
 const facts = computed<SetupFlowFacts>(() => ({
   isAdmin: authStore.isAdmin,
+  personalPending: authStore.user?.setup_flow_pending === true,
   inApp: isTauriRuntime(),
   notificationPermission: permission.value,
   setup: setup.value,
@@ -112,8 +118,19 @@ watch(
   },
 )
 
+/** Finishing or leaving the walk ("Skip setup" included) counts for each part
+ *  it held: the person's own, on their account, and the workspace's, on the
+ *  workspace, so the next admin isn't walked through it again. */
 function leave(to?: string) {
-  if (!single.value && authStore.user) void recordSetupFlowDone(authStore.user)
+  if (!single.value) {
+    const walked = steps.value
+    if (authStore.user && walked.some((s) => personalSteps(facts.value).includes(s))) {
+      void recordSetupFlowDone(authStore.user)
+    }
+    if (walked.some((s) => workspaceSteps(facts.value).includes(s))) {
+      void recordWorkspaceSetUp(activeWorkspaceSlug())
+    }
+  }
   void router.replace(to ?? returnTo.value ?? { name: 'home', params: route.params.workspace ? { workspace: route.params.workspace } : {} })
 }
 

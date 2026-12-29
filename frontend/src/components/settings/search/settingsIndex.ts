@@ -179,7 +179,7 @@ export function setupStepEntries(steps: readonly SetupFlowStep[]): SettingsSearc
         placeKey: 'settings-finish-setting-up',
         icon: s.icon,
         keywords: s.keywords,
-        adminOnly: s.audience === 'admin',
+        adminOnly: s.part === 'workspace',
         registryEntry: personal ? undefined : registryEntryFor(route),
       }
     })

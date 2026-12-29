@@ -1538,19 +1538,25 @@ async function checkRouteAccess(to: RouteLocationNormalized) {
 
 /**
  * A new staff member's first landing opens the setup flow instead of Home,
- * once (`components/setupFlow/setupFlowState.ts`). Only Home is redirected:
+ * once per part (`components/setupFlow/setupFlowState.ts`). Only Home is redirected:
  * a link into a ticket or anywhere else is honoured as it is.
  */
 async function offerSetupFlow(to: RouteLocationNormalized) {
   if (to.name !== 'home') return
   const { useAuthStore } = await import('@/stores/auth')
-  const user = useAuthStore().user
+  const authStore = useAuthStore()
+  const user = authStore.user
   if (!user) return
-  const { carryOverLegacySetupFlowMark, shouldOfferSetupFlow } = await import(
+  const { carryOverLegacySetupFlowMark, shouldOfferSetupFlow, workspacePartOffered } = await import(
     '@/components/setupFlow/setupFlowState'
   )
   carryOverLegacySetupFlowMark(user)
-  if (!shouldOfferSetupFlow(user)) return
+  // Their own part, once per account; or, for an admin who has done theirs,
+  // the workspace's part alone while nobody has walked it.
+  const offered =
+    shouldOfferSetupFlow(user) ||
+    (authStore.isAdmin && (await workspacePartOffered(activeWorkspaceSlug())))
+  if (!offered) return
   return { name: 'setup-flow', params: { ...to.params } }
 }
 

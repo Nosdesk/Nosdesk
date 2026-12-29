@@ -1,12 +1,22 @@
 /**
- * The setup flow's steps, once (`docs/plans/onboarding-1.2/10-setup-flow.md`).
+ * The setup flow's steps (`docs/plans/onboarding-1.2/10-setup-flow.md`), in
+ * two parts that each run once and either can run alone:
  *
- * A new staff member meets these once, on their first sign-in, the way a new
- * iPhone walks through its essentials: one screen each, every one with "Set
- * up later in Settings". Nothing is recorded as done because a button was
- * pressed. A step whose real state is still open (`pending`) is what
- * "Finish setting up" lists, and it leaves that list when the thing it names
- * is actually true: a phone has the app, a message has arrived.
+ * - **personal**: language, look, notifications, the phone. Once per
+ *   account, for every staff member (`user_preferences.setup_flow_at`).
+ * - **workspace**: where requests arrive, the team, bringing data in. Once
+ *   per workspace, for whichever admin gets there first while the workspace
+ *   is untouched (`site_settings.workspace_setup_at`). Nobody after them is
+ *   walked through what has already been set up.
+ *
+ * Then **welcome**: the areas, a short orientation. It is left to Home's
+ * welcome when the workspace part was walked, since that welcome follows.
+ *
+ * One screen each, every one with "Set up later in Settings". A step whose
+ * real state is still open (`pending`) is what "Finish setting up" lists,
+ * and it leaves that list when the thing it names is actually true: a phone
+ * has the app, a message has arrived. Those are facts, so an admin who
+ * didn't walk the workspace part still sees them there.
  *
  * This module is the seam between the flow and Settings: the flow walks
  * `stepsFor()`, and "Finish setting up" shows `pendingSteps()`.
@@ -28,6 +38,9 @@ export type SetupFlowStepId =
  *  browser and (for an admin) the Setup state. Never a stored tick. */
 export interface SetupFlowFacts {
   isAdmin: boolean
+  /** The person's own part is still to come (their session's
+   *  `setup_flow_pending`). */
+  personalPending: boolean
   /** Running inside the Nosdesk phone app. */
   inApp: boolean
   /** `Notification.permission` in this browser, or `unsupported`. */
@@ -39,9 +52,9 @@ export interface SetupFlowFacts {
 
 export interface SetupFlowStep {
   id: SetupFlowStepId
-  /** `admin` steps are the workspace's essentials, offered only while the
-   *  workspace is untouched. */
-  audience: 'everyone' | 'admin'
+  /** Which part of the flow the step belongs to (see the module comment).
+   *  `workspace` steps are for admins only. */
+  part: 'personal' | 'workspace' | 'welcome'
   icon: IconName
   /** Fluent keys: `setup-flow-<id>-title`, `-body`, and the row's line in
    *  Finish setting up, `-pending`. */
@@ -89,7 +102,7 @@ const hasPhone = (f: SetupFlowFacts) => (f.setup?.mobile_app.devices.length ?? 0
 export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   {
     id: 'language',
-    audience: 'everyone',
+    part: 'personal',
     icon: 'language',
     ...keys('language'),
     settingsTo: '/profile/settings/language',
@@ -97,7 +110,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'look',
-    audience: 'everyone',
+    part: 'personal',
     icon: 'paint',
     ...keys('look'),
     settingsTo: '/profile/settings/appearance',
@@ -105,7 +118,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'notifications',
-    audience: 'everyone',
+    part: 'personal',
     icon: 'bell',
     ...keys('notifications', true),
     settingsTo: '/profile/settings/notifications',
@@ -124,7 +137,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'phone',
-    audience: 'everyone',
+    part: 'personal',
     icon: 'phone',
     ...keys('phone', true),
     settingsTo: '/profile/settings/notifications',
@@ -136,7 +149,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'requests',
-    audience: 'admin',
+    part: 'workspace',
     icon: 'email',
     ...keys('requests', true),
     // With nowhere to write to yet, the act is connecting a mailbox, not
@@ -150,7 +163,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'team',
-    audience: 'admin',
+    part: 'workspace',
     icon: 'userPlus',
     ...keys('team', true),
     settingsTo: '/users',
@@ -160,7 +173,7 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'bring-data',
-    audience: 'admin',
+    part: 'workspace',
     icon: 'move',
     ...keys('bring-data'),
     settingsTo: '/admin/data-import',
@@ -168,32 +181,53 @@ export const SETUP_FLOW_STEPS: readonly SetupFlowStep[] = [
   },
   {
     id: 'areas',
-    audience: 'everyone',
+    part: 'welcome',
     icon: 'home',
     ...keys('areas'),
+    // An admin who arrives after another walked the workspace part hears
+    // that it's done, instead of being walked through it again.
+    bodyKeyFor: (f) => (f.isAdmin && workspaceSetUp(f) ? 'setup-flow-areas-body-set-up' : undefined),
     settingsTo: '/',
     doneByWelcome: true,
     keywords: [],
   },
 ]
 
-/** Whether an admin's workspace steps are offered: only while nothing has
- *  happened in the workspace yet. The second admin of a busy helpdesk is
- *  never asked where requests come in. */
-function workspaceStepsOffered(f: SetupFlowFacts): boolean {
-  return f.isAdmin && f.setup !== null && f.setup.untouched
+/** Whether the workspace part has been walked already, by any admin. */
+export function workspaceSetUp(f: SetupFlowFacts): boolean {
+  return Boolean(f.setup?.workspace_setup_at)
 }
 
-/** The steps this person walks, in order. An admin of a new workspace ends
- *  on Home's welcome, which does the steps marked `doneByWelcome`. */
+/** Whether this person is offered the workspace part: an admin, while no
+ *  admin has walked it and nothing has happened in the workspace yet. The
+ *  second admin, and the admin of a busy helpdesk, is never asked where
+ *  requests come in. */
+export function workspaceStepsOffered(f: SetupFlowFacts): boolean {
+  return f.isAdmin && f.setup !== null && f.setup.untouched && !workspaceSetUp(f)
+}
+
+const partSteps = (part: SetupFlowStep['part'], f: SetupFlowFacts) =>
+  SETUP_FLOW_STEPS.filter((s) => s.part === part && (s.applies?.(f) ?? true))
+
+/** The personal part, for anyone: once per account. */
+export function personalSteps(f: SetupFlowFacts): SetupFlowStep[] {
+  return partSteps('personal', f)
+}
+
+/** The workspace part, for the admin it is offered to: once per workspace.
+ *  Its first-ticket step is left to Home's welcome, which follows it. */
+export function workspaceSteps(f: SetupFlowFacts): SetupFlowStep[] {
+  if (!workspaceStepsOffered(f)) return []
+  return partSteps('workspace', f).filter((s) => !s.doneByWelcome)
+}
+
+/** The steps this person walks, in order: their own part while it is still
+ *  to come, the workspace part when it is offered to them, then the areas,
+ *  unless Home's welcome follows the workspace part and does them. */
 export function stepsFor(f: SetupFlowFacts): SetupFlowStep[] {
-  const welcomeFollows = workspaceStepsOffered(f)
-  return SETUP_FLOW_STEPS.filter(
-    (s) =>
-      (s.audience === 'everyone' || welcomeFollows) &&
-      !(welcomeFollows && s.doneByWelcome) &&
-      (s.applies?.(f) ?? true),
-  )
+  const workspace = workspaceSteps(f)
+  const welcome = workspace.length > 0 ? [] : partSteps('welcome', f)
+  return [...(f.personalPending ? personalSteps(f) : []), ...workspace, ...welcome]
 }
 
 /** What Finish setting up lists: steps whose real state is still open. An
@@ -203,7 +237,7 @@ export function pendingSteps(f: SetupFlowFacts): SetupFlowStep[] {
   return SETUP_FLOW_STEPS.filter(
     (s) =>
       s.pending !== undefined &&
-      (s.audience === 'everyone' || f.isAdmin) &&
+      (s.part !== 'workspace' || f.isAdmin) &&
       (s.applies?.(f) ?? true) &&
       s.pending(f),
   )

@@ -28,6 +28,7 @@ onMounted(async () => {
 
 const facts = computed<SetupFlowFacts>(() => ({
   isAdmin: authStore.isAdmin,
+  personalPending: authStore.user?.setup_flow_pending === true,
   inApp: isTauriRuntime(),
   notificationPermission: 'Notification' in window ? Notification.permission : 'unsupported',
   setup: setup.value,

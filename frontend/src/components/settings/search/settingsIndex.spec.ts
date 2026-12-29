@@ -187,7 +187,7 @@ describe('setup flow steps in the index', () => {
   const steps: SetupFlowStep[] = [
     {
       id: 'phone',
-      audience: 'everyone',
+      part: 'personal',
       icon: 'phone' as SetupFlowStep['icon'],
       titleKey: 'setup-flow-phone-title',
       bodyKey: 'setup-flow-phone-body',
@@ -196,7 +196,7 @@ describe('setup flow steps in the index', () => {
     },
     {
       id: 'requests',
-      audience: 'admin',
+      part: 'workspace',
       icon: 'email',
       titleKey: 'setup-flow-requests-title',
       bodyKey: 'setup-flow-requests-body',
@@ -205,7 +205,7 @@ describe('setup flow steps in the index', () => {
     },
     {
       id: 'areas',
-      audience: 'everyone',
+      part: 'welcome',
       icon: 'home' as SetupFlowStep['icon'],
       titleKey: 'setup-flow-areas-title',
       bodyKey: 'setup-flow-areas-body',

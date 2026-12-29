@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { SetupState } from '@nosdesk/core/services/setupService'
-import { bodyKeyOf, pendingKeyOf, pendingSteps, stepById, stepsFor, titleKeyOf, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
+import { bodyKeyOf, pendingKeyOf, pendingSteps, personalSteps, stepById, stepsFor, titleKeyOf, workspaceSteps, SETUP_FLOW_STEPS, type SetupFlowFacts } from '../setupFlowSteps'
 
-function setupState(over: Partial<{ untouched: boolean; devices: string[]; received: string | null; staff: number; invites: number }> = {}): SetupState {
+function setupState(over: Partial<{ untouched: boolean; setUpAt: string | null; devices: string[]; received: string | null; staff: number; invites: number }> = {}): SetupState {
   return {
     untouched: over.untouched ?? true,
+    workspace_setup_at: over.setUpAt ?? null,
     email: {
       addresses: [],
       sends_from: null,
@@ -30,6 +31,7 @@ function setupState(over: Partial<{ untouched: boolean; devices: string[]; recei
 
 const facts = (over: Partial<SetupFlowFacts> = {}): SetupFlowFacts => ({
   isAdmin: false,
+  personalPending: true,
   inApp: false,
   notificationPermission: 'default',
   setup: null,
@@ -70,11 +72,56 @@ describe('the steps a person walks', () => {
   })
 })
 
+describe('the two parts', () => {
+  const SET_UP = '2026-12-29T09:00:00Z'
+  const PERSONAL = ['language', 'look', 'notifications', 'phone']
+
+  it('the first admin of a fresh workspace walks their own part, then the workspace part, and Home welcomes them after', () => {
+    const f = facts({ isAdmin: true, setup: setupState() })
+    expect(ids(stepsFor(f))).toEqual([...PERSONAL, 'team', 'bring-data'])
+    expect(bodyKeyOf(stepById('areas')!, f)).toBe('setup-flow-areas-body')
+  })
+
+  it('a second admin after the workspace part was walked walks only their own part and the areas, told it is set up', () => {
+    const f = facts({ isAdmin: true, setup: setupState({ setUpAt: SET_UP }) })
+    expect(ids(stepsFor(f))).toEqual([...PERSONAL, 'areas'])
+    expect(workspaceSteps(f)).toEqual([])
+    expect(bodyKeyOf(stepById('areas')!, f)).toBe('setup-flow-areas-body-set-up')
+  })
+
+  it('an agent walks only their own part and the areas, whatever the workspace', () => {
+    for (const setup of [null, setupState(), setupState({ setUpAt: SET_UP })]) {
+      const f = facts({ setup })
+      expect(ids(stepsFor(f))).toEqual([...PERSONAL, 'areas'])
+      expect(bodyKeyOf(stepById('areas')!, f)).toBe('setup-flow-areas-body')
+    }
+  })
+
+  it('a second admin of an untouched workspace before anyone walked it is offered the workspace part: whoever gets there first', () => {
+    const f = facts({ isAdmin: true, setup: setupState({ staff: 2 }) })
+    expect(ids(workspaceSteps(f))).toEqual(['team', 'bring-data'])
+    expect(ids(stepsFor(f))).toEqual([...PERSONAL, 'team', 'bring-data'])
+  })
+
+  it('either part runs alone: the workspace part for an admin whose own part is done, and nothing of theirs again', () => {
+    const f = facts({ isAdmin: true, personalPending: false, setup: setupState() })
+    expect(ids(stepsFor(f))).toEqual(['team', 'bring-data'])
+    const settled = facts({ personalPending: false })
+    expect(ids(stepsFor(settled))).toEqual(['areas'])
+    expect(ids(personalSteps(settled))).toEqual(PERSONAL)
+  })
+})
+
 describe('Finish setting up', () => {
   it('lists only what is still open, from real state', () => {
     expect(ids(pendingSteps(facts({ isAdmin: true, setup: setupState() })))).toEqual([
       'notifications', 'phone', 'requests', 'team',
     ])
+  })
+
+  it('still lists the workspace facts that are open after another admin walked that part', () => {
+    const f = facts({ isAdmin: true, setup: setupState({ setUpAt: '2026-12-29T09:00:00Z' }) })
+    expect(ids(pendingSteps(f))).toEqual(['notifications', 'phone', 'requests', 'team'])
   })
 
   it('drops each row when the thing it names is true', () => {

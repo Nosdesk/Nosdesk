@@ -14867,6 +14867,7 @@ setup-flow-bring-data-fresh = Je pars de zéro
 
 setup-flow-areas-title = Votre service d'assistance
 setup-flow-areas-body = Voici ce qu'il contient. Tout reste dans la barre latérale, à portée de main quand vous en avez besoin.
+setup-flow-areas-body-set-up = Votre équipe a déjà configuré cet espace de travail. Voici ce qu'il contient, et tout reste dans la barre latérale pour quand vous en aurez besoin.
 setup-flow-areas-home = Votre journée : ce qui vous attend, ce qui est dû et ce qui est nouveau
 setup-flow-areas-tickets = Toutes les demandes, par e-mail, par le formulaire ou saisies
 setup-flow-areas-projects = Les travaux plus importants, découpés en tickets
