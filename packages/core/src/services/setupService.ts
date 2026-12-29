@@ -46,6 +46,9 @@ export type SetupDelivery = 'in_app' | 'email' | 'push'
 export interface SetupState {
   /** No tickets and nothing imported. */
   untouched: boolean
+  /** When the first admin finished or left the workspace part of the setup
+   *  flow; null until then. Absent from an answer cached before it existed. */
+  workspace_setup_at?: string | null
   email: {
     addresses: SetupAddress[]
     /** Null when outgoing mail would wait for a sending address. */
@@ -106,5 +109,11 @@ export const setupService = {
   async get(): Promise<SetupState> {
     const { data } = await apiClient.get<SetupState>('/admin/setup')
     return data
+  },
+  /** Records that an admin finished or left the workspace part of the setup
+   *  flow. The first stamp stays; the answer is it. */
+  async markWorkspaceDone(): Promise<string> {
+    const { data } = await apiClient.post<{ workspace_setup_at: string }>('/admin/setup/workspace-done')
+    return data.workspace_setup_at
   },
 }

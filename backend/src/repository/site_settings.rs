@@ -122,6 +122,21 @@ pub fn update_site_settings(
         .get_result(conn)
 }
 
+// sync-audit-only: Workspace settings; covered by the audit_log trigger on site_settings, sync clients don't subscribe
+/// Stamp the pinned workspace's setup as done, once: the first call writes
+/// now, and every later one keeps the first stamp. Returns the stamp.
+pub fn mark_workspace_set_up(
+    conn: &mut DbConnection,
+) -> QueryResult<chrono::DateTime<chrono::Utc>> {
+    ensure_row(conn)?;
+    diesel::update(site_settings::table.filter(site_settings::workspace_setup_at.is_null()))
+        .set(site_settings::workspace_setup_at.eq(diesel::dsl::now))
+        .execute(conn)?;
+    site_settings::table
+        .select(site_settings::workspace_setup_at.assume_not_null())
+        .first(conn)
+}
+
 /// The name a workspace's `site_settings.app_name` starts with (the column
 /// default). A row still holding it has never been named.
 pub const DEFAULT_APP_NAME: &str = "Nosdesk";

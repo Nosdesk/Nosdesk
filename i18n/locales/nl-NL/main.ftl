@@ -14858,6 +14858,7 @@ setup-flow-bring-data-fresh = Ik begin opnieuw
 
 setup-flow-areas-title = Je helpdesk
 setup-flow-areas-body = Dit zit erin. Alles blijft in de zijbalk staan, zodat het er is wanneer je het nodig hebt.
+setup-flow-areas-body-set-up = Je team heeft deze werkruimte al ingericht. Dit zit erin, en alles blijft in de zijbalk staan voor als je het nodig hebt.
 setup-flow-areas-home = Je dag: wat op je wacht, wat moet en wat nieuw is
 setup-flow-areas-tickets = Elk verzoek, via e-mail, het formulier of zelf geschreven
 setup-flow-areas-projects = Grotere klussen, opgedeeld in tickets

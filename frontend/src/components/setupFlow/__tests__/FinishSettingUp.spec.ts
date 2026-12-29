@@ -29,7 +29,7 @@ import FinishSettingUp from '../FinishSettingUp.vue'
 
 const phone: SetupFlowStep = {
   id: 'phone',
-  audience: 'everyone',
+  part: 'personal',
   icon: 'bell',
   titleKey: 'setup-flow-phone-title',
   bodyKey: 'setup-flow-phone-body',

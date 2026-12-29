@@ -1,5 +1,12 @@
 /**
- * Whether a person is offered the setup flow on landing.
+ * Whether a person is offered the setup flow on landing, in its two parts
+ * (`setupFlowSteps.ts`): their own, once per account, and the workspace's,
+ * once per workspace for the first admin to get there.
+ *
+ * The workspace part is stamped on the workspace
+ * (`site_settings.workspace_setup_at`, `POST /api/admin/setup/workspace-done`)
+ * when an admin finishes or leaves a walk that offered it; after that no
+ * admin is walked through it again (`workspacePartOffered`).
  *
  * The flow runs once per account: until the person finishes it or leaves it
  * ("Skip setup"), their own session says it's pending
@@ -16,6 +23,8 @@
  */
 import userService from '@/services/userService'
 import { logger } from '@nosdesk/core/utils/logger'
+import { setupService } from '@nosdesk/core/services/setupService'
+import { workspaceStepsOffered } from './setupFlowSteps'
 
 export interface SetupFlowPerson {
   uuid: string
@@ -94,4 +103,70 @@ export async function recordSetupFlowDone(person: SetupFlowPerson): Promise<void
 export function carryOverLegacySetupFlowMark(person: SetupFlowPerson): void {
   if (person.setup_flow_pending !== true || !hasLegacySetupFlowMark(person.uuid)) return
   void recordSetupFlowDone(person)
+}
+
+/** Whether the workspace part is still offered, per workspace, as last
+ *  read this session. Only an admin reads it, and once it says no it is
+ *  never asked again: the stamp is never taken back, so a no is also kept in
+ *  this browser and a later landing doesn't wait on Setup to learn it. */
+const workspacePart = new Map<string, boolean>()
+const DONE_PREFIX = 'nosdesk-workspace-set-up:'
+
+function rememberWorkspaceDone(key: string): void {
+  workspacePart.set(key, false)
+  try {
+    localStorage.setItem(`${DONE_PREFIX}${key}`, '1')
+  } catch {
+    // This session still remembers it.
+  }
+}
+
+function knownWorkspaceDone(key: string): boolean {
+  if (workspacePart.get(key) === false) return true
+  try {
+    return localStorage.getItem(`${DONE_PREFIX}${key}`) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** Whether an admin landing in `workspace` is offered the workspace part:
+ *  nobody has walked it and the workspace is untouched. Reads Setup once a
+ *  session while it is still offered; a failed read offers nothing. */
+export async function workspacePartOffered(workspace: string | null): Promise<boolean> {
+  const key = workspace ?? '-'
+  if (knownWorkspaceDone(key)) return false
+  try {
+    const setup = await setupService.get()
+    const offered = workspaceStepsOffered({
+      isAdmin: true,
+      personalPending: false,
+      inApp: false,
+      notificationPermission: 'unsupported',
+      setup,
+    })
+    if (offered) workspacePart.set(key, true)
+    else rememberWorkspaceDone(key)
+    return offered
+  } catch {
+    return false
+  }
+}
+
+/** Stamp the workspace part as done for `workspace`: an admin finished or
+ *  left a walk that offered it. Stops the offer here at once. */
+export async function recordWorkspaceSetUp(workspace: string | null): Promise<void> {
+  rememberWorkspaceDone(workspace ?? '-')
+  try {
+    await setupService.markWorkspaceDone()
+  } catch (error) {
+    // The next admin may be walked through it again, which is the lesser
+    // harm; the offer stays off in this session.
+    logger.warn('Could not record the workspace setup as done', { error })
+  }
+}
+
+/** For tests: forget what this session read. */
+export function forgetWorkspacePart(): void {
+  workspacePart.clear()
 }

@@ -12940,6 +12940,7 @@ setup-flow-bring-data-fresh = I'm starting fresh
 
 setup-flow-areas-title = Your helpdesk
 setup-flow-areas-body = Here's what's in it. Everything stays in the sidebar, so it's there when you need it.
+setup-flow-areas-body-set-up = Your team has already set up this workspace. Here's what's in it, and it all stays in the sidebar for when you need it.
 setup-flow-areas-home = Your day: what needs you, what's due and what's new
 setup-flow-areas-tickets = Every request, from email, the form or written in
 setup-flow-areas-projects = Bigger pieces of work, broken into tickets

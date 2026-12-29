@@ -301,7 +301,10 @@ async fn regional_config_routes_registered() {
 async fn workspace_setup_config_routes_registered() {
     assert_config_registers(
         crate::handlers::workspace_setup::config,
-        &[("GET", "/admin/setup")],
+        &[
+            ("GET", "/admin/setup"),
+            ("POST", "/admin/setup/workspace-done"),
+        ],
     )
     .await;
 }

@@ -117,6 +117,10 @@ pub struct SiteSettings {
     /// `manual`. `None` follows the deployment. Read through
     /// [`crate::services::exchange_rates::source_of`], never directly.
     pub exchange_rates: Option<String>,
+    /// When the workspace part of the setup flow was done, by the first admin
+    /// to finish or leave it. `None` offers it to the next admin who lands.
+    /// Written only by [`crate::repository::site_settings::mark_workspace_set_up`].
+    pub workspace_setup_at: Option<DateTime<Utc>>,
 }
 
 impl SiteSettings {

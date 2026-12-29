@@ -26,7 +26,10 @@ use crate::services::notifications::types::NotificationTypeCode;
 use crate::utils::rbac::require_workspace_role;
 
 pub fn config(cfg: &mut web::ServiceConfig) {
-    cfg.route("/admin/setup", web::get().to(get_setup));
+    cfg.route("/admin/setup", web::get().to(get_setup)).route(
+        "/admin/setup/workspace-done",
+        web::post().to(mark_workspace_done),
+    );
 }
 
 /// How Setup knows what a section says (05 section 1, "Say how we know").
@@ -241,6 +244,9 @@ pub struct SetupResponse {
     /// No tickets and nothing imported: the page offers bringing a helpdesk
     /// in, once, under its title.
     pub untouched: bool,
+    /// When the first admin finished or left the workspace part of the setup
+    /// flow; null offers it to the next admin who lands while `untouched`.
+    pub workspace_setup_at: Option<DateTime<Utc>>,
     pub email: EmailSection,
     pub notifications: NotificationsSection,
     pub mobile_app: MobileAppSection,
@@ -407,6 +413,7 @@ fn read(
 
     Ok(SetupResponse {
         untouched,
+        workspace_setup_at: settings.workspace_setup_at,
         email,
         notifications: NotificationsSection {
             new_request_delivery,
@@ -469,4 +476,29 @@ pub async fn get_setup(
             ApiError::Internal("Failed to load setup".into())
         })?;
     Ok(HttpResponse::Ok().json(body))
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceDone {
+    pub workspace_setup_at: DateTime<Utc>,
+}
+
+/// `POST /api/admin/setup/workspace-done`: a workspace admin finished or left
+/// the workspace part of the setup flow. The first stamp stays; a repeat
+/// answers with it. A person's act, so an API token can't make it.
+pub async fn mark_workspace_done(
+    mut tc: TenantConn,
+    req: HttpRequest,
+) -> actix_web::Result<HttpResponse> {
+    crate::extractors::refuse_api_token(&req)?;
+    require_workspace_role(&req, WorkspaceRole::Admin)?;
+    let at = tc
+        .run(crate::repository::site_settings::mark_workspace_set_up)
+        .map_err(|e| {
+            tracing::error!(error = ?e, "setup: marking the workspace set up failed");
+            ApiError::Internal("Failed to record the workspace setup".into())
+        })?;
+    Ok(HttpResponse::Ok().json(WorkspaceDone {
+        workspace_setup_at: at,
+    }))
 }

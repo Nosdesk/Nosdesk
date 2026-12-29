@@ -4,7 +4,9 @@
 //! channel, a ticket, a pending invite, the viewer's phone and the request
 //! form each show up where the page reads them, and another workspace's
 //! never do. New requests wait in Triage until a live rule assigns them, and
-//! a routing rule that couldn't assign says so for a week.
+//! a routing rule that couldn't assign says so for a week. The workspace
+//! part of the setup flow is stamped once, by its first admin, and every
+//! workspace that existed before the stamp counts as set up.
 
 use actix_web::dev::Service;
 use actix_web::http::StatusCode;
@@ -62,6 +64,32 @@ fn seed(db: &common::TestDb) -> Fixture {
 }
 
 async fn call(pool: &TestPool, ws: &WorkspaceSeed, viewer: Uuid) -> (StatusCode, Value) {
+    send(
+        pool,
+        ws,
+        viewer,
+        http_test::TestRequest::get().uri("/api/admin/setup"),
+    )
+    .await
+}
+
+/// `POST /api/admin/setup/workspace-done` as `viewer`.
+async fn mark_done(pool: &TestPool, ws: &WorkspaceSeed, viewer: Uuid) -> (StatusCode, Value) {
+    send(
+        pool,
+        ws,
+        viewer,
+        http_test::TestRequest::post().uri("/api/admin/setup/workspace-done"),
+    )
+    .await
+}
+
+async fn send(
+    pool: &TestPool,
+    ws: &WorkspaceSeed,
+    viewer: Uuid,
+    req: http_test::TestRequest,
+) -> (StatusCode, Value) {
     let claims = Claims {
         sub: viewer.to_string(),
         name: "Viewer".to_string(),
@@ -97,7 +125,6 @@ async fn call(pool: &TestPool, ws: &WorkspaceSeed, viewer: Uuid) -> (StatusCode,
             .service(web::scope("/api").configure(backend::handlers::workspace_setup::config)),
     )
     .await;
-    let req = http_test::TestRequest::get().uri("/api/admin/setup");
     let resp = http_test::call_service(&app, req.to_request()).await;
     let status = resp.status();
     let body = http_test::read_body(resp).await;
@@ -677,5 +704,72 @@ async fn a_routing_rule_that_couldnt_assign_says_so_for_a_week() {
     let s = setup(&f, &f.ws).await;
     for r in goes_to(&s)["rules"].as_array().expect("rules") {
         assert_eq!(r["failed_recently"], Value::Null, "{r}");
+    }
+}
+
+#[actix_web::test]
+async fn the_first_admin_marks_the_workspace_set_up_once_and_nobody_else_can() {
+    let db = common::TestDb::new();
+    let f = seed(&db);
+
+    let s = setup(&f, &f.ws).await;
+    assert_eq!(
+        s["workspace_setup_at"],
+        Value::Null,
+        "a new workspace isn't"
+    );
+
+    let (status, _) = mark_done(&f.pool, &f.ws, f.agent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an agent can't");
+    assert_eq!(setup(&f, &f.ws).await["workspace_setup_at"], Value::Null);
+
+    let (status, first) = mark_done(&f.pool, &f.ws, f.ws.admin_uuid).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let stamp = first["workspace_setup_at"].clone();
+    assert!(stamp.is_string(), "{first}");
+    assert_eq!(setup(&f, &f.ws).await["workspace_setup_at"], stamp);
+
+    // A second admin, or the same one again, keeps the first stamp.
+    let (status, again) = mark_done(&f.pool, &f.ws, f.ws.admin_uuid).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["workspace_setup_at"], stamp);
+
+    // Another workspace is its own.
+    assert_eq!(setup(&f, &f.other).await["workspace_setup_at"], Value::Null);
+}
+
+const UP: &str = include_str!("../../migrations/2026-12-30-000000_workspace_setup_at/up.sql");
+
+#[test]
+fn every_workspace_that_exists_when_the_column_lands_counts_as_set_up() {
+    use diesel::connection::SimpleConnection;
+    let db = common::TestDb::new();
+    let f = seed(&db);
+    // Both workspaces have their settings row before the backfill runs.
+    for ws in [&f.ws, &f.other] {
+        run_in_workspace(&f.pool, REF, ws.workspace_id, |c| {
+            backend::repository::site_settings::get_site_settings(c).map(|_| ())
+        })
+        .expect("settings row");
+    }
+    let start = UP
+        .find("ALTER TABLE public.site_settings DISABLE TRIGGER")
+        .expect("the backfill");
+    let mut conn = db.conn();
+    conn.batch_execute(&UP[start..]).expect("run the backfill");
+
+    use backend::schema::site_settings as ss;
+    let rows: Vec<(
+        chrono::DateTime<chrono::Utc>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    )> = ss::table
+        .select((ss::created_at, ss::workspace_setup_at))
+        .load(&mut conn)
+        .expect("settings rows");
+    assert!(rows.len() >= 2, "{rows:?}");
+    for (created, stamp) in rows {
+        // The row's creation time, never the clock, so an upgrade in place
+        // and an upgrade restore give the same rows.
+        assert_eq!(stamp, Some(created));
     }
 }
