@@ -228,7 +228,7 @@ async function retry(): Promise<void> {
       </div>
 
       <!-- This workspace: its own switches. -->
-      <SectionCard content-padding="">
+      <SectionCard content-padding="" data-setting-anchor="places-workspace">
         <template #title>{{ t('admin-places-workspace-heading') }}</template>
         <div class="flex flex-col divide-y divide-subtle">
           <div class="px-4 py-2" data-testid="admin-places-map">
@@ -287,7 +287,7 @@ async function retry(): Promise<void> {
       </SectionCard>
 
       <!-- This server: read only, as set at startup. -->
-      <SectionCard content-padding="">
+      <SectionCard content-padding="" data-setting-anchor="places-server">
         <template #title>{{ t('admin-places-server-heading') }}</template>
         <dl class="flex flex-col divide-y divide-subtle">
           <div class="admin-row" data-testid="admin-places-server-maps">
@@ -355,6 +355,7 @@ async function retry(): Promise<void> {
       <!-- Address packs: what search reads, and their licences. -->
       <SectionCard
         v-if="server.enabled && places?.location_enabled"
+        data-setting-anchor="places-packs"
         content-padding=""
         action-to="/places/credits"
         :action-label="t('admin-places-credits-link')"
@@ -400,7 +401,7 @@ async function retry(): Promise<void> {
       </SectionCard>
 
       <!-- Placed on the map: the workspace's map, while it's on. -->
-      <SectionCard v-if="backfill" content-padding="">
+      <SectionCard v-if="backfill" content-padding="" data-setting-anchor="places-backfill">
         <template #title>{{ t('admin-places-backfill-heading') }}</template>
         <dl class="flex flex-col divide-y divide-subtle" data-testid="admin-places-backfill">
           <div class="admin-row">

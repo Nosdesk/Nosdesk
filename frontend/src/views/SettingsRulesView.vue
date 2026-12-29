@@ -206,16 +206,16 @@ async function setLive(rule: Rule, live: boolean): Promise<void> {
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <Button variant="secondary" size="sm" @click="openActivity" icon="history">
+          <Button variant="secondary" size="sm" data-setting-anchor="rules-activity" @click="openActivity" icon="history">
             <span>{{ t('admin-rules-activity-cta') }}</span>
           </Button>
           <Button variant="secondary" size="sm" @click="openConflicts" icon="warning">
             <span>{{ t('admin-rules-conflicts-cta') }}</span>
           </Button>
-          <Button variant="secondary" size="sm" @click="startersOpen = true" icon="book">
+          <Button variant="secondary" size="sm" data-setting-anchor="rules-starters" @click="startersOpen = true" icon="book">
             <span>{{ t('admin-rules-starters-cta') }}</span>
           </Button>
-          <Button variant="primary" size="sm" @click="openCreate" icon="add">
+          <Button variant="primary" size="sm" data-setting-anchor="rules-new" @click="openCreate" icon="add">
             <span>{{ t('admin-rules-new-cta') }}</span>
           </Button>
         </div>

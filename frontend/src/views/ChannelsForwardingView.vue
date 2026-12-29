@@ -95,7 +95,7 @@ async function copyAddress() {
         v-else-if="forwardChannel?.forwarding_address"
         class="flex flex-col gap-6"
       >
-        <div class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-4">
+        <div class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-4" data-setting-anchor="channels-forwarding-address">
           <div class="flex flex-col gap-1">
             <h2 class="text-lg font-semibold text-primary">{{ t('admin-channels-forwarding-address-heading') }}</h2>
             <p class="text-sm text-secondary">{{ t('admin-channels-forwarding-address-description') }}</p>

@@ -7,7 +7,7 @@
       </div>
 
       <!-- Export Section -->
-      <div class="bg-surface border border-default rounded-xl">
+      <div class="bg-surface border border-default rounded-xl" data-setting-anchor="backup-create">
         <div class="p-3 sm:p-4 flex flex-col gap-3 sm:gap-4">
           <!-- Header row with icon -->
           <div class="flex flex-row items-start gap-3">
@@ -73,7 +73,7 @@
       </div>
 
       <!-- Recent Backups Section -->
-      <div class="bg-surface border border-default rounded-xl">
+      <div class="bg-surface border border-default rounded-xl" data-setting-anchor="backup-recent">
         <div class="p-3 sm:p-4 flex flex-col gap-3 sm:gap-4">
           <!-- Header -->
           <div class="flex flex-row items-center justify-between gap-3">

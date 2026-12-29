@@ -100,6 +100,7 @@ function issueUrl(row: BugReportRow): string {
           v-model="filter"
           :options="filterOptions"
           :aria-label="t('admin-bug-reports-filter-label')"
+          data-setting-anchor="bug-reports-filter"
           class="self-start"
         />
 

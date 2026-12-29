@@ -72,6 +72,7 @@ async function choose(next: string): Promise<void> {
 
 <template>
   <section
+    data-setting-anchor="asset-currency"
     v-if="settings.data.value"
     class="flex flex-col gap-3 bg-surface border border-default rounded-lg p-4"
   >

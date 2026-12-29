@@ -163,7 +163,7 @@ async function copy(text: string): Promise<void> {
         </div>
       </form>
 
-      <section v-if="snippet" class="flex flex-col gap-2 bg-surface border border-default rounded-xl p-6">
+      <section v-if="snippet" class="flex flex-col gap-2 bg-surface border border-default rounded-xl p-6" data-setting-anchor="widget-install">
         <h2 class="text-base font-semibold text-primary">{{ t('widget-admin-install-title') }}</h2>
         <p class="text-sm text-secondary">{{ t('widget-admin-install-hint') }}</p>
         <div class="flex items-center gap-2">
@@ -172,7 +172,7 @@ async function copy(text: string): Promise<void> {
         </div>
       </section>
 
-      <section v-if="settings.data.value" class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6">
+      <section v-if="settings.data.value" class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6" data-setting-anchor="widget-secret">
         <h2 class="text-base font-semibold text-primary">{{ t('widget-admin-secret-title') }}</h2>
         <p class="text-sm text-secondary">{{ t('widget-admin-secret-hint') }}</p>
         <div v-if="newSecret" class="flex flex-col gap-2">

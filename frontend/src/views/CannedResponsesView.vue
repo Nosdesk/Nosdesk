@@ -189,10 +189,10 @@ function relativeTime(iso: string): string {
           </p>
         </div>
         <div class="flex items-center gap-2 self-start sm:self-auto">
-          <Button variant="secondary" icon="document" @click="openStarters">
+          <Button variant="secondary" icon="document" data-setting-anchor="saved-replies-starters" @click="openStarters">
             {{ $t('admin-canned-responses-browse-starters') }}
           </Button>
-          <Button icon="add" @click="openCreate">
+          <Button icon="add" data-setting-anchor="saved-replies-new" @click="openCreate">
             {{ $t('admin-canned-responses-create') }}
           </Button>
         </div>

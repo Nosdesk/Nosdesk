@@ -44,6 +44,7 @@
         <div
           v-if="channel"
           class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-4"
+          data-setting-anchor="channels-email-status"
         >
           <div class="flex items-start justify-between gap-4 flex-wrap">
             <div class="flex flex-col gap-1">
@@ -111,6 +112,7 @@
              bottom differs. -->
         <form
           class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-6"
+          data-setting-anchor="channels-email-mailbox"
           @submit.prevent="save()"
         >
           <div class="flex flex-col gap-1">

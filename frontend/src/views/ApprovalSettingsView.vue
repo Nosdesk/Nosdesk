@@ -93,7 +93,7 @@ async function save(): Promise<void> {
         class="flex flex-col gap-6 bg-surface border border-default rounded-xl p-6"
         @submit.prevent="save"
       >
-        <div class="flex flex-col gap-1.5">
+        <div class="flex flex-col gap-1.5" data-setting-anchor="approvals-display">
           <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('approval-settings-display-label') }}</span>
           <SegmentedControl v-model="display" :options="displayOptions" :aria-label="t('approval-settings-display-label')" />
           <p class="text-xs text-secondary">
@@ -101,13 +101,13 @@ async function save(): Promise<void> {
           </p>
         </div>
 
-        <div class="flex flex-col gap-1.5">
+        <div class="flex flex-col gap-1.5" data-setting-anchor="approvals-skip">
           <span class="text-xs font-medium text-tertiary uppercase tracking-wide">{{ t('approval-settings-skip-label') }}</span>
           <SegmentedControl v-model="skipBy" :options="skipOptions" :aria-label="t('approval-settings-skip-label')" />
           <p class="text-xs text-secondary">{{ t('approval-settings-skip-hint') }}</p>
         </div>
 
-        <div class="flex flex-col gap-3">
+        <div class="flex flex-col gap-3" data-setting-anchor="approvals-auto">
           <ToggleSwitch
             v-model="autoApprove"
             :label="t('approval-settings-auto-label')"

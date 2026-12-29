@@ -44,7 +44,7 @@ const loadError = computed(() => {
 
       <AlertMessage v-if="loadError && rows.length === 0" type="error" :message="loadError" />
 
-      <section class="rounded border border-default bg-surface p-3 inline-flex items-baseline gap-2 self-start">
+      <section class="rounded border border-default bg-surface p-3 inline-flex items-baseline gap-2 self-start" data-setting-anchor="unrouted-count">
         <span class="text-2xl font-semibold">{{ count7d }}</span>
         <span class="text-xs text-secondary uppercase tracking-wide">{{ t('admin-unrouted-count-label') }}</span>
       </section>

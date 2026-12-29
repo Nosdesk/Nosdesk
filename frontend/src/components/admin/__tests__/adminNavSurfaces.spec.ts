@@ -111,6 +111,20 @@ describe('searching settings from the sidebar', () => {
     expect(router.push).toHaveBeenCalledWith('/admin/regional#regional-currency')
   })
 
+  it('shows what the words matched, then related settings with why they are there', async () => {
+    const w = mountWithProviders(AdminSidebar)
+    mounted.push(w)
+    await w.find('input').setValue('email')
+    const related = w.find('[data-test="settings-search-group-related"]')
+    expect(related.exists()).toBe(true)
+    expect(related.text()).toContain('settings-search-group-related')
+    const mailbox = related.find('[data-test="settings-search-result-setting:channels-email-mailbox"]')
+    expect(mailbox.text()).toContain('settings-topic-reason-inbound')
+    // A match is never offered again as related.
+    expect(related.find('[data-test="settings-search-result-page:/admin/email"]').exists()).toBe(false)
+    expect(w.find('[data-test="settings-search-group-matches"] [data-test="settings-search-result-page:/admin/email"]').exists()).toBe(true)
+  })
+
   it('says when nothing matches and offers the search of everything', async () => {
     const w = mountWithProviders(AdminSidebar)
     mounted.push(w)

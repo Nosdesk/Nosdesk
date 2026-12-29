@@ -84,7 +84,7 @@ const confirmForce = () => persist(true);
 
       <AlertMessage v-if="loadError" type="error" :message="loadError" />
 
-      <div v-if="!isLoading" class="bg-surface border border-default rounded-lg p-4">
+      <div v-if="!isLoading" class="bg-surface border border-default rounded-lg p-4" data-setting-anchor="user-fields-schema">
         <AttributeEditor v-model="schema" />
       </div>
     </div>

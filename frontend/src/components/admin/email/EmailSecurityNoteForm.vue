@@ -83,6 +83,7 @@ async function saveSecurityNote() {
   <AlertMessage v-if="loadFailed" type="error" :message="$t('admin-branding-error-load')" />
   <form
     v-else-if="brandingConfig"
+    data-setting-anchor="email-security-note"
     class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-6"
     @submit.prevent="saveSecurityNote"
   >

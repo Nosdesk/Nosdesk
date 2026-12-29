@@ -431,7 +431,7 @@ function clearFilters() {
       </button>
     </header>
 
-    <section class="flex flex-col gap-3">
+    <section class="flex flex-col gap-3" data-setting-anchor="audit-log">
       <!-- Tier chips -->
       <div class="flex flex-wrap gap-1">
         <button

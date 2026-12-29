@@ -443,7 +443,7 @@ onMounted(() => {
             <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ $t('admin-categories-title') }}</h1>
             <p class="text-secondary mt-1">{{ $t('admin-categories-description') }}</p>
           </div>
-          <Button size="sm" icon="add" class="self-start sm:self-auto" @click="openCreateModal">
+          <Button size="sm" icon="add" class="self-start sm:self-auto" data-setting-anchor="categories-new" @click="openCreateModal">
             {{ $t('admin-categories-new') }}
           </Button>
         </div>

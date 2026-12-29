@@ -231,6 +231,7 @@ const gridColumns = computed(
         <SectionCard
           v-for="group in groupedDefaults"
           :key="group.category"
+          :data-setting-anchor="`notification-defaults-${group.category}`"
           content-padding="p-4 sm:p-6"
         >
           <template #leading>

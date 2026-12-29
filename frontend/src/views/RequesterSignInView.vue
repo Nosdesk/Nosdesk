@@ -134,6 +134,7 @@ async function copyRedirect(): Promise<void> {
       <form
         v-if="state.data.value"
         class="flex flex-col gap-5 bg-surface border border-default rounded-xl p-6"
+        data-setting-anchor="requester-sso-provider"
         @submit.prevent="save"
       >
         <div class="flex flex-col gap-1.5">

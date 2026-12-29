@@ -195,7 +195,7 @@ watch(
       </Skeleton>
 
       <!-- Provider list -->
-      <div v-else class="flex flex-col gap-4">
+      <div v-else class="flex flex-col gap-4" data-setting-anchor="auth-providers-list">
         <div v-for="provider in providers" :key="provider.id"
              class="bg-surface border border-default rounded-xl hover:border-strong transition-colors">
 

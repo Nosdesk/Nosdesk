@@ -6,13 +6,17 @@
  * everything, or to asking for it.
  *
  * The list is the listbox a `SettingsSearch` input controls; pointer and
- * keyboard both choose through `search.open`.
+ * keyboard both choose through `search.open`. It has two groups: what the
+ * words matched, then "Related", the settings a topic the query names
+ * suggests ("email" offers inbound and outbound mail), each saying why.
  */
 import { useFluent } from 'fluent-vue'
 import { useRouter } from 'vue-router'
 import Icon from '@/components/common/Icon.vue'
 import { useGlobalSearch } from '@/composables/useGlobalSearch'
 import { helpLocation } from '@/router/helpRoute'
+import { computed } from 'vue'
+import type { SettingsSearchResult } from './settingsIndex'
 import type { SettingsSearch } from './useSettingsSearch'
 
 const props = withDefaults(defineProps<{ search: SettingsSearch; compact?: boolean }>(), {
@@ -27,6 +31,24 @@ function crumbs(areaKey: string, placeKey: string): string {
   const area = fluent.$t(areaKey)
   const place = fluent.$t(placeKey)
   return area === place ? area : `${area} › ${place}`
+}
+
+/** The two groups, each result with its place in the flat list the keys
+ *  move through. */
+const groups = computed(() => {
+  const all = props.search.results.value.map((result, index) => ({ result, index }))
+  const start = props.search.relatedStart.value
+  const matches = start < 0 ? all : all.slice(0, start)
+  const related = start < 0 ? [] : all.slice(start)
+  return [
+    { key: 'matches', labelKey: 'settings-search-group-matches', items: matches, showLabel: false },
+    { key: 'related', labelKey: 'settings-search-group-related', items: related, showLabel: true },
+  ].filter((g) => g.items.length > 0)
+})
+
+function secondLine(result: SettingsSearchResult): string {
+  const where = crumbs(result.entry.areaKey, result.entry.placeKey)
+  return result.related ? `${fluent.$t(result.related.reasonKey)} · ${where}` : where
 }
 
 function searchEverything(): void {
@@ -48,49 +70,71 @@ function askForIt(): void {
       {{ $t('settings-search-count', { count: search.results.value.length }) }}
     </p>
 
-    <ul
+    <div
       v-if="search.results.value.length > 0"
       :id="search.listId"
       role="listbox"
       :aria-label="$t('settings-search-results-label')"
       class="flex flex-col"
-      :class="compact ? 'gap-0.5' : 'bg-surface border border-default rounded-xl overflow-hidden divide-y divide-default'"
+      :class="compact ? 'gap-2' : 'gap-4'"
     >
-      <li
-        v-for="(result, i) in search.results.value"
-        :id="search.optionId(i)"
-        :key="result.entry.id"
-        role="option"
-        :aria-selected="search.activeIndex.value === i"
-        class="flex items-center gap-3 cursor-pointer"
-        :class="[
-          compact ? 'px-2.5 py-2 rounded-lg' : 'px-4 py-3',
-          search.activeIndex.value === i ? 'bg-surface-hover' : 'hover:bg-surface-hover',
-        ]"
-        :data-test="`settings-search-result-${result.entry.id}`"
-        @mousedown.prevent
-        @mouseenter="search.setActive(i)"
-        @click="search.open(result.entry)"
+      <div
+        v-for="group in groups"
+        :key="group.key"
+        role="group"
+        :aria-labelledby="`${search.listId}-${group.key}`"
+        class="flex flex-col gap-1"
+        :data-test="`settings-search-group-${group.key}`"
       >
+        <!-- The matches need no heading; it would say only "results". -->
         <span
-          v-if="!compact"
-          class="flex-shrink-0 h-8 w-8 rounded-lg flex items-center justify-center bg-accent/15 text-accent-on-tint"
+          :id="`${search.listId}-${group.key}`"
+          role="presentation"
+          class="text-2xs font-semibold uppercase tracking-wider text-tertiary"
+          :class="[group.showLabel ? '' : 'sr-only', compact ? 'px-2.5' : 'px-1']"
         >
-          <Icon :name="result.entry.icon" />
+          {{ $t(group.labelKey) }}
         </span>
-        <span class="flex-1 min-w-0 flex flex-col">
-          <span class="text-sm font-medium text-primary [overflow-wrap:anywhere]">{{ $t(result.entry.titleKey) }}</span>
-          <span class="text-xs text-secondary [overflow-wrap:anywhere]">
-            {{ crumbs(result.entry.areaKey, result.entry.placeKey) }}
-          </span>
-        </span>
-        <Icon
-          :name="result.entry.route ? 'chevronRight' : 'openExternal'"
-          size="sm"
-          class="flex-shrink-0 text-tertiary"
-        />
-      </li>
-    </ul>
+        <ul
+          role="presentation"
+          class="flex flex-col"
+          :class="compact ? 'gap-0.5' : 'bg-surface border border-default rounded-xl overflow-hidden divide-y divide-default'"
+        >
+          <li
+            v-for="{ result, index } in group.items"
+            :id="search.optionId(index)"
+            :key="result.entry.id"
+            role="option"
+            :aria-selected="search.activeIndex.value === index"
+            class="flex items-center gap-3 cursor-pointer"
+            :class="[
+              compact ? 'px-2.5 py-2 rounded-lg' : 'px-4 py-3',
+              search.activeIndex.value === index ? 'bg-surface-hover' : 'hover:bg-surface-hover',
+            ]"
+            :data-test="`settings-search-result-${result.entry.id}`"
+            @mousedown.prevent
+            @mouseenter="search.setActive(index)"
+            @click="search.open(result.entry)"
+          >
+            <span
+              v-if="!compact"
+              class="flex-shrink-0 h-8 w-8 rounded-lg flex items-center justify-center bg-accent/15 text-accent-on-tint"
+            >
+              <Icon :name="result.entry.icon" />
+            </span>
+            <span class="flex-1 min-w-0 flex flex-col">
+              <span class="text-sm font-medium text-primary [overflow-wrap:anywhere]">{{ $t(result.entry.titleKey) }}</span>
+              <span class="text-xs text-secondary [overflow-wrap:anywhere]">{{ secondLine(result) }}</span>
+            </span>
+            <Icon
+              :name="result.entry.route ? 'chevronRight' : 'openExternal'"
+              size="sm"
+              class="flex-shrink-0 text-tertiary"
+            />
+          </li>
+        </ul>
+      </div>
+    </div>
 
     <!-- Nothing found: say so, and keep the words moving. -->
     <div

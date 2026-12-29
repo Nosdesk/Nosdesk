@@ -88,7 +88,7 @@ const archiveLabel = (job: WorkspaceImportJob) => job.archive.name || job.report
 </script>
 
 <template>
-  <SectionCard content-padding="" data-test="hub-recent-imports">
+  <SectionCard content-padding="" data-test="hub-recent-imports" data-setting-anchor="data-import-history">
     <template #title>{{ $t('import-history-title') }}</template>
     <p v-if="query.error.value" class="px-3 py-3 text-sm text-secondary">
       {{ $t('import-history-load-failed') }}

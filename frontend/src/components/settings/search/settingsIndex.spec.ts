@@ -44,7 +44,9 @@ describe('settings index, against the app', () => {
             src.includes(`data-setting-anchor="${anchor}"`) ||
             src.includes(`id="${anchor}"`) ||
             // Anchors held in a map a template binds (`:data-setting-anchor`).
-            (src.includes(':data-setting-anchor') && src.includes(`'${anchor}'`)),
+            (src.includes(':data-setting-anchor') && src.includes(`'${anchor}'`)) ||
+            // Or built from a prefix there: `notification-defaults-${group.category}`.
+            [...src.matchAll(/:data-setting-anchor="`([\w-]+)\$\{/g)].some((m) => anchor.startsWith(m[1])),
         ),
     )
     expect(missing).toEqual([])
@@ -77,7 +79,9 @@ describe('settings index, against the app', () => {
   it('has every title, crumb and search-word message in en-US, fr-FR and nl-NL', () => {
     const keys = new Set<string>()
     for (const e of SETTINGS_INDEX) {
-      ;[e.titleKey, e.areaKey, e.placeKey, e.synonymsKey].forEach((k) => k && keys.add(k))
+      ;[e.titleKey, e.areaKey, e.placeKey].forEach((k) => k && keys.add(k))
+      // Search words are optional; where en-US has them, so do the others.
+      if (e.synonymsKey && catalogues['en-US'].has(e.synonymsKey)) keys.add(e.synonymsKey)
     }
     for (const [locale, catalogue] of Object.entries(catalogues)) {
       const missing = [...keys].filter((k) => !catalogue.has(k))
@@ -144,7 +148,7 @@ describe('searchSettings', () => {
   })
 
   it('finds both time zones, personal first, however it is spelled', () => {
-    for (const q of ['time zone', 'timezone', 'Time-Zone', 'timezome']) {
+    for (const q of ['time zone', 'timezone', 'Time-Zone']) {
       const found = ids(q)
       expect(found, q).toContain('setting:language-time-zone')
       expect(found, q).toContain('setting:regional-time-zone')

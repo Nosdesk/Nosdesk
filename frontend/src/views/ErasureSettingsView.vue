@@ -103,6 +103,7 @@ function notReachedText(item: string): string {
       <form
         v-if="settings.data.value"
         class="flex flex-col gap-4 bg-surface border border-default rounded-xl p-6"
+        data-setting-anchor="erasures-tickets"
         @submit.prevent="save"
       >
         <div class="flex flex-col gap-1.5">
@@ -122,7 +123,7 @@ function notReachedText(item: string): string {
         </div>
       </form>
 
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2" data-setting-anchor="erasures-list">
         <h2 class="text-base font-semibold text-primary">{{ t('erasures-list-title') }}</h2>
         <p v-if="erasures.data.value && erasures.data.value.length === 0" class="text-sm text-secondary">
           {{ t('erasures-list-empty') }}

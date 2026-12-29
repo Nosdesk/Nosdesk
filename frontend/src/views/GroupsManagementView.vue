@@ -238,6 +238,7 @@ const onPanelClose = () => {
             <p class="text-secondary text-sm sm:text-base mt-1">{{ $t('groups-mgmt-subtitle') }}</p>
           </div>
           <Button
+            data-setting-anchor="groups-new"
             @click="openCreateModal"
             size="sm"
             class="self-start sm:self-auto"

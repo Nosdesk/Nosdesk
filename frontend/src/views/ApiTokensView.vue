@@ -311,6 +311,7 @@ const revokeToken = async () => {
           <p class="text-secondary text-sm sm:text-base mt-1">{{ $t('admin-api-tokens-description') }}</p>
         </div>
         <Button
+          data-setting-anchor="api-tokens-new"
           @click="openCreateModal"
           size="sm"
           class="self-start sm:self-auto"

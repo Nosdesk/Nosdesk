@@ -96,7 +96,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-4">
+  <div class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-4" data-setting-anchor="system-info">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold text-primary">{{ $t('admin-system-info-title') }}</h2>
       <a
