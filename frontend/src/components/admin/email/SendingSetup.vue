@@ -156,7 +156,7 @@ async function sendTest() {
 </script>
 
 <template>
-  <section class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-6">
+  <section class="bg-surface border border-default rounded-xl p-6 flex flex-col gap-6" data-setting-anchor="email-sending">
     <div class="flex flex-col gap-1">
       <h2 class="text-lg font-semibold text-primary">{{ t('email-mode-heading') }}</h2>
       <p class="text-sm text-secondary">{{ t('email-mode-subtitle') }}</p>

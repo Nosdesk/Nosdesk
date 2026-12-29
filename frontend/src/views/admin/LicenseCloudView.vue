@@ -561,7 +561,7 @@ const relayLastSuccess = computed(() => {
 
         <!-- What a licence adds: only while there is none, and never as a gate
              on what already works. -->
-        <SectionCard v-if="!isLicensed && !details" content-padding="">
+        <SectionCard v-if="!isLicensed && !details" content-padding="" data-setting-anchor="license-compare">
           <template #title>{{ $t('admin-license-compare-title') }}</template>
           <!-- Table from sm up; stacked rows on a phone, where three columns
                wrap every cell word by word. -->
@@ -604,7 +604,7 @@ const relayLastSuccess = computed(() => {
         </SectionCard>
 
         <!-- Install a key -->
-        <SectionCard v-if="pasteOpen">
+        <SectionCard v-if="pasteOpen" data-setting-anchor="license-paste">
           <template #title>{{ details ? $t('admin-license-paste-title-replace') : $t('admin-license-paste-title') }}</template>
           <form class="flex flex-col gap-3" @submit.prevent="install">
             <FormTextarea
@@ -632,7 +632,7 @@ const relayLastSuccess = computed(() => {
         </SectionCard>
 
         <!-- Push -->
-        <SectionCard v-if="push">
+        <SectionCard v-if="push" data-setting-anchor="license-push">
           <template #title>{{ $t('admin-license-push-title') }}</template>
           <div class="flex flex-col gap-3">
             <p class="text-sm text-secondary">{{ $t('admin-license-push-body') }}</p>
@@ -687,7 +687,7 @@ const relayLastSuccess = computed(() => {
         </SectionCard>
 
         <!-- Offline -->
-        <SectionCard>
+        <SectionCard data-setting-anchor="license-offline">
           <template #title>{{ $t('admin-license-offline-title') }}</template>
           <div class="flex flex-col gap-2">
             <p class="text-sm text-secondary">{{ $t('admin-license-offline-body') }}</p>

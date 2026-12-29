@@ -7,7 +7,7 @@
       </div>
 
       <!-- Index Statistics -->
-      <div class="bg-surface border border-default rounded-xl">
+      <div class="bg-surface border border-default rounded-xl" data-setting-anchor="search-index">
         <div class="p-4 flex flex-col gap-3">
           <!-- Header row with icon -->
           <div class="flex items-center gap-3">

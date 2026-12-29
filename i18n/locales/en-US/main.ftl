@@ -13072,3 +13072,22 @@ settings-find-guest-public-docs-words = help articles, faq
 settings-find-guest-org-domains-words = company domain, staff domain
 settings-find-notification-push-detail-words = notification preview, hide content
 settings-find-system-export-words = archive, my data
+
+# Settings search: titles for rows found by name.
+settings-find-regional-defaults = Workspace region
+settings-find-user-fields-schema = Custom fields for people
+settings-find-workflow-states = Ticket states
+settings-find-channels-email-status = Mailbox status
+settings-find-notification-defaults-ticket = Ticket notifications for everyone
+settings-find-requester-sso-provider = Sign-in provider for requesters
+settings-find-teams-entra = Entra app for Teams
+settings-find-teams-enable = Turn on the Teams app
+settings-find-teams-package = Teams app package
+settings-find-asset-kinds-list = Asset kinds
+settings-find-asset-currency = Currency for asset costs
+settings-find-places-workspace = Places in this workspace
+settings-find-places-server = Maps on this server
+settings-find-plugins-browse = Browse the plugin registry
+settings-find-auth-providers-list = Sign-in providers
+settings-find-unrouted-count = Unrouted messages this week
+settings-find-bug-reports-filter = Reports by state

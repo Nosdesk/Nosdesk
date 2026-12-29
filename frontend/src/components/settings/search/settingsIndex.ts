@@ -46,6 +46,8 @@ export interface SettingsSearchEntry {
   route?: string
   /** Opens the Nosdesk account instead (hosted); see the registry. */
   controlPlanePath?: string
+  /** A query the row needs to render (a tab), without the `?`. */
+  query?: string
   /** Where on the page: a `data-setting-anchor` (or Setup's `id`). */
   anchor?: string
   titleKey: string
@@ -100,13 +102,16 @@ interface PersonalSetting {
 interface WorkspaceSetting {
   /** The page's route; it must belong to a registry entry. */
   route: string
+  /** A query the row needs to render, such as a tab: `tab=activity`. */
+  query?: string
   anchor: string
   titleKey: string
   keywords: string[]
   ownerOnly?: boolean
 }
 
-/** Each personal setting's synonyms key is `settings-find-<anchor>-words`. */
+/** Each personal setting's synonyms key is `settings-find-<anchor>-words`,
+ *  read where a catalogue has it. */
 export const PERSONAL_SETTINGS: readonly PersonalSetting[] = [
   { tab: 'profile', anchor: 'profile-details', titleKey: 'settings-find-profile-details', keywords: ['name', 'photo', 'avatar', 'picture', 'banner', 'display name'], hiddenWhenIdentityManaged: true },
   { tab: 'profile', anchor: 'profile-pronouns', titleKey: 'settings-profile-pronouns-label', keywords: ['pronouns', 'she', 'he', 'they'] },
@@ -127,7 +132,8 @@ export const PERSONAL_SETTINGS: readonly PersonalSetting[] = [
   { tab: 'security', anchor: 'security-sessions', titleKey: 'settings-sessions-section-title', keywords: ['sessions', 'devices', 'sign out', 'log out everywhere'] },
 ]
 
-/** Each workspace setting's synonyms key is `settings-find-<anchor>-words`. */
+/** Each workspace setting's synonyms key is `settings-find-<anchor>-words`,
+ *  read where a catalogue has it. */
 export const WORKSPACE_SETTINGS: readonly WorkspaceSetting[] = [
   { route: '/admin/setup', anchor: 'setup-email', titleKey: 'settings-find-setup-email', keywords: ['email', 'support address', 'inbox', 'forwarding', 'reply from'] },
   { route: '/admin/setup', anchor: 'setup-notifications', titleKey: 'settings-find-setup-notifications', keywords: ['new requests', 'who is told', 'notifications', 'alerts'] },
@@ -144,6 +150,89 @@ export const WORKSPACE_SETTINGS: readonly WorkspaceSetting[] = [
   { route: '/admin/guest-access', anchor: 'guest-org-domains', titleKey: 'settings-find-guest-org-domains', keywords: ['domains', 'organisation', 'organization', 'company email'] },
   { route: '/admin/notification-defaults', anchor: 'notification-push-detail', titleKey: 'admin-notification-content-title', keywords: ['push', 'lock screen', 'preview', 'private', 'detail'] },
   { route: '/admin/system-settings', anchor: 'system-export', titleKey: 'settings-export-title', keywords: ['export', 'download', 'backup', 'take my data', 'leave'], ownerOnly: true },
+  { route: '/admin/system-settings', anchor: 'system-info', titleKey: 'admin-system-info-title', keywords: ['version', 'server', 'storage', 'database'] },
+  { route: '/admin/regional', anchor: 'regional-defaults', titleKey: 'settings-find-regional-defaults', keywords: ['region', 'workspace defaults', 'regional defaults'] },
+
+  // People
+  { route: '/admin/groups', anchor: 'groups-new', titleKey: 'groups-mgmt-action-new', keywords: ['new group', 'create group', 'new team', 'add team', 'teams'] },
+  { route: '/admin/user-fields', anchor: 'user-fields-schema', titleKey: 'settings-find-user-fields-schema', keywords: ['custom fields', 'attributes', 'profile fields', 'department', 'employee id'] },
+  { route: '/admin/ldap', anchor: 'ldap-general', titleKey: 'admin-ldap-section-general', keywords: ['turn on ldap', 'directory sync'] },
+  { route: '/admin/ldap', anchor: 'ldap-connection', titleKey: 'admin-ldap-section-connection', keywords: ['server', 'host', 'port', 'tls', 'ldaps'] },
+  { route: '/admin/ldap', anchor: 'ldap-auth', titleKey: 'admin-ldap-section-auth', keywords: ['bind', 'service account', 'password'] },
+  { route: '/admin/ldap', anchor: 'ldap-users', titleKey: 'admin-ldap-section-users', keywords: ['base dn', 'user filter', 'ou'] },
+  { route: '/admin/ldap', anchor: 'ldap-attrs', titleKey: 'admin-ldap-section-attrs', keywords: ['attributes', 'mail', 'samaccountname', 'display name'] },
+  { route: '/admin/ldap', anchor: 'ldap-groups', titleKey: 'admin-ldap-section-groups', keywords: ['group mapping', 'roles', 'admin group'] },
+  { route: '/admin/ldap', anchor: 'ldap-status', titleKey: 'admin-ldap-section-status', keywords: ['sync now', 'last sync', 'schedule'] },
+  { route: '/admin/erasures', anchor: 'erasures-tickets', titleKey: 'erasures-settings-tickets-label', keywords: ['erase tickets', 'keep tickets', 'delete tickets'] },
+  { route: '/admin/erasures', anchor: 'erasures-list', titleKey: 'erasures-list-title', keywords: ['erased', 'certificates', 'history'] },
+
+  // Tickets
+  { route: '/admin/workflow', anchor: 'workflow-states', titleKey: 'settings-find-workflow-states', keywords: ['states', 'status', 'statuses', 'columns', 'kanban', 'closed', 'resolved'] },
+  { route: '/admin/categories', anchor: 'categories-new', titleKey: 'admin-categories-new', keywords: ['new category', 'ticket type', 'request type'] },
+  { route: '/admin/approvals', anchor: 'approvals-display', titleKey: 'approval-settings-display-label', keywords: ['held', 'badge', 'waiting for approval'] },
+  { route: '/admin/approvals', anchor: 'approvals-skip', titleKey: 'approval-settings-skip-label', keywords: ['skip approval', 'bypass', 'override'] },
+  { route: '/admin/approvals', anchor: 'approvals-auto', titleKey: 'approval-settings-auto-label', keywords: ['auto approve', 'timeout', 'days'] },
+  { route: '/admin/sla', anchor: 'sla-switch', titleKey: 'admin-sla-switch-heading', keywords: ['turn on sla', 'sla on', 'sla off', 'timing'] },
+  { route: '/admin/sla', anchor: 'sla-calendars', titleKey: 'admin-sla-calendars-heading', keywords: ['working hours', 'business hours', 'holidays', 'calendar'] },
+  { route: '/admin/sla', anchor: 'sla-policies', titleKey: 'admin-sla-policies-heading', keywords: ['response time', 'resolution time', 'targets', 'breach', 'at risk', 'priority'] },
+  { route: '/admin/rules', anchor: 'rules-new', titleKey: 'admin-rules-new-cta', keywords: ['new rule', 'create rule', 'automation'] },
+  { route: '/admin/rules', anchor: 'rules-starters', titleKey: 'admin-rules-starters-cta', keywords: ['starter rules', 'auto assign', 'round robin', 'routing', 'examples'] },
+  { route: '/admin/rules', anchor: 'rules-activity', titleKey: 'admin-rules-activity-cta', keywords: ['rule runs', 'rule history', 'what ran'] },
+  { route: '/admin/saved-replies', anchor: 'saved-replies-new', titleKey: 'admin-canned-responses-create', keywords: ['new saved reply', 'new template', 'canned response'] },
+  { route: '/admin/saved-replies', anchor: 'saved-replies-starters', titleKey: 'admin-canned-responses-browse-starters', keywords: ['starter replies', 'examples', 'templates'] },
+
+  // Email and notifications
+  { route: '/admin/channels', anchor: 'channels-add', titleKey: 'admin-channels-add', keywords: ['add mailbox', 'connect inbox', 'new channel', 'imap', 'inbound'] },
+  { route: '/admin/channels/email', anchor: 'channels-email-mailbox', titleKey: 'admin-channels-email-form-heading-create', keywords: ['mailbox', 'imap', 'microsoft 365', 'gmail', 'inbox', 'inbound'] },
+  { route: '/admin/channels/email', anchor: 'channels-email-status', titleKey: 'settings-find-channels-email-status', keywords: ['mailbox status', 'last checked', 'connection', 'inbound'] },
+  { route: '/admin/channels/forwarding', anchor: 'channels-forwarding-address', titleKey: 'admin-channels-forwarding-address-heading', keywords: ['forwarding', 'forward', 'inbound address', 'support address'] },
+  { route: '/admin/email', anchor: 'email-sending', titleKey: 'email-mode-heading', keywords: ['sending', 'smtp', 'own domain', 'from address', 'dkim', 'spf', 'outbound'] },
+  { route: '/admin/email', anchor: 'email-auto-ack', titleKey: 'admin-channels-email-auto-ack-heading', keywords: ['auto reply', 'we got your message', 'acknowledgement', 'acknowledgment'] },
+  { route: '/admin/email', anchor: 'email-requester-ack', titleKey: 'admin-requester-ack-heading', keywords: ['request received', 'confirmation email', 'acknowledgement'] },
+  { route: '/admin/email', anchor: 'email-security-note', titleKey: 'admin-email-security-note-heading', keywords: ['phishing', 'footer', 'spoof'] },
+  { route: '/admin/email', query: 'tab=activity', anchor: 'email-queue', titleKey: 'admin-email-queue-title', keywords: ['queue', 'sent', 'failed', 'retry', 'outbound'] },
+  { route: '/admin/email', query: 'tab=activity', anchor: 'email-suppressions', titleKey: 'admin-suppressions-title', keywords: ['suppressions', 'bounce', 'bounced', 'unsubscribe', 'blocked'] },
+  { route: '/admin/notification-defaults', anchor: 'notification-defaults-ticket', titleKey: 'settings-find-notification-defaults-ticket', keywords: ['ticket assigned', 'sla breached', 'new request', 'defaults for everyone'] },
+
+  // Portal
+  { route: '/admin/requester-sign-in', anchor: 'requester-sso-provider', titleKey: 'settings-find-requester-sso-provider', keywords: ['entra', 'google', 'oidc', 'client id', 'portal sign in'] },
+  { route: '/admin/widget', anchor: 'widget-install', titleKey: 'widget-admin-install-title', keywords: ['embed code', 'snippet', 'script', 'website'] },
+  { route: '/admin/widget', anchor: 'widget-secret', titleKey: 'widget-admin-secret-title', keywords: ['secret', 'signing', 'identity verification'] },
+  { route: '/admin/teams', anchor: 'teams-entra', titleKey: 'settings-find-teams-entra', keywords: ['entra app', 'app registration', 'client id'] },
+  { route: '/admin/teams', anchor: 'teams-enable', titleKey: 'settings-find-teams-enable', keywords: ['turn on teams', 'enable teams'] },
+  { route: '/admin/teams', anchor: 'teams-package', titleKey: 'settings-find-teams-package', keywords: ['app package', 'manifest', 'download', 'upload to teams'] },
+  { route: '/admin/notices', anchor: 'notices-new', titleKey: 'notices-new', keywords: ['new notice', 'outage', 'banner', 'announcement'] },
+
+  // Assets
+  { route: '/admin/asset-kinds', anchor: 'asset-kinds-list', titleKey: 'settings-find-asset-kinds-list', keywords: ['kinds', 'device types', 'custom kinds'] },
+  { route: '/admin/asset-kinds', anchor: 'asset-requester-access', titleKey: 'asset-access-title', keywords: ['requesters see assets', 'asset visibility', 'my devices'] },
+  { route: '/admin/asset-kinds', anchor: 'asset-currency', titleKey: 'settings-find-asset-currency', keywords: ['purchase price', 'cost', 'money'] },
+  { route: '/admin/asset-record-types', anchor: 'asset-record-types-workspace', titleKey: 'admin-asset-record-types-workspace-heading', keywords: ['record types', 'repairs', 'inspections'] },
+  { route: '/admin/asset-record-types', anchor: 'asset-record-types-catalogue', titleKey: 'admin-asset-record-types-catalogue-heading', keywords: ['catalogue', 'catalog', 'starter record types'] },
+  { route: '/admin/places', anchor: 'places-workspace', titleKey: 'settings-find-places-workspace', keywords: ['sites', 'locations', 'map'] },
+  { route: '/admin/places', anchor: 'places-server', titleKey: 'settings-find-places-server', keywords: ['geocoding', 'maps', 'tiles', 'server'] },
+  { route: '/admin/places', anchor: 'places-packs', titleKey: 'admin-places-packs-heading', keywords: ['address packs', 'download addresses', 'country'] },
+  { route: '/admin/places', anchor: 'places-backfill', titleKey: 'admin-places-backfill-heading', keywords: ['backfill', 'geocode existing'] },
+
+  // Data and integrations
+  { route: '/admin/data-import', anchor: 'data-import-history', titleKey: 'import-history-title', keywords: ['import history', 'past imports'] },
+  { route: '/admin/data-import', anchor: 'data-import-matches', titleKey: 'import-matches-title', keywords: ['matches', 'mapping', 'saved mapping'] },
+  { route: '/admin/api-tokens', anchor: 'api-tokens-new', titleKey: 'admin-api-tokens-create', keywords: ['new token', 'create token', 'api key'] },
+  { route: '/admin/webhooks', anchor: 'webhooks-new', titleKey: 'admin-webhooks-create', keywords: ['new webhook', 'create webhook', 'endpoint'] },
+  { route: '/admin/plugins', anchor: 'plugins-browse', titleKey: 'settings-find-plugins-browse', keywords: ['registry', 'install plugin', 'marketplace'] },
+  { route: '/admin/audit', anchor: 'audit-log', titleKey: 'admin-audit-title', keywords: ['audit', 'who changed', 'events', 'filter'] },
+
+  // Nosdesk account or server
+  { route: '/admin/license', anchor: 'license-compare', titleKey: 'admin-license-compare-title', keywords: ['what you get', 'compare plans', 'features'] },
+  { route: '/admin/license', anchor: 'license-push', titleKey: 'admin-license-push-title', keywords: ['push relay', 'mobile push', 'phone notifications'] },
+  { route: '/admin/license', anchor: 'license-offline', titleKey: 'admin-license-offline-title', keywords: ['offline', 'air gapped', 'no internet'] },
+  { route: '/admin/auth-providers', anchor: 'auth-providers-list', titleKey: 'settings-find-auth-providers-list', keywords: ['providers', 'microsoft', 'oidc', 'sso'] },
+  { route: '/admin/search', anchor: 'search-index', titleKey: 'admin-search-mgmt-stats-title', keywords: ['index', 'rebuild', 'reindex'] },
+  { route: '/admin/backup-restore', anchor: 'backup-create', titleKey: 'admin-backup-create-heading', keywords: ['new backup', 'export everything', 'encrypted backup'] },
+  { route: '/admin/backup-restore', anchor: 'backup-recent', titleKey: 'admin-backup-recent-heading', keywords: ['backups', 'restore', 'download backup'] },
+  { route: '/admin/inbound/unrouted', anchor: 'unrouted-count', titleKey: 'settings-find-unrouted-count', keywords: ['unrouted', 'dead letter', 'lost email'] },
+  { route: '/admin/bug-reports', anchor: 'bug-reports-filter', titleKey: 'settings-find-bug-reports-filter', keywords: ['reports', 'open', 'fixed'] },
+  { route: '/admin/workspaces', anchor: 'workspaces-new', titleKey: 'admin-workspaces-create', keywords: ['new workspace', 'create workspace', 'tenant'] },
 ]
 
 export function synonymsKeyFor(anchor: string): string {
@@ -244,6 +333,7 @@ export function buildSettingsIndex(steps: readonly SetupFlowStep[] = SETUP_FLOW_
         kind: 'setting',
         scope: 'workspace',
         route: s.route,
+        query: s.query,
         anchor: s.anchor,
         titleKey: s.titleKey,
         areaKey: 'admin-heading',
@@ -295,7 +385,8 @@ export function visibleSettingsIndex(
 /** The address a result opens: its route, with the anchor as the hash. */
 export function entryLocation(e: SettingsSearchEntry): string | undefined {
   if (!e.route) return undefined
-  return e.anchor ? `${e.route}#${e.anchor}` : e.route
+  const path = e.query ? `${e.route}?${e.query}` : e.route
+  return e.anchor ? `${path}#${e.anchor}` : path
 }
 
 // ── Searching ──────────────────────────────────────────────────────────────
@@ -352,3 +443,4 @@ export function searchSettings(
   const pageLast = (r: SettingsSearchResult) => (r.entry.kind === 'page' ? 1 : 0)
   return results.sort((a, b) => b.score - a.score || pageLast(a) - pageLast(b)).slice(0, limit)
 }
+

@@ -87,7 +87,7 @@ async function copy(text: string): Promise<void> {
       </div>
 
       <template v-else-if="data && setup">
-        <section class="flex flex-col gap-4 bg-surface border border-default rounded-xl p-6">
+        <section class="flex flex-col gap-4 bg-surface border border-default rounded-xl p-6" data-setting-anchor="teams-entra">
           <div class="flex flex-col gap-1">
             <h2 class="text-base font-semibold text-primary">{{ t('teams-admin-entra-title') }}</h2>
             <p class="text-sm text-secondary">{{ t('teams-admin-entra-hint', { clientId: data.client_id ?? '' }) }}</p>
@@ -120,7 +120,7 @@ async function copy(text: string): Promise<void> {
           </ol>
         </section>
 
-        <section class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6">
+        <section class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6" data-setting-anchor="teams-enable">
           <h2 class="text-base font-semibold text-primary">{{ t('teams-admin-enable-title') }}</h2>
           <ToggleSwitch
             :model-value="data.enabled"
@@ -134,7 +134,7 @@ async function copy(text: string): Promise<void> {
           <p v-else class="text-sm text-status-warning">{{ t('teams-admin-no-domains') }}</p>
         </section>
 
-        <section class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6">
+        <section class="flex flex-col gap-3 bg-surface border border-default rounded-xl p-6" data-setting-anchor="teams-package">
           <div class="flex flex-col gap-1">
             <h2 class="text-base font-semibold text-primary">{{ t('teams-admin-package-title') }}</h2>
             <p class="text-sm text-secondary">{{ t('teams-admin-package-hint') }}</p>

@@ -128,6 +128,7 @@ function openEdit(type: AdminAssetRecordType): void {
       <section
         class="flex flex-col gap-2"
         :aria-label="t('admin-asset-record-types-workspace-heading')"
+        data-setting-anchor="asset-record-types-workspace"
       >
         <div class="flex flex-wrap items-center gap-3">
           <h2 class="text-sm font-medium uppercase tracking-wide text-secondary">
@@ -234,6 +235,7 @@ function openEdit(type: AdminAssetRecordType): void {
         v-if="offered.length > 0"
         class="flex flex-col gap-2"
         :aria-label="t('admin-asset-record-types-catalogue-heading')"
+        data-setting-anchor="asset-record-types-catalogue"
       >
         <div class="flex flex-col gap-1">
           <h2 class="text-sm font-medium uppercase tracking-wide text-secondary">

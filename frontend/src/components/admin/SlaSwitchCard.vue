@@ -70,7 +70,7 @@ async function confirm(): Promise<void> {
 </script>
 
 <template>
-  <SectionCard content-padding="p-4 sm:p-5">
+  <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="sla-switch">
     <template #title>{{ $t('admin-sla-switch-heading') }}</template>
     <div class="flex flex-col gap-3">
       <ToggleSwitch

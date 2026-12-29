@@ -458,6 +458,7 @@ const deliveryStatusLabel = (delivery: WebhookDelivery): string => {
           <p class="text-secondary text-sm sm:text-base mt-1">{{ $t('admin-webhooks-subtitle') }}</p>
         </div>
         <Button
+          data-setting-anchor="webhooks-new"
           @click="openCreateModal"
           size="sm"
           class="self-start sm:self-auto"

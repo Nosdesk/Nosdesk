@@ -235,6 +235,7 @@ function openEdit(kind: AssetKind): void {
       <section
         v-else-if="builtinKinds.length > 0 || customKinds.length > 0"
         class="flex flex-col gap-6"
+        data-setting-anchor="asset-kinds-list"
       >
         <div v-if="builtinKinds.length > 0" class="flex flex-col gap-2">
           <div class="flex items-center gap-2">

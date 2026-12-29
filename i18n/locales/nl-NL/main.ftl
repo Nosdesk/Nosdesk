@@ -14990,3 +14990,22 @@ settings-find-guest-public-docs-words = openbare documentatie, kennisbank, helpc
 settings-find-guest-org-domains-words = domeinen, bedrijfsdomein, organisatie
 settings-find-notification-push-detail-words = voorbeeld, vergrendelscherm, inhoud verbergen, privé
 settings-find-system-export-words = exporteren, downloaden, back-up, mijn gegevens
+
+# Settings search: titles for rows found by name.
+settings-find-regional-defaults = Regio van de werkruimte
+settings-find-user-fields-schema = Eigen velden voor personen
+settings-find-workflow-states = Ticketstatussen
+settings-find-channels-email-status = Status van de mailbox
+settings-find-notification-defaults-ticket = Ticketmeldingen voor iedereen
+settings-find-requester-sso-provider = Aanmeldprovider voor aanvragers
+settings-find-teams-entra = Entra-app voor Teams
+settings-find-teams-enable = De Teams-app inschakelen
+settings-find-teams-package = Pakket van de Teams-app
+settings-find-asset-kinds-list = Soorten assets
+settings-find-asset-currency = Valuta voor assetkosten
+settings-find-places-workspace = Plaatsen in deze werkruimte
+settings-find-places-server = Kaarten op deze server
+settings-find-plugins-browse = Het pluginregister doorzoeken
+settings-find-auth-providers-list = Aanmeldproviders
+settings-find-unrouted-count = Niet-gerouteerde berichten deze week
+settings-find-bug-reports-filter = Meldingen per status

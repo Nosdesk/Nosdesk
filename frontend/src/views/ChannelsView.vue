@@ -111,7 +111,7 @@ const STATUS_CLASS: Record<Status, string> = {
           <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ t('admin-channels-list-title') }}</h1>
           <p class="text-secondary">{{ t('admin-channels-list-description') }}</p>
         </div>
-        <Button @click="showAdd = !showAdd">{{ t('admin-channels-add') }}</Button>
+        <Button data-setting-anchor="channels-add" @click="showAdd = !showAdd">{{ t('admin-channels-add') }}</Button>
       </header>
 
       <!-- Add-channel type picker (the extensibility seam). -->

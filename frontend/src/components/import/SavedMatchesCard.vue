@@ -85,6 +85,7 @@ function line(s: Summary): string {
     :action-label="$t('import-matches-manage')"
     :action-arrow="false"
     data-test="hub-saved-matches"
+    data-setting-anchor="data-import-matches"
   >
     <template #title>{{ $t('import-matches-title') }}</template>
     <p v-if="loaded && summaries.length === 0" class="px-3 py-3 text-sm text-secondary">

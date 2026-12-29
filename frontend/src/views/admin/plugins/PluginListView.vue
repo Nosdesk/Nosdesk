@@ -148,6 +148,7 @@ async function executeUninstall() {
         </div>
         <Button
           v-if="plugins.length > 0"
+          data-setting-anchor="plugins-browse"
           icon="search"
           class="self-start sm:self-auto"
           @click="router.push('/admin/plugins/registry')"

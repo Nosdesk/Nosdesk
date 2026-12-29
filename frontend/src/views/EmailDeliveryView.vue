@@ -64,11 +64,11 @@ const tabItems = computed<TabBarItem<Tab>[]>(() => [
         <EmailSecurityNoteForm />
       </div>
       <div v-else class="flex flex-col gap-8">
-        <section class="flex flex-col gap-3">
+        <section class="flex flex-col gap-3" data-setting-anchor="email-queue">
           <h2 class="text-base font-semibold text-primary">{{ t('admin-email-queue-title') }}</h2>
           <EmailQueueView embedded />
         </section>
-        <section class="flex flex-col gap-3">
+        <section class="flex flex-col gap-3" data-setting-anchor="email-suppressions">
           <h2 class="text-base font-semibold text-primary">{{ t('admin-suppressions-title') }}</h2>
           <EmailSuppressionsView embedded />
         </section>

@@ -14999,3 +14999,22 @@ settings-find-guest-public-docs-words = documentation publique, base de connaiss
 settings-find-guest-org-domains-words = domaines, domaine de l'entreprise, organisation
 settings-find-notification-push-detail-words = aperçu, écran verrouillé, masquer le contenu, privé
 settings-find-system-export-words = exporter, télécharger, sauvegarde, mes données
+
+# Settings search: titles for rows found by name.
+settings-find-regional-defaults = Région de l’espace de travail
+settings-find-user-fields-schema = Champs personnalisés des personnes
+settings-find-workflow-states = États des tickets
+settings-find-channels-email-status = État de la boîte mail
+settings-find-notification-defaults-ticket = Notifications de tickets pour tous
+settings-find-requester-sso-provider = Fournisseur de connexion des demandeurs
+settings-find-teams-entra = Application Entra pour Teams
+settings-find-teams-enable = Activer l’application Teams
+settings-find-teams-package = Package de l’application Teams
+settings-find-asset-kinds-list = Types d’actifs
+settings-find-asset-currency = Devise des coûts d’actifs
+settings-find-places-workspace = Lieux de cet espace de travail
+settings-find-places-server = Cartes sur ce serveur
+settings-find-plugins-browse = Parcourir le registre des plugins
+settings-find-auth-providers-list = Fournisseurs de connexion
+settings-find-unrouted-count = Messages non acheminés cette semaine
+settings-find-bug-reports-filter = Signalements par état

@@ -669,7 +669,7 @@ const clockStartOptions = computed(() => [
         <!-- Working calendars. First because policies depend on them;
              the reading order encodes the dependency the old
              side-by-side grid used spatial juxtaposition to convey. -->
-        <SectionCard content-padding="">
+        <SectionCard content-padding="" data-setting-anchor="sla-calendars">
           <template #title>{{ $t('admin-sla-calendars-heading') }}</template>
           <template #headerActions>
             <button
@@ -746,7 +746,7 @@ const clockStartOptions = computed(() => [
 
         <!-- Policies. Sit below calendars because they pick one as
              their working-hours source. -->
-        <SectionCard content-padding="">
+        <SectionCard content-padding="" data-setting-anchor="sla-policies">
           <template #title>{{ $t('admin-sla-policies-heading') }}</template>
           <template #headerActions>
             <button

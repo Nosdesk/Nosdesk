@@ -88,7 +88,7 @@ async function save(): Promise<void> {
         :message="$t('admin-regional-load-error')"
       />
 
-      <SectionCard v-if="settings && draft" content-padding="p-4 sm:p-5">
+      <SectionCard v-if="settings && draft" content-padding="p-4 sm:p-5" data-setting-anchor="regional-defaults">
         <template #title>{{ $t('admin-regional-heading') }}</template>
         <div class="flex flex-col gap-4">
           <p v-if="neverSet" class="text-sm text-secondary" data-test="regional-never-set">

@@ -233,10 +233,11 @@ onMounted(() => {
 
     <LoadingSpinner v-if="isLoading && store.states.length === 0" />
 
-    <div v-else class="flex flex-col gap-6">
+    <div v-else class="flex flex-col gap-6" data-setting-anchor="workflow-states">
       <section
         v-for="cat in WORKFLOW_CATEGORIES"
         :key="cat"
+        :data-setting-anchor="`workflow-${cat}`"
         class="bg-surface border border-default rounded-lg overflow-hidden"
       >
         <header class="flex items-center justify-between px-4 py-3 bg-surface-alt border-b border-subtle">
@@ -341,6 +342,7 @@ onMounted(() => {
       <section
         v-if="archived.length > 0"
         class="bg-surface border border-default rounded-lg overflow-hidden"
+        data-setting-anchor="workflow-archived"
         :aria-label="$t('admin-workflow-states-archived-heading')"
       >
         <header class="flex flex-col gap-0.5 px-4 py-3 bg-surface-alt border-b border-subtle">

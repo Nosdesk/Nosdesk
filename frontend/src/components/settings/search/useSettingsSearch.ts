@@ -110,8 +110,11 @@ export function useSettingsSearch() {
     const to = entryLocation(entry)
     if (to) {
       const current = router.currentRoute.value
-      // Already there by the router's account: land on the row again.
-      if (`${workspacePath(current)}${current.hash}` === to) requestSettingTarget()
+      // Already there by the router's account: land on the row again. The
+      // query and hash are what follows the path in `fullPath`.
+      const rest = current.fullPath ? current.fullPath.slice(current.path.length) : current.hash
+      const here = `${workspacePath(current)}${rest}`
+      if (here === to) requestSettingTarget()
       else void router.push(to)
     } else if (entry.registryEntry) {
       void openExternalUrl(adminNavItemHref(entry.registryEntry, getControlPlaneUrl()))

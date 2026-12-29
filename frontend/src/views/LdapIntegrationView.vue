@@ -28,7 +28,7 @@
 
       <template v-else>
         <!-- On/off + provider preset -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-general">
           <template #title>{{ $t('admin-ldap-section-general') }}</template>
           <div class="flex flex-col gap-5">
             <ToggleSwitch
@@ -51,7 +51,7 @@
         </SectionCard>
 
         <!-- Connection -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-connection">
           <template #title>{{ $t('admin-ldap-section-connection') }}</template>
           <div class="flex flex-col gap-5">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -109,7 +109,7 @@
         </SectionCard>
 
         <!-- Authentication -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-auth">
           <template #title>{{ $t('admin-ldap-section-auth') }}</template>
           <div class="flex flex-col gap-5">
             <FormInput
@@ -143,7 +143,7 @@
         </SectionCard>
 
         <!-- User mapping -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-users">
           <template #title>{{ $t('admin-ldap-section-users') }}</template>
           <div class="flex flex-col gap-5">
             <FormInput
@@ -179,7 +179,7 @@
         </SectionCard>
 
         <!-- Attribute mapping -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-attrs">
           <template #title>{{ $t('admin-ldap-section-attrs') }}</template>
           <div class="flex flex-col gap-4">
             <p class="text-xs text-tertiary">{{ $t('admin-ldap-attrs-help') }}</p>
@@ -214,7 +214,7 @@
         </SectionCard>
 
         <!-- Groups & roles -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-groups">
           <template #title>{{ $t('admin-ldap-section-groups') }}</template>
           <div class="flex flex-col gap-5">
             <FormInput
@@ -369,7 +369,7 @@
         </SectionCard>
 
         <!-- Sync & status -->
-        <SectionCard content-padding="p-4 sm:p-5">
+        <SectionCard content-padding="p-4 sm:p-5" data-setting-anchor="ldap-status">
           <template #title>{{ $t('admin-ldap-section-status') }}</template>
           <div class="flex flex-col gap-4">
             <!-- Sync mode + last reconcile -->

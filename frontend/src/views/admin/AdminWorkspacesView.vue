@@ -253,6 +253,7 @@ const deleteTypeToConfirmLabel = computed(() => {
         </div>
         <Button
           v-if="canCreateWorkspace"
+          data-setting-anchor="workspaces-new"
           size="sm"
           icon="add"
           class="self-start sm:self-auto shrink-0"

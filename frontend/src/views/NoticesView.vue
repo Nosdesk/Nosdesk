@@ -48,7 +48,7 @@ function saved(): void {
           <h1 class="text-xl sm:text-2xl font-bold text-primary">{{ t('notices-title') }}</h1>
           <p class="text-secondary">{{ t('notices-description') }}</p>
         </div>
-        <Button icon="add" @click="open(null)">{{ t('notices-new') }}</Button>
+        <Button icon="add" data-setting-anchor="notices-new" @click="open(null)">{{ t('notices-new') }}</Button>
       </div>
 
       <p v-if="notices.error.value && !notices.data.value" class="text-sm text-status-error">
