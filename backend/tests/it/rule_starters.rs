@@ -794,7 +794,7 @@ async fn turned_on_auto_close_warns_then_closes() {
 
     // Its writes reach the consumer and nothing fires again: the ticket
     // waits only on the close.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(wait_on(&h, a, ticket, warn).is_none(), "warned once");
     assert!(wait_on(&h, a, ticket, close).is_some());
     assert_eq!(elapsed::fire_due(&h.pool, None).expect("fire"), 0);
@@ -863,7 +863,7 @@ async fn a_requester_reply_resets_auto_close() {
     assert!(due.3 <= Utc::now(), "due");
 
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(waits(&h, a, &[close, warn]).is_empty(), "reset");
     assert_eq!(elapsed::fire_due(&h.pool, None).expect("fire"), 0);
     assert!(h.applications(a, close).is_empty());
@@ -881,7 +881,7 @@ async fn a_requester_reply_resets_auto_close() {
             .select(comments::created_at)
             .first(c)
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let again = wait_on(&h, a, ticket, close).expect("waiting again");
     assert_eq!(again.2, answered_at, "counts from the new reply");
     assert_eq!(again.3, again.2 + chrono::Duration::days(30));
@@ -999,7 +999,7 @@ async fn a_backlog_ticket_is_warned_before_it_closes() {
     assert_eq!(held.3, warned_at + chrono::Duration::days(3));
 
     // The warning's writes reach the consumer; the close still waits.
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         wait_on(&h, a, ticket, close).expect("waiting").3,
         warned_at + chrono::Duration::days(3)
@@ -1046,12 +1046,12 @@ async fn a_reply_after_the_warning_resets_it_and_takes_the_tag_off() {
     });
 
     elapsed::fire_due(&h.pool, None).expect("fire");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.tags(a, ticket).contains(&warned_tag));
     let warned_at = h.applications(a, warn)[0].applied_at;
 
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(waits(&h, a, &[close, warn]).is_empty(), "reset");
     assert_eq!(h.tags(a, ticket), vec![other], "the warned tag came off");
 
@@ -1076,7 +1076,7 @@ async fn a_reply_after_the_warning_resets_it_and_takes_the_tag_off() {
             Some(a.admin_uuid),
         )
     });
-    h.drain().await;
+    h.drain_through_every_retry().await;
     elapsed::reconcile(&h.pool).expect("reconcile");
     let mut tags = h.tags(a, ticket);
     tags.sort();
@@ -1386,12 +1386,12 @@ async fn only_a_warning_before_a_close_marks_the_ticket_warned() {
     );
     let ticket = h.ticket(a, "Still on it");
     reply_days_ago(&h, a, ticket, a.admin_uuid, 2);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(elapsed::fire_due(&h.pool, None).expect("fire"), 1);
     assert!(mail(&h, a, ticket).is_empty(), "no address");
     assert_eq!(h.tags(a, ticket), vec![missed], "tagged all the same");
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(h.tags(a, ticket), vec![missed], "kept on the reply");
 
     // A warning before a close: the tag before its email stays.
@@ -1415,14 +1415,14 @@ async fn only_a_warning_before_a_close_marks_the_ticket_warned() {
     );
     let ticket = h.ticket(b, "Printer jammed");
     reply_days_ago(&h, b, ticket, b.admin_uuid, 28);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     elapsed::fire_due(&h.pool, None).expect("fire");
     assert_eq!(mail(&h, b, ticket).len(), 1);
     let mut both = vec![seen, warned];
     both.sort();
     assert_eq!(h.tags(b, ticket), both);
     h.reply(b, ticket, b.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         h.tags(b, ticket),
         vec![seen],
@@ -1500,7 +1500,7 @@ async fn a_warning_paused_after_it_warned_still_holds_the_close() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK, "paused");
-    h.drain().await;
+    h.drain_through_every_retry().await;
     elapsed::requeue_rule(&h.pool, a.workspace_id, close).expect("requeue");
     assert_eq!(
         wait_on(&h, a, ticket, close).expect("waiting").3,
@@ -1510,7 +1510,7 @@ async fn a_warning_paused_after_it_warned_still_holds_the_close() {
     assert_eq!(elapsed::fire_due(&h.pool, None).expect("fire"), 0);
 
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(!h.tags(a, ticket).contains(&warned_tag), "came off");
 }
 
@@ -1564,7 +1564,7 @@ async fn a_warning_that_restarts_its_own_clock_keeps_its_tag() {
     elapsed::fire_due(&h.pool, None).expect("fire");
     assert_eq!(h.applications(a, warn).len(), 1, "warned");
     assert_eq!(state_of(&h, a, ticket), active);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert_eq!(
         h.tags(a, ticket),
         vec![warned],
@@ -1580,7 +1580,7 @@ async fn a_warning_that_restarts_its_own_clock_keeps_its_tag() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(h.tags(a, ticket).is_empty(), "came off");
 }
 
@@ -1614,7 +1614,7 @@ async fn a_restart_counts_though_the_warnings_chain_writes_later() {
             ..Default::default()
         },
     );
-    h.drain().await;
+    h.drain_through_every_retry().await;
     let tags = h.tags(a, ticket);
     assert!(tags.contains(&chained), "the chained rule wrote: {tags:?}");
     assert!(!tags.contains(&warned), "came off: {tags:?}");
@@ -1646,7 +1646,7 @@ async fn a_warning_deleted_after_it_warned_still_holds_the_close() {
     .await;
     assert_eq!(resp.status(), StatusCode::OK, "deleted");
     assert!(h.rule_row(a, warn).archived_at.is_some());
-    h.drain().await;
+    h.drain_through_every_retry().await;
     elapsed::requeue_rule(&h.pool, a.workspace_id, close).expect("requeue");
     assert_eq!(
         wait_on(&h, a, ticket, close).expect("waiting").3,
@@ -1656,7 +1656,7 @@ async fn a_warning_deleted_after_it_warned_still_holds_the_close() {
     assert_eq!(elapsed::fire_due(&h.pool, None).expect("fire"), 0);
 
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(!h.tags(a, ticket).contains(&warned_tag), "came off");
 }
 
@@ -1700,7 +1700,7 @@ async fn a_reminder_before_the_auto_close_warning_keeps_its_tag() {
     for ticket in [unsent, sent] {
         h.reply(a, ticket, a.member_uuid);
     }
-    h.drain().await;
+    h.drain_through_every_retry().await;
     for ticket in [unsent, sent] {
         assert_eq!(h.tags(a, ticket), vec![reminded], "{ticket} kept its tag");
     }
@@ -1740,7 +1740,7 @@ async fn a_warning_tag_comes_off_though_the_close_was_paused() {
     .await;
     assert_eq!(resp.status(), StatusCode::OK, "paused");
     h.reply(a, ticket, a.member_uuid);
-    h.drain().await;
+    h.drain_through_every_retry().await;
     assert!(!h.tags(a, ticket).contains(&warned_tag), "came off");
 }
 
