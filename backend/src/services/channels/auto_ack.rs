@@ -442,6 +442,7 @@ pub(crate) mod tests {
             regional_confirmed_at: None,
             regional_confirmed_by: None,
             exchange_rates: None,
+            workspace_setup_at: None,
         }
     }
 
