@@ -8,7 +8,9 @@
  *   text (title, page, search words): "zone time" finds "Time zone".
  * - Spaces don't matter: "timezone" finds "Time zone" and "time zone" finds
  *   "timezone".
- * - One slip in a longer word is forgiven ("timezome"), ranked last.
+ * - Endings don't matter: "assignments" finds "Assignment" and "auto-assign"
+ *   (`stem`). Nothing else is forgiven: no edit distance, no fuzzy matching,
+ *   so a result is always explained by a word the person typed.
  *
  * A setting's text is the reader's language and en-US together, so a person
  * who reads Nosdesk in French and types the English word still lands.
@@ -29,44 +31,31 @@ function words(text: string): string[] {
   return n ? n.split(' ') : []
 }
 
-function compact(text: string): string {
-  return normalize(text).replace(/ /g, '')
+/**
+ * A word's stem, for English plurals and verb endings: "assignments",
+ * "assigned", "assignee" and "assign" share `assign`; "alerts" is `alert`; "routing" and
+ * "route" share `rout`. Deliberately small: it only strips endings, so two
+ * words meet only when one is the other with an ending, never by spelling
+ * being close. Words of three letters or fewer are left as they are.
+ */
+export function stem(word: string): string {
+  let w = word
+  if (w.length <= 3) return w
+  if (w.endsWith('ies') && w.length > 4) w = `${w.slice(0, -3)}y`
+  else if (/(ss|sh|ch|x|z)es$/.test(w)) w = w.slice(0, -2)
+  else if (w.endsWith('s') && !/(ss|us|is)$/.test(w)) w = w.slice(0, -1)
+  if (w.endsWith('ment') && w.length >= 9) w = w.slice(0, -4)
+  else if (w.endsWith('ing') && w.length >= 7) w = w.slice(0, -3)
+  else if (w.endsWith('ee') && w.length >= 7) w = w.slice(0, -2)
+  else if (w.endsWith('ed') && w.length >= 6) w = w.slice(0, -2)
+  if (w.length > 4 && w.endsWith('e')) w = w.slice(0, -1)
+  return w
 }
 
-/** Whether `a` becomes `b` with at most one insertion, deletion, substitution
- *  or swap of neighbours. */
-export function withinOneEdit(a: string, b: string): boolean {
-  if (a === b) return true
-  const la = a.length
-  const lb = b.length
-  if (Math.abs(la - lb) > 1) return false
-  if (la === lb) {
-    const diffs: number[] = []
-    for (let i = 0; i < la; i++) if (a[i] !== b[i]) diffs.push(i)
-    if (diffs.length === 1) return true
-    return (
-      diffs.length === 2 &&
-      diffs[1] === diffs[0] + 1 &&
-      a[diffs[0]] === b[diffs[1]] &&
-      a[diffs[1]] === b[diffs[0]]
-    )
-  }
-  const [s, l] = la < lb ? [a, b] : [b, a]
-  let i = 0
-  let j = 0
-  let skipped = false
-  while (i < s.length && j < l.length) {
-    if (s[i] === l[j]) {
-      i++
-      j++
-    } else if (skipped) {
-      return false
-    } else {
-      skipped = true
-      j++
-    }
-  }
-  return true
+/** Whether a query word finds a word of the text: it starts it (the person
+ *  is still typing), or both are the same word with another ending. */
+export function wordMatches(queryWord: string, textWord: string): boolean {
+  return textWord.startsWith(queryWord) || stem(queryWord) === stem(textWord)
 }
 
 /** The text one setting is found by, already in the languages to search. */
@@ -91,12 +80,11 @@ export const SCORE = {
   pageWords: 40,
   anyWords: 30,
   description: 20,
-  typo: 10,
 } as const
 
-/** Does every query word start a word of `text`? */
+/** Does every query word find a word of `text`? */
 function allWordsStart(queryWords: string[], textWords: string[]): boolean {
-  return queryWords.every((q) => textWords.some((w) => w.startsWith(q)))
+  return queryWords.every((q) => textWords.some((w) => wordMatches(q, w)))
 }
 
 /** How well `query` matches, or 0 for not at all. */
@@ -124,18 +112,8 @@ export function scoreMatch(query: string, f: MatchFields): number {
   const everything = [...f.titles, ...f.pages, ...f.keywords].flatMap(words)
   if (allWordsStart(qWords, everything)) return SCORE.anyWords
 
-  if (f.descriptions.some((d) => compact(d).includes(qCompact) || allWordsStart(qWords, words(d)))) {
-    return SCORE.description
-  }
-
-  // One slip per query word of five letters or more; shorter words must match.
-  const typoTargets = [...f.titles, ...f.keywords].flatMap(words)
-  const forgiven = qWords.every((qw) =>
-    typoTargets.some((w) =>
-      w.startsWith(qw) || (qw.length >= 5 && (withinOneEdit(qw, w) || withinOneEdit(qw, w.slice(0, qw.length)))),
-    ),
-  )
-  return forgiven ? SCORE.typo : 0
+  if (f.descriptions.some((d) => allWordsStart(qWords, words(d)))) return SCORE.description
+  return 0
 }
 
 /** Split a translated list of search words ("fuseau, heure, horaire"). */

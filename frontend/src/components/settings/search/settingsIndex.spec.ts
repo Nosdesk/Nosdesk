@@ -144,7 +144,7 @@ describe('searchSettings', () => {
   })
 
   it('finds both time zones, personal first, however it is spelled', () => {
-    for (const q of ['time zone', 'timezone', 'Time-Zone', 'timezome']) {
+    for (const q of ['time zone', 'timezone', 'Time-Zone']) {
       const found = ids(q)
       expect(found, q).toContain('setting:language-time-zone')
       expect(found, q).toContain('setting:regional-time-zone')
