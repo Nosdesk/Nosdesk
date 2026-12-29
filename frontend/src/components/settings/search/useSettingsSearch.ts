@@ -32,7 +32,7 @@ import {
 import {
   SETTINGS_INDEX,
   entryLocation,
-  searchSettings,
+  findSettings,
   visibleSettingsIndex,
   type SettingsSearchEntry,
 } from './settingsIndex'
@@ -93,10 +93,13 @@ export function useSettingsSearch() {
     }),
   )
 
-  // fluent-vue answers a missing key with the key; searchSettings drops those.
+  // fluent-vue answers a missing key with the key; the search drops those.
+  // Matches first, then a topic's related suggestions (`settingsTopics.ts`).
   const results = computed(() =>
-    searchSettings(visible.value, query.value, (k) => fluent.$t(k), defaultLocaleText),
+    findSettings(visible.value, query.value, (k) => fluent.$t(k), defaultLocaleText),
   )
+  /** Where the related suggestions start in `results`, or -1. */
+  const relatedStart = computed(() => results.value.findIndex((r) => r.related))
   const hasQuery = computed(() => query.value.trim().length > 0)
 
   watch(query, () => {
@@ -166,6 +169,7 @@ export function useSettingsSearch() {
   return {
     query,
     results,
+    relatedStart,
     hasQuery,
     activeIndex,
     listId,

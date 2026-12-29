@@ -32,6 +32,7 @@ import {
 } from '@/components/admin/settingsRegistry'
 import { SETUP_FLOW_STEPS, type SetupFlowStep } from '@/components/setupFlow/setupFlowSteps'
 import { normalize, scoreMatch, splitWords } from './settingsMatch'
+import { SETTINGS_TOPICS, topicWordsKey, topicsFor, type SettingsTopic } from './settingsTopics'
 
 export type SettingScope = 'personal' | 'workspace'
 
@@ -396,7 +397,10 @@ export type Lookup = (key: string) => string | null | undefined
 
 export interface SettingsSearchResult {
   entry: SettingsSearchEntry
+  /** 0 for a related suggestion. */
   score: number
+  /** Set on a suggestion from a topic: why it is offered. */
+  related?: { topicId: string; reasonKey: string }
 }
 
 /** A message only if it exists: fluent-vue returns the key itself for a
@@ -444,3 +448,36 @@ export function searchSettings(
   return results.sort((a, b) => b.score - a.score || pageLast(a) - pageLast(b)).slice(0, limit)
 }
 
+/**
+ * A whole settings search: the entries the words find, best first, then the
+ * related suggestions of any topic the query names ("email", "alerts"),
+ * each with its reason. A suggestion is drawn only from `entries`, so it
+ * passes the same role filter as a match, and never repeats a match.
+ */
+export function findSettings(
+  entries: readonly SettingsSearchEntry[],
+  query: string,
+  translate: Lookup,
+  translateDefault: Lookup = () => null,
+  options: { limit?: number; relatedLimit?: number; topics?: readonly SettingsTopic[] } = {},
+): SettingsSearchResult[] {
+  const { limit = 12, relatedLimit = 10, topics = SETTINGS_TOPICS } = options
+  const matches = searchSettings(entries, query, translate, translateDefault, limit)
+  const phrases = (t: SettingsTopic) => [
+    ...t.words,
+    ...splitWords(text(translate, topicWordsKey(t))),
+    ...splitWords(text(translateDefault, topicWordsKey(t))),
+  ]
+  const byId = new Map(entries.map((e) => [e.id, e]))
+  const taken = new Set(matches.map((r) => r.entry.id))
+  const related: SettingsSearchResult[] = []
+  for (const topic of topicsFor(query, phrases, topics)) {
+    for (const member of topic.members) {
+      const entry = byId.get(member.id)
+      if (!entry || taken.has(entry.id)) continue
+      taken.add(entry.id)
+      related.push({ entry, score: 0, related: { topicId: topic.id, reasonKey: member.reasonKey } })
+    }
+  }
+  return [...matches, ...related.slice(0, relatedLimit)]
+}
