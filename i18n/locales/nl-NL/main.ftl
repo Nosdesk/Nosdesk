@@ -9797,6 +9797,8 @@ admin-nav-license-description = Licentiestatus, de pushrelay van Nosdesk Cloud e
 # MACHINE TRANSLATION, pending native review
 admin-nav-plan-billing-title = Abonnement en facturering
 admin-nav-plan-billing-description = Proefperiode, betaalmethode en facturen. Opent je Nosdesk-account.
+admin-nav-staff-seats-title = Personeelsplaatsen
+admin-nav-staff-seats-description = Voeg medewerkers toe en beheer hun plaatsen. Opent je Nosdesk-account.
 route-title-admin-license = Licentie
 admin-license-title = Licentie
 admin-license-description = Waarvoor deze server een licentie heeft, en hoe pushmeldingen de mobiele app bereiken.

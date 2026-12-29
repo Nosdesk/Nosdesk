@@ -9806,6 +9806,8 @@ admin-nav-license-description = État de la licence, relais push Nosdesk Cloud e
 # MACHINE TRANSLATION, pending native review
 admin-nav-plan-billing-title = Offre et facturation
 admin-nav-plan-billing-description = Essai, moyen de paiement et factures. Ouvre votre compte Nosdesk.
+admin-nav-staff-seats-title = Places du personnel
+admin-nav-staff-seats-description = Ajoutez des membres du personnel et gérez leurs places. Ouvre votre compte Nosdesk.
 route-title-admin-license = Licence
 admin-license-title = Licence
 admin-license-description = Ce que couvre la licence de ce serveur, et comment les notifications push atteignent l'application mobile.

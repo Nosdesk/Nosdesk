@@ -12,6 +12,10 @@ export const NOSDESK_SUPPORT_EMAIL = 'support@nosdesk.com';
  *  person's current account, so there is nothing per workspace to add. */
 export const CONTROL_PLANE_BILLING_PATH = '/account/billing';
 
+/** This workspace's staff seats on the control-plane dashboard. `{workspace}`
+ *  stands for the active workspace's slug (`adminNavItemHref` fills it in). */
+export const CONTROL_PLANE_SEATS_PATH = '/workspaces?workspace={workspace}';
+
 /** The control-plane billing page, or `''` when the control-plane URL is
  *  unknown (self-hosted, or the config has not resolved). */
 export function controlPlaneBillingUrl(): string {
