@@ -187,6 +187,9 @@ export interface User {
   /** The currency totals are shown in: `currency_code`, else the
    * workspace currency. Only present on /auth/me responses. */
   effective_currency?: string | null;
+  /** True while the person hasn't finished or left the setup flow. Only on
+   * the person's own session (/auth/me and sign-in); absent elsewhere. */
+  setup_flow_pending?: boolean;
   /** Absent on someone else's row for a requester-role member, and on
    * sync pool rows. */
   created_at?: string;

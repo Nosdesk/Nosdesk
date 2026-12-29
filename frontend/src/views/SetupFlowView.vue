@@ -12,7 +12,6 @@ import { useFluent } from 'fluent-vue'
 import { useAuthStore } from '@/stores/auth'
 import { setupService, type SetupState } from '@nosdesk/core/services/setupService'
 import { isTauriRuntime } from '@/platform/runtime'
-import { activeWorkspaceSlug } from '@/services/activeWorkspace'
 import Button from '@/components/common/Button.vue'
 import Icon from '@/components/common/Icon.vue'
 import LogoIcon from '@/components/icons/LogoIcon.vue'
@@ -26,7 +25,7 @@ import {
   type SetupFlowStep,
   type SetupFlowStepId,
 } from '@/components/setupFlow/setupFlowSteps'
-import { markSetupFlowLeft } from '@/components/setupFlow/setupFlowState'
+import { recordSetupFlowDone } from '@/components/setupFlow/setupFlowState'
 import StepLanguage from '@/components/setupFlow/steps/StepLanguage.vue'
 import StepLook from '@/components/setupFlow/steps/StepLook.vue'
 import StepNotifications from '@/components/setupFlow/steps/StepNotifications.vue'
@@ -114,7 +113,7 @@ watch(
 )
 
 function leave(to?: string) {
-  if (!single.value && authStore.user) markSetupFlowLeft(authStore.user.uuid, activeWorkspaceSlug())
+  if (!single.value && authStore.user) void recordSetupFlowDone(authStore.user)
   void router.replace(to ?? returnTo.value ?? { name: 'home', params: route.params.workspace ? { workspace: route.params.workspace } : {} })
 }
 

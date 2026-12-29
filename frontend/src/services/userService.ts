@@ -312,7 +312,9 @@ const userService = {
     // accepts a legacy role tier string and re-derives platform_role +
     // workspace_role from it. It isn't a field on `User` (the response
     // carries the split), so allow it explicitly here.
-    userData: Partial<User> & { role?: UserRole },
+    // `setup_flow_done` is write-only too: `true` records on the person's own
+    // account that they finished or left the setup flow.
+    userData: Partial<User> & { role?: UserRole; setup_flow_done?: boolean },
   ): Promise<User | null> {
     try {
       const response = await apiClient.put(`/users/${uuid}`, userData);

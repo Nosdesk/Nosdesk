@@ -1546,8 +1546,11 @@ async function offerSetupFlow(to: RouteLocationNormalized) {
   const { useAuthStore } = await import('@/stores/auth')
   const user = useAuthStore().user
   if (!user) return
-  const { shouldOfferSetupFlow } = await import('@/components/setupFlow/setupFlowState')
-  if (!shouldOfferSetupFlow(user, activeWorkspaceSlug())) return
+  const { carryOverLegacySetupFlowMark, shouldOfferSetupFlow } = await import(
+    '@/components/setupFlow/setupFlowState'
+  )
+  carryOverLegacySetupFlowMark(user)
+  if (!shouldOfferSetupFlow(user)) return
   return { name: 'setup-flow', params: { ...to.params } }
 }
 
