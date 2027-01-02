@@ -20,6 +20,6 @@
     "@vue/tsconfig": "^0.9.0",
     "eslint": "^10.17.0",
     "typescript": "^6.0.0",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   }
 }
